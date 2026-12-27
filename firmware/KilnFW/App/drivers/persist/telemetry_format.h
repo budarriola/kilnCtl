@@ -106,6 +106,8 @@ int telemetry_ramp_lag_event_for_transition(bool prev_sustained, bool cur_sustai
  * (the dwell credit "dwc=<n>s") or NULL/empty. When both fit in `cap` bytes the result is "<existing> g4 short z<n>"; otherwise the g4 note wins (it is the only record that a guard
  * ended the firing). Returns the length written (always NUL-terminated; 0 when cap is 0). */
 size_t telemetry_format_drift_end_note(char *out, size_t cap, const char *existing, int zone1);
+/* The shared form of the finished-short end notes: "<tag> z<N>" appended to an existing note when both fit, else alone. LEADBACK M2 uses the tags "hwcap" (0.30 cone end) and "slow" (12 h end). */
+size_t telemetry_format_end_note(char *out, size_t cap, const char *existing, const char *tag, int zone1);
 /* G4CLIMB: the event note of a DONE firing that ended on the plateau test ("plateau z<zone1>", 1-based). An existing "dwc=" note is kept when both fit, else the plateau note wins (it is the record that a guard ended the firing). */
 size_t telemetry_format_plateau_end_note(char *out, size_t cap, const char *existing, int zone1);
 /* STALLEND: the note of a stalled ramp that had the heat work of its cone ("hwend zN", same append rules as the plateau note). */
@@ -115,6 +117,10 @@ size_t telemetry_format_j7_end_note(char *out, size_t cap, const char *existing,
 /* g4follow: the event note of guard 4's hand-off, "g4 stall z<zone1>>z<follow1>" (1-based zones; follow1 <= 0 = not known yet: "g4 stall z<zone1>"). Returns the length written
  * (always NUL-terminated; 0 when cap is 0). A zone outside 1..99 is written as 0. */
 size_t telemetry_format_g4_follow_note(char *out, size_t cap, int zone1, int follow1);
+
+/* LEADBACK (second review L1): the deferral event (EVENT_CODE_FIRING_LEADBACK_DEFER) is due once per deferral. `*prev` is the deferral flag seen at the last poll (updated here, in every state); due = the flag
+ * newly set while the run is RUNNING. A pause does not clear the flag, so it is not written again after it; the next run start clears the flag and re-arms it. */
+bool telemetry_leadback_event_due(bool *prev, bool deferred, bool running);
 
 #ifdef __cplusplus
 }

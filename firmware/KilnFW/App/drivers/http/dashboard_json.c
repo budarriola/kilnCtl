@@ -425,12 +425,14 @@ size_t append_exec_witness_zones_json(char *json, size_t cap, size_t o, const pr
 
 size_t dashboard_exec_append_weak_release_json(char *json, size_t cap, size_t o, const profile_exec_weak_release_t *wrp)
 {
-    static const char *const reason_name[] = {"none", "equal_miss", "backstop", "cap", "drift_end", "j7_end", "plateau_end", "heatwork_end"};
-    const unsigned r = wrp->reason < 8u ? wrp->reason : 0u; /* j7_end (onezone1a): e = the zone's reading and s = the safety thermocouple's, both in C, at the end; plateau_end (G4CLIMB) and heatwork_end (STALLEND): e = the zone's reading (C) at the end */
+    static const char *const reason_name[] = {"none", "equal_miss", "backstop", "cap", "drift_end", "j7_end", "plateau_end", "heatwork_end", "overfire_end", "slow_end"};
+    const unsigned r = wrp->reason < 10u ? wrp->reason : 0u; /* j7_end (onezone1a): e = the zone's reading and s = the safety thermocouple's, both in C, at the end; plateau_end (G4CLIMB) and heatwork_end (STALLEND): e = the zone's reading (C) at the end */
     const size_t o0 = o; /* all or nothing: an object that does not fit is left out whole */
     o = json_append_clamped(json, cap, o, "\"weak_release\":{\"zone\":%d,\"mask\":%u,\"reason\":\"%s\",\"held_min\":%.1f,\"e\":%.3f,\"s\":%.3f",
                             (int)wrp->zone, (unsigned)wrp->mask, reason_name[r], (double)wrp->held_s / 60.0,
                             isfinite(wrp->e) ? (double)wrp->e : -1.0, isfinite(wrp->s) ? (double)wrp->s : -1.0);
+    if (wrp->lb_deferred) o = json_append_clamped(json, cap, o, ",\"deferred\":true"); /* LEADBACK round 3: the lead back-off was released for the run because a finish-short verdict was deferred (a longer firing; kept after the end for the thermocouple hint) */
+    if (wrp->lb_wait) o = json_append_clamped(json, cap, o, ",\"deferred_wait\":true"); /* second review: the firing is still climbing or waiting: the page shows its line about the longer firing only then */
     if (wrp->hold_heat_end_s) o = json_append_clamped(json, cap, o, ",\"hold_heat_end_s\":%u", (unsigned)wrp->hold_heat_end_s); /* peakfix part H: emitted only when this run's peak hold ended on heat work */
     if (wrp->mask) { /* WZNOTE: per released zone, 0 for a zone not released */
         o = json_append_clamped(json, cap, o, ",\"short_c\":[%d,%d,%d]", (wrp->mask & 1u) ? (int)wrp->short_c[0] : 0, (wrp->mask & 2u) ? (int)wrp->short_c[1] : 0, (wrp->mask & 4u) ? (int)wrp->short_c[2] : 0);

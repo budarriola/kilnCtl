@@ -361,10 +361,12 @@ size_t ui_page_home_pause_reason_text(const char *reason, char *out, size_t out_
  * Writes into out and returns the length; 0 (out empty) when state_done or finish_short is false. At most ~58 chars, no scrolling. Same words as the web notices. */
 size_t ui_page_home_finish_short_text(bool state_done, bool finish_short, bool early_end, bool all_zones, char *out, size_t out_cap);
 
-/* The release reasons (profile_executor_weak_release.h) that end a run early: WZR_DRIFT_END 4, WZR_J7_END 5, WZR_PLATEAU_END 6, WZR_HEATWORK_END 7. */
+/* The release reasons (profile_executor_weak_release.h) that end a run early: WZR_DRIFT_END 4, WZR_J7_END 5, WZR_PLATEAU_END 6, WZR_HEATWORK_END 7, WZR_OVERFIRE_END 8, WZR_SLOW_END 9. */
 bool ui_page_home_release_reason_is_early_end(uint8_t reason);
 /* STALLEND: the finished-short line for release reason 7 (WZR_HEATWORK_END: the ramp stalled but the cone's heat work was reached; "check elements" would be untrue). At most 55 chars, no scrolling. Returns the length. */
 size_t ui_page_home_heatwork_end_text(char *out, size_t out_cap);
+/* LEADBACK M2: the finished-short line for release reason 8 (WZR_OVERFIRE_END: one zone already had enough heat work) and 9 (WZR_SLOW_END: the kiln climbs too slowly to finish within a day). At most 55 chars. 0 (out empty) for any other reason. */
+size_t ui_page_home_lead_end_text(uint8_t reason, char *out, size_t out_cap);
 
 /* The progress block's line while the executor is FAULTED and the cooling banner does not show (the banner's lead says it otherwise): one line that
  * fits the block, the banner's fault words plus "See web page.", e.g. "Fault: not heating. See web page."; "Stopped by a fault. See web page." for no or an unknown guard. */

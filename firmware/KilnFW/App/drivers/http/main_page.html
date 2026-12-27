@@ -3560,8 +3560,10 @@ function renderExec(st) {
   html += j7EndNoticeHtml(st);
   html += plateauEndNoticeHtml(st);
   html += heatworkEndNoticeHtml(st);
+  html += leadCapEndNoticeHtml(st);
   html += holdHeatEndNoticeHtml(st);
   html += leadBackoffNoticeHtml(st);
+  html += leadbackDeferNoticeHtml(st);
   html += renderRunQualityHeadline(st);
   html += '</div>';
 
@@ -3753,7 +3755,13 @@ function leadEndNoticeHtml(st) {
   if (w.reason === 'cap') return capReleaseNoticeHtml(st, w);
   var short = (typeof w.s === 'number' && w.s >= 0) ? (w.s >= 5 ? ' far short of it' : ' about ' + w.s.toFixed(1) + ' cone' + (w.s.toFixed(1) === '1.0' ? '' : 's') + ' short') : '';
   return '<div class="row kc-live-value">' + names.join(', ') + ' could not keep up with the schedule. The firing ended when the other zones reached the cone;' +
-    (short ? ' ' + names.join(', ') + ' is' + short + '.' : '') + ' This is not a fault.</div>';
+    (short ? ' ' + names.join(', ') + ' is' + short + '.' : '') + (w.deferred ? ' The kiln ran on at full power before this, so also check the thermocouples: a reading that is too low can make a zone look short.' : '') + ' This is not a fault.</div>';
+}
+// LEADBACK round 3: a finish-short verdict was deferred, the lead back-off is off for the rest of the run (weak_release.deferred). One plain line while the firing is still climbing or waiting; `deferred` itself stays set after the end (the thermocouple hint of the end notice).
+function leadbackDeferNoticeHtml(st) {
+  var w = st && st.weak_release;
+  if (!w || !w.deferred || !w.deferred_wait || !st || st.state !== 'running') return ''; // deferred_wait: still climbing or waiting for a zone (not in a timed hold, not in a programmed cool)
+  return '<div class="row kc-live-value">The kiln is close to its power limit. All zones now get full heat, so the firing takes longer.</div>';
 }
 // finshort (docs/sim/CAPG4_STUDY.md): guard 4's drift check ended a firing early on a zone the schedule had outrun after a release. State 'done', weak_release.reason 'drift_end', weak_release.zone = that zone. Not a fault.
 function driftEndNoticeHtml(st) {
@@ -3787,6 +3795,15 @@ function heatworkEndNoticeHtml(st) {
   if (!w || w.reason !== 'heatwork_end' || st.state !== 'done' || typeof w.zone !== 'number' || w.zone < 0) return '';
   var at = (typeof w.e === 'number' && w.e >= 0) ? ' at ' + window.kcUnit.fmt(w.e, 0, 'abs') : '';
   return '<div class="row kc-live-value">The kiln stopped climbing' + at + ' with the heaters at full power, but the firing had already collected the heat work of its cone, so it ended early as finished short instead of a fault. Heat is off. The ware is probably at its cone: check the witness cones.</div>';
+}
+// LEADBACK round 3 M2 (docs/sim/LEADBACK_STUDY.md): the two ends of a longer firing that name no element. 'overfire_end': the firing waited for one zone while another already had 0.30 cone more heat work than the plan;
+// 'slow_end': 12 h or more after the back-off was released the slowest zone still needed more than a day. State 'done', weak_release.zone = the zone, weak_release.e = its reading (C) at the end.
+function leadCapEndNoticeHtml(st) {
+  var w = st && st.weak_release;
+  if (!w || (w.reason !== 'overfire_end' && w.reason !== 'slow_end') || st.state !== 'done' || typeof w.zone !== 'number' || w.zone < 0) return '';
+  var at = (typeof w.e === 'number' && w.e >= 0) ? ' at ' + window.kcUnit.fmt(w.e, 0, 'abs') : '';
+  if (w.reason === 'overfire_end') return '<div class="row kc-live-value">The firing was ended' + at + ' because one zone already had enough heat work while the kiln was still waiting for ' + zoneName(w.zone) + '. It ended early as finished short instead of a fault. Heat is off. The ware in the hotter zone is probably at its cone: check the witness cones. A thermocouple that reads low gives the same picture, and then the ware can be over-fired, so also check the thermocouples.</div>';
+  return '<div class="row kc-live-value">The kiln climbs too slowly to finish within a day, so the firing was ended' + at + ' as finished short instead of a fault. Heat is off. ' + zoneName(w.zone) + ' was the slowest zone. The ware is probably under-fired: check the witness cones. A thermocouple that reads low gives the same picture, and then the ware can be over-fired, so also check the thermocouples.</div>';
 }
 // Peak hold ended on heat work (docs/sim/PEAKWAIT_STUDY.md): weak_release.hold_heat_end_s seconds after every zone had reached the peak, the coldest zone had the planned heat work.
 function holdHeatEndNoticeHtml(st) {

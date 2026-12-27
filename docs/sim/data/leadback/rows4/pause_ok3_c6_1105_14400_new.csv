@@ -1,0 +1,2 @@
+key,plant,cone,pwr,ct,slip,zone,seed,fault,state,detail,trip_h,trip_zone,end_h,cones,peak,ons,flips,inj
+ok3_6_0.9_1_0.0_0,ok3,6,0.9,1,0.0,2,0,,FINSHORT,"guard 4 drift end (finished short, no trip)",,,26.059,-5.25/-4.63/-5.61,1096/1105/1091,1579,2,0

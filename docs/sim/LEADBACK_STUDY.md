@@ -211,3 +211,319 @@ The kiln was not at full power: bottom and top are at duty 1.00, the middle at 0
 ### 6. Not measured
 
 Floors 20 and 30; any seed beyond 1 and slip rows with the new faults' neighbours; K4 and the small plant for the real faults; a second ceiling run with the slip at the bottom or middle zone and ownerkiln2; the ceiling on a plant with Pico (the ceiling run has Pico off; the rule-on rows have it on, identical until the window starts); why guard 1's current evidence fails in the `large` cone 6 80 % row (`plateau_trip_ok`, only the failing condition was named); a candidate that also changes `plateau_shape_ok_peers` (not this package); any kiln. The pulled-thermocouple row of round 1 (floor 25, sensors on): now guard 1 at 16.30 h today and guard 4 at 21.6 h with floor 25 (same verdict).
+
+## Round 3 (2026-12-27, host simulation only; base origin/dev `babb8a499`; built, gate passed on the rows below)
+
+Data and scripts: `docs/sim/data/leadback/rows3/` (`<set>_base.csv` is today, `<set>_new.csv` is the rule; sets `width` 270 rows, `seed1` 270, `slipz` 64, `fault` 96, `new` 36, `nosensor` 36, `at3_*` the 22 ownerkiln3 autotune rows, `post_*` 84 faults injected after a deferral could have happened, `v2_width_new.csv` the first variant), `lb3_all.sh` (driver), `lb3_cmp.py` (gate per row), `lb3_extra.py`, `lb3_sum.py`, `lb3_post.py`. Gains directory as in the README (`g3nm_gen.py`, RXPROF 14 to 16 appended).
+
+### The rule as built
+
+1. When a finish-short verdict (guard 4 drift end, guard 1 end of a one-zone kiln, plateau end, stall end) would end the firing while the lead back-off holds a zone back (offset of 1 C or more, zone reading under its setpoint, and that zone has not yet the heat work at which the hold-heat end finishes the firing) the firing is not ended: the back-off is latched off for the rest of the segment, the plateau histories, the stall window and the tripping zone's guard state restart, the trip is cleared. At most once per segment (`leadback_defer_end`, `lb_seg`).
+2. The verdict is remembered (`lb_verdict_mask`: the tripping zone and every other zone that read validly, for the rest of the run). A later guard 4 or guard 1 trip on such a zone ends finished short exactly as the old verdict would have, with the plateau shape clause not asked; the current, rail, peer and safety-thermocouple evidence is asked again. Guard 1 on such a zone: with no usable current sensor no current is asked (the old guard 4 verdict had none either); with a sensor, current on half of the window's rail seconds; the "window did not fall" clause is not asked.
+3. Lead cap, guard 2, guard 3, Pico unchanged. Rows in which no verdict comes while the back-off is active are byte-identical to today (241 of 270, 241 of 270 on seed 1, 57 of 64, 96 of 96, 36 of 36, 35 of 36).
+
+Holes found and fixed (each a measured new fault of the first build): (a) the deferral usually moves the firing from the ramp segment into the hold segment, and a latch or verdict tied to the segment was gone (3 new faults, ok2 cone 10 slip rows): the verdict is kept for the run, only the back-off latch is per segment; (b) the later guard 1 trip failed "window did not fall" (large_wt85 cone 10 80 % slip 5): not asked for a remembered verdict; (c) a kiln without a current sensor: the old verdict was guard 4, the later trip guard 1, which always needs current (ok3 cone 10 no sensor): not asked for a remembered verdict; (d) the later trip came on another zone than the one that reached the verdict (ok3 cone 6 90 % slip 12 bottom): the verdict stands for every zone that read validly; (e) a deferral on a kiln whose withheld zones already have the heat work only over-fired it (ok3 cone 04 slip 10: +0.04/+0.07 to +0.20/+0.23): a zone that has the hold-heat figure is not counted as withheld.
+
+### Gate (270 rows + seed 1, 64 slip rows, 96 fault rows, 36 healthy rows 100/90/80/70 % on `ok3_1z`, `large`, `small` cones 04/6/10, 36 rows without current sensor on `ok3`, `ok3_1z`, `large`, `small`)
+
+| set | rows | changed | cured to within 0.35 | new fault | within 0.35 worse by more than 0.1 | zone over +0.35 not before (not slipped) |
+|---|---|---|---|---|---|---|
+| width | 270 | 28 | 17 | 0 | 0 | 0 |
+| seed 1 | 270 | 29 | 19 | 0 | 0 | 0 |
+| slip bottom/middle | 64 | 7 | 2 | 0 | 0 | 0 (1 slipped zone, below) |
+| real faults (600 C, hold) | 96 | 0 | | 0 | | |
+| healthy 100 to 70 % | 36 | 0 | | 0 | | |
+| no current sensor | 36 | 1 (+0.25 h, still finished short) | | 0 | 0 | 0 |
+
+Row classes today to now: width within 0.35 119 to 136, short under -0.35 99 to 80, fault 18 to 18, seed 1 119 to 138 / 96 to 75; none of the rest moves. The 56 really injected faults of the `fault` set have identical verdict and time (no deferral happens before them). Faults injected after a deferral (`post_*`, 84 rows, 56 really injected in the new run that base never reached, so no pairs): dead element, frozen and pulled thermocouple on zone 0 still end as faults (guard 1 21.3 to 25.1 h, guard 4, guard 8), a sliding thermocouple (0.1 and 0.3 C/min) and a detached one end finished short or as a fault depending on the zone, never over +0.35 on a healthy zone; this is the cost of the waived shape clause and is listed, not hidden. The slipped (low-reading) thermocouple row that over-fires more than today: `large_wt85` cone 10, 90 %, slip -8 on the bottom: true cones +0.94 / +0.28 / -0.50 (today finished short -7.33 / -8.07 / -10.44 at 18.17 h; now finished at 23.99 h). Every other slip row is within +0.35 on all three zones or short.
+
+ownerkiln3, 21 autotune-gain cone 6 firings plus set L (`rows3/at3_*.csv`): the 10 that stopped at 1092 C (-5.9 to -6.1 cones, 11.9 to 12.9 h) now all end at -0.22 to -0.25 / +0.14 to +0.15 / -0.78 to -0.82 (19.8 to 21.7 h, 7.4 to 8.9 h later); set L start 18 C -3.3 / -3.1 / -3.8 at 14.96 h now -0.26 / +0.17 / -0.85 at 18.0 h. The 6 guard 4 faults of levels 018 and 022 and the 5 that reached before are unchanged. 10 of 10 within 1 cone (gate: 8).
+
+### How long may a firing run on
+
+Rows that end finished short anyway: +0.25 to +11.9 h (largest: `ok3` cone 04 80 % slip 12 +11.9 h, `ok3` cone 6 90 % +11.7 h, seed 1 +11.65 h, cone 10 slip 5 +8.2 h; true cones then -1.5 / -1.2 / -1.5, -2.1 / -1.6 / -2.6, -2.4 / -1.8 / -3.3). Rows that now finish: up to +20.7 h (`ok2` cone 10 slip rows, 18 to 20 h today at -7 cones, 36 to 41 h now at -0.1 cones). Rows that do not end inside the harness limit: `ok2_wt85` cone 10 slip 5 (60 h, true cones -0.81 / -0.61 / -0.94, climbing slowly; seed 0 and seed 1) and `large_wt85` cone 10 90 % slip -8 on the middle (40 h limit, today finished short at 38.9 h). So 5 to 9 h is the typical case, not the bound. Opinion: it needs a cap. Suggest the deferral has a time limit of about 12 h after it (the plateau window is restarted, so a kiln that really cannot climb ends by itself at once; the cap only bounds a kiln that creeps), after which the old verdict stands; that would turn the three long rows above into a finished-short end at about -3 cones, still better than today's -7 to -8. Not built: the owner decides the number.
+
+### Not checked
+
+Cone 6 firings with real hardware or a real kiln; ownerkiln2; set `small` and `large` rows with a slip on the middle zone beyond the 64; the cap itself; a deferral during a pause or a power-cut resume in the simulation (only the unit test pins the resets; a resume starts a new run with no latch and the back-off acts as today); the Pico's S-limits are unchanged by construction and were not stressed.
+
+## Round 3 review fixes (2026-12-27, host simulation only; base origin/dev `b155c9cc5` = PAUSEFIX + NOCTHOT; every number below is a new run on the merged tree)
+
+Reviewer's findings, `C:/wt/coord_tools/leadb3_review.md`; rulings of the coordinator. Data: `docs/sim/data/leadback/rows3/` (`<set>_base.csv` origin/dev, `<set>_new.csv` the tree; scripts `lb3_all.sh`, `lb_run.py --set slide1000|step`, `lb4_post.py`, `lb4_brtf.py`, `lb_at3.py`). The study text above (Round 3) is the first build; where it differs, this section wins (the table of 241 identical rows is 242 in its own CSV, and "never over +0.35 on a healthy zone" is replaced by the slide table below).
+
+### The rule as finally built
+
+1. The verdict (guard 4 drift end, guard 1 one-zone end, plateau end, stall end) is deferred only while the lead back-off withholds heat from a zone under its setpoint, and only if no weak-zone release has happened in this run (after a release the schedule no longer waits for the lowest reading, so a low-reading thermocouple is not bounded). Once per run, not per segment: the back-off stays off for the rest of the run.
+2. One hour after the deferral (running seconds; pauses and reading gaps do not count) the zone of the verdict must read at least 3 C more (10 minute means); else the verdict stands and the firing ends finished short. The measured gain of good releases and of sliding rows is in the sets below. Asked only while the ramp lock or the arrival wait holds, never in a timed hold or a cool-down.
+3. The remembered verdict waives the plateau shape, not the reading: at least 600 C, at most 5 C under the zone's last 5 minute mean, its own last 10 minutes at least -1.5 C, or within 0.5 C of its peers and at least -5 C. The current, rail, peer and one-zone safety-thermocouple evidence of the old verdict is unchanged. Editing the running plan clears the remembered verdict (it was about the old plan); the latch stays.
+4. Run-on limit: counted from the deferral in running seconds. From 12 h on, once an hour, the slowest needed zone's missing heat work divided by what it collected in the last hour: more than 24 h ends the firing finished short. Asked only while the ramp lock or the arrival wait holds. No plain 36 h stop (rows in the gate sets run to about 37 h).
+5. The deferral is an event (`LEADBACK_DEFER`, code 11, WARN, zone of the verdict, note `lb off z2`), a boolean `deferred` in the `weak_release` object of `/api/profile_exec` (no new field in `profile_exec_status_t`, which stays 1808 B) and one line on the dashboard while the firing goes on ("The kiln is close to its power limit. All zones now get full heat, so the firing takes longer."). The equal-miss end after a deferral also tells the user to check the thermocouples.
+
+### Gate against origin/dev (all rows `*_base.csv` against `*_new.csv`)
+
+| set | rows | changed | cured to within 0.35 | new fault | within 0.35 worse by more than 0.1 | zone newly over +0.35 |
+|---|---|---|---|---|---|---|
+| 270 rows | 270 | 28 | 17 | 0 | 0 | 0 |
+| seed 1 | 270 | 29 | 19 | 0 | 0 | 0 |
+| 64 slip rows | 64 | 5 | 2 | 0 | 0 | 0 |
+| 96 real faults | 96 | 0 | | 0 | | |
+| 36 healthy | 36 | 0 | | 0 | | |
+| 36 without current sensor | 36 | 2 (both finish: -0.38 / +0.23 / -0.86 at 24.9 h, -0.38 / +0.22 / -1.31 at 30.4 h) | 2 | 0 | 0 | 0 |
+| slide from 1000 C (4 plants x cones 6, 10 x 100/90 % x 0.1/0.2/0.3 C/min x 3 zones) | 144 | 7 | 0 | 0 | 0 | 1 (misread table, Round 3 second review) |
+| step 35 C low, 60 C under the peak (54 rows) | 54 | 7 | | 0 | 0 | 0 |
+| brtf6slow x1.0 / x1.1 (2 healthy, 24 slides from 1000 C, 12 slides in the hold) | 38 | 0 | | 0 | 0 | 0 |
+| 22 ownerkiln3 autotune-gain cone 6 | 22 | 11 | 10 of 10 stopping rows within 1 cone (-0.22 to -0.25 / +0.14 / -0.78 to -0.82, 18.8 to 21.1 h; before 11.9 to 12.9 h at -5.9 to -6.3); set L start 18 C: -0.26 / +0.17 / -0.85 at 18.0 h (before -3.3 / -3.1 / -3.8 at 15.0 h) | 0 | 0 | 0 |
+
+The condition "no deferral after a release" cost the ownerkiln3 rows nothing, so it was not narrowed. No row runs on at the harness limit that did not before (the 53 UNFINISHED rows of the width, seed 1, slip and healthy sets are the same rows as on origin/dev, short plants with a 24 h or 40 h harness limit). The longest ends in the 270 rows are about 37 h. Pause rows (`ok3` cone 6 90 %, a 2 h and a 4 h pause 1 h after the deferral; pauses of 5 and 10 minutes were NOT measured here and fault, see Round 3 second review): no fault; both end finished short at -5.2 / -4.6 / -5.5 cones (origin/dev: finished short at -6.3 / -5.7 / -6.7 at 12.5 h).
+
+
+## Round 3 second review (2026-12-27, host simulation only; base origin/dev `b155c9cc5`, tip of the first review fixes `6811b49f6`; every number below is a new run)
+
+The second review (`C:/wt/coord_tools/leadb3_review2.md`, with a measured prototype) found two HIGH, five MEDIUM and five LOW points. Rulings of the coordinator: H1, H2, M1, M3 adopted, M2 not built, M4 and M5 and the LOW points done. Data: `docs/sim/data/leadback/rows3s/` (`<set>_dev.csv` origin/dev `b155c9cc5`, `<set>_tip.csv` the first review fixes, `<set>_new.csv` this tree; the old sets `width`, `seed1`, `slipz`, `fault`, `new`, `nosensor`, `slide1000`, `step`, `brtf`: origin/dev is `rows3/<set>_base.csv`, this tree `rows3s/<set>_new.csv`, and the tip is identical to this tree on every row of them). New scripts: `gate_extra.sh` (H2 dropout rows, pause rows), `gate_h1.sh` (H1 rows), `post_cmp.py` and `tabs.py` (comparison tables); the harness has a new switch `RX_DROP_PERIOD_S` / `RX_DROP_LEN_S` / `RX_DROP_ZONE` / `RX_DROP_FROM_S` (a thermocouple that gives no reading for a few seconds every period, default off). Where this section differs from the sections above, this one wins.
+
+### What was changed
+
+1. H1 (a healthy kiln over-fired by up to +1.2 cones after a deferral). Built as ruled: while the firing waits after a deferral (ramp lock held, a hold that waits for a zone, or a hold the ramp lock has stopped; not in a timed hold, not in a programmed cool), every 10 minutes the heat work of each driving zone is compared with the plan's (the same figures as the stall end); when any driving zone is 0.30 cone or more over the plan the firing ends finished short, named for the zone that is furthest behind. `leadback_exec_tick`, constants `LB_OVER_LOOK_S` 600 s and `LB_OVER_CONE` 0.30. It is the lead cap's number; it is measured on the reported temperature, so a zone that reads low can still go over (the accepted misread class below).
+2. H2 (a thermocouple that drops for 2 s once an hour switched rule 2 and rule 4 off for good). Built as ruled: only a reading gap of more than 60 s restarts the one hour response clock and the hourly heat-work look, at most 3 times between two judgements (the response test or the hourly look gives the three back). A shorter gap restarts nothing. `LB_GAP_MIN_S`, `LB_GAP_RESTARTS`.
+3. M1 (the rules were blind in a hold that the ramp lock has stopped). Built as in the prototype: the lock counts as waiting in a hold too; the response test is taken at the first tick at which it can be judged (the zone reads validly, the firing waits) and is marked done only then, never used up unjudged; it is not judged while the lock stops a hold (a kiln at its limit gains under 3 C an hour there; rule 4 and the over-fire end watch it). Effect on pause rows: see the pause table (six of 24 healthy `ok3` rows end earlier than the tip, still finished short).
+4. M3 (after a pause the clocks waited for the old temperature without a limit). Built as in the prototype: at most 3 h of waiting (`LB_REHEAT_MAX_S`), then the clocks go on. **Wrong, replaced in the third review (see "Round 3 third review"): the 3 h cap ended healthy firings while the kiln was still 100 to 200 C under its old temperature.**
+5. M4 (the thermocouple hint was lost when the firing ended). `weak_release.deferred` is now a run flag (`lb_deferred_run`): set at the deferral, kept after the end, cleared at the next run start; the live latch `lb_seg` still ends with the run. A second, short-lived flag `deferred_wait` (`lb_wait`) is sent only while the firing is running and still climbing or waiting for a zone; the dashboard line "The kiln is close to its power limit. All zones now get full heat, so the firing takes longer." shows only then (not in the timed hold, not in a programmed cool, not while paused, not after the end). The equal-miss notice after the end keeps its "also check the thermocouples" hint. `test_lead_end_notice.js` now feeds only states the firmware sends (running with `deferred_wait`, running without it in a hold, paused, done with `deferred` only).
+6. LOW points. L1: the event 11 `LEADBACK_DEFER` is written once per deferral, not again after each pause (`telemetry_leadback_event_due`, host test in `test_telemetry_format.c`). L2: a cone-offset change between two hourly looks (a witness look) gives no rate in the 12 h rule (`lb_off_prev`), so it can no longer read as "never". L3: see item 5. L4: the log lines of the one hour rule, the 0.30 cone rule and the 12 h rule each name their own reason (`finish_short_stall_end_why`), no longer "no zone climbed in 3 h". L5: not from this branch, see below and the ROADMAP row `ONEZONE-G1-LIMIT`.
+7. Not built (M2): a pause of 5 to 10 minutes after a deferral ends the firing as a guard 1 or guard 4 fault. See the pause table and the ROADMAP row `PAUSE-NEARLIMIT`.
+8. Read critically: no flaw found that changes a result. One redundant check of mine (a zone must also drive the run) was dropped again, because the executor's `exempt` flags are exactly "not driving"; the one change beyond the prototype in the rules is the offset guard of item 6 (L2).
+
+### Gate (all rows run again with this tree and compared with origin/dev and with the tip `6811b49f6`)
+
+| set | rows | changed against origin/dev | cured to within 0.35 | new fault | within 0.35 worse by more than 0.1 | zone newly over +0.35 (correct thermocouples) | changed against the tip |
+|---|---|---|---|---|---|---|---|
+| 270 rows (seed 0) | 270 | 28 | 17 | 0 | 0 | 0 | 0 |
+| seed 1 | 270 | 29 | 19 | 0 | 0 | 0 | 0 |
+| 64 slip rows | 64 | 5 | 2 | 0 | 0 | 0 | 0 |
+| 96 real faults | 96 | 0 | | 0 | | | 0 |
+| 36 healthy | 36 | 0 | | 0 | | | 0 |
+| 36 without current sensor | 36 | 2 | 2 | 0 | 0 | 0 | 0 |
+| slide from 1000 C | 144 | 7 | 0 | 0 | 0 | 1 (accepted row, misread zone) | 0 |
+| step 35 C low | 54 | 7 | | 0 | 0 | 0 | 0 |
+| brtf6slow | 38 | 0 | | 0 | 0 | 0 | 0 |
+| 22 `ownerkiln3` cone 6 rows (autotune result levels and set L) | 23 | 11 (the rows origin/dev ended finished short at 11.9 to 15.0 h at -3.3 to -6.1 cones) | | 0 | 0 | 0 | 0 |
+| H1: ownerkiln3 cone 6 and 10, power 86 to 90 percent in 0.25 percent steps, all thermocouples right | 34 | 10 | | 0 | 0 | 0 | 1 (the over-fire row, cured) |
+| H2 dropouts, 2 s every 120 to 3500 s (12 rows) and slides with a 2 s dropout (10 rows) | 22 | see below | | 0 | | | 12 rows end (tip: none inside 60 h) |
+| 5 and 10 minute, 2 h and 4 h pauses | 24 | see below | | see below | | | 6 end earlier |
+| faults after a deferral (270 rows, new against tip) | 270 | not rerun | | 0 | | | 3 |
+
+The first nine sets: this tree is identical to the tip on every row (the second review changes only rows with a deferral and a long wait, a reading gap, or a lock-stopped hold, and none of the 1008 rows has one); against origin/dev the counts are the same as in the review fixes above. No row is UNFINISHED that is not on origin/dev: the UNFINISHED rows of the width, seed 1, slip and healthy sets are the same 23, 23, 2 and 5 rows as on origin/dev (short plants with a 24 h or 40 h harness limit). Real faults and the 270 faults after a deferral: verdicts not worse than the tip (below).
+
+#### H1 rows (a healthy kiln, mains up to 14 percent low, ownerkiln3, nothing misread)
+
+Cone 6, 17 rows: power 86 to 87.5 percent: all three builds finish short at 23.7 to 24.6 h (-3.1 to -3.6 cones). Power 87.75 percent is the over-fire row: origin/dev finished short at 13.3 h (-6.29 / -5.64 / -6.63), the tip ran on to 48.8 h and finished at +0.58 / +1.24 / +0.15, this tree ends it at 33.9 h finished short at -0.39 / +0.27 / -0.82. Power 88 to 90 percent: the tip and this tree finish at 24.9 to 32.2 h with -0.38 to -0.41 / +0.23 to +0.24 / -0.85 (origin/dev: finished short at 12.5 to 13.1 h, -6.3 to -6.4). Cone 10, 17 rows: all three builds end finished short at 27.3 to 29.0 h at -6.8 to -10.3 cones (ownerkiln3 cannot reach cone 10): identical. No zone newly over +0.35: the worst zone is +0.27.
+
+#### H2 rows (thermocouple that drops for 2 s every few minutes)
+
+`ok2_wt85` cone 10, 5 C slip on the top, 2 s without reading every 120, 300, 600, 900, 1800, 3500 s on zone 0 or zone 2 (12 rows): origin/dev finishes short at 19.4 to 19.5 h at -7.8 cones; the tip never ends (UNFINISHED at the 60 h limit, -0.75 / -0.55 / -0.87 cones, creeping); this tree finishes short at 31.4 to 31.5 h at -3.15 / -2.94 / -3.27, the same second as the run without dropouts. `large_wt85` cone 10 at 90 percent power with a 0.2 C/min slide from 1000 C on zone 0 or 1 (misread zone) and a 2 s dropout (10 rows): the dropouts change nothing against the run without them (+5.54 on zone 0 and +2.67 on zone 1, the same as the slide table below); the tip with dropouts: +6.96 and +4.02 to +4.05; origin/dev +4.60 and +1.61.
+
+#### Pause rows (healthy kiln, no thermocouple fault; the pause starts when the hottest reading first reaches the given temperature on the way up)
+
+`ok3` cone 6, 90 percent power. State, end hour, true cones bottom / middle / top.
+
+| pause at, length | origin/dev | tip `6811b49f6` | this tree |
+|---|---|---|---|
+| 1105 C, 5 min | short 12.5 h -6.30/-5.74/-6.66 | FAULT 13.9 h -5.68/-5.11/-6.03 | FAULT 13.9 h -5.68/-5.11/-6.03 |
+| 1105 C, 10 min | short 12.5 h -6.30/-5.74/-6.66 | short 25.8 h -1.71/-1.09/-2.15 | short 17.3 h -5.45/-4.90/-5.79 |
+| 1105 C, 2 h | short 12.5 h -6.30/-5.74/-6.66 | short 22.1 h -5.24/-4.62/-5.59 | short 19.1 h -5.77/-5.19/-6.13 |
+| 1105 C, 4 h | short 12.5 h -6.30/-5.74/-6.66 | short 26.1 h -5.25/-4.63/-5.61 | short 21.1 h -5.77/-5.20/-6.13 |
+| 1115 C, 5 min | short 12.5 h -6.30/-5.74/-6.66 | FAULT 14.1 h -5.25/-4.65/-5.61 | FAULT 14.1 h -5.25/-4.65/-5.61 |
+| 1115 C, 10 min | short 12.5 h -6.30/-5.74/-6.66 | short 26.1 h -1.58/-0.97/-2.03 | short 26.1 h -1.58/-0.97/-2.03 |
+| 1115 C, 2 h | short 12.5 h -6.30/-5.74/-6.66 | short 32.4 h -1.31/-0.69/-1.77 | short 32.4 h -1.31/-0.69/-1.77 |
+| 1115 C, 4 h | short 12.5 h -6.30/-5.74/-6.66 | short 38.5 h -1.34/-0.72/-1.80 | short 31.8 h -4.61/-3.98/-4.97 |
+| 1135 C, 5 min | short 12.5 h -6.30/-5.74/-6.66 | FAULT 16.1 h -3.59/-2.96/-3.99 | FAULT 16.1 h -3.59/-2.96/-3.99 |
+| 1135 C, 10 min | short 12.5 h -6.30/-5.74/-6.66 | FAULT 16.2 h -3.60/-2.97/-4.01 | FAULT 16.2 h -3.60/-2.97/-4.01 |
+| 1135 C, 2 h | short 12.5 h -6.30/-5.74/-6.66 | short 32.2 h -1.63/-1.00/-2.08 | short 29.8 h -2.52/-1.87/-2.94 |
+| 1135 C, 4 h | short 12.5 h -6.30/-5.74/-6.66 | short 37.7 h -1.90/-1.27/-2.34 | short 31.8 h -3.58/-2.94/-3.98 |
+
+Reading: origin/dev ends the `ok3` cone 6 firing finished short at 12.5 h, before it ever reaches 1105 C, so its pause rows are all the same row. The tip and this tree reach 1105 to 1135 C because they run on after the deferral. A pause of 5 minutes (and of 10 minutes at 1135 C) ends it as a guard 1 or guard 4 FAULT in both (13.9 to 16.2 h; true -3.6 to -5.7 cones): this is the weakness of finding M2 and it is NOT fixed (a kiln at its power limit loses 40 to 50 C in a pause and the guard windows do not start again until it has its old temperature back; origin/dev has the same guard windows, a longer firing only exposes them for hours more). The sentence of the review fixes above that no pause row faults was measured with 2 h and 4 h pauses only; it is corrected there. The `ok2_wt85` cone 10 rows are the same on all three builds (a 5 minute pause: guard 1 fault at 18.6 to 22.5 h; the others run to the 60 h harness limit at -1.0 to -1.8 cones, also on origin/dev). Six healthy `ok3` rows (1105 C 10 minutes, 2 h and 4 h; 1115 and 1135 C 4 h; 1135 C 2 h) end earlier than the tip and 0.5 to 3.8 cones shorter, still finished short with no fault. **The reason given here at the time ("the response test is no longer used up unjudged, and the kiln gains under 3 C an hour at its limit") was wrong; the third review found the cause: the 3 h cap on the wait after a pause. After 3 h the clocks started while the kiln was still 100 to 200 C under its old temperature; three rows were ended by the response test (it compared a climbing kiln with the temperature from before the pause), three by the 12 h rule (its run clock counted the reheating).** No row runs on at the limit that did not before.
+
+#### The misread rows (a thermocouple that reads low, true cones next to origin/dev; changed rows of the slide, step and slip sets)
+
+A zone that reads low makes the firing wait for a zone that is not behind, so a longer firing over-fires the misread zone more than origin/dev did, which stopped the kiln early. These are the rows that differ from origin/dev (the tip and this tree are identical on them, so this is also the first table that the review fixes above promised). Cones are bottom / middle / top, true readings, `short` = finished short, hours of the end of the run.
+
+| row | origin/dev | this tree |
+|---|---|---|
+| `large` cone 10 90 %, slide 0.2 C/min from 1000 C, zone 0 | short +6.98 / -0.61 / -0.67, 22.1 h | short +7.91 / +0.10 / +0.05, 23.1 h |
+| same, slide 0.3 C/min, zone 0 | +4.25 / -4.89 / -4.94 | +5.28 / -4.47 / -4.52 |
+| same, slide 0.3 C/min, zone 1 | -5.33 / +1.72 / -5.33 | -4.78 / +2.84 / -4.78 |
+| `large_wt85` cone 10 90 %, slide 0.1 C/min, zone 1 | short -8.18 / -6.05 / -10.53 | finished +0.26 / +3.16 / -1.94, 22.3 h |
+| same, slide 0.2 C/min, zone 0 | +4.60 / -4.28 / -5.64 | +5.54 / -3.95 / -5.39 |
+| same, slide 0.2 C/min, zone 1 | -5.04 / +1.61 / -6.49 | -4.53 / +2.67 / -6.08 |
+| `ok3` cone 04, step 35 C low, zone 1 | short -0.37 / +0.44 / -0.31 | finished +0.11 / +0.78 / +0.16 |
+| `ok3` cone 6 90 %, step | short -6.30 / -5.74 / -6.66, 12.5 h | finished -0.38 / +0.23 / -0.86, 24.9 h |
+| `ok3` cone 10, step | short -7.93 / -7.43 / -8.70, 17.5 h | finished -0.38 / +0.22 / -1.31, 30.4 h |
+| slip `ok2` cone 6, 12 C, zone 0 | short -6.17 | finished -0.06 / +0.11 / -0.06, 17.0 h |
+| slip `ok2` cone 10, 8 C, zone 0 | short -7.82 | finished -0.02 / +0.19 / -0.07, 35.2 h |
+| slip `ok3` cone 6, 12 C, zone 0 | short -5.07 | finished -0.20 / +0.20 / -0.78 |
+| slip `ok3` cone 10, 8 C, zone 0 | short -7.94 | finished -0.38 / +0.22 / -1.31 |
+| slip `large_wt85` 8 C, zone 0 | short -7.33 / -8.07 / -10.44 | short -5.05 / -5.78 / -8.25 |
+
+Over +0.35 on a zone with the right thermocouple that was not over before: none. Over +0.35 on the misread zone (the zone named in the row key, or the top zone of the slip rows): `large` cone 10 at 90 percent, slide 0.2 C/min on zone 0: +7.91 (origin/dev +6.98); slide 0.3 C/min: zone 0 +5.28 (+4.25), zone 1 +2.84 (+1.72), zone 2 +5.44 (+4.22); `large_wt85` 0.2 C/min zone 0 +5.54 (+4.60), zone 1 +2.67 (+1.61); `large_wt85` 0.1 C/min zone 1: origin/dev finished short at -8.18 / -6.05 / -10.53 at 18.2 h, now finished at +0.26 / +3.16 / -1.94 at 22.3 h (the accepted limit named above); `ok3` cone 04 step 35 C on zone 1: +0.78 (origin/dev -0.37 / +0.44 / -0.31). The 0.30 cone end bounds the correct zones (it reads the executor's own heat work, not the truth), not a zone whose reading is too low.
+
+#### Faults after a deferral (270 rows, `post270_*`: 10 fault types on each zone, injected 0.5, 3 and 7 h after the deferral; `ok3` cone 6 at 90 percent, cone 10 at 100 and 95 percent)
+
+270 rows against the tip (origin/dev has only the 85 old rows of `rows3/post_base.csv`, not rerun): verdicts tip 173 FAULT, 94 finished short, 3 finished; this tree 173 FAULT, 96 finished short, 1 finished. New faults: 0. Fault verdicts that went away: 0. Identical rows: 267. The three changed rows: `c6p90_drop15_z1_d0.5` (a 15 C drop on zone 1, 0.5 h after the deferral): tip finished +0.62 / +1.23 / +0.14 (the over-fire of H1), now finished short +0.35 / +0.96 / -0.13; `c6p90_slide02_z2_d0.5`: short -5.04 / -4.45 / -5.41 now short -5.40 / -4.83 / -5.77 (a misread zone ends 0.4 cone shorter); `c10p100_open60_z0_d0.5` (zone 0 open for 60 s, 0.5 h after the deferral, `ok3` cone 10, 100 %): tip finished -0.38 / +0.22 / -1.29 at 33.5 h, now finished short -5.92 / -5.46 / -6.71 at 20.7 h. This last row is a cost: the same kiln finishes with a 15 s drop (-0.37 at 32.8 h), the 60 s gap restarts the clocks (once) and the firing is then judged at the hourly look and ends at 20.7 h; the other 26 `open60` rows (60 s open on each zone, 0.5 / 3 / 7 h after the deferral, three plants) are identical to the tip: 23 finished short, 3 guard 1 FAULT (`c10p100_open60_z1_d3.0`, `c10p100_open60_z1_d7.0`, `c10p95_open60_z1_d3.0`; faults of the neighbour zone's guard 1 are the open item 1 of the ROADMAP row, same as the tip). **The cause given above ("the 60 s gap restarts the clocks") was wrong; traced in the third review: after about 13 to 15 s without a reading the zone goes into ride-through, the neighbour's PID is seeded again and `pid_seed_bumpless` limits the raw integral to 1e5; with ki 1.07e-6 the I term is at most 0.107 instead of 0.354, the middle zone's duty falls from 1.00 to 0.77, the kiln sags about 4 C, and the response test ends the firing. The cause is in `pid.c`, not in this branch (ROADMAP row `PIDSEED-CLIP`).** The dead, detached, frozen, drop30 faults are the same 173 FAULT rows as the tip.
+
+#### Not changed, found again
+
+One-zone kilns that end as a guard 1 FAULT on origin/dev and on this tree alike (L5, not from this branch): `ok3` as one zone at cone 6 and 100 percent power, see the ROADMAP row `ONEZONE-G1-LIMIT` for the rows. A kiln without a cone set (no heat work): rule 4 and the over-fire end are blind, only the 6 h flat stall end or a guard is left. A pause of 5 to 10 minutes: M2 above.
+
+### Not checked
+
+Real hardware, a real kiln and the LCD; a browser (the dashboard line is a unit test of the page function); the target (a build only, budgets in the report); the cone-offset change (L2) in a running witness-look simulation (a unit test pins it); the log texts of the three rules (read from the code, not a test); pauses with other thermocouple faults; ownerkiln2 as a pause row.
+
+## Round 3 third review (2026-12-27, host simulation only; base `d5a0e47c3` with origin/dev `2e5c56d58` merged, which changes no firmware file; every number below is a new run)
+
+Third review: `C:/wt/coord_tools/leadb3_review3.md` (one HIGH, two MEDIUM, seven LOW) with a measured prototype. Rulings of the coordinator: HIGH 1 as the prototype (with the checks below), M1 not built here (ROADMAP row `PIDSEED-CLIP`, `pid.c` untouched), M2 built, L1, L2, L4, L5, L6, L7 built, L3 kept. Data: `docs/sim/data/leadback/rows4/`; new scripts `lb4_gate.py` (pause, power-loss, noise and plant rows) and `lb4_wait_mc.py` (Monte Carlo of the wait criterion); the harness has a new default-off switch `RX_PWRDROP_AFTER_DEFER_S` / `RX_PWRDROP_AFTER_RESUME_S` with `RX_PWRDROP_X` (every element's power is scaled once, that many seconds after the deferral or after the resume of the `RX_PAUSE_S` pause) and prints `FINSHORT` lines for the two new end reasons.
+
+### What was changed
+
+1. HIGH 1. After a pause the clocks (response test, hourly heat-work look, 12 h rule) wait while the zone climbs back: in each hour of the wait the mean of the last 5 minutes must be at least 10 C over the mean of the first 5 minutes (`LB_REHEAT_WIN_S`, `LB_REHEAT_MIN_C`, `LB_REHEAT_MEAN_S`). The wait ends at once when the zone reads its old temperature again. When an hour brings less than 10 C, the clocks go on and the response test asks for a climb from the present level (the mean of the last 5 minutes). The prototype compared two single readings; 5 minute means were built because noise and the steps of a reading at the zone's own heater switching can fake 10 C between two single readings (see the Monte Carlo below).
+2. M2. The 0.30 cone end and the 12 h end have their own release reasons (`overfire_end` 8, `slow_end` 9 in the status JSON, `WZR_OVERFIRE_END`, `WZR_SLOW_END`), no longer `plateau_end` ("could not climb further ... check the elements first"). Web: "The firing was ended at X because one zone already had enough heat work while the kiln was still waiting for Y. ... The ware in the hotter zone is probably at its cone: check the witness cones." and "The kiln climbs too slowly to finish within a day, so the firing was ended ... Y was the slowest zone. The ware is probably under-fired: check the witness cones." LCD: "Enough heat work in one zone. Heat is off" and "Kiln too slow to finish in a day. Heat off" (at most 55 characters, no scrolling). Event note `hwcap zN` / `slow zN`. `profile_exec_status_t` is unchanged (the reason is the existing byte); the page is served as one file, the build makes the compressed copy from it.
+3. L1. The over-fire look (0.30 cone) runs before the wait's return, so it also acts while the clocks wait after a pause. L2. `leadback_defer_end` defers only when the zone has a cone figure (`exec_stall_heat_work`): a schedule that maps to no cone set has no over-fire look and no 12 h rule, so no deferral and the old end stands. L3. `LB_GAP_RESTARTS` kept. L4. A live plan edit clears the last hourly heat-work samples (`lb_f_prev`, `lb_need_s`) as well as the remembered verdict. L5. One function `leadback_waiting()` is used by the executor's judgements and by the status line; a hold stopped by the ramp lock now counts as waiting for the dashboard line too. L6. Comments of `lb_seg`, `lb_verdict_mask`, `lb_gap`, `lb_reheat` corrected; the log line of the gap rule says what it does. L7. `finish_short_stall_end_why` logs zone + 1 in both branches; `telemetry_log.c` has one branch for the four end notes (`telemetry_format_end_note`).
+
+### Corrections of earlier explanations
+
+* The six shorter pause rows of the second review (table below) were not caused by "the response test is no longer used up unjudged and the kiln gains under 3 C an hour at its limit" but by the 3 h cap on the wait after a pause. The page text "could not climb further ... at full power" was shown for a kiln that climbed about 80 C an hour.
+* The `c10p100_open60_z0_d0.5` row (zone 0 open for 60 s) ends because a gap of 15 s or more puts the zone into ride-through, the neighbour's PID is seeded again and its integral is limited to 1e5 (an I term of at most 0.107 instead of 0.354); the middle zone's duty falls from 1.00 to 0.77 and the kiln sags about 4 C, then the response test ends the firing. Not from this branch; ROADMAP row `PIDSEED-CLIP` with the reviewer's rows.
+* The pause rows that ended short at about -5.2 cones (1105 C, 2 h and 4 h) are not the response test: guard 4's drift end ended them 46 C under the setpoint while the kiln still climbed 18 to 20 C an hour. Fixed in the fourth review, see the last section.
+
+### Pause rows (healthy kiln, no thermocouple fault; the pause starts when the hottest reading first reaches the given temperature on the way up)
+
+
+`ok3` cone 6, 90 percent power:
+
+| pause at, length | d5a0e47c3 | this tree |
+|---|---|---|
+| 1105 C, 5 min | FAULT 13.9 h -5.68 / -5.11 / -6.03 | FAULT 13.9 h -5.68 / -5.11 / -6.03 |
+| 1105 C, 10 min | short 17.3 h -5.45 / -4.90 / -5.79 | short 25.8 h -1.71 / -1.09 / -2.15 **changed** |
+| 1105 C, 2 h | short 19.1 h -5.77 / -5.19 / -6.13 | short 22.1 h -5.24 / -4.62 / -5.59 **changed** |
+| 1105 C, 4 h | short 21.1 h -5.77 / -5.20 / -6.13 | short 26.1 h -5.25 / -4.63 / -5.61 **changed** |
+| 1115 C, 5 min | FAULT 14.1 h -5.25 / -4.65 / -5.61 | FAULT 14.1 h -5.25 / -4.65 / -5.61 |
+| 1115 C, 10 min | short 26.1 h -1.58 / -0.97 / -2.03 | short 26.1 h -1.58 / -0.97 / -2.03 |
+| 1115 C, 2 h | short 32.4 h -1.31 / -0.69 / -1.77 | short 32.4 h -1.31 / -0.69 / -1.77 |
+| 1115 C, 4 h | short 31.8 h -4.61 / -3.98 / -4.97 | short 38.5 h -1.34 / -0.72 / -1.80 **changed** |
+| 1135 C, 5 min | FAULT 16.1 h -3.59 / -2.96 / -3.99 | FAULT 16.1 h -3.59 / -2.96 / -3.99 |
+| 1135 C, 10 min | FAULT 16.2 h -3.60 / -2.97 / -4.01 | FAULT 16.2 h -3.60 / -2.97 / -4.01 |
+| 1135 C, 2 h | short 29.8 h -2.52 / -1.87 / -2.94 | short 32.2 h -1.63 / -1.00 / -2.08 **changed** |
+| 1135 C, 4 h | short 31.8 h -3.58 / -2.94 / -3.98 | short 37.7 h -1.90 / -1.27 / -2.34 **changed** |
+
+`ok2_wt85` cone 10, 100 percent power:
+
+| pause at, length | d5a0e47c3 | this tree |
+|---|---|---|
+| 1160 C, 5 min | FAULT 18.6 h -8.00 / -7.77 / -8.10 | FAULT 18.6 h -8.00 / -7.77 / -8.10 |
+| 1160 C, 10 min | unfinished 60.0 h -1.30 / -1.10 / -1.42 | unfinished 60.0 h -1.30 / -1.10 / -1.42 |
+| 1160 C, 2 h | unfinished 60.0 h -1.28 / -1.07 / -1.40 | unfinished 60.0 h -1.28 / -1.07 / -1.40 |
+| 1160 C, 4 h | unfinished 60.0 h -1.68 / -1.48 / -1.81 | unfinished 60.0 h -1.68 / -1.48 / -1.81 |
+| 1168 C, 5 min | FAULT 20.4 h -6.42 / -6.21 / -6.53 | FAULT 20.4 h -6.42 / -6.21 / -6.53 |
+| 1168 C, 10 min | unfinished 60.0 h -1.39 / -1.19 / -1.51 | unfinished 60.0 h -1.39 / -1.19 / -1.51 |
+| 1168 C, 2 h | unfinished 60.0 h -1.32 / -1.11 / -1.44 | unfinished 60.0 h -1.32 / -1.11 / -1.44 |
+| 1168 C, 4 h | unfinished 60.0 h -1.74 / -1.53 / -1.86 | unfinished 60.0 h -1.74 / -1.53 / -1.86 |
+| 1172 C, 5 min | FAULT 22.5 h -5.27 / -5.06 / -5.39 | FAULT 22.5 h -5.27 / -5.06 / -5.39 |
+| 1172 C, 10 min | unfinished 60.0 h -0.99 / -0.79 / -1.12 | unfinished 60.0 h -0.99 / -0.79 / -1.12 |
+| 1172 C, 2 h | unfinished 60.0 h -1.34 / -1.13 / -1.46 | unfinished 60.0 h -1.34 / -1.13 / -1.46 |
+| 1172 C, 4 h | unfinished 60.0 h -1.76 / -1.56 / -1.89 | unfinished 60.0 h -1.76 / -1.56 / -1.89 |
+
+Six of the 24 rows changed (the six of the review) and equal the values of the first review's tip `6811b49f6` (1105 C 10 min 25.8 h -1.71, 1115 C 4 h 38.5 h -1.34, 1135 C 2 h 32.2 h -1.63, 1135 C 4 h 37.7 h -1.90, 1105 C 2 h 22.1 h -5.24, 1105 C 4 h 26.1 h -5.25). The other 18 rows are the same second to second as on `d5a0e47c3`: the 5 minute rows still fault (`PAUSE-NEARLIMIT`), and the `ok2_wt85` rows run to the 60 h harness limit at -1.0 to -1.8 cones as before. No zone is over +0.35 in any row.
+
+### Does the supply fall after a pause?
+
+`ok3` cone 6, 90 percent power, pause at 1115 C for 2 h, then every element's power x f two hours after the resume (the review used the time after the deferral; the order is the same).
+
+pause, then the supply falls:
+
+| row | d5a0e47c3 | this tree |
+|---|---|---|
+| `pwr_ok2wt85_c10_1168_7200_x0.50` | FAULT 24.5 h -6.44 / -6.23 / -6.55 | FAULT 24.5 h -6.44 / -6.23 / -6.55 |
+| `pwr_ok2wt85_c10_1168_7200_x0.70` | short 42.3 h -6.44 / -6.22 / -6.55 | short 42.3 h -6.44 / -6.22 / -6.55 |
+| `pwr_ok2wt85_c10_1168_7200_x0.93` | short 39.7 h -5.85 / -5.63 / -5.95 | short 39.7 h -5.85 / -5.63 / -5.95 |
+| `pwr_ok3_c6_1115_7200_x0.50` | FAULT 18.1 h -5.27 / -4.67 / -5.63 | FAULT 18.1 h -5.27 / -4.67 / -5.63 |
+| `pwr_ok3_c6_1115_7200_x0.60` | FAULT 18.1 h -5.27 / -4.67 / -5.63 | FAULT 18.1 h -5.27 / -4.67 / -5.63 |
+| `pwr_ok3_c6_1115_7200_x0.70` | short 29.8 h -5.27 / -4.67 / -5.63 | finished 29.8 h -5.27 / -4.67 / -5.63 (**changed**) |
+| `pwr_ok3_c6_1115_7200_x0.85` | short 29.8 h -5.20 / -4.58 / -5.55 | short 34.9 h -5.07 / -4.42 / -5.40 (**changed**) |
+| `pwr_ok3_c6_1115_7200_x0.93` | short 29.8 h -4.53 / -3.86 / -4.87 | short 33.0 h -3.89 / -3.20 / -4.23 (**changed**) |
+
+3 C noise, 8 C heater steps on the top zone:
+
+| row | d5a0e47c3 | this tree |
+|---|---|---|
+| `noise_ok3_c6_1115_14400` | finished 42.1 h -0.39 / +0.23 / -0.86 | finished 42.1 h -0.39 / +0.23 / -0.86 |
+| `noise_ok3_c6_1115_14400_x50` | FAULT 19.0 h -5.24 / -4.66 / -5.60 | FAULT 19.0 h -5.24 / -4.66 / -5.60 |
+| `noise_ok3_c6_1115_600` | finished 27.8 h -0.38 / +0.23 / -0.86 | finished 27.8 h -0.38 / +0.23 / -0.86 |
+| `noise_ok3_c6_1115_600_x50` | FAULT 14.9 h -5.23 / -4.65 / -5.58 | FAULT 14.9 h -5.23 / -4.65 / -5.58 |
+| `noise_ok3_c6_1115_7200` | finished 36.0 h -0.38 / +0.23 / -0.86 | finished 36.0 h -0.38 / +0.23 / -0.86 |
+| `noise_ok3_c6_1115_7200_x50` | FAULT 17.0 h -5.24 / -4.66 / -5.60 | FAULT 17.0 h -5.24 / -4.66 / -5.60 |
+
+noise, steps, a 2 h pause, then the supply falls:
+
+| row | d5a0e47c3 | this tree |
+|---|---|---|
+| `noisepwr_ok3_c6_1115_7200_x0.70` | short 32.8 h -5.24 / -4.66 / -5.60 | short 32.8 h -5.24 / -4.66 / -5.60 |
+| `noisepwr_ok3_c6_1115_7200_x0.85` | short 33.3 h -5.05 / -4.42 / -5.37 | short 33.3 h -5.05 / -4.42 / -5.37 |
+| `noisepwr_ok3_c6_1115_7200_x0.93` | unfinished 60.0 h -1.46 / -0.74 / -1.80 | unfinished 60.0 h -1.46 / -0.74 / -1.80 |
+
+`large_wt85` cone 10, 90 percent, bottom zone reads 8 C low:
+
+| row | d5a0e47c3 | this tree |
+|---|---|---|
+| `plus_large_wt85_c10_1170_14400` | FAULT 37.9 h -7.27 / -7.14 / -9.39 | FAULT 37.9 h -7.27 / -7.14 / -9.39 |
+| `plus_large_wt85_c10_1170_600` | FAULT 32.7 h -0.67 / -1.35 / -1.47 | FAULT 32.7 h -0.67 / -1.35 / -1.47 |
+| `plus_large_wt85_c10_1170_7200` | finished 37.2 h +0.67 / +0.70 / -0.47 | finished 37.2 h +0.67 / +0.70 / -0.47 |
+| `plus_large_wt85_c10_1190_14400` | short 37.1 h -4.01 / -4.74 / -7.18 | short 37.1 h -4.01 / -4.74 / -7.18 |
+| `plus_large_wt85_c10_1190_600` | short 22.8 h -4.60 / -4.93 / -6.91 | short 22.8 h -4.60 / -4.93 / -6.91 |
+| `plus_large_wt85_c10_1190_7200` | finished 33.4 h +0.93 / +0.27 / -2.06 | finished 33.4 h +0.93 / +0.27 / -2.06 |
+
+All 20 rows of the three tables with a power fall or noise equal `d5a0e47c3` except three: the power fall rows `pwr_ok3_c6_1115_7200_x0.85` and `x0.93` end 5.1 and 3.2 h later and 0.1 to 0.6 cone less short (the wait after the pause lasts as long as the kiln climbs); `x0.70` ends at the same second and the same cones as on `d5a0e47c3`, now by the 12 h end (`slow_end`) instead of the plateau end. No fault is new. `x0.60` and `x0.50` fault by guard 1 in both builds at the same second (18.1 h): a kiln that lost 40 to 50 percent of its power two hours after the pause is a heating fault for guard 1 on both builds; the review's rows (the fall timed from the deferral) end finished short at x0.60 (26.80 h); the difference is the time of the fall and is not in the rule of this round. `noisepwr_..._x0.93` runs to the 60 h harness limit at -1.5 / -0.7 / -1.8 cones, identical on `d5a0e47c3` (creeping kiln, not the wait: the wait ended long before). The `plus` rows put a bottom zone that reads 8 C low on `large_wt85` cone 10; they are identical on both builds; the +0.67 / +0.70 and +0.93 rows are over +0.35 on the misread zone and on a neighbour (the accepted limit of the misread rows, unchanged by this round).
+
+**These noise rows say nothing about the wait (fourth review):** with this noise setting no verdict is deferred, so no LEADBACK rule runs in them. Rows with 1, 2 and 3 C of noise without the heater step do defer: there the wait goes on and ends as it should (6 of 6).
+
+### Can noise keep the wait alive?
+
+A kiln that no longer climbs (flat level under its old temperature) with the relay cycling (20 s) and a step added while the relay is on; every hour window is judged once. Share of windows that would keep the wait going (3000 windows per row, `lb4_wait_mc.py`):
+
+```
+noise_p2p step duty   P(window keeps the wait alive)   single      mean5
+  0.3   0.0  0.25                                  0.0000    0.0000
+  0.3   0.0  0.50                                  0.0000    0.0000
+  0.3   0.0  0.75                                  0.0000    0.0000
+  0.3   0.0  1.00                                  0.0000    0.0000
+  3.0   0.0  0.25                                  0.0000    0.0000
+  3.0   0.0  0.50                                  0.0000    0.0000
+  3.0   0.0  0.75                                  0.0000    0.0000
+  3.0   0.0  1.00                                  0.0000    0.0000
+  3.0   8.0  0.25                                  0.0037    0.0000
+  3.0   8.0  0.50                                  0.0027    0.0000
+  3.0   8.0  0.75                                  0.0030    0.0000
+  3.0   8.0  1.00                                  0.0000    0.0000
+  6.0   8.0  0.25                                  0.0103    0.0000
+  6.0   8.0  0.50                                  0.0133    0.0000
+  6.0   8.0  0.75                                  0.0073    0.0000
+  6.0   8.0  1.00                                  0.0000    0.0000
+```
+
+With single readings (the prototype) noise alone never does it (3 C: 0), noise with an 8 C heater step does it in 0.3 to 1.3 percent of the windows (a wait that lasts one more hour with that chance, so it ends after about 1.01 windows on average and cannot go on for ever). With 5 minute means it is 0 in all rows, which is why they are built. `test_leadback_review2` pins it with a seed for which the last single reading is 10.5 C over the first one and the means differ by 0.3 C (negtest `LB_REHEAT_MEAN_S` 1 is caught). In the simulation a kiln that really stops climbing after a pause is ended by a guard or the 12 h end, never by an endless wait: `x0.70` by the 12 h end at 29.8 h, `x0.85`, `x0.93` and the noise rows by the plateau end at 33 to 35 h, `x0.60` and `x0.50` by guard 1 at 15 to 19 h.
+
+### Gate
+
+* Rows without a pause: the 34 H1 rows (`ok3` cone 6 and 10, power 86 to 90 percent in steps of 0.25) and the 23 `ownerkiln3` cone 6 rows (autotune levels and set L; 17 finish, the same 6 fault at levels 018 and 022 as before) are identical to `d5a0e47c3` (state, end hour and the three true cones). The ten `ownerkiln3` cone 6 rows of the review that reach all still reach (-0.22 to -0.25 / +0.14 to +0.16 / -0.78 to -0.83, 18.8 to 21.1 h). No zone above +0.27 in these rows.
+* Faults after a deferral (270 rows, `post270_r3.csv`): identical to `d5a0e47c3` on all 270 (173 FAULT, 96 finished short, 1 finished; same end hours, same cones), so every fault verdict comes at the same second.
+* Pause rows: above. Six changed as intended; no row is worse than on `d5a0e47c3`.
+* Highest zone after a deferral with right thermocouples and a cone set: +0.27 (H1 rows; pause, power and noise rows at most +0.23). Over +0.35 only on rows with a misread or faulted thermocouple (the `plus` rows and the non-fault rows of the 270 up to +0.96), all identical to `d5a0e47c3`.
+* The `sim_realexec` self-check passes (all rows); the host tests `profile_executor_prestart`, `profile_executor_store_link` (`profile_exec_status_t` pinned at 1808 bytes), `test_ui_page_home_graph`, `test_dashboard_exec_http_handlers`, `test_telemetry_format`, `test_lead_end_notice.js` pass.
+
+### Not checked
+
+The target build is reported in the hand-back, not here; a real kiln, the LCD and the web page in a browser (the page function is a node test, the LCD line a unit test); pauses on other plants than `ok3`, `ok2_wt85` and `large_wt85` with a slip; one-zone kilns; a pause together with a live plan edit (the L4 clear is read from the code, no test); the PID change `PIDSEED-CLIP`; the supply fall timed from the deferral as in the review (a fall timed from the resume was run).
+
+### Fourth review (2026-12-27)
+
+* **A thermocouple drop ended the wait after a pause.** One tick without a reading in the first or last 5 minutes of an hourly window made its mean not a number, so the wait ended while the kiln still heated back up. Ticks without a reading are now left out, and when the zone's thermocouple is lost the lowest zone that reads shows the climb. `ok3` cone 6, 90 percent power, pause of 4 h at 1115 C, top zone open for 60 s after the resume: -5.17/-4.56/-5.53 before, -1.06/-0.44/-1.52 now; thermocouple lost for good: -5.06/-4.44/-5.42 before, finished at -0.38/+0.23/-0.86 now.
+* **The drift end no longer ends a kiln that climbs.** After a deferral, guard 4's finish-short drift end is skipped while the zone's last 10 minutes rose by at least 1 C. The pause rows at 1105 C: 2 h ends at -0.35/+0.26/-0.83 (22.11 h -5.24/-4.62/-5.59 before), 4 h finishes at -0.38/+0.23/-0.86 (-5.25/-4.63/-5.61 before). The 270 fault rows after a deferral are identical; of 36 rows with a pause and then a fault all verdicts are the same. Without a deferral the end is unchanged (ROADMAP `PAUSE-NEARLIMIT`).
+* The row left unfinished at the 60 h harness limit does end: finished at 89.84 h, -0.48/+0.25/-0.82. Nothing was deferred in it; the stall end allows a firing that still climbs up to 100 h more.
+* "10 C an hour" is 10 C between two 5 minute means 55 minutes apart.

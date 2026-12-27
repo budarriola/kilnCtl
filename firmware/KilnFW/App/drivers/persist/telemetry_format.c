@@ -200,6 +200,14 @@ size_t telemetry_format_g4_follow_note(char *out, size_t cap, int zone1, int fol
     return ((size_t)n < cap) ? (size_t)n : cap - 1u;
 }
 
+bool telemetry_leadback_event_due(bool *prev, bool deferred, bool running)
+{
+    if (prev == NULL) return false;
+    const bool due = deferred && !*prev && running;
+    *prev = deferred;
+    return due;
+}
+
 size_t telemetry_format_drift_end_note(char *out, size_t cap, const char *existing, int zone1)
 {
     if (out == NULL || cap == 0) return 0;
@@ -217,14 +225,14 @@ size_t telemetry_format_drift_end_note(char *out, size_t cap, const char *existi
     return ((size_t)n < cap) ? (size_t)n : cap - 1u;
 }
 
-size_t telemetry_format_plateau_end_note(char *out, size_t cap, const char *existing, int zone1)
+size_t telemetry_format_end_note(char *out, size_t cap, const char *existing, const char *tag, int zone1)
 {
     if (out == NULL || cap == 0) return 0;
     char ex[EVENT_LOG_NOTE_LEN]; /* a copy: `existing` may be `out` itself */
     ex[0] = '\0';
     if (existing != NULL) { strncpy(ex, existing, sizeof(ex) - 1u); ex[sizeof(ex) - 1u] = '\0'; }
     char note[24];
-    int nn = snprintf(note, sizeof(note), "plateau z%d", zone1);
+    int nn = snprintf(note, sizeof(note), "%s z%d", tag, zone1);
     if (nn < 0 || (size_t)nn >= sizeof(note)) nn = (int)(sizeof(note) - 1u);
     const size_t el = strlen(ex);
     int n;
@@ -234,22 +242,9 @@ size_t telemetry_format_plateau_end_note(char *out, size_t cap, const char *exis
     return ((size_t)n < cap) ? (size_t)n : cap - 1u;
 }
 
-size_t telemetry_format_heatwork_end_note(char *out, size_t cap, const char *existing, int zone1)
-{
-    if (out == NULL || cap == 0) return 0;
-    char ex[EVENT_LOG_NOTE_LEN]; /* a copy: `existing` may be `out` itself */
-    ex[0] = '\0';
-    if (existing != NULL) { strncpy(ex, existing, sizeof(ex) - 1u); ex[sizeof(ex) - 1u] = '\0'; }
-    char note[24];
-    int nn = snprintf(note, sizeof(note), "hwend z%d", zone1);
-    if (nn < 0 || (size_t)nn >= sizeof(note)) nn = (int)(sizeof(note) - 1u);
-    const size_t el = strlen(ex);
-    int n;
-    if (el > 0u && el + 1u + (size_t)nn < cap) n = snprintf(out, cap, "%s %s", ex, note);
-    else n = snprintf(out, cap, "%s", note);
-    if (n < 0) { out[0] = '\0'; return 0; }
-    return ((size_t)n < cap) ? (size_t)n : cap - 1u;
-}
+size_t telemetry_format_plateau_end_note(char *out, size_t cap, const char *existing, int zone1) { return telemetry_format_end_note(out, cap, existing, "plateau", zone1); }
+
+size_t telemetry_format_heatwork_end_note(char *out, size_t cap, const char *existing, int zone1) { return telemetry_format_end_note(out, cap, existing, "hwend", zone1); }
 
 /* onezone1a: the guard 1 J7 end's note. An existing note (dwc=) is kept: the full "g1 short zN" when both fit, else the compact "g1s zN" appended, else the g1 note alone. */
 size_t telemetry_format_j7_end_note(char *out, size_t cap, const char *existing, int zone1)

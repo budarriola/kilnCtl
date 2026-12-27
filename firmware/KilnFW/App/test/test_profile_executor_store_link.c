@@ -149,8 +149,10 @@ static void pex_store_then_run(uint8_t slot, const profile_t *want, const char *
      * profiles_http_get() (profile_executor_run.c) -- the prestart fixture
      * supplies zone/thermo/relay state; the profile itself comes ONLY from the store. */
     warm_start_test_setup(want, 50.0f); /* its fake profile out is unused: the fake getter is compiled out */
+    s_exec.lb_seg = 3u; s_exec.lb_verdict_mask = 0x07u; s_exec.lb_run_s = 99.0f; s_exec.lb_resp_s = 99.0f; s_exec.lb_need_s = 99.0f; s_exec.lb_gap = true; s_exec.lb_resp_done = true; s_exec.lb_reheat = true; s_exec.lb_defer_tick = true; s_exec.lb_deferred_run = true; s_exec.lb_gap_s = 5.0f; s_exec.lb_gap_n = 2; s_exec.lb_over_s = 7.0f; s_exec.lb_reheat_s = 9.0f; /* LEADBACK: left over from an earlier run */
     bool ok = profile_executor_run(slot, err, sizeof(err));
     TEST_CHECK(ok, "profile_executor_run must start a profile read from the real store");
+    TEST_CHECK(s_exec.lb_seg == 0u && s_exec.lb_verdict_mask == 0u && s_exec.lb_run_s == 0.0f && s_exec.lb_resp_s == 0.0f && s_exec.lb_need_s == 0.0f && !s_exec.lb_gap && !s_exec.lb_resp_done && !s_exec.lb_reheat && !s_exec.lb_defer_tick && !s_exec.lb_deferred_run && s_exec.lb_gap_s == 0.0f && s_exec.lb_gap_n == 0 && s_exec.lb_over_s == 0.0f && s_exec.lb_reheat_s == 0.0f, "LEADBACK: a run start clears the deferral latch, the remembered verdict and every clock");
     if (!ok) {
         printf("  run error: %s\n", err);
         return;

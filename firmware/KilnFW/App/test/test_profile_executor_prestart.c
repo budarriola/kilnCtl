@@ -2476,6 +2476,9 @@ static void finshort_setup(thermal_guard_state_t *gs)
     snprintf(gs->detail, sizeof(gs->detail), "drifted");
 }
 
+static void g4c_fill(uint8_t zi, float (*f)(float));
+static float lb4_rise18(float t) { return 1000.0f + 0.005f * t; } /* 18 C an hour */
+static float lb4_rise3(float t) { return 1000.0f + 0.0008f * t; }  /* 3 C an hour */
 static void test_finish_short_drift_end(void)
 {
     TEST_SECTION("finish_short_drift_end() -- the slow-kiln guard 4 case ends DONE, every other case stays a fault");
@@ -2490,6 +2493,13 @@ static void test_finish_short_drift_end(void)
     TEST_CHECK(s_exec.wzr.reason == WZR_DRIFT_END && s_exec.wzr.last_mask == 0x01u && s_exec.finish_short_run, "reason drift_end naming zone 0, finish_short set");
     TEST_CHECK(!s_exec.dwelling && !s_exec.ramp_lock_held, "terminal-state hygiene");
 
+    finshort_setup(&gs); s_exec.lb_seg = 1u; s_exec.lb_verdict_mask = 0x01u; s_exec.lb_defer_tick = false; g4c_fill(0, lb4_rise18);
+    TEST_CHECK(!finish_short_drift_end(0, &gs) && s_exec.state == PROFILE_EXEC_RUNNING && !gs.is_tripped && leadback_deferred_take(), "LEADBACK: after a deferral a zone behind the schedule that still climbs 18 C an hour does not end the firing");
+    finshort_setup(&gs); s_exec.lb_seg = 1u; s_exec.lb_verdict_mask = 0x01u; g4c_fill(0, lb4_rise3);
+    TEST_CHECK(finish_short_drift_end(0, &gs) && s_exec.state == PROFILE_EXEC_DONE, "LEADBACK: at 3 C an hour it ends as before");
+    finshort_setup(&gs); s_exec.lb_seg = 0u; s_exec.lb_verdict_mask = 0u; g4c_fill(0, lb4_rise18);
+    TEST_CHECK(finish_short_drift_end(0, &gs) && s_exec.state == PROFILE_EXEC_DONE, "without a deferral a climbing zone ends as before");
+    plateau_hist_reset(&s_exec.plateau[0]);
     finshort_setup(&gs); gs.g4f_end_ok = false;
     TEST_CHECK(!finish_short_drift_end(0, &gs) && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped, "condition 1/3 (below setpoint, rail, proven current) not met: a fault, untouched");
     finshort_setup(&gs); gs.reason = THERMAL_GUARD_TRIP_HEATING_FAILED;
@@ -2768,6 +2778,7 @@ static void g4follow_setup(thermal_guard_state_t *gs)
 /* G4CLIMB (docs/sim/G4FOLLOW_STUDY.md section 12): finish_short_plateau_end() ends the run DONE (finished short, heat off, no fault) for a guard 4 drift trip (with or without a current sensor)
  * or a guard 1 trip (only with a live current sensor showing current in the latest relay-on seconds) when the zone has the plateau shape; every other case stays a fault. Zone 0 trips. */
 static float g4c_reading(float t) { return t < 3600.0f ? 650.0f + 0.1f * t : 1010.0f + 12.0f * (1.0f - expf(-(t - 3600.0f) / 1500.0f)); } /* heats 6 C/min for an hour, then a smooth decay */
+static float g4c_fall12(float t) { return t < 3600.0f ? 650.0f + 0.1f * t : 1010.0f - 0.12f * (t - 3600.0f) / 60.0f; }                              /* LEADBACK: heats at 6 C/min, then sags 1.2 C in 10 minutes: under the plateau shape's -1 C limit, inside the memory's -1.5 C */
 static float g4c_frozen(float t) { return t < 4800.0f ? 650.0f + 0.1f * t : 1130.0f; }                                                   /* heats, then stops dead */
 static void g4c_fill(uint8_t zi, float (*f)(float))
 {
@@ -3141,6 +3152,96 @@ static void test_g4climb_executor(void)
     TEST_CHECK(!finish_short_plateau_end(0, NULL, false, 1020.0f), "a missing guard state fails closed");
     g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_DRIFT);
     TEST_CHECK(!finish_short_plateau_end(0, &gs, false, 590.0f) && s_exec.state == PROFILE_EXEC_RUNNING, "a reading under 600 C: a fault");
+}
+
+
+/* LEADBACK round 3 (docs/sim/LEADBACK_STUDY.md): a finish-short verdict is deferred once per run while the lead back-off withholds heat from a zone under its setpoint. Zone 1 is the held-back lead here. */
+static void lb3_hold_back(void)
+{
+    s_exec.segment_index = 0;
+    /* L2: a deferral needs a schedule that maps to a cone set (a heating ramp with a peak hold): keep the test's own, else give it one */
+    double lbn = 0.0, lbg = 0.0;
+    if (!exec_stall_heat_work(&s_exec, 0, &lbn, &lbg)) { s_exec.profile.segment_count = 1; s_exec.profile.segments[0].seg_kind = PROFILE_SEG_KIND_ZONE_RAMP; s_exec.profile.segments[0].target_c = 1200.0f; s_exec.profile.segments[0].ramp_c_per_hr = 100.0f; s_exec.profile.segments[0].dwell_min = 10; s_exec.run_start_c = 20.0f; }
+    s_exec.lb_seg = 0;
+    s_exec.lb_verdict_mask = 0;
+    s_exec.lb_defer_tick = false;
+    s_exec.target_c = 1200.0f;
+    s_exec.zones[1].lead_backoff_c = -20.0f;
+    s_exec.zones[1].actual_c = 1100.0f;
+}
+static void lead_make(s_exec_state_t *ex, float r0, float r1, float r2);
+static void test_leadback_defer(void)
+{
+    TEST_SECTION("LEADBACK round 3: a finish-short verdict is deferred once per run while the back-off holds a zone back; the later verdict keeps its evidence");
+    thermal_guard_state_t gs;
+    /* no back-off: today's behaviour, no latch */
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); s_exec.zones[1].lead_backoff_c = 0.0f;
+    G4C_ENDS(false, "no back-off: the plateau end ends the firing as before");
+    TEST_CHECK(!leadback_latched() && !leadback_deferred_take(), "and nothing is latched");
+    /* a back-off that holds a zone back but the zone is not under its setpoint (reads at it): not withholding */
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); s_exec.zones[1].actual_c = 1200.0f;
+    G4C_ENDS(false, "an offset on a zone that reads at its setpoint withholds nothing: the end stands");
+    /* withholding: deferred, latched, trip cleared, plateau windows restarted */
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back();
+    TEST_CHECK(!finish_short_plateau_end(0, &gs, false, 1020.0f) && s_exec.state == PROFILE_EXEC_RUNNING && !s_exec.finish_short_run && g_relay_release_calls == 0, "withholding: the plateau end does not end the firing");
+    TEST_CHECK(!gs.is_tripped && leadback_latched() && leadback_verdict_valid(0) && leadback_deferred_take() && !leadback_deferred_take(), "the trip is cleared, the back-off is latched off for the segment, zone 0's verdict is remembered, the flag is taken once");
+    TEST_CHECK(leadback_verdict_valid(1) && leadback_verdict_valid(2), "the verdict is the kiln's: the other readable driving zones carry it too");
+    TEST_CHECK(s_exec.plateau[0].n == 0 && s_exec.plateau[1].n == 0, "the plateau histories restart");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); s_exec.zones[2].faulted = true;
+    TEST_CHECK(!finish_short_plateau_end(0, &gs, false, 1020.0f) && leadback_verdict_valid(0) && leadback_verdict_valid(1) && !leadback_verdict_valid(2), "a faulted zone does not carry the verdict");
+    /* the second verdict in the same segment is not deferred again, and needs no shape */
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); s_exec.lb_seg = 1u; s_exec.lb_verdict_mask = 0x01u; g4c_fill(0, g4c_fall12);
+    G4C_ENDS(false, "after the deferral a sag that fails the shape test still ends finished short (the old verdict was justified)");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); g4c_fill(0, g4c_fall12);
+    G4C_FAULT(false, "without a deferred verdict the same shape (a 1.2 C sag in 10 minutes) is refused as today");
+    s_exec.zones[1].lead_backoff_c = 0.0f;
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); s_exec.lb_seg = 1u; s_exec.lb_verdict_mask = 0x02u; g4c_fill(0, g4c_fall12);
+    G4C_FAULT(false, "the verdict of another zone does not carry over");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); s_exec.lb_seg = 1u; s_exec.lb_verdict_mask = 0x01u; s_exec.segment_index = 1; s_exec.zones[1].lead_backoff_c = 0.0f; g4c_fill(0, g4c_fall12);
+    G4C_ENDS(false, "a new segment keeps the latch and the verdict: the sag after the ramp to hold change still ends finished short");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); s_exec.lb_seg = 1u; s_exec.lb_verdict_mask = 0x01u; s_exec.g4_oncur_age_s[0] = 8.0f; g4c_fill(0, g4c_frozen);
+    G4C_FAULT(true, "direct evidence of a real fault (current gone) stays a fault after the deferral");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); s_exec.lb_seg = 1u; s_exec.lb_verdict_mask = 0x01u; gs.g4f_rail_ok = false; g4c_fill(0, g4c_frozen);
+    G4C_FAULT(false, "a zone that was not at its rail stays a fault after the deferral");
+    /* guard 1 */
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); lb3_hold_back();
+    TEST_CHECK(!finish_short_plateau_end(0, &gs, true, 1020.0f) && s_exec.state == PROFILE_EXEC_RUNNING && leadback_latched(), "guard 1 on the same plateau is deferred as well");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_HEATING_FAILED); lb3_hold_back(); s_exec.lb_seg = 1u; s_exec.lb_verdict_mask = 0x01u;
+    G4C_ENDS(false, "guard 1 on a zone with no current sensor ends finished short after a deferral (the old verdict had no current either)");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_HEATING_FAILED); lb3_hold_back(); s_exec.lb_seg = 1u; s_exec.lb_verdict_mask = 0x02u; j7w_fill_window(&gs, -2.0f, 900.0f, 900.0f);
+    G4C_FAULT(false, "guard 1 with no current sensor on a zone without a deferred verdict stays a fault (a falling window: the NOCTHOT rule refuses it too)");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); lb3_hold_back(); s_exec.lb_seg = 1u; s_exec.lb_verdict_mask = 0x01u; j7w_fill_window(&gs, -2.0f, 900.0f, 900.0f);
+    G4C_ENDS(true, "guard 1 with a sensor and a falling window ends finished short after a deferral (the shape clause is not asked)");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); lb3_hold_back(); s_exec.lb_seg = 1u; s_exec.lb_verdict_mask = 0x01u; s_exec.g4_oncur_age_s[0] = 8.0f;
+    G4C_FAULT(true, "guard 1 with a sensor whose current is gone stays a fault after a deferral");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); lb3_hold_back(); s_exec.lb_seg = 1u; s_exec.lb_verdict_mask = 0x01u; j7w_fill_window(&gs, 0.0f, 270.0f, 900.0f);
+    G4C_FAULT(true, "guard 1 with current on under half of the window's rail seconds stays a fault after a deferral");
+    /* the end of the run and the back-off engagement */
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); s_exec.lb_seg = 1u; s_exec.lb_verdict_mask = 0x01u;
+    exec_enter_terminal_state(PROFILE_EXEC_DONE);
+    TEST_CHECK(s_exec.lb_seg == 0u && s_exec.lb_verdict_mask == 0u && !leadback_latched(), "no latch outlives the run");
+    {
+        static s_exec_state_t ex;
+        const bool ok3[3] = {true, true, true};
+        lead_make(&ex, 1262.0f, 1190.0f, 1196.0f);
+        ex.lb_seg = (uint16_t)(ex.segment_index + 1u);
+        weak_release_lead_tick(&ex, ok3, 1.0f);
+        TEST_CHECK(ex.zones[0].lead_backoff_c == 0.0f && ex.wzr_backoff_mask == 0, "latched: the lead is not held back");
+        ex.lb_seg = 0;
+        weak_release_lead_tick(&ex, ok3, 1.0f);
+        TEST_CHECK(ex.zones[0].lead_backoff_c < -10.0f, "not latched: the lead is held back as today");
+        ex.lb_seg = (uint16_t)(ex.segment_index + 1u); ex.segment_index++;
+        lead_make(&ex, 1262.0f, 1190.0f, 1196.0f); ex.lb_seg = 1u; ex.segment_index = 1;
+        weak_release_lead_tick(&ex, ok3, 1.0f);
+        TEST_CHECK(ex.zones[0].lead_backoff_c == 0.0f && ex.wzr_backoff_mask == 0, "the next segment does not hold the lead back again (one latch for the run)");
+    }
+    /* the stall end: deferred once, then it ends */
+    se_exec_setup(&gs); lb3_hold_back();
+    {
+        bool ok[MAX31856_CHANNEL_COUNT] = {true, true, true};
+        TEST_CHECK(!se_exec_run(12000.0f, ok) && s_exec.state == PROFILE_EXEC_RUNNING && leadback_latched(), "the stall end is deferred once while the back-off withholds heat (L2: with a cone figure the window is 3 h)");
+        TEST_CHECK(se_exec_run(12000.0f, ok) && s_exec.state == PROFILE_EXEC_DONE && s_exec.finish_short_run, "and ends after a full new window");
+    }
 }
 
 static void test_g4follow_try(void)
@@ -16547,6 +16648,332 @@ static void pf_feed_plan(s_exec_state_t *ex, float target_c, int hold_s, int to_
     (void)hold_s;
 }
 
+/* LEADBACK round 3 review (docs/sim/LEADBACK_STUDY.md Round 3, review rulings): no deferral after a weak-zone release, the narrower memory of the verdict, the one hour response test, the run-on limit, one latch per run, the three
+ * conditions the first tests did not pin (the heat work exception, the run-start reset in test_profile_executor_store_link.c, zones that cannot carry the verdict). */
+static float lb_fall4(float t) { return t < 3600.0f ? 650.0f + 0.1f * t : 1010.0f - 0.4f * (t - 3600.0f) / 60.0f; } /* heats, then falls 4 C in 10 minutes */
+static float lb_fall6(float t) { return t < 3600.0f ? 650.0f + 0.1f * t : 1010.0f - 0.6f * (t - 3600.0f) / 60.0f; } /* ... falls 6 C in 10 minutes */
+static float lb_hist_mean10(uint8_t zi) { const plateau_hist_t *h = &s_exec.plateau[zi]; return 0.5f * (h->mean_c[h->n - 1u] + h->mean_c[h->n - 2u]); }
+static void test_leadback_review(void)
+{
+    TEST_SECTION("LEADBACK review: no deferral after a release, narrow memory, response test, run-on limit, one latch per run, zones that cannot carry the verdict");
+    thermal_guard_state_t gs;
+    /* HIGH 1: after a weak-zone release the schedule no longer waits for the lowest reading: the old end stands */
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); s_exec.wzr.rel_mask = 0x04u;
+    TEST_CHECK(finish_short_plateau_end(0, &gs, false, 1020.0f) && s_exec.state == PROFILE_EXEC_DONE && s_exec.finish_short_run && !leadback_latched() && !leadback_deferred_take(), "a weak-zone release happened: no deferral, the plateau end ends the firing as before");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back();
+    TEST_CHECK(!finish_short_plateau_end(0, &gs, false, 1020.0f) && leadback_latched(), "control: the same trip without a release is deferred");
+    /* HIGH 2: the memory waives the plateau shape, not the reading */
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); s_exec.lb_seg = 1u; s_exec.lb_verdict_mask = 0x01u; g4c_fill(0, g4c_fall12);
+    TEST_CHECK(!finish_short_plateau_end(0, &gs, false, 590.0f) && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped, "memory: a reading under 600 C is a fault");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); s_exec.lb_seg = 1u; s_exec.lb_verdict_mask = 0x01u; g4c_fill(0, g4c_fall12); for (unsigned lbk = 0; lbk < s_exec.plateau[0].n; lbk++) s_exec.plateau[0].mean_c[lbk] = 598.0f;
+    TEST_CHECK(!finish_short_plateau_end(0, &gs, false, 598.0f) && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped, "memory: a reading under 600 C is a fault (its own mean is as low, so only the floor refuses it)");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); s_exec.lb_seg = 1u; s_exec.lb_verdict_mask = 0x01u; g4c_fill(0, g4c_fall12); for (unsigned lbk = 0; lbk < s_exec.plateau[0].n; lbk++) s_exec.plateau[0].mean_c[lbk] = 602.0f;
+    G4C_ENDS(false, "memory: control, 602 C with its own mean at 602 C is accepted");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); s_exec.lb_seg = 1u; s_exec.lb_verdict_mask = 0x01u; g4c_fill(0, g4c_frozen);
+    G4C_FAULT(false, "memory: a reading 110 C under its own last 5 minute mean (a detached or pulled thermocouple) is a fault");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); s_exec.lb_seg = 1u; s_exec.lb_verdict_mask = 0x01u; g4c_fill(0, g4c_fall12); s_exec.plateau[0].mean_c[s_exec.plateau[0].n - 1u] = 1030.0f;
+    G4C_FAULT(false, "memory: a reading 10 C under its last 5 minute mean (over the 5 C limit) is a fault");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); s_exec.lb_seg = 1u; s_exec.lb_verdict_mask = 0x01u; g4c_fill(0, g4c_fall12); s_exec.plateau[0].mean_c[s_exec.plateau[0].n - 1u] = 1024.0f;
+    G4C_ENDS(false, "memory: 4 C under its last 5 minute mean is inside the 5 C limit (a healthy sag)");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); s_exec.lb_seg = 1u; s_exec.lb_verdict_mask = 0x01u; g4c_fill(0, lb_fall4);
+    G4C_FAULT(false, "memory: a zone falling 4 C in 10 minutes while its peers climb is a fault (a sliding thermocouple)");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); s_exec.lb_seg = 1u; s_exec.lb_verdict_mask = 0x01u; g4c_fill(0, lb_fall4); g4c_fill(1, lb_fall4); g4c_fill(2, lb_fall4);
+    G4C_ENDS(false, "memory: the same fall with the peers falling as much (the kiln sags, not the thermocouple): finished short");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); s_exec.lb_seg = 1u; s_exec.lb_verdict_mask = 0x01u; g4c_fill(0, lb_fall6); g4c_fill(1, lb_fall6); g4c_fill(2, lb_fall6);
+    G4C_FAULT(false, "memory: a fall of 6 C in 10 minutes is under the -5 C floor even when the peers fall alike (next to a dead element): a fault");
+    /* the response test, one hour after the deferral */
+    {
+        const bool ok[MAX31856_CHANNEL_COUNT] = {true, true, true};
+        const bool ex_none[MAX31856_CHANNEL_COUNT] = {false};
+        g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); s_exec.dwelling = false; s_exec.ramp_lock_held = true;
+        s_exec.lb_seg = 1u; s_exec.lb_zone = 0; s_exec.lb_resp_done = false; s_exec.lb_reheat = false; s_exec.lb_gap = false; s_exec.lb_run_s = s_exec.lb_resp_s = s_exec.lb_need_s = 0.0f;
+        s_exec.lb_t0_c = lb_hist_mean10(0) - 3.1f;
+        TEST_CHECK(!leadback_exec_tick(ok, ex_none, 3600.0f) && s_exec.state == PROFILE_EXEC_RUNNING && s_exec.lb_resp_done, "response: the zone of the verdict read 3.1 C more after an hour: the firing goes on");
+        g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); s_exec.dwelling = false; s_exec.ramp_lock_held = true;
+        s_exec.lb_seg = 1u; s_exec.lb_zone = 0; s_exec.lb_resp_done = false; s_exec.lb_reheat = false; s_exec.lb_gap = false; s_exec.lb_run_s = s_exec.lb_resp_s = s_exec.lb_need_s = 0.0f;
+        s_exec.lb_t0_c = lb_hist_mean10(0) - 2.9f;
+        TEST_CHECK(!leadback_exec_tick(ok, ex_none, 3599.0f) && s_exec.state == PROFILE_EXEC_RUNNING && !s_exec.lb_resp_done, "response: not asked before the hour is over");
+        TEST_CHECK(leadback_exec_tick(ok, ex_none, 1.0f) && s_exec.state == PROFILE_EXEC_DONE && s_exec.finish_short_run && !s_exec.zones[0].faulted, "response: only 2.9 C more after an hour: the verdict stands, finished short, no fault");
+        g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); s_exec.dwelling = true; s_exec.arrival_gate_waited = false;
+        s_exec.lb_seg = 1u; s_exec.lb_zone = 0; s_exec.lb_resp_done = false; s_exec.lb_reheat = false; s_exec.lb_gap = false; s_exec.lb_run_s = s_exec.lb_resp_s = s_exec.lb_need_s = 0.0f;
+        s_exec.lb_t0_c = lb_hist_mean10(0) - 2.9f;
+        TEST_CHECK(!leadback_exec_tick(ok, ex_none, 3600.0f) && s_exec.state == PROFILE_EXEC_RUNNING, "response: not asked in a timed hold");
+        g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); s_exec.dwelling = false; s_exec.ramp_lock_held = true; s_exec.zones[2].tc_held = true;
+        s_exec.lb_seg = 1u; s_exec.lb_zone = 0; s_exec.lb_resp_done = false; s_exec.lb_reheat = false; s_exec.lb_gap = false; s_exec.lb_run_s = s_exec.lb_resp_s = s_exec.lb_need_s = 0.0f;
+        s_exec.lb_t0_c = lb_hist_mean10(0) - 2.9f;
+        TEST_CHECK(!leadback_exec_tick(ok, ex_none, 3000.0f) && s_exec.lb_gap, "reading gap: a thermocouple of any zone held on the tick is noted");
+        s_exec.zones[2].tc_held = false;
+        TEST_CHECK(!leadback_exec_tick(ok, ex_none, 1000.0f) && s_exec.state == PROFILE_EXEC_RUNNING && !s_exec.lb_gap && !s_exec.lb_resp_done && s_exec.lb_resp_s == 1000.0f && s_exec.lb_run_s == 4000.0f,
+                   "reading gap: after it the response clock starts again (the run clock goes on); the hour 4000 s into the run is not judged across the gap");
+        s_exec.lb_gap = false; s_exec.lb_resp_done = false; s_exec.lb_resp_s = 0.0f;
+        s_exec.zones[0].actual_c = 500.0f; s_exec.lb_t0_c = 900.0f; leadback_resumed();
+        TEST_CHECK(s_exec.lb_reheat, "a pause: the clocks wait");
+        s_exec.lb_run_s = 100.0f;
+        TEST_CHECK(!leadback_exec_tick(ok, ex_none, 50.0f) && s_exec.lb_run_s == 100.0f, "pause: while the zone reads under its old temperature no running time is counted");
+        s_exec.zones[0].actual_c = 905.0f;
+        TEST_CHECK(!leadback_exec_tick(ok, ex_none, 50.0f) && s_exec.lb_run_s == 150.0f && !s_exec.lb_reheat, "pause: counting again once the zone reads its old temperature");
+    }
+    /* the run-on limit: from 12 h of running after the deferral, once an hour, while the firing waits for the kiln */
+    {
+        const bool ok[MAX31856_CHANNEL_COUNT] = {true, true, true};
+        const bool only0[MAX31856_CHANNEL_COUNT] = {false, true, true}; /* zones 1 and 2 are not driving: the slowest needed zone is zone 0 */
+        double fn = 0.0, fg = 0.0;
+        struct { float run_s; float need_h; bool dwell; bool arr_wait; bool ends; const char *msg; } c[] = {
+            {43200.0f, 30.0f, false, false, true, "limit: 12 h in, the slowest zone needs 30 h at its last hour's rate: finished short"},
+            {43200.0f, 20.0f, false, false, false, "limit: 12 h in, it needs 20 h: the firing goes on"},
+            {43200.0f, 24.5f, false, false, true, "limit: it needs 24.5 h (over 24 h): finished short"},
+            {43200.0f, 23.5f, false, false, false, "limit: it needs 23.5 h (under 24 h): the firing goes on"},
+            {43100.0f, 30.0f, false, false, false, "limit: not yet 12 h of running after the deferral: not asked"},
+            {43200.0f, 30.0f, true, false, false, "limit: a timed hold is never asked"},
+            {43200.0f, 30.0f, true, true, true, "limit: a hold that waits for the zones to arrive is asked"},
+        };
+        for (unsigned k = 0; k < sizeof(c) / sizeof(c[0]); k++) {
+            g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT);
+            pf_make_peak_profile(&s_exec, 1100.0f, 10); pf_feed_plan(&s_exec, 1100.0f, 600, 0, -1, 0.0f);
+            s_exec.state = PROFILE_EXEC_RUNNING; s_exec.at_run = false; s_exec.segment_index = 0; s_exec.target_c = 1100.0f; s_exec.dwelling = c[k].dwell; s_exec.arrival_gate_waited = c[k].arr_wait; s_exec.ramp_lock_held = !c[k].dwell;
+            for (uint8_t zi = 0; zi < 3; zi++) { s_exec.zones[zi].rt_active = s_exec.zones[zi].faulted = s_exec.zones[zi].tc_held = false; s_exec.zones[zi].actual_c = 1000.0f; }
+            TEST_CHECK(exec_stall_heat_work(&s_exec, 0, &fn, &fg) && fg > fn, "limit setup: a heat work figure and a goal beyond it");
+            s_exec.lb_seg = 1u; s_exec.lb_zone = 0; s_exec.lb_resp_done = true; s_exec.lb_reheat = s_exec.lb_gap = false; s_exec.lb_run_s = c[k].run_s - 1.0f; s_exec.lb_need_s = 3599.0f; s_exec.lb_resp_s = 4000.0f;
+            for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) s_exec.lb_f_prev[zi] = -1.0;
+            for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) s_exec.lb_off_prev[zi] = weak_release_zone_offset_c(&s_exec, zi);
+            s_exec.lb_f_prev[0] = fn - (fg - fn) / (double)c[k].need_h; /* rate over the last hour: the missing heat work is need_h hours of it */
+            TEST_CHECK(leadback_exec_tick(ok, only0, 1.0f) == c[k].ends && (s_exec.state == PROFILE_EXEC_DONE) == c[k].ends && (!c[k].ends || s_exec.finish_short_run), c[k].msg);
+        }
+    }
+    /* one latch per run: a second verdict in a later segment is not deferred, the first stays */
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back();
+    TEST_CHECK(!finish_short_plateau_end(0, &gs, false, 1020.0f) && leadback_latched(), "one latch: the first verdict is deferred");
+    s_exec.segment_index = 1; g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); s_exec.zones[1].lead_backoff_c = -20.0f; s_exec.zones[1].actual_c = 1100.0f; s_exec.lb_seg = 1u; s_exec.lb_verdict_mask = 0x01u;
+    TEST_CHECK(!leadback_defer_end(1, &gs) && gs.is_tripped, "one latch: a second verdict in the next segment is not deferred again");
+    /* the zone already has its heat work: holding it back withholds nothing */
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT);
+    pf_make_peak_profile(&s_exec, 1100.0f, 10); pf_feed_plan(&s_exec, 1100.0f, 600, 0, -1, 0.0f);
+    s_exec.state = PROFILE_EXEC_RUNNING; s_exec.at_run = false; s_exec.target_c = 1100.0f; s_exec.segment_index = 0;
+    for (uint8_t zi = 0; zi < 3; zi++) { s_exec.zones[zi].lead_backoff_c = 0.0f; s_exec.zones[zi].actual_c = 1000.0f; }
+    s_exec.zones[1].lead_backoff_c = -20.0f;
+    TEST_CHECK(leadback_withholding(), "heat work exception: a held-back zone under its setpoint that has not its heat work withholds heat");
+    pf_make_peak_profile(&s_exec, 1100.0f, 10); pf_feed_plan(&s_exec, 1100.0f, 600, 600, -1, 0.0f);
+    s_exec.state = PROFILE_EXEC_RUNNING; s_exec.target_c = 1100.0f; s_exec.zones[1].lead_backoff_c = -20.0f;
+    for (uint8_t zi = 0; zi < 3; zi++) s_exec.zones[zi].actual_c = 1000.0f;
+    TEST_CHECK(!leadback_withholding(), "heat work exception: the same zone with the heat work of its goal withholds nothing (holding it back only over-fires a finished kiln)");
+    /* zones that cannot carry the verdict */
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); s_exec.zones[1].rt_active = true;
+    TEST_CHECK(leadback_defer_end(0, &gs) && leadback_verdict_valid(0) && !leadback_verdict_valid(1) && leadback_verdict_valid(2), "a zone in ride-through does not carry the verdict");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); s_exec.zones[2].tc_held = true;
+    TEST_CHECK(leadback_defer_end(0, &gs) && leadback_verdict_valid(0) && leadback_verdict_valid(1) && !leadback_verdict_valid(2), "a zone with a held reading does not carry the verdict");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); s_exec.zones[2].actual_c = NAN;
+    TEST_CHECK(leadback_defer_end(0, &gs) && !leadback_verdict_valid(2), "a zone without a valid reading does not carry the verdict");
+    /* the status: the deferral is told to the dashboard, the event log and the notice */
+    {
+        profile_exec_weak_release_t wr;
+        s_exec.lb_seg = 1u; s_exec.lb_deferred_run = true; s_exec.lb_zone = 2;
+        profile_executor_get_weak_release(&wr);
+        TEST_CHECK(wr.lb_deferred && wr.lb_zone == 2, "weak_release status: deferred, with the zone of the verdict");
+        s_exec.lb_seg = 0u; s_exec.lb_deferred_run = false;
+        profile_executor_get_weak_release(&wr);
+        TEST_CHECK(!wr.lb_deferred, "weak_release status: not deferred");
+    }
+    s_exec.lb_seg = 0u; s_exec.lb_verdict_mask = 0u; s_exec.lb_gap = false; s_exec.dwelling = false;
+}
+
+/* LEADBACK round 3, second review (docs/sim/LEADBACK_STUDY.md "Round 3 second review"): the over-fire end at 0.30 cone, short reading gaps, the lock-stopped hold, the 3 h cap after a pause, `deferred` kept until the next start,
+ * the cone-offset change in the 12 h rule, the true reason in the log. */
+static void lb2_setup(bool dwell, bool gate_waited, bool lock)
+{
+    pf_make_peak_profile(&s_exec, 1100.0f, 10); pf_feed_plan(&s_exec, 1100.0f, 600, 0, -1, 0.0f);
+    s_exec.state = PROFILE_EXEC_RUNNING; s_exec.at_run = false; s_exec.segment_index = 0; s_exec.target_c = 1100.0f;
+    s_exec.dwelling = dwell; s_exec.arrival_gate_waited = gate_waited; s_exec.ramp_lock_held = lock; s_exec.finish_short_run = false;
+    for (uint8_t zi = 0; zi < 3; zi++) { s_exec.zones[zi].rt_active = s_exec.zones[zi].faulted = s_exec.zones[zi].tc_held = false; s_exec.zones[zi].actual_c = 1000.0f; }
+    s_exec.lb_seg = 1u; s_exec.lb_zone = 0; s_exec.lb_resp_done = true; s_exec.lb_reheat = s_exec.lb_gap = false; s_exec.lb_run_s = 100.0f; s_exec.lb_need_s = 0.0f; s_exec.lb_resp_s = 0.0f;
+    s_exec.lb_gap_s = 0.0f; s_exec.lb_gap_n = 0; s_exec.lb_over_s = 0.0f; s_exec.lb_reheat_s = 0.0f;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) { s_exec.lb_f_prev[zi] = -1.0; s_exec.lb_off_prev[zi] = 0.0f; }
+}
+/* the zone's heat work set to `cone` cones over the plan's (read back through the same figures the rule uses) */
+static double lb2_set_cone(uint8_t zi, double cone)
+{
+    double fn = 0.0, fg = 0.0, got = 0.0;
+    (void)exec_stall_heat_work(&s_exec, zi, &fn, &fg);
+    const double fp = fg / HOLD_HEAT_FRAC;
+    double *f = &s_exec.zones[zi].hw.f[s_exec.wzr_cones.set.firing];
+    *f = fp * exp(cone * s_exec.wzr_cones.ln_per_cone);
+    for (int k = 0; k < 40; k++) { /* the figure is converted to the zone's cone offset: adjust the raw value until the figure reads `cone` */
+        (void)exec_stall_heat_work(&s_exec, zi, &fn, &fg);
+        got = log(fn / fp) / s_exec.wzr_cones.ln_per_cone;
+        if (fabs(got - cone) < 1e-4) break;
+        *f *= exp(cone - got);
+    }
+    return got;
+}
+static void test_leadback_review2(void)
+{
+    TEST_SECTION("LEADBACK second review: 0.30 cone end, gaps, lock-stopped hold, 3 h cap after a pause, deferred kept to the next start, cone offset");
+    const bool ok[MAX31856_CHANNEL_COUNT] = {true, true, true};
+    const bool ex_none[MAX31856_CHANNEL_COUNT] = {false};
+    /* H1: while the firing waits, a driving zone with 0.30 cone more heat work than the plan ends it, looked at every 10 minutes */
+    lb2_setup(false, false, true);
+    TEST_CHECK(fabs(lb2_set_cone(0, 0.31) - 0.31) < 0.01, "over-fire setup: zone 1 is 0.31 cone over the plan");
+    s_exec.lb_over_s = 599.0f;
+    TEST_CHECK(!leadback_exec_tick(ok, ex_none, 0.5f) && s_exec.state == PROFILE_EXEC_RUNNING, "0.30 cone: not looked at before the 10 minutes are over");
+    TEST_CHECK(leadback_exec_tick(ok, ex_none, 1.0f) && s_exec.state == PROFILE_EXEC_DONE && s_exec.finish_short_run && !s_exec.zones[0].faulted && !s_exec.zones[1].faulted, "0.30 cone: a driving zone 0.31 cone over the plan, the firing waits: ends finished short, no fault");
+    TEST_CHECK(s_exec.wzr.reason == WZR_OVERFIRE_END && s_exec.wzr.end_z1 != 0u, "M2: the 0.30 cone end has its own reason (overfire_end), not the plateau end's");
+    {   /* L1: the over-fire look also runs while the clocks wait after a pause */
+        lb2_setup(false, false, true);
+        (void)lb2_set_cone(0, 0.31);
+        s_exec.zones[0].actual_c = 500.0f; s_exec.lb_t0_c = 900.0f; leadback_resumed(); s_exec.lb_over_s = 599.0f;
+        TEST_CHECK(leadback_exec_tick(ok, ex_none, 1.0f) && s_exec.state == PROFILE_EXEC_DONE && s_exec.wzr.reason == WZR_OVERFIRE_END, "L1: the over-fire look runs while the clocks wait for the old temperature after a pause");
+        lb2_setup(false, false, true);
+        (void)lb2_set_cone(0, 0.29);
+        s_exec.zones[0].actual_c = 500.0f; s_exec.lb_t0_c = 900.0f; leadback_resumed(); s_exec.lb_over_s = 599.0f;
+        TEST_CHECK(!leadback_exec_tick(ok, ex_none, 1.0f) && s_exec.state == PROFILE_EXEC_RUNNING && s_exec.lb_reheat, "L1: under 0.30 cone the wait goes on (control)");
+    }
+    {   /* L2: no cone set for the schedule: no deferral */
+        thermal_guard_state_t gs;
+        g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); s_exec.at_run = true;
+        TEST_CHECK(!leadback_defer_end(0, &gs) && !leadback_latched(), "L2: a schedule without a cone figure is not deferred (at_run: no figure)");
+        s_exec.at_run = false;
+        TEST_CHECK(leadback_defer_end(0, &gs) && leadback_latched(), "L2: the same state with a cone figure is deferred (control)");
+    }
+    lb2_setup(false, false, true);
+    lb2_setup(false, false, true);
+    TEST_CHECK(fabs(lb2_set_cone(0, 0.29) - 0.29) < 0.01, "over-fire setup: 0.29 cone");
+    s_exec.lb_over_s = 599.0f;
+    TEST_CHECK(!leadback_exec_tick(ok, ex_none, 1.0f) && s_exec.state == PROFILE_EXEC_RUNNING, "0.30 cone: 0.29 cone over the plan: the firing goes on");
+    lb2_setup(true, false, false); /* a timed hold: not waiting */
+    (void)lb2_set_cone(0, 0.5); s_exec.lb_over_s = 599.0f;
+    TEST_CHECK(!leadback_exec_tick(ok, ex_none, 1.0f) && s_exec.state == PROFILE_EXEC_RUNNING, "0.30 cone: not in a timed hold");
+    lb2_setup(false, false, true); /* the zone with the excess does not drive the run */
+    (void)lb2_set_cone(0, 0.5); s_exec.lb_over_s = 599.0f;
+    { const bool only12[MAX31856_CHANNEL_COUNT] = {true, false, false};
+      TEST_CHECK(!leadback_exec_tick(ok, only12, 1.0f) && s_exec.state == PROFILE_EXEC_RUNNING, "0.30 cone: an exempt zone does not count"); }
+    /* M1: a hold the ramp lock has stopped is waiting too; the response test is not judged there and is not used up */
+    lb2_setup(true, false, true);
+    (void)lb2_set_cone(0, 0.31); s_exec.lb_over_s = 599.0f;
+    TEST_CHECK(leadback_exec_tick(ok, ex_none, 1.0f) && s_exec.state == PROFILE_EXEC_DONE, "lock-stopped hold: counts as waiting, the 0.30 cone end is asked");
+    lb2_setup(true, false, true);
+    s_exec.lb_resp_done = false; s_exec.lb_resp_s = 3599.0f; s_exec.lb_t0_c = s_exec.zones[0].actual_c; s_exec.lb_over_s = 0.0f;
+    TEST_CHECK(!leadback_exec_tick(ok, ex_none, 1.0f) && s_exec.state == PROFILE_EXEC_RUNNING && !s_exec.lb_resp_done, "lock-stopped hold: the response test is not judged and not used up");
+    s_exec.dwelling = false;
+    TEST_CHECK(leadback_exec_tick(ok, ex_none, 1.0f) && s_exec.state == PROFILE_EXEC_DONE, "lock-stopped ramp: the response test at the first tick it can be judged (no rise: ends)");
+    lb2_setup(false, false, true);
+    s_exec.lb_resp_done = false; s_exec.lb_resp_s = 3599.0f; s_exec.lb_t0_c = s_exec.zones[0].actual_c;
+    { const bool ok0[MAX31856_CHANNEL_COUNT] = {false, true, true};
+      TEST_CHECK(!leadback_exec_tick(ok0, ex_none, 1.0f) && !s_exec.lb_resp_done && s_exec.state == PROFILE_EXEC_RUNNING, "response test: not used up while the zone has no valid sample"); }
+    lb2_setup(false, false, true);
+    s_exec.lb_resp_done = false; s_exec.lb_resp_s = 3599.0f; s_exec.lb_t0_c = s_exec.zones[0].actual_c; s_exec.zones[0].tc_held = true;
+    TEST_CHECK(!leadback_exec_tick(ok, ex_none, 1.0f) && !s_exec.lb_resp_done && s_exec.state == PROFILE_EXEC_RUNNING, "response test: not used up while the zone's reading is held");
+    /* H2: only a gap of more than 60 s restarts the two clocks, at most 3 times between two judgements */
+    lb2_setup(false, false, true);
+    s_exec.lb_resp_s = 1000.0f; s_exec.lb_need_s = 1000.0f; s_exec.lb_f_prev[0] = 5.0;
+    s_exec.zones[2].tc_held = true;
+    TEST_CHECK(!leadback_exec_tick(ok, ex_none, 30.0f) && s_exec.lb_gap, "short gap: noted");
+    s_exec.zones[2].tc_held = false;
+    TEST_CHECK(!leadback_exec_tick(ok, ex_none, 1.0f) && s_exec.lb_resp_s == 1031.0f && s_exec.lb_need_s == 1031.0f && s_exec.lb_f_prev[0] == 5.0 && s_exec.lb_gap_n == 0, "short gap (30 s): the clocks and the heat work look go on");
+    s_exec.zones[2].tc_held = true; (void)leadback_exec_tick(ok, ex_none, 60.0f); s_exec.zones[2].tc_held = false;
+    TEST_CHECK(!leadback_exec_tick(ok, ex_none, 1.0f) && s_exec.lb_resp_s == 1092.0f && s_exec.lb_gap_n == 0, "a gap of exactly 60 s does not restart");
+    for (unsigned k = 1; k <= 4; k++) {
+        s_exec.zones[2].tc_held = true; (void)leadback_exec_tick(ok, ex_none, 61.0f); s_exec.zones[2].tc_held = false;
+        (void)leadback_exec_tick(ok, ex_none, 1.0f);
+        if (k <= 3) TEST_CHECK(s_exec.lb_gap_n == k && s_exec.lb_resp_s == 1.0f && s_exec.lb_need_s == 1.0f && s_exec.lb_f_prev[0] < 0.0, "long gap (61 s): the clocks start again, counted");
+        else TEST_CHECK(s_exec.lb_gap_n == 3u && s_exec.lb_resp_s > 3.0f, "the 4th long gap between two judgements restarts nothing");
+        s_exec.lb_resp_s += 500.0f;
+    }
+    lb2_setup(false, false, true);
+    s_exec.lb_gap_n = 3u; s_exec.lb_resp_done = false; s_exec.lb_resp_s = 3599.0f; s_exec.lb_t0_c = s_exec.zones[0].actual_c - 5.0f;
+    TEST_CHECK(!leadback_exec_tick(ok, ex_none, 1.0f) && s_exec.lb_resp_done && s_exec.lb_gap_n == 0u, "a judgement (the response test) gives the restarts back");
+    /* M3: after a pause the clocks wait for the old temperature as long as the zone climbs (the mean of the last 5 minutes of each hour at least 10 C over the mean of its first 5 minutes) */
+    lb2_setup(false, false, true);
+    s_exec.zones[0].actual_c = 500.0f; s_exec.lb_t0_c = 900.0f; leadback_resumed(); s_exec.lb_run_s = 100.0f;
+    {
+        bool waits = true;
+        for (unsigned s = 0; s < 5u * 360u; s++) { /* 5 h at 12 C an hour, a tick every 10 s */
+            s_exec.zones[0].actual_c += 12.0f / 360.0f;
+            if (leadback_exec_tick(ok, ex_none, 10.0f) || !s_exec.lb_reheat || s_exec.lb_run_s != 100.0f) waits = false;
+        }
+        TEST_CHECK(waits, "pause: the zone climbs 12 C an hour under its old temperature, the clocks wait (5 h)");
+        bool still = true;
+        for (unsigned s = 0; s < 359u; s++) { s_exec.zones[0].actual_c += 9.0f / 360.0f; if (leadback_exec_tick(ok, ex_none, 10.0f) || !s_exec.lb_reheat) still = false; }
+        TEST_CHECK(still, "pause: 3590 s of a window at 9 C an hour, still waiting");
+        s_exec.zones[0].actual_c += 9.0f / 360.0f;
+        const float present = s_exec.zones[0].actual_c;
+        TEST_CHECK(!leadback_exec_tick(ok, ex_none, 10.0f) && !s_exec.lb_reheat && s_exec.lb_run_s == 110.0f && s_exec.lb_t0_c < present && s_exec.lb_t0_c > present - 2.0f, "pause: 9 C an hour, the clocks go on and the response test starts from the present level (mean of the last 5 minutes)");
+    }
+    /* reading noise and a step at the zone's own heater switching must not keep the wait alive for a kiln that no longer climbs: single readings would (3 C noise + 8 C step = up to 11 C between two readings) */
+    lb2_setup(false, false, true);
+    s_exec.zones[0].actual_c = 500.0f; s_exec.lb_t0_c = 900.0f; leadback_resumed(); s_exec.lb_run_s = 100.0f;
+    {
+        unsigned rs = 12404u; bool alive = true; /* this seed and phase: the last reading is 10.5 C over the first one (a single reading would keep the wait alive), the 5 minute means differ by 0.3 C */
+        for (unsigned s = 0; s < 3600u / 10u && alive; s++) {
+            rs = rs * 1664525u + 1013904223u;
+            const float noise = ((float)((rs >> 8) & 0xFFFFu) / 65535.0f - 0.5f) * 3.0f; /* 3 C peak to peak */
+            const float step = ((s / 3u) % 2u == 1u) ? 8.0f : 0.0f; /* the heater switching: 8 C higher while on */
+            s_exec.zones[0].actual_c = 500.0f + noise + step;
+            if (leadback_exec_tick(ok, ex_none, 10.0f) || (!s_exec.lb_reheat && s < 359u)) alive = false;
+        }
+        TEST_CHECK(!s_exec.lb_reheat && s_exec.lb_run_s > 100.0f, "pause: a flat kiln with 3 C noise and 8 C switching steps: the wait ends after the hour, not kept alive by a single reading");
+    }
+    /* a thermocouple drop (no reading, NaN) in the first or in the last 5 minutes of a window: the ticks without a reading are left out, the wait goes on for a kiln that climbs 60 C an hour */
+    for (unsigned k = 0; k < 3u; k++) {
+        lb2_setup(false, false, true);
+        s_exec.lb_t0_c = 900.0f; leadback_resumed(); s_exec.lb_run_s = 100.0f;
+        const unsigned from = k == 0u ? 60u : (k == 1u ? 3400u : 0u), len = k == 2u ? 400u : 60u; /* k 2: no reading in all of the first 5 minutes: that window says nothing, the next one is taken */
+        for (unsigned s = 0; s < 3600u; s++) { s_exec.zones[0].actual_c = (s >= from && s < from + len) ? NAN : 500.0f + (float)s / 60.0f; s_exec.zones[1].actual_c = s_exec.zones[2].actual_c = NAN; (void)leadback_exec_tick(ok, ex_none, 1.0f); }
+        TEST_CHECK(s_exec.lb_reheat && s_exec.lb_run_s == 100.0f && s_exec.lb_t0_c == 900.0f, "pause: a thermocouple drop inside the first or last 5 minutes of a window does not end the wait of a climbing kiln");
+    }
+    lb2_setup(false, false, true); s_exec.lb_t0_c = 900.0f; leadback_resumed();
+    for (unsigned s = 0; s < 3600u; s++) { s_exec.zones[0].actual_c = (s >= 60u && s < 120u) ? NAN : 500.0f; s_exec.zones[1].actual_c = s_exec.zones[2].actual_c = NAN; (void)leadback_exec_tick(ok, ex_none, 1.0f); }
+    TEST_CHECK(!s_exec.lb_reheat && s_exec.lb_t0_c == 500.0f, "pause: a flat kiln with the same drop: the window still counts, the wait ends after the hour");
+    /* a second pause inside the wait: the kiln cooled again, the window starts again (without that the last 5 minutes would be compared with the first ones before the second pause) */
+    lb2_setup(false, false, true); s_exec.lb_t0_c = 900.0f; leadback_resumed();
+    for (unsigned s = 0; s < 3000u; s++) { s_exec.zones[0].actual_c = 600.0f + (float)s / 60.0f; (void)leadback_exec_tick(ok, ex_none, 1.0f); }
+    leadback_resumed();
+    for (unsigned s = 0; s < 3600u; s++) { s_exec.zones[0].actual_c = 450.0f + (float)s / 60.0f; (void)leadback_exec_tick(ok, ex_none, 1.0f); }
+    TEST_CHECK(s_exec.lb_reheat && s_exec.lb_t0_c == 900.0f, "pause: a second pause inside the wait starts a new window, the wait goes on for a kiln that climbs");
+    lb2_setup(false, false, true); s_exec.lb_t0_c = 900.0f; leadback_resumed();
+    for (unsigned s = 0; s < 7200u; s++) { s_exec.zones[1].actual_c = 520.0f + (float)s / 60.0f; s_exec.zones[2].actual_c = 510.0f + (float)s / 60.0f; s_exec.zones[0].actual_c = s < 1000u ? 500.0f + (float)s / 60.0f : NAN; (void)leadback_exec_tick(ok, ex_none, 1.0f); }
+    TEST_CHECK(s_exec.lb_reheat && s_exec.lb_t0_c == 900.0f, "pause: the zone's thermocouple is lost for good while the kiln heats back up: the other zones show the climb, the wait goes on");
+    lb2_setup(false, false, true); s_exec.lb_t0_c = 900.0f; leadback_resumed(); for (uint8_t zi = 0; zi < 3; zi++) s_exec.zones[zi].actual_c = NAN;
+    for (unsigned s = 0; s < 3600u; s++) (void)leadback_exec_tick(ok, ex_none, 1.0f);
+    TEST_CHECK(!s_exec.lb_reheat && isfinite(s_exec.lb_t0_c), "pause: a kiln with no reading at all does not hold the clocks for ever, the reference stays a number");
+    /* M4: `deferred` stays until the next start; the line about the longer firing only while climbing or waiting */
+    {
+        thermal_guard_state_t gs; profile_exec_weak_release_t wr;
+        g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); s_exec.lb_deferred_run = false;
+        TEST_CHECK(!finish_short_plateau_end(0, &gs, false, 1020.0f) && s_exec.lb_deferred_run && leadback_latched(), "deferral: the run flag is set");
+        s_exec.state = PROFILE_EXEC_RUNNING; s_exec.dwelling = false; s_exec.ramp_lock_held = true; s_exec.arrival_gate_waited = false; s_exec.zones[0].lead_backoff_c = 0.0f;
+        profile_executor_get_weak_release(&wr);
+        TEST_CHECK(wr.lb_deferred && wr.lb_wait, "status: climbing after the deferral: deferred and waiting");
+        s_exec.dwelling = true; s_exec.arrival_gate_waited = false;
+        profile_executor_get_weak_release(&wr);
+        TEST_CHECK(wr.lb_deferred && wr.lb_wait, "L5: status: a hold stopped by the ramp lock: waiting (the same test as the executor's)");
+        s_exec.ramp_lock_held = false;
+        profile_executor_get_weak_release(&wr);
+        TEST_CHECK(wr.lb_deferred && !wr.lb_wait, "status: a timed hold: deferred, not waiting");
+        s_exec.arrival_gate_waited = true;
+        profile_executor_get_weak_release(&wr);
+        TEST_CHECK(wr.lb_deferred && wr.lb_wait, "status: a hold that waits for a zone: waiting");
+        s_exec.state = PROFILE_EXEC_PAUSED;
+        profile_executor_get_weak_release(&wr);
+        TEST_CHECK(wr.lb_deferred && !wr.lb_wait, "status: paused: not waiting");
+        s_exec.state = PROFILE_EXEC_RUNNING;
+        exec_enter_terminal_state(PROFILE_EXEC_DONE);
+        profile_executor_get_weak_release(&wr);
+        TEST_CHECK(wr.lb_deferred && !wr.lb_wait && !leadback_latched() && s_exec.lb_deferred_run, "status: after the end the flag is kept (the thermocouple hint), the latch and the line are gone");
+        s_exec.lb_deferred_run = false;
+    }
+    /* L2: a cone offset change between two hourly looks gives no rate */
+    lb2_setup(false, false, true);
+    s_exec.lb_run_s = 43199.0f; s_exec.lb_need_s = 3599.0f;
+    { double fn = 0.0, fg = 0.0; (void)exec_stall_heat_work(&s_exec, 0, &fn, &fg);
+      s_exec.lb_f_prev[0] = fn + 0.5 * (fg - fn); /* "falling": the heat work now is under the last look's, so a negative rate would be read as never */
+      s_exec.lb_off_prev[0] = weak_release_zone_offset_c(&s_exec, 0) + 5.0f; /* the offset was different at the last look */
+      TEST_CHECK(!leadback_exec_tick(ok, ex_none, 1.0f) && s_exec.state == PROFILE_EXEC_RUNNING && s_exec.lb_f_prev[0] == fn, "cone offset change: no rate from this look, no end by the 12 h rule");
+      lb2_setup(false, false, true);
+      s_exec.lb_run_s = 43199.0f; s_exec.lb_need_s = 3599.0f; s_exec.lb_f_prev[0] = fn + 0.5 * (fg - fn);
+      s_exec.lb_off_prev[0] = weak_release_zone_offset_c(&s_exec, 0);
+      TEST_CHECK(leadback_exec_tick(ok, ex_none, 1.0f) && s_exec.state == PROFILE_EXEC_DONE, "cone offset unchanged: the same falling figure ends (control)");
+      TEST_CHECK(s_exec.wzr.reason == WZR_SLOW_END && s_exec.wzr.end_z1 != 0u, "M2: the 12 h end has its own reason (slow_end)"); }
+}
+
 /* STALLEND: exec_stall_heat_work() gives the stall end the same heat work and the same goal as the peak-hold heat-work end. */
 static void test_stallend_heat_work_figures(void)
 {
@@ -16635,16 +17062,22 @@ static void test_stallend_live_edit_resets_window(void)
     for (uint8_t zi = 0; zi < 3; zi++) { s_exec.zones[zi].duty = 1.0f; s_exec.zones[zi].tc_held = false; s_exec.zones[zi].actual_c = 1000.0f; s_exec.zones[zi].rt_active = false; s_exec.zones[zi].faulted = false; }
     memset(&s_exec.witness, 0, sizeof s_exec.witness);
     TEST_CHECK(!se_exec_run(3000.0f, ok) && s_exec.stall_end.n == 5, "setup: five buckets collected");
+    s_exec.lb_seg = 1u; s_exec.lb_verdict_mask = 0x03u; /* LEADBACK review: a deferral happened before the edit */
+    s_exec.lb_f_prev[0] = 5.0; s_exec.lb_need_s = 1800.0f;
     static profile_t cand;
     cand = s_exec.profile;
     arm_live_edit_pickup(&cand);
     reload_live_profile_if_changed();
     TEST_CHECK(s_exec.live_edit_last_refusal.valid == false && s_exec.stall_end.n == 5, "an identical re-save: the window is kept");
+    TEST_CHECK(s_exec.lb_seg == 1u && s_exec.lb_verdict_mask == 0x03u, "LEADBACK: an identical re-save keeps the latch and the remembered verdict");
+    TEST_CHECK(s_exec.lb_f_prev[0] == 5.0 && s_exec.lb_need_s == 1800.0f, "L4: an identical re-save keeps the hourly heat-work sample");
     cand.segments[0].target_c += 10.0f;
     arm_live_edit_pickup(&cand);
     reload_live_profile_if_changed();
     TEST_CHECK(s_exec.profile.segments[0].target_c == cand.segments[0].target_c, "the edit of the peak was adopted");
     TEST_CHECK(s_exec.stall_end.n == 0 && !s_exec.stall_end.open, "the plan changed: the window is empty");
+    TEST_CHECK(s_exec.lb_verdict_mask == 0u && s_exec.lb_seg == 1u, "LEADBACK: an edit of the plan clears the remembered verdict (it was about the old plan); the latch stays, one deferral per run");
+    TEST_CHECK(s_exec.lb_f_prev[0] < 0.0 && s_exec.lb_need_s == 0.0f, "L4: an edit of the plan clears the hourly heat-work sample and its clock");
     s_exec.live_edit_generation = live_profile_generation();
 }
 
@@ -25122,6 +25555,9 @@ void run_test_profile_executor_prestart(void)
     test_finish_short_drift_end();
     test_finish_short_g1_end();
     test_g4climb_executor();
+    test_leadback_defer();
+    test_leadback_review();
+    test_leadback_review2();
     test_c10g4_executor();
     test_stallend_executor();
     test_stallend_exec_tick();

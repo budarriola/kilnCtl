@@ -1,0 +1,2 @@
+key,plant,cone,pwr,ct,slip,zone,seed,fault,state,detail,trip_h,trip_zone,end_h,cones,peak,ons,flips,inj
+large_wt85_10_0.9_1_8.0_0_z0,large_wt85,10,0.9,1,8.0,0,0,,FAULT,guard 1 (G1 heating failed),32.675,2,32.675,-0.67/-1.35/-1.47,1237/1230/1225,3696,48,1

@@ -1,0 +1,2 @@
+key,plant,cone,pwr,ct,slip,zone,seed,fault,state,detail,trip_h,trip_zone,end_h,cones,peak,ons,flips,inj
+large_wt85_10_0.9_1_0_0_slide021000_z0,large_wt85,10,0.9,1,0,0,0,slide02:1000,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,28.578,+6.96/-3.40/-5.02,1329/1181/1161,3546,220,1

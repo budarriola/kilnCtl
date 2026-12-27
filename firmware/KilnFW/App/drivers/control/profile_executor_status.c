@@ -561,6 +561,7 @@ bool profile_executor_resume(void)
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) { s_exec.zones[zi].cs_ref_valid = false; s_exec.zones[zi].cs_falling = false; s_exec.zones[zi].cs_falling_n = 0; }
     s_exec.state = PROFILE_EXEC_RUNNING;
     s_exec.pause_reason[0] = '\0';
+    leadback_resumed();
     stallend_reset(&s_exec.stall_end); /* STALLEND: the kiln may have cooled while paused; the buckets from before the pause are no evidence about the readings after it */
     run_snapshot_buf_t resume_snap;
     capture_run_snapshot(&resume_snap);
@@ -1787,6 +1788,9 @@ void profile_executor_get_weak_release(profile_exec_weak_release_t *out)
     if (s_exec.lock != NULL) xSemaphoreTake(s_exec.lock, portMAX_DELAY);
     out->hold_heat_end_s = s_exec.hh_end_s;
     out->exec_state = (uint8_t)s_exec.state;
+    out->lb_deferred = s_exec.lb_deferred_run;
+    out->lb_wait = s_exec.lb_seg != 0u && s_exec.state == PROFILE_EXEC_RUNNING && (leadback_waiting() || (!s_exec.dwelling && !exec_guard_sp_cooling(&s_exec, &s_exec.zones[0]))); /* L5: waiting (the same test as the executor's), or climbing in a ramp; not a timed hold, not a cool */
+    out->lb_zone = s_exec.lb_zone;
     out->held_s = s_exec.wzr.released ? s_exec.wzr.rel_held_s : s_exec.wzr.held_s;
     if (s_exec.wzr.released) {
         out->mask = s_exec.wzr.rel_mask;
@@ -1795,7 +1799,7 @@ void profile_executor_get_weak_release(profile_exec_weak_release_t *out)
         out->e = s_exec.wzr.rel_e;
         out->s = s_exec.wzr.rel_s;
         for (uint8_t zi = 0; zi < 3u; zi++) { out->short_c[zi] = s_exec.wzr.short_c[zi]; out->held_min_z[zi] = s_exec.wzr.held_min_z[zi]; }
-        if ((s_exec.wzr.reason == WZR_PLATEAU_END || s_exec.wzr.reason == WZR_HEATWORK_END) && s_exec.wzr.end_z1 != 0u) out->zone = (int8_t)(s_exec.wzr.end_z1 - 1u); /* NOCTHOT M1: the zone that tripped (its reading is e), not the lowest bit of the widened check mask */
+        if ((s_exec.wzr.reason == WZR_PLATEAU_END || s_exec.wzr.reason == WZR_HEATWORK_END || s_exec.wzr.reason == WZR_OVERFIRE_END || s_exec.wzr.reason == WZR_SLOW_END) && s_exec.wzr.end_z1 != 0u) out->zone = (int8_t)(s_exec.wzr.end_z1 - 1u); /* NOCTHOT M1: the zone that tripped (its reading is e), not the lowest bit of the widened check mask */
         else for (uint8_t zi = 0; zi < 8u; zi++) {
             if (s_exec.wzr.last_mask & (1u << zi)) {
                 out->zone = (int8_t)zi; /* lowest zone of the LATEST release (reason, E, S, held describe it); the mask names every released zone */

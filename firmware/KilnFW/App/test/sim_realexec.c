@@ -883,6 +883,18 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
                 log(hw[0].f[row->xc >= 0 ? row->xc : row->cone] / tail_planf) / (row->lpc > 0.0 ? row->lpc : 1.0), log(hw[1].f[row->xc >= 0 ? row->xc : row->cone] / tail_planf) / (row->lpc > 0.0 ? row->lpc : 1.0), log(hw[2].f[row->xc >= 0 ? row->xc : row->cone] / tail_planf) / (row->lpc > 0.0 ? row->lpc : 1.0)); ph_seg = (int)s_exec.segment_index; ph_fin = s_exec.wzr_finish_req; ph_low = s_exec.wzr_lowered; }
         }
         (void)prev_target;
+        { static bool lbp = false; if (s_exec.lb_seg != 0u && !lbp) printf("LBDEFER t %.0f s zone %d\n", t, (int)s_exec.lb_zone); lbp = s_exec.lb_seg != 0u; } /* LEADBACK round 3 review: when the verdict was deferred (the fault rows after a deferral are timed from it) */
+        { /* LEADBACK round 3 third review (default off): RX_PWRDROP_AFTER_DEFER_S=<s> RX_PWRDROP_X=<f>: that many seconds after the deferral every element's power is scaled once by f (the supply or the elements weaken after the longer firing began) */
+            static double pd_t0; static bool pd_done;
+            if (t < 1.5) pd_t0 = -1.0, pd_done = false;
+            if (pd_t0 < 0.0 && s_exec.lb_seg != 0u) pd_t0 = t;
+            const bool pd_trig = (getenv("RX_PWRDROP_AFTER_DEFER_S") && pd_t0 >= 0.0 && t - pd_t0 >= atof(getenv("RX_PWRDROP_AFTER_DEFER_S"))) || (getenv("RX_PWRDROP_AFTER_RESUME_S") && g_pg_tr >= 0.0 && t - g_pg_tr >= atof(getenv("RX_PWRDROP_AFTER_RESUME_S"))); /* ... or that many seconds after the resume of the RX_PAUSE_S pause */
+            if (!pd_done && pd_trig) {
+                pd_done = true;
+                for (int pz = 0; pz < s_pc.zone_count; pz++) s_pc.zone[pz].plant.heater_power_w *= getenv("RX_PWRDROP_X") ? (float)atof(getenv("RX_PWRDROP_X")) : 1.0f;
+                printf("PWRDROP t %.0f s x %s\n", t, getenv("RX_PWRDROP_X") ? getenv("RX_PWRDROP_X") : "1");
+            }
+        }
         if ((fault != RXF_NONE && !injected) && (getenv("RX_FAULT_PAUSE") ? (g_pg_tp >= 0.0 && t - g_pg_tp >= atof(getenv("RX_FAULT_PAUSE"))) : getenv("RX_FAULT_RESUME") ? (g_pg_tr >= 0.0 && t - g_pg_tr >= atof(getenv("RX_FAULT_RESUME"))) : getenv("RX_FAULT_T") ? (t >= atof(getenv("RX_FAULT_T"))) : (getenv("RX_FAULT_HOLD") ? (s_exec.state == PROFILE_EXEC_RUNNING && (int)s_exec.segment_index == peak_seg && s_exec.dwelling && (hold_t0 < 0.0 ? (hold_t0 = t, 0.0) : t - hold_t0) >= fault_delay_s) : (s_ps.zone[fault_zone].sensor_node_c >= fault_at_c)))) {
             injected = true, inj_t = t, g_rx_inj_t = t, stuck_c = s_exec.target_c - (getenv("RX_STUCK_BELOW_C") ? (float)atof(getenv("RX_STUCK_BELOW_C")) : 10.0f); if (getenv("RX_STUCK_AT_INJ")) stuck_c = sim_max31856_quantize_tc(sim_kiln_reading_c(&s_ps, &s_pc, fault_zone)); /* NOCTHOT H1 study (default off): RX_FAULT=nstuck sticks (with noise) at the zone's own reading at the injection, not at the setpoint minus RX_STUCK_BELOW_C */
             if (fault == RXF_DEAD_ELEMENT) { if (s_shadow) sim_kiln_inject_element_weak(&s_ps2, &s_pc2, fault_zone, 0.0f); sim_kiln_inject_element_weak(&s_ps, &s_pc, fault_zone, 0.0f); s_elem_frac[fault_zone] = 0.0f; }
@@ -919,6 +931,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
                 meas[z] += off;
             }
             if (fault == RXF_TC_OPEN && injected && z == fault_zone && t - inj_t < s_flt_dur_s) meas[z] = NAN;
+            if (getenv("RX_DROP_PERIOD_S") && z == (getenv("RX_DROP_ZONE") ? atoi(getenv("RX_DROP_ZONE")) : 0) && t >= (getenv("RX_DROP_FROM_S") ? atof(getenv("RX_DROP_FROM_S")) : 600.0) && fmod(t - (getenv("RX_DROP_FROM_S") ? atof(getenv("RX_DROP_FROM_S")) : 600.0), atof(getenv("RX_DROP_PERIOD_S"))) < (getenv("RX_DROP_LEN_S") ? atof(getenv("RX_DROP_LEN_S")) : 2.0)) meas[z] = NAN; /* LEADBACK second review (default off): a thermocouple that drops for RX_DROP_LEN_S seconds every RX_DROP_PERIOD_S seconds on zone RX_DROP_ZONE, from RX_DROP_FROM_S */
             if (injected && z == fault_zone && (fault == RXF_NSTUCK || fault == RXF_PULLED || fault == RXF_SLIDE)) {
                 rng = rng * 1664525u + 1013904223u;
                 const float nz3 = ((float)((rng >> 8) & 0xFFFF) / 65535.0f - 0.5f) * 0.6f;
@@ -1110,6 +1123,8 @@ static void rx_report(const rx_row_t *row, const rx_out_t *o)
     if (getenv("RX_J7MARGIN")) printf("J7MARGIN nb %d d90 %.2f wd %.2f rate %.3f\n", s_mg_nb, (double)s_mg_d90, (double)s_mg_wd, (double)s_mg_rate);
     if ((int)s_exec.wzr.reason == 5) printf("FINSHORT guard 1 safety thermocouple end (finished short, no trip) at %.0f s\n", o->t_end_s); /* onezone1a */
     if ((int)s_exec.wzr.reason == 4) printf("FINSHORT guard 4 drift end (finished short, no trip) zone %d at %.0f s\n", (s_exec.wzr.last_mask & 1u) ? 0 : ((s_exec.wzr.last_mask & 2u) ? 1 : 2), o->t_end_s); /* finshort: never printed by dev; tells the new end from a fault */
+    if ((int)s_exec.wzr.reason == 8) printf("FINSHORT lead cap end, 0.30 cone (finished short, no trip) zone %d at %.0f s\n", s_exec.wzr.end_z1 != 0u ? (int)s_exec.wzr.end_z1 - 1 : 2, o->t_end_s); /* LEADBACK round 3 third review (M2): the over-fire end has its own reason */
+    if ((int)s_exec.wzr.reason == 9) printf("FINSHORT 12 h end (finished short, no trip) zone %d at %.0f s\n", s_exec.wzr.end_z1 != 0u ? (int)s_exec.wzr.end_z1 - 1 : 2, o->t_end_s); /* ... and the 12 h rule */
     if ((int)s_exec.wzr.reason == 6) printf("FINSHORT plateau end, guard 4 or 1 (finished short, no trip) zone %d at %.0f s\n", (s_exec.wzr.last_mask & 1u) ? 0 : ((s_exec.wzr.last_mask & 2u) ? 1 : 2), o->t_end_s); /* G4CLIMB: the plateau end; the study drivers read this line */
     if (getenv("RX_G4PEAK")) printf("G4PEAK bot/mid/top %.0f %.0f %.0f s of 600 (unrelieved %.0f %.0f %.0f)\n", s_g4pk_s[0], s_g4pk_s[1], s_g4pk_s[2], s_g4pu_s[0], s_g4pu_s[1], s_g4pu_s[2]);
     printf("DIAG max lag behind target bot/mid/top %.0f %.0f %.0f C; seconds lag>46C %.0f %.0f %.0f; ramp lock %.2f h; stretch %.2f h; arrival wait %.0f s; weak-zone release mask %x; heating-end request at %.3f h; ride-through seen %d%d%d\n", (double)o->max_lag_c[0], (double)o->max_lag_c[1], (double)o->max_lag_c[2],
@@ -1290,7 +1305,7 @@ static bool rx_sc_load_rtmodel(void)
 typedef struct { const char *id; bool dead; float ramp_ceiling; double hours; double cone[3]; int guard; double trip_s; } rx_sc_row_t;
 static int rx_selfcheck(void)
 {
-    if (getenv("RX_PAUSE_S") || getenv("RX_PAUSE_AFTER_FAULT_S") || getenv("RX_STEP_ZONES") || getenv("RX_STEP_STAG_S") || getenv("RX_STEP_FALLS") || getenv("RX_STEP_SIZES") || getenv("RX_SPIKE_C") || getenv("RX_HSTEP_C") || getenv("RX_DIP_C") || getenv("RX_NOCT") || getenv("RX_FAULT_T") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_WEAK_LOSS") || getenv("RX_LOSS_X") || getenv("RX_CT_NOISE_A") || getenv("RX_COIL_W") || getenv("RX_TRACE2") || getenv("RX_NOISE_C") || getenv("RX_PRESET") || getenv("RX_LID_AT_S") || getenv("RX_SUPPLY_AMP") || getenv("RX_RT_AT") || getenv("RX_STEP_C") || getenv("RX_STEP_DUR") || getenv("RX_STEP_FALL_S") || getenv("RX_STEP_REC_S") || getenv("RX_TRACE") || getenv("RX_STRETCH_PCT") || getenv("C10W_BO") || getenv("C10W_CAP") || getenv("C10W_EBIAS") || getenv("C10W_TOPHOLD_MIN") || getenv("CAPG4_MODE") || getenv("RX_G4DBG") || getenv("RX_G4FOLLOW_OFF") || getenv("RX_STUBMODEL") || getenv("RX_RTMODEL") || getenv("RX_G4PEAK") || getenv("RX_CTOT_X") || getenv("RX_SEED") || getenv("RX_START_C") || getenv("RX_NOISE") || getenv("RX_CAL_OFFSET_C")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
+    if (getenv("RX_PAUSE_S") || getenv("RX_PWRDROP_AFTER_DEFER_S") || getenv("RX_PWRDROP_AFTER_RESUME_S") || getenv("RX_PAUSE_AFTER_FAULT_S") || getenv("RX_STEP_ZONES") || getenv("RX_STEP_STAG_S") || getenv("RX_STEP_FALLS") || getenv("RX_STEP_SIZES") || getenv("RX_SPIKE_C") || getenv("RX_HSTEP_C") || getenv("RX_DIP_C") || getenv("RX_NOCT") || getenv("RX_FAULT_T") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_WEAK_LOSS") || getenv("RX_LOSS_X") || getenv("RX_CT_NOISE_A") || getenv("RX_COIL_W") || getenv("RX_TRACE2") || getenv("RX_NOISE_C") || getenv("RX_PRESET") || getenv("RX_LID_AT_S") || getenv("RX_SUPPLY_AMP") || getenv("RX_RT_AT") || getenv("RX_STEP_C") || getenv("RX_STEP_DUR") || getenv("RX_STEP_FALL_S") || getenv("RX_STEP_REC_S") || getenv("RX_TRACE") || getenv("RX_STRETCH_PCT") || getenv("C10W_BO") || getenv("C10W_CAP") || getenv("C10W_EBIAS") || getenv("C10W_TOPHOLD_MIN") || getenv("CAPG4_MODE") || getenv("RX_G4DBG") || getenv("RX_G4FOLLOW_OFF") || getenv("RX_STUBMODEL") || getenv("RX_RTMODEL") || getenv("RX_G4PEAK") || getenv("RX_CTOT_X") || getenv("RX_SEED") || getenv("RX_START_C") || getenv("RX_NOISE") || getenv("RX_CAL_OFFSET_C")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
     _putenv("RX_QUIET=1");
     /* ramp_ceiling: the zone max ramp for the row (the BRTF6 plans carry 316 C/h, over the owner kiln's 300) */
     static const rx_sc_row_t rows[] = {
@@ -1308,7 +1323,7 @@ static int rx_selfcheck(void)
         s_ctot_x_sc = rows[k].guard == 9 ? 1.1f : 1.0f;
         if (!rx_make_phase1(rows[k].id, &row) || !rx_fire(&row, rows[k].dead ? RXF_DEAD_ELEMENT : RXF_NONE, 2, 600.0f, &o)) { printf("  FAIL %s did not start\n", rows[k].id); s_sc_fail++; continue; }
         s_ctot_x_sc = 1.0f;
-        printf("selfcheck %s: end %.0f s hold end %.3f h finished %d faulted %d cone %+.2f %+.2f %+.2f trips %d\n", rows[k].id, o.t_end_s, o.t_hold_end_s / 3600.0, (int)o.finished, (int)o.faulted, o.off_end[0], o.off_end[1], o.off_end[2], s_ntrip);
+        printf("selfcheck %s: end %.0f s hold end %.3f h finished %d faulted %d cone %+.2f %+.2f %+.2f trips %d end reason %d finish_short %d\n", rows[k].id, o.t_end_s, o.t_hold_end_s / 3600.0, (int)o.finished, (int)o.faulted, o.off_end[0], o.off_end[1], o.off_end[2], s_ntrip, (int)s_exec.wzr.reason, (int)s_exec.finish_short_run);
         rx_sc_true("executor reads exactly the published reading every second (no delay, zones 0 and 2)", o.read_mismatch == 0);
         printf("  first relay-on seconds %.0f %.0f %.0f\n", o.first_on_s[0], o.first_on_s[1], o.first_on_s[2]);
         /* the 60 s window stagger (profile_executor_run.c:1158): the three zones' first on-edges sit at fixed phases of the window, zone 1 39 s and zone 2 19 s after zone 0 (mod 60); with no stagger all three are 0 */
@@ -1365,7 +1380,7 @@ static int rx_selfcheck(void)
         s_variant = (sim_owner_real_t)0;
         g4follow_hits = 0, g4follow_zone = -1, g4follow_calls = 0;
         const bool started = rx_make_phase1("brtf6slow", &row) && rx_fire(&row, RXF_SLIDE, 0, 1000.0f, &o);
-        printf("selfcheck g4follow: end %.0f s finished %d faulted %d calls %d hand-offs %d\n", o.t_end_s, (int)o.finished, (int)o.faulted, g4follow_calls, g4follow_hits);
+        printf("selfcheck g4follow: end %.0f s finished %d faulted %d calls %d hand-offs %d end reason %d finish_short %d\n", o.t_end_s, (int)o.finished, (int)o.faulted, g4follow_calls, g4follow_hits, (int)s_exec.wzr.reason, (int)s_exec.finish_short_run);
         rx_sc_true("g4follow: the slide row started", started);
         rx_sc_true("g4follow: the guard 4 drift trip reaches g4follow_try through the executor tick (call site pinned)", started && g4follow_calls == 1);
         rx_sc_true("g4follow: no stored model, no hand-off", started && g4follow_hits == 0);

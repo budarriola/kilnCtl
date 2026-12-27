@@ -1204,6 +1204,9 @@ static void reload_live_profile_if_changed(void)
                 candidate->segments[s_exec.segment_index].target_c);
         }
         if (profile_live_pickup_plan_changed(&s_exec.profile, candidate)) {
+            s_exec.lb_verdict_mask = 0; /* LEADBACK round 3: a remembered verdict was about the old plan; the latch stays (one deferral per run) */
+            for (uint8_t lz = 0; lz < MAX31856_CHANNEL_COUNT; lz++) s_exec.lb_f_prev[lz] = -1.0; /* L4: the last hourly heat-work sample was about the old plan: the next hourly rate must not mix two plans */
+            s_exec.lb_need_s = 0.0f;
             stallend_reset(&s_exec.stall_end); /* STALLEND: the stored heat work belongs to the old plan and firing cone; the 3 h window starts again on an edited plan */
         }
         s_exec.profile = *candidate;
@@ -2991,6 +2994,8 @@ void executor_task_entry(void *arg)
                 if (finish_short_drift_end(zi, &z->guard_state) || finish_short_g1_end(zi, &z->guard_state, gin.ct_evidence, gin.measurement_c, gin.lead_c) ||
                     finish_short_plateau_end(zi, &z->guard_state, gin.ct_evidence, gin.measurement_c)) {
                     run_faulted_this_tick = true; /* finshort: ends the loop and the tick like a trip does, but the run ends DONE (see the breadcrumb below) */
+                } else if (leadback_deferred_take()) {
+                    /* LEADBACK round 3: a finish-short verdict was deferred (the lead back-off withheld heat from a zone under its setpoint): the trip is cleared, the back-off is latched off, the firing carries on */
                 } else if (escalate_guard_trip(zi, z->guard_state.reason, z->guard_state.detail)) {
                     run_faulted_this_tick = true;
                 }
@@ -3199,6 +3204,9 @@ void executor_task_entry(void *arg)
             }
         }
 
+        if (!run_faulted_this_tick && leadback_exec_tick(sensor_ok, zone_guard_exempt, dt_s)) {
+            run_faulted_this_tick = true; /* LEADBACK review: the released kiln did not answer, or runs on too long: finished short */
+        }
         if (!run_faulted_this_tick && stallend_exec_tick(sensor_ok, zone_guard_exempt, dt_s)) {
             run_faulted_this_tick = true; /* STALLEND: ends the tick like a finished-short guard end does (breadcrumb below) */
         }

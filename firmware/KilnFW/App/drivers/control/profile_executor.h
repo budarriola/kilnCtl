@@ -959,6 +959,9 @@ typedef struct {
     uint16_t held_min_z[3]; /* WZNOTE: per released zone, how long the firing had been waiting when it released it, whole minutes */
     int16_t short_c[3]; /* WZNOTE: per released zone, the shortfall at its release (setpoint minus the displayed reading, whole C) */
     uint16_t hold_heat_end_s; /* peakfix part H: this run's peak hold ended on heat work after this many seconds from the first arrival of every driving zone (0 = it did not) */
+    bool lb_deferred;   /* LEADBACK round 3: a finish-short verdict was deferred in this run (the lead back-off is off for the rest of the run); not a fault; kept after the run has ended until the next start */
+    uint8_t lb_zone;    /* the zone of that verdict (valid while lb_deferred) */
+    bool lb_wait;       /* second review M4/L3: the firing is running after the deferral and still climbing or waiting for a zone (not in a timed hold, not in a programmed cool): the dashboard line about the longer firing shows only then */
     uint8_t exec_state; /* profile_exec_state_t read under the same lock as the fields above (finshort: the telemetry end note must not mix a state and a release of two different moments) */
 } profile_exec_weak_release_t;
 void profile_executor_get_weak_release(profile_exec_weak_release_t *out);

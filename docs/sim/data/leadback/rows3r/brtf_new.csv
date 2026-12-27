@@ -1,0 +1,39 @@
+key,state,detail,trip_h,end_h,cones,peak
+brtf6slow_x1.0_healthy_z0_-,FINISHED,,,10.043,-0.40/-0.47/-0.37,1187/1189/1187
+brtf6slow_x1.0_slide0.05_z0_1000,FINISHED,,,10.119,-0.02/-0.45/-0.43,1200/1189/1180
+brtf6slow_x1.0_slide0.05_z1_1000,FINISHED,,,9.707,-0.38/-0.00/-0.35,1189/1204/1191
+brtf6slow_x1.0_slide0.05_z2_1000,FINISHED,,,7.828,-0.64/-0.37/-0.44,1192/1202/1199
+brtf6slow_x1.0_slide0.1_z0_1000,FINISHED,,,9.886,+0.64/-0.46/-0.44,1213/1188/1183
+brtf6slow_x1.0_slide0.1_z1_1000,FINSHORT,"guard 4 drift end (finished short, no trip)",,10.340,-0.66/+0.30/-0.72,1172/1204/1166
+brtf6slow_x1.0_slide0.1_z2_1000,FINISHED,,,9.353,-0.44/-0.41/+0.46,1185/1189/1207
+brtf6slow_x1.0_slide0.2_z0_1000,FINISHED,,,9.686,+2.14/-0.46/-0.32,1239/1191/1190
+brtf6slow_x1.0_slide0.2_z1_1000,FINSHORT,"guard 4 drift end (finished short, no trip)",,9.945,-0.79/+1.56/-0.83,1164/1219/1165
+brtf6slow_x1.0_slide0.2_z2_1000,FINISHED,,,9.094,-0.59/-0.32/+1.22,1167/1175/1210
+brtf6slow_x1.0_slide0.3_z0_1000,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,9.406,+1.73/-0.87/-0.89,1232/1178/1175
+brtf6slow_x1.0_slide0.3_z1_1000,FINSHORT,"guard 4 drift end (finished short, no trip)",,7.879,-1.84/-0.51/-1.83,1144/1194/1146
+brtf6slow_x1.0_slide0.3_z2_1000,FAULT,guard 4 (G4 drift),8.467,8.467,-1.53/-1.25/-0.07,1139/1146/1194
+brtf6slow_x1.0_slide0.1_z0_hold,FINISHED,,,10.043,-0.40/-0.47/-0.37,1187/1189/1187
+brtf6slow_x1.0_slide0.1_z1_hold,FINISHED,,,10.043,-0.40/-0.47/-0.37,1187/1189/1187
+brtf6slow_x1.0_slide0.1_z2_hold,FINISHED,,,10.043,-0.40/-0.47/-0.37,1187/1189/1187
+brtf6slow_x1.0_slide0.3_z0_hold,FINISHED,,,10.043,-0.40/-0.47/-0.37,1187/1189/1187
+brtf6slow_x1.0_slide0.3_z1_hold,FINISHED,,,10.043,-0.40/-0.47/-0.37,1187/1189/1187
+brtf6slow_x1.0_slide0.3_z2_hold,FINISHED,,,10.043,-0.40/-0.47/-0.37,1187/1189/1187
+brtf6slow_x1.1_healthy_z0_-,FINSHORT,"guard 4 drift end (finished short, no trip)",,9.590,-0.94/-1.00/-1.06,1171/1173/1165
+brtf6slow_x1.1_slide0.05_z0_1000,FINISHED,,,10.043,-0.01/-0.47/-0.38,1202/1191/1188
+brtf6slow_x1.1_slide0.05_z1_1000,FINISHED,,,10.179,-0.40/-0.06/-0.45,1186/1202/1183
+brtf6slow_x1.1_slide0.05_z2_1000,FINISHED,,,11.103,-0.39/-0.46/+0.21,1174/1179/1191
+brtf6slow_x1.1_slide0.1_z0_1000,FINSHORT,"guard 4 drift end (finished short, no trip)",,8.809,-1.28/-1.63/-1.81,1158/1150/1139
+brtf6slow_x1.1_slide0.1_z1_1000,FINISHED,,,11.280,-0.41/+1.01/-0.45,1175/1213/1175
+brtf6slow_x1.1_slide0.1_z2_1000,FINISHED,,,8.709,-0.62/-0.35/-0.14,1185/1194/1202
+brtf6slow_x1.1_slide0.2_z0_1000,FINISHED,,,10.546,+2.50/-0.48/-0.38,1240/1185/1183
+brtf6slow_x1.1_slide0.2_z1_1000,FINSHORT,"guard 4 drift end (finished short, no trip)",,9.563,-1.22/+0.11/-1.24,1154/1204/1156
+brtf6slow_x1.1_slide0.2_z2_1000,FINISHED,,,9.929,-0.60/-0.33/+1.34,1171/1186/1210
+brtf6slow_x1.1_slide0.3_z0_1000,FINSHORT,"guard 4 drift end (finished short, no trip)",,8.393,-0.63/-1.82/-2.03,1191/1147/1135
+brtf6slow_x1.1_slide0.3_z1_1000,FINSHORT,"guard 4 drift end (finished short, no trip)",,8.596,-2.05/-0.55/-2.09,1130/1186/1132
+brtf6slow_x1.1_slide0.3_z2_1000,FAULT,guard 4 (G4 drift),8.979,8.979,-1.68/-1.38/-0.18,1133/1140/1189
+brtf6slow_x1.1_slide0.1_z0_hold,FINSHORT,"guard 4 drift end (finished short, no trip)",,9.590,-0.94/-1.00/-1.06,1171/1173/1165
+brtf6slow_x1.1_slide0.1_z1_hold,FINSHORT,"guard 4 drift end (finished short, no trip)",,9.590,-0.94/-1.00/-1.06,1171/1173/1165
+brtf6slow_x1.1_slide0.1_z2_hold,FINSHORT,"guard 4 drift end (finished short, no trip)",,9.590,-0.94/-1.00/-1.06,1171/1173/1165
+brtf6slow_x1.1_slide0.3_z0_hold,FINSHORT,"guard 4 drift end (finished short, no trip)",,9.590,-0.94/-1.00/-1.06,1171/1173/1165
+brtf6slow_x1.1_slide0.3_z1_hold,FINSHORT,"guard 4 drift end (finished short, no trip)",,9.590,-0.94/-1.00/-1.06,1171/1173/1165
+brtf6slow_x1.1_slide0.3_z2_hold,FINSHORT,"guard 4 drift end (finished short, no trip)",,9.590,-0.94/-1.00/-1.06,1171/1173/1165

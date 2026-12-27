@@ -102,6 +102,7 @@ class FiringCode(IntEnum):
     WITNESS = 7
     WITNESS_LEARN = 8
     WITNESS_TRIM = 9
+    LEADBACK_DEFER = 11  # LEADBACK round 3: a finish-short verdict was deferred (lead back-off off for the run); zone = the zone of the verdict, note "lb off z2"
     G4_FOLLOW = 10  # g4follow: guard 4 handed a zone that stopped climbing to a peer; zone = that zone, note "g4 stall z2>z1"
 
 

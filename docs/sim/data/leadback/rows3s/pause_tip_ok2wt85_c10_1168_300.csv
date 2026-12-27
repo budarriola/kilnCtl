@@ -1,0 +1,2 @@
+key,plant,cone,pwr,ct,slip,zone,seed,fault,state,detail,trip_h,trip_zone,end_h,cones,peak,ons,flips,inj
+ok2_wt85_10_1.0_1_0.0_0,ok2_wt85,10,1.0,1,0.0,2,0,,FAULT,guard 1 (G1 heating failed),20.424,2,20.424,-6.42/-6.21/-6.53,1165/1167/1163,1689,0,0

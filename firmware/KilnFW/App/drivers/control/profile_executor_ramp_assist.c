@@ -1482,7 +1482,7 @@ void weak_release_lead_tick(s_exec_state_t *ex, const bool *sensor_ok, float dt_
          * held back stays so (it sits below the target because of the back-off) until it is within half the back-off of the lowest reading. */
         const bool keeps_up = (ex->target_c + fminf(z->trim_applied_c, 0.0f) - z->actual_c) <= EXEC_RAMP_LOCK_BAND_C(zi);
         const bool was = (ex->wzr_backoff_mask & (1u << zi)) != 0;
-        if ((cand_now || grace) && near_peak && !ex->at_run && n >= 2 && (elig & (1u << zi)) && !(ex->wzr_cand & (1u << zi)) &&
+        if ((cand_now || grace) && near_peak && !ex->at_run && ex->lb_seg == 0u && n >= 2 && (elig & (1u << zi)) && !(ex->wzr_cand & (1u << zi)) &&
             ((!grace && keeps_up && z->actual_c > low + WZR_LEAD_BACKOFF_C) || (was && z->actual_c > low + 0.5f * WZR_LEAD_BACKOFF_C))) {
             const float sp = zone_base_setpoint_c(z, zi) + z->trim_applied_c;
             const float want = low + WZR_LEAD_BACKOFF_C;

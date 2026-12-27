@@ -529,7 +529,7 @@ void run_test_ui_page_home_graph(void)
         TEST_CHECK(ui_page_home_finish_short_text(true, true, true, false, NULL, 0) == 0, "no buffer: nothing");
         (void)ui_page_home_finish_short_text(true, true, true, false, b, sizeof(b));
         TEST_CHECK(strstr(b, "autotune") == NULL, "the text carries no autotune word");
-        TEST_CHECK(ui_page_home_release_reason_is_early_end(4) && ui_page_home_release_reason_is_early_end(5) && ui_page_home_release_reason_is_early_end(6) && ui_page_home_release_reason_is_early_end(7) &&
+        TEST_CHECK(ui_page_home_release_reason_is_early_end(4) && ui_page_home_release_reason_is_early_end(5) && ui_page_home_release_reason_is_early_end(6) && ui_page_home_release_reason_is_early_end(7) && ui_page_home_release_reason_is_early_end(8) && ui_page_home_release_reason_is_early_end(9) && !ui_page_home_release_reason_is_early_end(10) &&
                        !ui_page_home_release_reason_is_early_end(0) && !ui_page_home_release_reason_is_early_end(1) && !ui_page_home_release_reason_is_early_end(2) && !ui_page_home_release_reason_is_early_end(3),
                    "early ends are the drift, J7, plateau and heat-work release reasons only");
         {   /* STALLEND: the cone was reached (reason 7): the line must not send the user to the elements; the no-current line fits the strip with a 6-letter zone name */
@@ -537,6 +537,10 @@ void run_test_ui_page_home_graph(void)
             TEST_CHECK(ui_page_home_heatwork_end_text(hb, sizeof(hb)) > 0 && strstr(hb, "Cone") != NULL && strstr(hb, "heat is off") == NULL && strstr(hb, "Heat is off") != NULL && strstr(hb, "element") == NULL && strlen(hb) <= 55,
                        "the heat-work end line says the cone was reached and the peak was not, heat is off, no 'check elements', at most 55 chars");
             TEST_CHECK(ui_page_home_heatwork_end_text(NULL, 0) == 0, "no buffer: nothing");
+            TEST_CHECK(ui_page_home_lead_end_text(8, hb, sizeof(hb)) > 0 && strstr(hb, "heat work") != NULL && strstr(hb, "element") == NULL && strlen(hb) <= 55 &&
+                       ui_page_home_lead_end_text(9, hb, sizeof(hb)) > 0 && strstr(hb, "slow") != NULL && strstr(hb, "day") != NULL && strstr(hb, "element") == NULL && strlen(hb) <= 55 &&
+                       ui_page_home_lead_end_text(7, hb, sizeof(hb)) == 0 && ui_page_home_lead_end_text(8, NULL, 0) == 0,
+                       "LEADBACK M2: the 0.30 cone end and the 12 h end have their own LCD line (no 'check elements', at most 55 chars); other reasons give none");
             TEST_CHECK(ui_page_home_no_current_text("Bottom", hb, sizeof(hb)) > 0 && strstr(hb, "Bottom") != NULL && strstr(hb, "no current") != NULL && strstr(hb, "Breaker off") != NULL && strstr(hb, "check element") != NULL && strlen(hb) <= 55,
                        "the no-current line with a 6-letter zone name keeps 'breaker off, check element' inside 55 chars");
             TEST_CHECK(ui_page_home_no_current_text("A very long zone name", hb, sizeof(hb)) > 0 && strstr(hb, "check element") != NULL && strlen(hb) <= 55, "a long zone name is cut to 8 chars so the advice is never cut by the strip");

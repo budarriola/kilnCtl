@@ -447,6 +447,11 @@ static void test_heatwork_end_note(void)
     char tiny[5];
     TEST_CHECK(telemetry_format_heatwork_end_note(tiny, sizeof(tiny), NULL, 2) == 4 && tiny[4] == '\0', "a tiny buffer is truncated and terminated");
     TEST_CHECK(telemetry_format_heatwork_end_note(tiny, 0, NULL, 2) == 0, "cap 0 writes nothing");
+    /* LEADBACK M2: the shared form carries the tags of the 0.30 cone end and the 12 h end */
+    (void)telemetry_format_end_note(n, sizeof(n), NULL, "hwcap", 3);
+    TEST_CHECK(strcmp(n, "hwcap z3") == 0, "LEADBACK: the 0.30 cone end note is hwcap z3");
+    (void)telemetry_format_end_note(big, sizeof(big), "dwc=9s", "slow", 1);
+    TEST_CHECK(strcmp(big, "dwc=9s slow z1") == 0, "LEADBACK: the 12 h end note is slow z1, an existing note kept");
 }
 
 // G4CLIMB: the event note of a plateau end ("plateau z<n>"), an existing dwc= note kept only when both fit.
@@ -507,6 +512,24 @@ static void test_g4_follow_note(void)
     TEST_CHECK(telemetry_format_g4_follow_note(tiny, 0, 2, 1) == 0, "cap 0 writes nothing");
 }
 
+// LEADBACK second review L1: the deferral event is written once per deferral, not again after a pause or at the end.
+static void test_leadback_event_due(void)
+{
+    TEST_SECTION("LEADBACK: the deferral event once per deferral");
+    bool prev = false;
+    TEST_CHECK(!telemetry_leadback_event_due(&prev, false, true) && !prev, "no deferral: no event");
+    TEST_CHECK(telemetry_leadback_event_due(&prev, true, true) && prev, "the flag newly set while running: one event");
+    TEST_CHECK(!telemetry_leadback_event_due(&prev, true, true), "the next poll: no second event");
+    TEST_CHECK(!telemetry_leadback_event_due(&prev, true, false) && prev, "paused (the flag stays set): no event");
+    TEST_CHECK(!telemetry_leadback_event_due(&prev, true, true), "running again after the pause: no second event");
+    TEST_CHECK(!telemetry_leadback_event_due(&prev, true, false) && !telemetry_leadback_event_due(&prev, true, false), "the end of the run (flag kept): no event");
+    TEST_CHECK(!telemetry_leadback_event_due(&prev, false, true) && !prev, "the next run start clears the flag: re-armed");
+    TEST_CHECK(telemetry_leadback_event_due(&prev, true, true), "a deferral in the next run: one event again");
+    prev = false;
+    TEST_CHECK(!telemetry_leadback_event_due(&prev, true, false), "a flag seen while the run is not RUNNING is no event");
+    TEST_CHECK(!telemetry_leadback_event_due(NULL, true, true), "no state, no event");
+}
+
 // B-L3: the autotune event edge. A DONE result restored after a restart is not an event of this boot (it used to log TUNE_STARTED every boot).
 static void test_autotune_event_edge_restored_done_is_silent(void)
 {
@@ -545,6 +568,7 @@ int main(void)
     test_heatwork_end_note();
     test_j7_end_note();
     test_g4_follow_note();
+    test_leadback_event_due();
 
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     return g_test_failures == 0 ? 0 : 1;

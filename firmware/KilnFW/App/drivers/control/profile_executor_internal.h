@@ -1149,6 +1149,27 @@ typedef struct {
     float wzr_lowered_c;       /* weaktop: the lowered shared target of that end */
     float wzr_low_c;           /* weaktop: the lowest usable reading among the held-back candidates at the last tick that had one (the back-off reference) */
     float wzr_nocand_s;        /* weaktop: seconds since the last tick with a held-back candidate (the back-off grace) */
+    uint16_t lb_seg;           /* LEADBACK round 3: segment_index + 1 of the segment in which the (one) deferral of the run happened; used only as the latch (the later segments keep it): non-zero = the lead back-off is latched off for the rest of the RUN (once per run, not per segment); 0 = none (so a zeroed state is unlatched). Cleared at run start and run end, kept over a pause */
+    uint8_t lb_verdict_mask;   /* LEADBACK round 3: the zones whose finish-short verdict was valid when it was deferred, kept for the rest of the run (cleared at run start and end and by a live plan edit): the ramp to hold segment change after a deferral must not void it */
+    uint8_t lb_zone;           /* LEADBACK review: the zone of the deferred verdict; valid while lb_seg != 0 */
+    bool lb_resp_done;         /* the one hour response test was taken */
+    bool lb_reheat;            /* resumed after a pause: the clocks below wait until that zone reads lb_t0_c again, or stops climbing 10 C an hour (see LB_REHEAT_WIN_S) */
+    float lb_t0_c;             /* its 10 minute mean at the deferral (C) */
+    float lb_run_s;            /* RUNNING seconds since the deferral (pauses do not count) */
+    float lb_resp_s;           /* RUNNING seconds since the deferral or since the last reading gap (the response test's clock) */
+    float lb_need_s;           /* RUNNING seconds since the last hourly heat-work look */
+    double lb_f_prev[MAX31856_CHANNEL_COUNT]; /* each zone's heat work at the last look; negative = none */
+    bool lb_deferred_run;      /* second review M4: a verdict was deferred in this run; kept after the run has ended (the thermocouple hint of the end notice needs it), cleared at the next run start; lb_seg is the live latch and is cleared at the end */
+    float lb_off_prev[MAX31856_CHANNEL_COUNT]; /* second review L2: each zone's cone offset at the last hourly look (a changed offset moves the heat work without any heating: that look is not a rate) */
+    bool lb_gap;               /* LEADBACK review: after the deferral, some zone had no usable reading (held, in ride-through or no valid sample) on the last tick: when all read again after a gap of more than LB_GAP_MIN_S the response clock and the hourly heat-work look start again (nothing is judged across a long reading gap) */
+    float lb_gap_s;            /* second review: length of the running reading gap */
+    float lb_over_s;           /* running seconds since the last over-fire look */
+    float lb_reheat_s;         /* running seconds of the present window of the wait after a pause; 0 = the next tick starts one */
+    float lb_reheat_c;         /* the zone's mean reading over the first 5 minutes of that window */
+    float lb_reheat_sum;       /* running sum of the readings of the 5 minute mean being taken (first or last 5 minutes of the window) */
+    uint16_t lb_reheat_n;      /* and their count */
+    uint8_t lb_gap_n;          /* clock restarts by a reading gap since the last judgement */
+    bool lb_defer_tick;        /* LEADBACK round 3: the guard chain of this tick deferred a verdict: the trip is cleared, not escalated */
     float wzr_arr_s[MAX31856_CHANNEL_COUNT]; /* seconds each zone has been not-arrived at the dwell gate (sustained-lag rule for the arrival path) */
     bool hh_arrived;           /* peakfix part H: every driving zone has arrived once in this dwell (latched; cleared at dwell entry, live edit, pause, run start) */
     float hh_wall_s;           /* peakfix part H: seconds of this dwell since that first arrival */
@@ -1717,8 +1738,37 @@ bool finish_short_g1_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, floa
  * as DONE (reason WZR_PLATEAU_END, finish_short, heat off, no fault) when the zone has the plateau shape (profile_executor_plateau.h). Same tick as the trip. `ct_ev` = this tick's gin.ct_evidence, `meas_c` = gin.measurement_c.
  * Must be called with s_exec.lock held. Nothing else about the trip changes: a trip that is not accepted is escalated as before. */
 bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, float meas_c);
+/* LEADBACK round 3 (docs/sim/LEADBACK_STUDY.md Round 3): "the kiln cannot climb" is never concluded while the lead back-off withholds heat from a zone still under its setpoint. leadback_defer_end() is called by a finish-short verdict that
+ * would end the firing: when the back-off is withholding (a zone with an offset of at least 1 C that reads under its setpoint) and no deferral happened in this segment yet, it latches the back-off off for the rest of the segment,
+ * restarts the plateau histories and the stall window, clears `gs` (when given) and returns true: the caller does not end the firing. leadback_verdict_valid(): the zone's deferred verdict stays valid for the rest of the run (the plateau end then
+ * does not ask for the plateau shape; the current, rail, peer and one-zone safety-thermocouple evidence stay). leadback_deferred_take(): the guard chain's flag. Must be called with s_exec.lock held. */
+bool leadback_defer_end(uint8_t zi, thermal_guard_state_t *gs);
+bool leadback_verdict_valid(uint8_t zi);
+bool leadback_latched(void);
+bool leadback_deferred_take(void);
+bool leadback_withholding(void);
+#define LB_RESP_S 3600.0f       /* response test: one hour of running after the deferral ... */
+#define LB_RESP_MIN_C 3.0f      /* ... the zone of the verdict reads at least this much more (healthy releases: 5 to 22 C; a sliding thermocouple: -6 to +1 C) */
+#define LB_CAP_FROM_S 43200.0f  /* run-on limit: from 12 h of running after the deferral ... */
+#define LB_CAP_NEED_S 86400.0f  /* ... the firing goes on only while the slowest driving zone, at its last hour's heat-work rate, needs at most this long */
+#define LB_GAP_MIN_S 60.0f      /* a shorter reading gap restarts nothing */
+#define LB_GAP_RESTARTS 3u      /* restarts of the clocks by reading gaps between two judgements */
+#define LB_REHEAT_WIN_S 3600.0f /* after a pause the clocks wait for the old temperature as long as the zone climbs, in each window this long, ... */
+#define LB_REHEAT_MEAN_S 300.0f /* the climb of a window is the mean of its last 5 minutes minus the mean of its first 5 minutes (single readings carry noise and the steps at the zone's own heater switching) */
+#define LB_REHEAT_MIN_C 10.0f   /* ... at least this much (a kiln that heats back up: 60 to 80 C an hour; near its limit it is back at the old temperature by then) */
+#define LB_OVER_LOOK_S 600.0f   /* the over-fire look: every 10 minutes while the firing waits */
+#define LB_OVER_CONE 0.30       /* the lead cap: a driving zone with this much more heat work than the plan (in cones) ends the wait */
+#define LB_FALL_LIMIT_C (-1.5f) /* a remembered verdict: the zone's own last 10 minute climb is at least this ... */
+#define LB_DROP_C 5.0f          /* ... the reading now is not this much under its last 5 minute mean ... */
+#define LB_PEER_WORSE_C 0.5f    /* ... or at most this much below its peers' and at least LB_PEER_FLOOR_C (sags shared after a 60 s or 600 s thermocouple drop: down to -4.7; next to a dead element: -5.7 and lower) */
+#define LB_PEER_FLOOR_C (-5.0f)
+void leadback_resumed(void); /* resume: the kiln cooled while paused, the clocks wait until it is back */
+bool leadback_exec_tick(const bool *sensor_ok, const bool *exempt, float dt_s); /* one executor tick after a deferral: response test and run-on limit; true = it ended the run finished short */
 /* STALLEND: end the firing finished short (same state and texts as the plateau end, not a fault) because no driving zone climbed in 3 h of full duty under the ramp lock. */
-bool finish_short_stall_end(uint8_t zi, bool goal_reached); /* goal_reached: every driving zone already has the heat work of its goal (reason WZR_HEATWORK_END: the cone was reached, the peak was not) */
+bool finish_short_stall_end(uint8_t zi, bool goal_reached);
+bool finish_short_end_with(uint8_t zi, wzr_reason_t reason, const char *why); /* M2: the same end with the given release reason (WZR_OVERFIRE_END, WZR_SLOW_END, ...) */
+bool leadback_waiting(void); /* L5: the firing waits for the kiln (ramp lock, or a hold at the arrival gate; not a programmed cool) */
+bool finish_short_stall_end_why(uint8_t zi, bool goal_reached, const char *why); /* the same end, the log line names `why` (NULL: the 3 h of full duty under the ramp lock) */ /* goal_reached: every driving zone already has the heat work of its goal (reason WZR_HEATWORK_END: the cone was reached, the peak was not) */
 bool stallend_exec_tick(const bool *sensor_ok, const bool *exempt, float dt_s); /* one executor tick of the stall window; true = it ended the run */
 bool exec_stall_heat_work(s_exec_state_t *ex, uint8_t zi, double *f_now, double *f_goal); /* STALLEND: a zone's heat work now and the goal of the heat-work end; false: not counted */
 /* G12: advance the K4-closed timer (the watchdog task calls it each period; a host sim calls it each simulated second). */

@@ -150,6 +150,7 @@ static void telemetry_log_task(void *arg)
     float lag_prev_held_s[MAX31856_CHANNEL_COUNT] = {0};
     float lag_prev_commanded[MAX31856_CHANNEL_COUNT] = {0};
     float lag_prev_achieved[MAX31856_CHANNEL_COUNT] = {0};
+    bool lb_prev = false; /* LEADBACK round 3: the deferral flag seen at the last poll */
     bool g4f_prev[MAX31856_CHANNEL_COUNT] = {false}; /* g4follow: the hand-off bit seen at the last poll */
 
     for (;;) {
@@ -209,6 +210,21 @@ static void telemetry_log_task(void *arg)
             g4f_prev[zi] = g4;
         }
 
+        if (fst->state == PROFILE_EXEC_RUNNING) { /* LEADBACK round 3: one WARN when a finish-short verdict is deferred (once per run; the flag is cleared at the next run start) */
+            profile_exec_weak_release_t lbw;
+            profile_executor_get_weak_release(&lbw);
+            if (telemetry_leadback_event_due(&lb_prev, lbw.lb_deferred, true)) {
+                char lbnote[EVENT_LOG_NOTE_LEN];
+                snprintf(lbnote, sizeof(lbnote), "lb off z%d", (int)lbw.lb_zone + 1);
+                event_log_emit(LOG_STORE_KIND_FIRING, EVENT_LOG_SEV_WARN, EVENT_LOG_SRC_FIRING, EVENT_CODE_FIRING_LEADBACK_DEFER, lbw.lb_zone, 0, lbnote);
+            }
+        } else {
+            /* a pause (or the end) does not re-arm the event: the flag stays set until the next run start clears it, so it is written once per deferral */
+            profile_exec_weak_release_t lbw;
+            profile_executor_get_weak_release(&lbw);
+            (void)telemetry_leadback_event_due(&lb_prev, lbw.lb_deferred, false);
+        }
+
         int firing_code = firing_event_code_for_transition(firing_prev_state, fst->state);
         if (firing_code >= 0 && telemetry_firing_event_allowed(firing_code, fst->profile_id)) {
             event_log_severity_t sev = (firing_code == EVENT_CODE_FIRING_FAULTED) ? EVENT_LOG_SEV_ERROR
@@ -246,13 +262,9 @@ static void telemetry_log_task(void *arg)
                     note_ptr = firing_note;
                     firing_zone = (uint8_t)fwr.zone;
                     sev = EVENT_LOG_SEV_WARN;
-                } else if (fwr.exec_state == (uint8_t)PROFILE_EXEC_DONE && fwr.reason == (uint8_t)WZR_PLATEAU_END && fwr.zone >= 0) { /* G4CLIMB: a plateau end (guard 4 or guard 1), a warning, no trip */
-                    (void)telemetry_format_plateau_end_note(firing_note, sizeof(firing_note), note_ptr, (int)fwr.zone + 1);
-                    note_ptr = firing_note;
-                    firing_zone = (uint8_t)fwr.zone;
-                    sev = EVENT_LOG_SEV_WARN;
-                } else if (fwr.exec_state == (uint8_t)PROFILE_EXEC_DONE && fwr.reason == (uint8_t)WZR_HEATWORK_END && fwr.zone >= 0) { /* STALLEND: a stalled ramp that had the heat work of its cone, a warning, no trip */
-                    (void)telemetry_format_heatwork_end_note(firing_note, sizeof(firing_note), note_ptr, (int)fwr.zone + 1);
+                } else if (fwr.exec_state == (uint8_t)PROFILE_EXEC_DONE && fwr.zone >= 0 && (fwr.reason == (uint8_t)WZR_PLATEAU_END || fwr.reason == (uint8_t)WZR_HEATWORK_END || fwr.reason == (uint8_t)WZR_OVERFIRE_END || fwr.reason == (uint8_t)WZR_SLOW_END)) { /* G4CLIMB plateau end (guard 4 or 1), STALLEND heat-work end, LEADBACK 0.30 cone end and 12 h end: a warning, no trip; L7: one branch, the tag names the reason */
+                    const char *tag = fwr.reason == (uint8_t)WZR_PLATEAU_END ? "plateau" : fwr.reason == (uint8_t)WZR_HEATWORK_END ? "hwend" : fwr.reason == (uint8_t)WZR_OVERFIRE_END ? "hwcap" : "slow";
+                    (void)telemetry_format_end_note(firing_note, sizeof(firing_note), note_ptr, tag, (int)fwr.zone + 1);
                     note_ptr = firing_note;
                     firing_zone = (uint8_t)fwr.zone;
                     sev = EVENT_LOG_SEV_WARN;

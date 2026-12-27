@@ -529,6 +529,19 @@ static void test_weak_release_json(void)
     buf[o] = '\0';
     TEST_CHECK(o > 0 && strstr(buf, "\"weak_release\":{\"zone\":1,\"mask\":2,\"reason\":\"equal_miss\",\"held_min\":14.0,\"e\":0.350,\"s\":0.340,\"short_c\":[0,38,0],\"held_min_z\":[0,14,0]},") != NULL,
                "equal-miss release is named with zone, mask, reason, held minutes, E and S");
+    wr = (profile_exec_weak_release_t){.zone = -1, .lb_deferred = true, .lb_zone = 2};
+    o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
+    buf[o] = '\0';
+    TEST_CHECK(o > 0 && strstr(buf, ",\"deferred\":true") != NULL, "LEADBACK: a deferred verdict adds \"deferred\":true to the weak_release object");
+    TEST_CHECK(strstr(buf, "deferred_wait") == NULL, "LEADBACK: deferred but not waiting (a timed hold, a cool, a pause, the end): no \"deferred_wait\" key");
+    wr = (profile_exec_weak_release_t){.zone = -1, .lb_deferred = true, .lb_wait = true, .lb_zone = 2};
+    o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
+    buf[o] = '\0';
+    TEST_CHECK(o > 0 && strstr(buf, ",\"deferred\":true,\"deferred_wait\":true") != NULL, "LEADBACK: climbing or waiting after the deferral adds \"deferred_wait\":true");
+    wr = (profile_exec_weak_release_t){.zone = 1, .mask = 0x2, .reason = 1};
+    o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
+    buf[o] = '\0';
+    TEST_CHECK(o > 0 && strstr(buf, "deferred") == NULL, "LEADBACK: no deferral, no \"deferred\" key (older pages see no change)");
     wr = (profile_exec_weak_release_t){.zone = 2, .mask = 0x4, .reason = 2, .held_s = 60.0f, .e = 1.2f, .s = NAN};
     o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
     buf[o] = '\0';
@@ -556,7 +569,15 @@ static void test_weak_release_json(void)
     wr.reason = 8;
     o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
     buf[o] = '\0';
-    TEST_CHECK(strstr(buf, "\"reason\":\"none\"") != NULL, "STALLEND: the first unknown code after heatwork_end maps to none");
+    TEST_CHECK(strstr(buf, "\"reason\":\"overfire_end\"") != NULL, "LEADBACK M2: reason 8 is named overfire_end");
+    wr.reason = 9;
+    o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
+    buf[o] = '\0';
+    TEST_CHECK(strstr(buf, "\"reason\":\"slow_end\"") != NULL, "LEADBACK M2: reason 9 is named slow_end");
+    wr.reason = 10;
+    o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
+    buf[o] = '\0';
+    TEST_CHECK(strstr(buf, "\"reason\":\"none\"") != NULL, "STALLEND: the first unknown code after slow_end maps to none");
     wr.reason = 99;
     o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
     buf[o] = '\0';

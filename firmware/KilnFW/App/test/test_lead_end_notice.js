@@ -87,6 +87,18 @@ check(hw(pw('done', 'heatwork_end', 1, -1)).indexOf('stopped climbing with the h
 check(hw(pw('faulted', 'heatwork_end', 1, 1052)) === '' && hw(pw('running', 'heatwork_end', 1, 1052)) === '' && hw(pw('done', 'plateau_end', 1, 1052)) === '' && hw(pw('done', 'heatwork_end', -1, 1052)) === '' && hw({ state: 'done' }) === '',
       'STALLEND: only a done firing with reason heatwork_end and a zone');
 check(pe(pw('done', 'heatwork_end', 1, 1052)) === '' && d(pw('done', 'heatwork_end', 1, 1052)) === '' && j(pw('done', 'heatwork_end', 1, 1052)) === '' && f(pw('done', 'heatwork_end', 1, 1052)) === '', 'STALLEND: the other end notices do not claim a heatwork_end');
+const aLc = SRC.indexOf('function leadCapEndNoticeHtml(st) {');
+if (aLc < 0) throw new Error('leadCapEndNoticeHtml not found');
+vm.runInContext(SRC.slice(aLc, SRC.indexOf('\n}\n', aLc) + 2), ctx);
+const lc = ctx.leadCapEndNoticeHtml;
+h = lc(pw('done', 'overfire_end', 1, 1052.4));
+check(h.indexOf('one zone already had enough heat work') >= 0 && h.indexOf('waiting for Mid') >= 0 && h.indexOf('finished short instead of a fault') >= 0 && h.indexOf('Heat is off.') >= 0 && h.indexOf('could not climb') < 0 && h.indexOf('Check the elements') < 0,
+      'LEADBACK M2: the 0.30 cone end says one zone had enough heat work, not that a zone could not climb, no elements');
+h = lc(pw('done', 'slow_end', 2, 1052.4));
+check(h.indexOf('climbs too slowly to finish within a day') >= 0 && h.indexOf('Top was the slowest zone') >= 0 && h.indexOf('Check the elements') < 0 && h.indexOf('could not climb further') < 0, 'LEADBACK M2: the 12 h end says the kiln is too slow for a day');
+check(['overfire_end', 'slow_end'].every((r) => lc(pw('done', r, 1, 1052.4)).indexOf('thermocouple that reads low gives the same picture') >= 0), 'LEADBACK review 4: both ends say that a low-reading thermocouple looks the same');
+check(lc(pw('faulted', 'slow_end', 1, 1052)) === '' && lc(pw('running', 'overfire_end', 1, 1052)) === '' && lc(pw('done', 'plateau_end', 1, 1052)) === '' && lc(pw('done', 'slow_end', -1, 1052)) === '' && lc({ state: 'done' }) === '', 'LEADBACK M2: only a done firing with these reasons and a zone');
+check(pe(pw('done', 'slow_end', 1, 1052)) === '' && hw(pw('done', 'overfire_end', 1, 1052)) === '' && pe(pw('done', 'overfire_end', 1, 1052)) === '', 'LEADBACK M2: the plateau and heat-work notices do not claim the new reasons');
 const g = ctx.leadBackoffNoticeHtml;
 const bo = (own, mask, held) => ({ state: 'running', target_c: 1200, ramp_lock_held: held !== false, ramp_lock_lagging_mask: mask, zones: [{ zone: 0, own_setpoint_c: own, trim_applied_c: 0 }, { zone: 1, own_setpoint_c: 1200, trim_applied_c: 0 }, { zone: 2, own_setpoint_c: 1200, trim_applied_c: 0 }] });
 h = g(bo(1190, 4));
@@ -97,4 +109,19 @@ check(g(bo(1190, 4, false)) === '', 'ramp lock not held, no notice');
 check(g({ state: 'idle', target_c: 1200, ramp_lock_held: true, ramp_lock_lagging_mask: 4, zones: [{ zone: 0, own_setpoint_c: 1190 }] }) === '', 'not shown while idle');
 const tr = bo(1206, 4); tr.zones[0].trim_applied_c = 6;
 check(g(tr) === '', 'a witness trim alone (setpoint = target + trim) is not a back-off');
+// LEADBACK round 3 review: the deferral of a finish-short verdict is told in plain words while the firing goes on; the equal-miss end after a deferral also sends the user to the thermocouples.
+const a7 = SRC.indexOf('function leadbackDeferNoticeHtml(st) {');
+if (a7 < 0) throw new Error('leadbackDeferNoticeHtml not found');
+vm.runInContext(SRC.slice(a7, SRC.indexOf('\n}\n', a7) + 2), ctx);
+const ld = ctx.leadbackDeferNoticeHtml;
+// states the firmware really sends: `deferred` stays set after the end until the next start (exec: lb_deferred_run), `deferred_wait` only while the state is running and the firing still climbs or waits for a zone (never in a timed hold, a programmed cool, a pause, or after the end)
+const dw2 = (state, deferred, wait) => ({ state, weak_release: { zone: -1, mask: 0, reason: 'none', deferred, deferred_wait: wait } });
+check(ld(dw2('running', true, true)).indexOf('The kiln is close to its power limit. All zones now get full heat, so the firing takes longer.') >= 0, 'LEADBACK: while the firing goes on after a deferral one plain line says why it takes longer');
+check(ld(dw2('running', false, false)) === '' && ld(dw2('running', undefined, undefined)) === '' && ld(dw2('done', true, false)) === '' && ld(dw2('idle', true, false)) === '' && ld({ state: 'running' }) === '', 'LEADBACK: no line without a deferral, after the end, or on older firmware');
+check(ld(dw2('running', true, false)) === '' && ld(dw2('paused', true, false)) === '', 'LEADBACK: no line in a timed hold or a programmed cool (deferred but not waiting), nor while paused');
+h = f({ state: 'done', weak_release: { zone: 2, mask: 4, reason: 'equal_miss', held_min: 10, e: 0.2, s: 0.5, deferred: true } });
+check(h.indexOf('check the thermocouples') >= 0 && h.indexOf('not a fault') >= 0 && h.indexOf('about 0.5 cones short') >= 0, 'LEADBACK: an equal-miss end that follows a deferral also tells the user to check the thermocouples');
+// the end of the firing: the firmware keeps `deferred` (run flag) and drops `deferred_wait`: the hint stays, the line about the longer firing is gone
+check(f({ state: 'done', weak_release: { zone: 2, mask: 4, reason: 'equal_miss', held_min: 10, e: 0.2, s: 0.5, deferred: true } }).indexOf('check the thermocouples') >= 0 && ld({ state: 'done', weak_release: { zone: 2, mask: 4, reason: 'equal_miss', deferred: true } }) === '', 'LEADBACK: after the end the thermocouple hint stays and the line about the longer firing is gone');
+check(f(w('equal_miss', 4, 0.36)).indexOf('thermocouples') < 0, 'LEADBACK: without a deferral the equal-miss notice is unchanged');
 process.exit(failed ? 1 : 0);

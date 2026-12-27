@@ -313,7 +313,18 @@ size_t ui_page_home_pause_reason_text(const char *reason, char *out, size_t out_
 
 bool ui_page_home_release_reason_is_early_end(uint8_t reason)
 {
-    return reason == 4u || reason == 5u || reason == 6u || reason == 7u;
+    return reason >= 4u && reason <= 9u;
+}
+
+size_t ui_page_home_lead_end_text(uint8_t reason, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    if (reason == 8u) snprintf(out, out_cap, "Enough heat work in one zone. Heat is off");
+    else if (reason == 9u) snprintf(out, out_cap, "Kiln too slow to finish in a day. Heat off");
+    else out[0] = '\0';
+    return strlen(out);
 }
 
 size_t ui_page_home_heatwork_end_text(char *out, size_t out_cap)

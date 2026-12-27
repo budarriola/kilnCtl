@@ -1083,6 +1083,8 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     s_exec.wzr_cand = 0;
     s_exec.wzr_cand_seen = 0;
     s_exec.wzr_backoff_mask = 0;
+    s_exec.lb_resp_done = s_exec.lb_reheat = false; s_exec.lb_run_s = 0.0f; s_exec.lb_resp_s = 0.0f; s_exec.lb_need_s = 0.0f;
+    s_exec.lb_seg = 0; s_exec.lb_deferred_run = false; s_exec.lb_verdict_mask = 0; s_exec.lb_defer_tick = false; s_exec.lb_gap = false; s_exec.lb_gap_s = s_exec.lb_over_s = s_exec.lb_reheat_s = 0.0f; s_exec.lb_gap_n = 0; /* LEADBACK round 3: per run (a power-cut resume is a new run) */
     s_exec.wzr_low_c = 0.0f;
     s_exec.wzr_nocand_s = 1.0e9f;
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) { s_exec.zones[zi].weak_released = false; s_exec.zones[zi].lead_backoff_c = 0.0f; } /* the deferral state (wzr_defer_*) is zeroed by the zone memset below */

@@ -515,6 +515,8 @@ void ui_home_refresh_cb(lv_timer_t *timer)
             if (fs_text && wr.reason == (uint8_t)WZR_HEATWORK_END) {
                 fs_text = ui_page_home_heatwork_end_text(fs_buf, sizeof(fs_buf)) > 0; /* STALLEND: the cone was reached, so not "check elements" */
                 s_cool_lead = COOLING_LEAD_CONE;
+            } else if (fs_text && (wr.reason == (uint8_t)WZR_OVERFIRE_END || wr.reason == (uint8_t)WZR_SLOW_END)) {
+                fs_text = ui_page_home_lead_end_text(wr.reason, fs_buf, sizeof(fs_buf)) > 0; /* LEADBACK M2: not "check elements" */
             }
         }
         /* Every notice but the TCNOISE line uses the standard strip height; the TCNOISE line (below) uses the height of the progress block it alternates with, so the flex-grow chart keeps its size

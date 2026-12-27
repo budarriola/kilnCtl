@@ -106,6 +106,10 @@ typedef enum {
      * "g4 stall z2>z1" (telemetry_format_g4_follow_note: zone 2 now driven from zone 1; "g4 stall z2" while no followed zone is known). The cause is not known. */
     EVENT_CODE_FIRING_G4_FOLLOW = 10,
 
+    /* LEADBACK round 3 (review): a finish-short verdict was deferred because the lead back-off was holding a zone back: all zones now get full heat and the firing takes longer. WARN, `zone` = the zone of the verdict, arg 0,
+     * note "lb off z2". Once per run. */
+    EVENT_CODE_FIRING_LEADBACK_DEFER = 11,
+
     EVENT_CODE_TUNE_STARTED = 16,
     EVENT_CODE_TUNE_DONE = 17,
     EVENT_CODE_TUNE_ABORTED = 18,

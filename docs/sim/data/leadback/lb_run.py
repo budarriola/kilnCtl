@@ -10,7 +10,7 @@ def opt(k, d): return sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
 W = int(opt('--workers', 4)); SET = opt('--set', 'width'); TRD = os.path.abspath(opt('--trace-dir', '')) if opt('--trace-dir', '') else ''; TAG = opt('--tag', '')
 CONES = opt('--cones', '04,6,10').split(','); PLS = opt('--plants', '').split(',') if opt('--plants', '') else None
 SLIPS = [float(x) for x in opt('--slips', '0,5,8,10,12').split(',')]; PWRS = opt('--pwrs', '1.0,0.9,0.8').split(','); SEEDS = [int(x) for x in opt('--seeds', '0').split(',')]
-FLT = opt('--faults', 'dead,weld,pulled,detached,slide03,slide005,slide01,frozen').split(',')
+FLT = opt('--faults', 'dead,weld,pulled,detached,slide03,slide005,slide01,frozen').split(',')   # slide02 is also known (the slide1000 set)
 SZ = [int(x) for x in opt('--slipzone', '2').split(',')]   # Round 2: zone(s) that carry the slip (0 bottom, 1 middle, 2 top)
 CHG = set(l.strip() for f in opt('--changed', '').split(',') if f for l in open(f))   # Round 2: only rows whose seed-0 key is in these key files
 EXTRA = {}
@@ -43,6 +43,18 @@ def jobs():
             for cone in CONES:
                 for pwr in PWRS:
                     for sl in SLIPS: yield dict(plant=pl, cone=cone, pwr=pwr, ct=0, slip=sl, fault='', seed=0, zone=2)
+    elif SET == 'slide1000':  # LEADBACK round 3 review: a thermocouple that slides from 1000 C, BEFORE any verdict (it can cause the verdict); zone 0/1/2 x rates x plants x cones x power
+        for pl in pls:
+            for cone in CONES:
+                for pwr in PWRS:
+                    for fl in FLT:
+                        for zn in SZ: yield dict(plant=pl, cone=cone, pwr=pwr, ct=1, slip=0, fault=fl + ':1000', seed=0, zone=zn)
+    elif SET == 'step':  # a step of 35 C low (RX_STEP_C) on one zone, 60 C under the peak of the cone
+        AT = {'04': '1000', '6': '1150', '10': '1220'}
+        for pl in pls:
+            for cone in CONES:
+                for pwr in PWRS:
+                    for zn in SZ: yield dict(plant=pl, cone=cone, pwr=pwr, ct=1, slip=0, fault='step35:' + AT[cone], seed=0, zone=zn)
     elif SET == 'fault':  # real faults at 600 C and at the start of the peak hold
         for pl in pls:
             for cone in CONES:
@@ -62,7 +74,8 @@ def run(j):
     if j['slip']: e.update(RX_FAULT='tcstep', RX_FAULT_T='0', RX_STEP_C=str(-j['slip']), RX_FAULT_ZONE=str(j['zone']))  # a constant offset from the first second
     if j['fault']:
         fl, when = j['fault'].split(':'); e['RX_FAULT_ZONE'] = str(j['zone'])
-        if fl.startswith('slide'): e['RX_SLIDE_CPM'] = {'slide03': '0.3', 'slide005': '0.05', 'slide01': '0.1'}[fl]; fl = 'slide'
+        if fl.startswith('slide'): e['RX_SLIDE_CPM'] = {'slide03': '0.3', 'slide02': '0.2', 'slide005': '0.05', 'slide01': '0.1'}[fl]; fl = 'slide'
+        if fl == 'step35': e['RX_STEP_C'] = '-35'; fl = 'tcstep'
         e['RX_FAULT'] = fl
         if when == 'hold': e['RX_FAULT_HOLD'] = '1'
         else: e['RX_FAULT_AT'] = when
@@ -95,7 +108,7 @@ def run(j):
     return r
 js = list(jobs())
 COLS = ['key', 'plant', 'cone', 'pwr', 'ct', 'slip', 'zone', 'seed', 'fault', 'state', 'detail', 'trip_h', 'trip_zone', 'end_h', 'cones', 'peak', 'ons', 'flips', 'inj']
-def keyof(j): return '_'.join(str(j[k]) for k in ('plant', 'cone', 'pwr', 'ct', 'slip', 'seed')) + ('_' + j['fault'].replace(':', '') if j['fault'] else '') + ('_z%d' % j['zone'] if j['slip'] and j['zone'] != 2 else '')
+def keyof(j): return '_'.join(str(j[k]) for k in ('plant', 'cone', 'pwr', 'ct', 'slip', 'seed')) + ('_' + j['fault'].replace(':', '') if j['fault'] else '') + ('_z%d' % j['zone'] if (j['slip'] or j['fault'].startswith(('slide', 'step35'))) and j['zone'] != 2 else '')
 done = set(r['key'] for r in csv.DictReader(open(out))) if os.path.exists(out) else set()   # resume: rows already in the file are kept (a killed run continues)
 if CHG: js = [j for j in js if keyof(dict(j, seed=0)) in CHG]
 js = [j for j in js if keyof(j) not in done]; print('rows', len(js), 'to run,', len(done), 'already done', flush=True)

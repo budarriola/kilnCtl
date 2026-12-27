@@ -1613,6 +1613,7 @@ void exec_enter_terminal_state(profile_exec_state_t st)
     s_exec.schedule_held = false;
     s_exec.wzr_cand = 0;
     s_exec.wzr_backoff_mask = 0;
+    s_exec.lb_seg = 0; s_exec.lb_verdict_mask = 0; s_exec.lb_defer_tick = false; /* LEADBACK round 3: no latch outlives the run */
     s_exec.wzr_low_c = 0.0f;
     s_exec.wzr_nocand_s = 1.0e9f;
     s_exec.wzr_finish_req = false; /* weaktop: a pending heating end never outlives the run */
@@ -1766,6 +1767,231 @@ bool escalate_guard_trip(uint8_t zi, thermal_guard_trip_t reason, const char *de
     return false;
 }
 
+/* LEADBACK round 3 (docs/sim/LEADBACK_STUDY.md): a finish-short verdict ("this kiln cannot climb") is not concluded while the lead back-off holds a zone back that is itself under its setpoint: the kiln was not at full power. */
+/* A zone whose heat work already has the figure at which the hold-heat end finishes the firing (the stall end's own figures) needs no more heat: holding it back withholds nothing (without this the release only
+ * over-fires an already finished kiln, measured on ownerkiln3 cone 04). No figure: not reached. */
+static bool leadback_zone_goal_reached(uint8_t zi)
+{
+    double f_now = 0.0, f_goal = 0.0;
+    return exec_stall_heat_work(&s_exec, zi, &f_now, &f_goal) && f_now >= f_goal;
+}
+
+bool leadback_withholding(void)
+{
+    for (uint8_t zi = 0; zi < (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0])); zi++) {
+        const zone_runtime_t *z = &s_exec.zones[zi];
+        if (!z->active || z->faulted || !(z->lead_backoff_c <= -1.0f) || !isfinite(z->actual_c)) continue;
+        if (z->actual_c < zone_base_setpoint_c(z, zi) + z->trim_applied_c - 1.0f && !leadback_zone_goal_reached(zi)) return true; /* held back, really under its own setpoint and not yet at its heat work */
+    }
+    return false;
+}
+
+bool leadback_latched(void) { return s_exec.lb_seg != 0u; } /* once per run (not per segment: the back-off came back in the next segment and the same wait, sag and verdict were gone through again) */
+
+bool leadback_verdict_valid(uint8_t zi) { return zi < 8u && (s_exec.lb_verdict_mask & (uint8_t)(1u << zi)) != 0u; } /* the rest of the run: the verdict is evidence about the kiln, the segment change after the deferral (ramp -> hold) must not void it */
+
+/* the zone's mean over its last 10 minutes; before two buckets are full, the reading now */
+static float lb_mean10(uint8_t zi)
+{
+    const plateau_hist_t *h = &s_exec.plateau[zi];
+    return h->n >= 2u ? 0.5f * (h->mean_c[h->n - 1u] + h->mean_c[h->n - 2u]) : s_exec.zones[zi].actual_c;
+}
+
+static bool lb_climb10(uint8_t zi, float *out)
+{
+    const plateau_hist_t *h = &s_exec.plateau[zi];
+    if (h->n < 3u) return false;
+    *out = h->mean_c[h->n - 1u] - h->mean_c[h->n - 3u];
+    return isfinite(*out);
+}
+
+/* The remembered verdict waives the plateau shape, not the reading: at least 600 C, and the zone does not fall on its own (a detached, stepped or sliding thermocouple, a dead neighbour's zone). */
+static bool leadback_reading_ok(uint8_t zi, float meas_c)
+{
+    float own, pc, sum = 0.0f;
+    unsigned n = 0;
+    if (!(meas_c >= PLATEAU_MIN_C)) return false;
+    if (s_exec.plateau[zi].n > 0u && meas_c < s_exec.plateau[zi].mean_c[s_exec.plateau[zi].n - 1u] - LB_DROP_C) return false; /* a fall so fast that the history does not show it yet */
+    if (!lb_climb10(zi, &own) || own >= LB_FALL_LIMIT_C) return true;
+    for (uint8_t pi = 0; pi < MAX31856_CHANNEL_COUNT; pi++) {
+        const zone_runtime_t *pz = &s_exec.zones[pi];
+        if (pi == zi || !pz->active || pz->faulted || pz->rt_active || pz->tc_held || !profile_executor_zone_drives_run(pi) || !lb_climb10(pi, &pc)) continue;
+        sum += pc;
+        n++;
+    }
+    return n > 0u && own >= LB_PEER_FLOOR_C && own - sum / (float)n >= -LB_PEER_WORSE_C;
+}
+
+void leadback_resumed(void)
+{
+    s_exec.lb_reheat = s_exec.lb_seg != 0u;
+    s_exec.lb_reheat_s = 0.0f; s_exec.lb_reheat_sum = 0.0f; s_exec.lb_reheat_n = 0u;
+    s_exec.lb_need_s = 0.0f;
+    s_exec.lb_resp_s = 0.0f;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) s_exec.lb_f_prev[zi] = -1.0;
+}
+
+/* L5: the one test of "the firing waits for the kiln": not in a programmed cool, and either the ramp lock holds the ramp or a hold waits at the arrival gate. The tick's judgements and the dashboard line both use it. */
+bool leadback_waiting(void)
+{
+    return !exec_guard_sp_cooling(&s_exec, &s_exec.zones[0]) && (s_exec.ramp_lock_held || (s_exec.dwelling && s_exec.arrival_gate_waited)); /* the lock also stops a hold timer (the gate is not ticked then) */
+}
+
+/* The over-fire bound. While the firing waits for a zone, a driving zone that already has the lead cap's heat work ends it: with every zone a laggard the weak-zone rule has no lead and its cap is silent.
+ * L1: called before the wait after a pause, so the bound is on there too. */
+static bool leadback_over_look(const bool *exempt, float dt_s)
+{
+    s_exec.lb_over_s += dt_s;
+    if (!(leadback_waiting() && s_exec.lb_over_s >= LB_OVER_LOOK_S)) return false;
+    s_exec.lb_over_s = 0.0f;
+    double low = 1e9;
+    uint8_t lz = 0xFFu;
+    bool over = false;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        const zone_runtime_t *z = &s_exec.zones[zi];
+        double f_now = 0.0, f_goal = 0.0;
+        if (!z->active || z->faulted || z->rt_active || exempt[zi] || !exec_stall_heat_work(&s_exec, zi, &f_now, &f_goal) || !(f_now > 0.0) || !(s_exec.wzr_cones.ln_per_cone > 0.0)) continue;
+        const double c = log(f_now * HOLD_HEAT_FRAC / f_goal) / s_exec.wzr_cones.ln_per_cone;
+        if (c >= LB_OVER_CONE) over = true;
+        if (c < low) { low = c; lz = zi; }
+    }
+    if (over && lz != 0xFFu) {
+        return finish_short_end_with(lz, WZR_OVERFIRE_END, "the kiln waits for this zone while another zone already has 0.30 cone more heat work than the plan");
+    }
+    return false;
+}
+
+bool leadback_exec_tick(const bool *sensor_ok, const bool *exempt, float dt_s)
+{
+    if (s_exec.lb_seg == 0u || s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING || !(dt_s > 0.0f)) return false;
+    if (leadback_over_look(exempt, dt_s)) return true;
+    if (s_exec.lb_reheat) { /* after a pause the clocks wait while the kiln heats back up, however long that takes; not for a kiln that has stopped climbing below its old temperature (its power fell, a calibration offset) */
+        float now_c = s_exec.zones[s_exec.lb_zone].actual_c;
+        if (!isfinite(now_c)) { /* that zone's thermocouple is lost: the lowest driving zone that reads shows whether the kiln still heats back up */
+            for (uint8_t pi = 0; pi < MAX31856_CHANNEL_COUNT; pi++) {
+                const zone_runtime_t *pz = &s_exec.zones[pi];
+                if (pz->active && !pz->faulted && !exempt[pi] && sensor_ok[pi] && isfinite(pz->actual_c) && !(pz->actual_c >= now_c)) now_c = pz->actual_c;
+            }
+        }
+        const float s_before = s_exec.lb_reheat_s;
+        s_exec.lb_reheat_s += dt_s;
+        /* the climb of a window is the mean of its last 5 minutes minus the mean of its first 5 minutes, never two single readings: reading noise and the steps of a reading at its own heater's switching (up to 8 C) must not keep the wait alive for a kiln that no longer climbs */
+        const bool rd = isfinite(now_c); /* a tick on which no driving zone reads is left out of the means */
+        if (s_before < LB_REHEAT_MEAN_S) {
+            if (rd) { s_exec.lb_reheat_sum += now_c; s_exec.lb_reheat_n++; }
+            if (s_exec.lb_reheat_s >= LB_REHEAT_MEAN_S) { s_exec.lb_reheat_c = s_exec.lb_reheat_n > 0u ? s_exec.lb_reheat_sum / (float)s_exec.lb_reheat_n : NAN; s_exec.lb_reheat_sum = 0.0f; s_exec.lb_reheat_n = 0u; }
+        } else if (rd && s_exec.lb_reheat_s > LB_REHEAT_WIN_S - LB_REHEAT_MEAN_S) {
+            s_exec.lb_reheat_sum += now_c; s_exec.lb_reheat_n++;
+        }
+        if (now_c >= s_exec.lb_t0_c) {
+            s_exec.lb_reheat = false;
+        } else if (s_exec.lb_reheat_s < LB_REHEAT_WIN_S) {
+            return false;
+        } else {
+            const float end_c = s_exec.lb_reheat_n > 0u ? s_exec.lb_reheat_sum / (float)s_exec.lb_reheat_n : now_c;
+            s_exec.lb_reheat_sum = 0.0f; s_exec.lb_reheat_n = 0u;
+            if (rd ? (!isfinite(s_exec.lb_reheat_c) || end_c - s_exec.lb_reheat_c >= LB_REHEAT_MIN_C) : (isfinite(end_c) && end_c - s_exec.lb_reheat_c >= LB_REHEAT_MIN_C)) { /* no reading in the first 5 minutes, but the zone reads now: this window says nothing, take the next one */
+                s_exec.lb_reheat_s = 0.0f; /* the next window */
+                return false;
+            }
+            s_exec.lb_reheat = false;
+            if (isfinite(end_c)) s_exec.lb_t0_c = end_c; else s_exec.lb_gap_s = LB_GAP_MIN_S; /* no reading at all: the gap rule below takes the reference when the zone reads again; else the response test asks for a climb from here, not from the temperature before the pause */
+        }
+    }
+    /* a reading gap (a thermocouple drop of any zone, however short): the one hour response test and the hourly heat-work look are not judged across it; their clocks start again when every driving zone reads. (The guard windows are not touched: see the study, Round 3 review, medium 4) */
+    {
+        bool gap = false;
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+            const zone_runtime_t *z = &s_exec.zones[zi];
+            if (z->active && !exempt[zi] && !z->faulted && (z->rt_active || z->tc_held || !sensor_ok[zi])) gap = true;
+        }
+        if (gap) s_exec.lb_gap = true, s_exec.lb_gap_s += dt_s; /* the run clocks go on (the run-on limit must not wait for a thermocouple that stays away); only the judging below is skipped */
+        else if (s_exec.lb_gap) {
+            s_exec.lb_gap = false;
+            /* second review: only a gap long enough to cool the kiln restarts the clocks, and at most LB_GAP_RESTARTS times between two judgements: a flickering thermocouple must not keep the firing going */
+            if (s_exec.lb_gap_s > LB_GAP_MIN_S && s_exec.lb_gap_n < LB_GAP_RESTARTS) {
+                s_exec.lb_gap_n++;
+                s_exec.lb_resp_s = 0.0f;
+                s_exec.lb_t0_c = lb_mean10(s_exec.lb_zone);
+                s_exec.lb_need_s = 0.0f;
+                for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) s_exec.lb_f_prev[zi] = -1.0;
+            }
+            s_exec.lb_gap_s = 0.0f;
+        }
+    }
+    s_exec.lb_run_s += dt_s;
+    s_exec.lb_resp_s += dt_s;
+    s_exec.lb_need_s += dt_s;
+    /* only while the firing waits for the kiln: not in a programmed cool, not while a hold's own timer runs */
+    const bool waiting = leadback_waiting();
+    if (!s_exec.lb_resp_done && s_exec.lb_resp_s >= LB_RESP_S && waiting && (!s_exec.dwelling || s_exec.arrival_gate_waited) && sensor_ok[s_exec.lb_zone] && !s_exec.zones[s_exec.lb_zone].rt_active && !s_exec.zones[s_exec.lb_zone].tc_held) { /* taken at the first tick at which it can be judged, never used up unjudged; not while the lock stops a hold (a kiln at its limit gains under 3 C an hour there: rule 4 and the over-fire bound watch it) */
+        const uint8_t rz = s_exec.lb_zone;
+        s_exec.lb_resp_done = true;
+        s_exec.lb_gap_n = 0;
+        if (!s_exec.zones[rz].faulted && lb_mean10(rz) - s_exec.lb_t0_c < LB_RESP_MIN_C) {
+            return finish_short_stall_end_why(rz, false, "one hour after the lead back-off was released its reading had not risen by 3 C");
+        }
+    }
+    if (s_exec.lb_need_s < 3600.0f) return false;
+    s_exec.lb_gap_n = 0;
+    double need_s = 0.0;
+    uint8_t slow = 0xFFu;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        const zone_runtime_t *z = &s_exec.zones[zi];
+        double f_now = 0.0, f_goal = 0.0;
+        if (!z->active || z->faulted || z->rt_active || exempt[zi] || !exec_stall_heat_work(&s_exec, zi, &f_now, &f_goal)) { s_exec.lb_f_prev[zi] = -1.0; continue; }
+        const float off = weak_release_zone_offset_c(&s_exec, zi);
+        if (s_exec.lb_f_prev[zi] >= 0.0 && off != s_exec.lb_off_prev[zi]) s_exec.lb_f_prev[zi] = -1.0; /* L2: a changed cone offset (a witness look) moves the heat work without heating: no rate from this look */
+        s_exec.lb_off_prev[zi] = off;
+        if (s_exec.lb_f_prev[zi] >= 0.0 && f_now < f_goal) {
+            const double r = (f_now - s_exec.lb_f_prev[zi]) / (double)s_exec.lb_need_s;
+            const double n = r > 0.0 ? (f_goal - f_now) / r : 1e12;
+            if (n > need_s) { need_s = n; slow = zi; }
+        }
+        s_exec.lb_f_prev[zi] = f_now;
+    }
+    s_exec.lb_need_s = 0.0f;
+    if (!waiting || s_exec.lb_run_s < LB_CAP_FROM_S || slow == 0xFFu || need_s <= (double)LB_CAP_NEED_S) return false;
+    ESP_LOGW(PE_TAG, "zone %u: %.1f h after the lead back-off was released the cone is still more than a day away", (unsigned)slow + 1u, (double)(s_exec.lb_run_s / 3600.0f));
+    return finish_short_end_with(slow, WZR_SLOW_END, "12 h after the lead back-off was released the slowest zone still needs more than 24 h to reach the cone");
+}
+
+bool leadback_deferred_take(void)
+{
+    const bool d = s_exec.lb_defer_tick;
+    s_exec.lb_defer_tick = false;
+    return d;
+}
+
+/* At most once per run: latch the back-off off for the rest of the run, remember the zone's verdict, restart the plateau window (histories, stall window) and the zone's guard windows. */
+bool leadback_defer_end(uint8_t zi, thermal_guard_state_t *gs)
+{
+    if (leadback_latched() || zi >= 8u || !leadback_withholding()) return false;
+    { double f_now = 0.0, f_goal = 0.0; if (!exec_stall_heat_work(&s_exec, zi, &f_now, &f_goal)) return false; } /* L2: a schedule that maps to no cone set has no over-fire bound and no 12 h rule to end the longer firing: no deferral, the old end stands */
+    if (s_exec.wzr.rel_mask != 0u) return false; /* LEADBACK review: after a weak-zone release the schedule no longer waits for the lowest reading, so a low-reading thermocouple is not bounded any more; the old end stands */
+    s_exec.lb_seg = (uint16_t)(s_exec.segment_index + 1u);
+    s_exec.lb_deferred_run = true; /* kept after the end of the run until the next start (the end notice's thermocouple hint) */
+    /* the verdict is the kiln's ("it cannot climb"), reached on zone zi; the sag after the release shows on any zone that read validly then, so the verdict stands for each of them (the evidence of a real fault is asked again of the zone that trips) */
+    s_exec.lb_verdict_mask |= (uint8_t)(1u << zi);
+    for (uint8_t vz = 0; vz < (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0])) && vz < 8u; vz++) {
+        const zone_runtime_t *z = &s_exec.zones[vz];
+        if (z->active && !z->faulted && !z->rt_active && !z->tc_held && isfinite(z->actual_c) && profile_executor_zone_drives_run(vz)) s_exec.lb_verdict_mask |= (uint8_t)(1u << vz);
+    }
+    s_exec.lb_zone = zi;
+    s_exec.lb_resp_done = s_exec.lb_reheat = false;
+    s_exec.lb_t0_c = lb_mean10(zi);
+    s_exec.lb_run_s = s_exec.lb_need_s = s_exec.lb_resp_s = 0.0f;
+    s_exec.lb_gap = false; s_exec.lb_gap_s = s_exec.lb_over_s = s_exec.lb_reheat_s = s_exec.lb_reheat_sum = 0.0f; s_exec.lb_gap_n = 0; s_exec.lb_reheat_n = 0u;
+    for (uint8_t pz = 0; pz < MAX31856_CHANNEL_COUNT; pz++) { s_exec.lb_f_prev[pz] = -1.0; plateau_hist_reset(&s_exec.plateau[pz]); }
+    stallend_reset(&s_exec.stall_end);
+    if (gs != NULL) {
+        thermal_guard_clear(gs);
+        s_exec.lb_defer_tick = true;
+    }
+    ESP_LOGW(PE_TAG, "zone %u: the firing would end finished short, but the lead back-off is holding a zone back that is under its setpoint: back-off off for the rest of the run, the firing carries on", (unsigned)zi + 1u);
+    return true;
+}
+
 /* finshort: the four conditions (owner 2026-12-23) are all decided here or in the guard state; anything missing is a fault (the caller escalates).
  *  1. a guard 4 drift trip that was judged below the setpoint (gs->g4f_end_ok, set only then, and only after a full drift period at the rail with proven current);
  *  2. a weak-zone release earlier in this run (wzr.rel_mask, the executor's own record);
@@ -1780,6 +2006,8 @@ bool finish_short_drift_end(uint8_t zi, thermal_guard_state_t *gs)
         if (pi != zi && s_exec.zones[pi].active && s_exec.zones[pi].rt_active) return false; /* a peer in thermocouple ride-through: the pulled zone is not counted as a peer, so the tripping zone may be the healthy one */
     }
     if (zones_config_get_continue_on_zone_trip()) return false; /* that policy does not end the firing on a zone trip: unchanged */
+    if (leadback_defer_end(zi, gs)) return false; /* LEADBACK round 3: the verdict is deferred, the guard chain clears the trip */
+    { float climb; if (leadback_verdict_valid(zi) && lb_climb10(zi, &climb) && climb >= 1.0f) { thermal_guard_clear(gs); s_exec.lb_defer_tick = true; return false; } } /* after a deferral: behind the schedule but still climbing: the firing goes on, bounded by the climb itself */
     s_exec.wzr.reason = WZR_DRIFT_END;
     s_exec.wzr.released = true;
     s_exec.wzr.last_mask = (uint8_t)(1u << zi);
@@ -1903,6 +2131,7 @@ bool finish_short_g1_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, floa
     if (gs == NULL || gs->reason != THERMAL_GUARD_TRIP_HEATING_FAILED || zi >= (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0]))) return false;
     if (s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING || zones_config_get_continue_on_zone_trip()) return false;
     if (!j7w_end_ok(zi, gs, ct_ev, meas_c, lead_c)) return false;
+    if (leadback_defer_end(zi, gs)) return false; /* LEADBACK round 3 */
     s_exec.wzr.reason = WZR_J7_END;
     s_exec.wzr.released = true;
     s_exec.wzr.last_mask = (uint8_t)(1u << zi);
@@ -1965,6 +2194,9 @@ static bool plateau_trip_ok(uint8_t zi, const thermal_guard_state_t *gs, bool ct
     const bool current_ok = plateau_current_ok(sensor_seen, ct_ev, s_exec.g4_oncur_age_s[zi]);
     if (gs->reason == THERMAL_GUARD_TRIP_DRIFT) return gs->g4f_rail_ok && (!sample_known || current_ok);
     if (gs->reason == THERMAL_GUARD_TRIP_HEATING_FAILED) {
+        /* LEADBACK round 3: a zone whose finish-short verdict was deferred keeps the evidence that verdict had: a guard 4 verdict on a zone with no usable current sensor needs no current from guard 1 either, and a zone with
+         * a sensor still needs current on half of the window's rail seconds; neither asks for the "window did not fall" shape clause (the sag after the release is the kiln's) */
+        if (leadback_verdict_valid(zi)) return !sample_known || (current_ok && gs->progress_window_duty_s > 0.0f && gs->progress_window_ct_s >= 0.5f * gs->progress_window_duty_s);
         /* NOCTHOT: a zone that never delivered a usable current sample (nothing to say it is a dead element) ends short when the window did not fall and it reads at least 600 C; the plateau shape, peers and one-zone testimony of the caller stay */
         if (!sample_known) return thermal_guard_g1_window_not_falling(gs) && gs->progress_window_duty_s > 0.0f && isfinite(s_exec.zones[zi].actual_c) && s_exec.zones[zi].actual_c >= 600.0f;
         return current_ok && thermal_guard_g1_window_not_falling(gs) && gs->progress_window_duty_s > 0.0f && gs->progress_window_ct_s >= 0.5f * gs->progress_window_duty_s;
@@ -2014,22 +2246,33 @@ static void plateau_end_widen_mask(uint8_t zi)
     if ((all & (uint8_t)(all - 1u)) != 0u) s_exec.wzr.last_mask = (uint8_t)(all | (1u << zi)); /* more than one driving zone */
 }
 
-bool finish_short_stall_end(uint8_t zi, bool goal_reached)
+bool finish_short_stall_end(uint8_t zi, bool goal_reached) { return finish_short_stall_end_why(zi, goal_reached, NULL); }
+
+bool finish_short_stall_end_why(uint8_t zi, bool goal_reached, const char *why)
+{
+    return finish_short_end_with(zi, goal_reached ? WZR_HEATWORK_END : WZR_PLATEAU_END, why); /* the plateau end's notice ("could not climb further at full power"), or, when the cone's heat work is already there, its own notice that says so */
+}
+
+/* M2: the end with its own reason: WZR_OVERFIRE_END (the 0.30 cone bound), WZR_SLOW_END (the 12 h rule) name no element to check: they say what really happened. */
+bool finish_short_end_with(uint8_t zi, wzr_reason_t reason, const char *why)
 {
     if (zi >= (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0]))) return false;
     if (s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING || zones_config_get_continue_on_zone_trip()) return false;
-    s_exec.wzr.reason = goal_reached ? WZR_HEATWORK_END : WZR_PLATEAU_END; /* the plateau end's notice ("could not climb further at full power"), or, when the cone's heat work is already there, its own notice that says so */
+    if (leadback_defer_end(zi, NULL)) return false; /* LEADBACK round 3: the stall window restarts, the back-off is off for the rest of the run */
+    const bool goal_reached = reason != WZR_PLATEAU_END; /* the other reasons name no element */
+    s_exec.wzr.reason = reason;
     s_exec.wzr.released = true;
     s_exec.wzr.last_mask = (uint8_t)(1u << zi);
     s_exec.wzr.end_z1 = (uint8_t)(zi + 1u);
-    if (!goal_reached) plateau_end_widen_mask(zi); /* a sensor-less kiln: check every zone (L3); the heat-work end says the cone was reached and names no element */
+    if (!goal_reached) plateau_end_widen_mask(zi); /* a sensor-less kiln: check every zone (L3); the other ends say the cone was reached or the kiln is only slow and name no element */
     s_exec.wzr.rel_e = s_exec.zones[zi].actual_c;
     s_exec.finish_short_run = true;
     exec_enter_terminal_state(PROFILE_EXEC_DONE);
     force_all_relays_off();
     io_segs_force_all_off(false);
     release_profile_relay_claim();
-    ESP_LOGW(PE_TAG, "zone %u: no zone climbed in 3 h at full power under the ramp lock%s: firing ended early, finished short, not a fault", (unsigned)zi, goal_reached ? " (the heat work of the cone is reached, the peak is not)" : "");
+    if (why != NULL) ESP_LOGW(PE_TAG, "zone %u: %s: firing ended early, finished short, not a fault", (unsigned)zi + 1u, why); /* the true reason of the LEADBACK rules */
+    else ESP_LOGW(PE_TAG, "zone %u: no zone climbed in 3 h at full power under the ramp lock%s: firing ended early, finished short, not a fault", (unsigned)zi + 1u, goal_reached ? " (the heat work of the cone is reached, the peak is not)" : "");
     return true;
 }
 
@@ -2039,8 +2282,10 @@ bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev,
     if (s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING || zones_config_get_continue_on_zone_trip()) return false;
     float peer_climb[4];
     const bool have_peers = plateau_peer_climbs(zi, peer_climb);
-    if (!plateau_trip_ok(zi, gs, ct_ev) || !plateau_shape_ok_peers(&s_exec.plateau[zi], meas_c, have_peers ? peer_climb : NULL) || !plateau_peers_ok(zi)) return false;
+    /* LEADBACK round 3: a zone whose verdict was already justified in this run (deferred while the back-off withheld heat) needs no plateau shape: the sag after the release is the kiln's own, the evidence of a real fault is unchanged */
+    if (!plateau_trip_ok(zi, gs, ct_ev) || !((leadback_verdict_valid(zi) && leadback_reading_ok(zi, meas_c)) || plateau_shape_ok_peers(&s_exec.plateau[zi], meas_c, have_peers ? peer_climb : NULL)) || !plateau_peers_ok(zi)) return false;
     if (j7w_kiln_is_one_zone() && !j7w_has_peer(zi) && j7w_testifies_against(zi, true)) return false; /* one-zone kiln only: a usable safety thermocouple at or over plan, or far from the zone, says the zone reading is false-low: a fault. Cost: a sliding zone thermocouple on a multi-zone kiln ends finished short */
+    if (leadback_defer_end(zi, gs)) return false; /* LEADBACK round 3: the verdict is deferred, the guard chain clears the trip */
     const int guard = gs->reason == THERMAL_GUARD_TRIP_DRIFT ? 4 : 1;
     s_exec.wzr.reason = WZR_PLATEAU_END;
     s_exec.wzr.released = true;

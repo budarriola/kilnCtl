@@ -72,6 +72,8 @@ typedef enum {
     WZR_J7_END = 5,       // onezone1a: guard 1's stall on a one-zone kiln ended the firing (not a fault) because the safety thermocouple (J7) agrees; rel_e = zone C, rel_s = J7 C
     WZR_PLATEAU_END = 6,  // G4CLIMB: a zone that heated normally sat on its plateau at full power (guard 4 below the band, or guard 1 with a live current sensor) and the firing ended finished short, not a fault; rel_e = zone C
     WZR_HEATWORK_END = 7, // STALLEND: the ramp was held by the ramp lock at full duty with no zone climbing, and every driving zone already had the heat work of its cone: finished short, not a fault; rel_e = zone C
+    WZR_OVERFIRE_END = 8, // LEADBACK M2: after a deferred verdict a driving zone already had 0.30 cone more heat work than the plan while the firing waited for another zone: finished short, not a fault; rel_e = zone C
+    WZR_SLOW_END = 9,     // LEADBACK M2: after a deferred verdict the slowest zone still needed more than 24 h from the 12 h point on: the kiln climbs too slowly to finish within a day, finished short, not a fault; rel_e = zone C
     WZR_DRIFT_END = 4,    // finshort: guard 4's below-band drift check ended the firing (not a fault) on a zone the schedule had outrun after a release
 } wzr_reason_t;
 
