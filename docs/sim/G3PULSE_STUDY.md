@@ -1,0 +1,69 @@
+# G3PULSE: can one start-of-run relay pulse prove the current sensor of a passive zone, so guard 3 stops ending healthy firings (G3EARLY-FALSE class b)?
+
+Host simulation only (`sim_realexec`); nothing is kiln-verified, no board or network device was touched. Base = origin/dev 3aff734f9. Prototype: `docs/sim/data/g3pulse/g3pulse_prototype.patch.txt` (applies to 3aff734f9, 63943 of 63943 checks of `test_profile_executor_prestart` pass with its unit tests). Data, scripts and row files: `docs/sim/data/g3pulse/`.
+
+## 1. Answer first
+**The pulse works, the gate fails, nothing is built (the firmware is unchanged).** The rule as specified proves the sensor and removes the class (b) false trips, but the same proof also hides a weld in a passive zone whose sensor reads zero or too little, and it moves healthy firings by more than 0.5 C.
+- **Class (b) false trips: gone.** 40 C/h plan, 3 C noise, sensor, 120 rows (`g3early_review2_rows.py n3p41`): guard 3 trips **78 -> 0**, no row newly trips. 40 C/h plan, bench gains and the other plants (`h40`, 72 rows): the 2 sensor rows that trip (661 s, 1201 s) are gone; the 8 no-sensor rows are bit-identical (same trip seconds). One pulse is enough for today's definition of "proven" (section 2); no change of the definition is needed.
+- **Weld rows of the G3EARLY gate: none lost, but not within 120 s / 10 C.** `weld160` (160 rows): all 160 identical (105 detected, same second). `rweld14` (684 rows, 60 C/h plan): 0 lost, 489 identical, 10 earlier, 17 later; 5 later by more than 120 s or 10 C (the sz6 stored-rate 2x and 4x rows welded at 2400 s: 61 s -> 270 to 302 s, true 65 to 72 C -> 95 to 97 C). Those 5 are a phase effect, not the proof: the plant oscillates (zone 1 reading 45 to 70 C and back in 5 minutes), the pulse shifted the cycle, and at the injection second the zone was being driven (duty 0.60 against 0.02 on base); guard 3 cannot judge a driven zone (section 5).
+- **New weld rows, passive zone with a sensor that reads zero or only part of the weld current: late by 20 to 50 minutes.** `g3pulse_passive_weld.py` (ownerkiln3, 40 C/h plan, middle and end zones passive for hours, 36 rows): 10 of 36 rows are later by more than 120 s or 10 C; the worst, zone 1 welded at 1500 s with a sensor that reads 20 percent of the weld: **208 s -> 3201 s** (35 -> 73 C true); zero-reading sensor 481 s -> 1691 s (63 -> 110 C), 449 s -> 1902 s (115 -> 164 C). The proof says "this sensor once showed current"; a sensor that reads 0 A while the relay is open reads the same whether the relay is open or welded. For a zone that never switches again nothing can retire the proof (section 6).
+- **Healthy firings move.** First-hour sensor readings (600 to 3600 s, six samples), 16 healthy rows with three zones and a sensor, 18 C start, no noise (`g3pulse_firsthour.py`): 10 rows 0.00 C (every zone fires on its own in the first window, no pulse is armed), 6 rows 2.1 to 8.9 C at a 600 s sample (bench gains 2.1 to 4.9 C, size_6h 6.1 C, size_90min 8.9 C; the ramp lock switched on at a different second and the plan moved 6 to 15 s). The 16 rows without a sensor and the 4 one-zone rows: bit-identical (0.00 C). The `sim_realexec` self-check (10 pinned values: hours, cone error, finish-short second, g4follow seconds) fails 10 of its checks; the finish-short row (brtf6slow, mass x1.1) no longer ends DONE short but runs on to a guard 4 fault at 36850 s (pinned 34525 s). The cone error of the brtf6slow row moves by 0.05 to 0.07 cone, its hold ends 0.5 h earlier (10.043 -> 9.547 h). One pulse is 10 to 11 s of full element power in each unproven zone; any change of that size can flip a knife-edge decision.
+- **Recommendation: do not build.** The false-trip fix and the weld gate need the proof to persist, which is exactly the defect of a sensor that is dead or partial. If the owner prefers the trade (class (b) false trips are rare on a real kiln, a weld with a dead sensor in a passive zone is rarer), the prototype is ready: it needs the owner decision, the re-pinned self-check rows and the real-kiln checks of section 8.
+
+## 2. What "proven" is today (answers to the first questions)
+- **Definition** (`profile_executor.c`, `guard3_ct_apply`): `gin->ct_veto = ok && g3_on_a[zi] >= thr_a`. `g3_on_a` is the highest CT current read with this zone's relay ON during this run (cleared at run start); `thr_a = max(i_present_a, 1.5 A)`. The latch is dropped after `GUARD3_VETO_EXPIRE_S` = 30 s of relay-on time with fresh data and current below the threshold, and re-latches the normal way. One sample at or above the threshold with the relay on is enough: **one pulse proves under today's definition**. Effect of the proof in `thermal_guard.c`: the rate path stands down (`rate_blocked = ct_evidence && ct_veto`), the margin widens by `THERMAL_GUARD_MARGIN_CT_EXTRA_C` (40 C), and the G3EARLY allowance becomes 60 C. Current at or above the threshold with the relay off still trips through the current path (`guard3_ct_step`), proven or not.
+- **No pulse today.** The executor has no start pulse. The heater renders a duty on a 60 s window and anything under the minimum on-time (10 s floor, `HEATER_MIN_ON_MS_FLOOR`) is off for the whole window: a zone whose PID asks for under 0.167 never switches. A passive zone (warmed by its neighbours) therefore keeps `g3_on_a` = 0 for hours. The zones' windows are staggered (zone 1 first edge phase 39 s, zone 2 19 s after zone 0, self-check output).
+- **What the Pico needs.** Nothing new: the pulse is an ordinary commanded relay-on through `apply_relay` (authority gate, K4 and ARMED as for any heating; a blocked zone is not pulsed, and no current just leaves the sensor unproven). The Pico's S3 (current with nothing commanded on for 20 s, `stuck_on_time_s`) sees the relay open again after 10 to 11 s and the current envelope decay in 1 s. No Pico change.
+- **Sensor assignment** (`guard3_ct_probe_snap`): per-zone CT mask; refused (no evidence, no proof) when the CT topology is summed, the channel is shared with another zone's mask, or a channel is uncalibrated (`k_ct` 0); stale when the safety link is down or older than 3 s. Only zones with an unshared calibrated sensor can be proven or pulsed.
+- **Can the pulse trip a guard?** Guard 3 (current with the relay off): the pulse current would read as a weld on the commanded-duty-0 branch. Handled by presenting the pulse seconds and 3 s after as a stale CT sample (neither counts nor resets). Giving the guards the pulse as commanded duty instead restarted guard 3's heat-off window and made the weld at 5 C injection 120 s later (first build, 89 s -> 209 s). Other guards: unchanged (the PID duty is what they see); the pulse is not relay-on time for the 30 s latch and not evidence for guard 4.
+
+## 3. Rule as built (prototype)
+In the first 200 s of a RUNNING firing (cold, warm, resume; not an autotune run, not paused), each zone with an unshared calibrated sensor that has not shown on-current, one zone after the other (a zone waits while another one pulses), gets one pulse: the heater is handed duty (min on-time + 1 s) / window in place of a lower PID duty at a window start, so the existing quantizer renders 11 s. Not for a zone more than 3 C above its setpoint, within 50 C of its maximum, in ride-through, faulted, tripped, with a slow relay (minimum on-time over 20 s) or a window under 3 minimum on-times, with a relay shared with another zone, blocked by the authority gate, limited by the first-heat rail, or showing current with the relay off (a weld suspect is never energized). Proof: current at or above the threshold in the pulse; dropped at the first relay-on second below the threshold (stricter than the 30 s latch); no time expiry in the final build (section 6). No current in the pulse: nothing changes.
+
+Findings on the way (each a bug of an earlier build, fixed in the prototype): the PID duty at the arming tick is not the duty the window will use (the heater reads the duty at a window start only), so "duty >= pulse duty" must wait, not give up (class (b) trips of n3p41 78 -> 75 with 7 new on the first build, 78 -> 11 with 3 new on the second, 78 -> 0 with none on the final); the pulse must not be handed to the guards as commanded duty and must not be given to a zone that shows current with the relay off (weld at 5 C injection 89 s -> 209 s).
+
+## 4. Healthy rows
+| set | base | prototype |
+|---|---|---|
+| n3p41 (3 C noise, 40 C/h, sensor, 120 rows) | 78 guard 3 trips | **0**, none new |
+| h40 (40 C/h, 5 plants, 72 rows) | 10 guard 3 trips | 8 (the 8 no-sensor rows, identical seconds), 0 new |
+| grid (432 rows) | 56 guard 3 trips before 3 h | not run on the final build (section 9) |
+
+n3p41 and h40 were run on the final build (`rows/v7_*.csv`); weld160, rweld14 and the n3p41/h40 of the first complete prototype (v5, same logic, proof limit off by an environment variable) are `rows/v5_*.csv`. The passive-zone weld rows and the first-hour comparison are final-build rows (`rows/*passive_weld.csv`, `rows/firsthour_base_vs_v7.txt`).
+
+## 5. Weld rows
+`g3pulse_cmp_weld.py` (base `docs/sim/data/g3coast/rows/base_*.csv`, new `rows/v5_*.csv`; the v5 exe is the prototype with the proof time limit switched off by an environment variable, the final build has none; the logic is the same). `rweld14`: compared 684, lost 0, same 489, earlier 10, later or hotter 17:
+- later by 11 to 36 s and 1 to 4 C (12 rows): the margin of a passive zone is the widened one. Within the gate; listed in `rows/v5_rweld14_compare.txt`.
+- later by 120 s or 10 C or more (5 rows, sz6 rate2 t2400 zones 1 and 2, sz6 rate4 t2400 zones 0, 1, 2): see the first section; phase effect, the base row trips fast because the oscillating zone happens to be at duty 0.02 at second 2400, the new row is at duty 0.60. Not a lost weld; still a row of the 120 s / 10 C gate that the prototype does not meet, and it cannot be argued away because the same shift happens to any healthy row.
+- the 5 C injection rows that were 120 s later in the first build (guards saw the pulse as commanded duty) are fixed (stale CT sample, no pulse in a zone that shows current).
+
+## 6. Why it cannot be repaired within the gate, and the smallest change of the definition
+- A sensor that dies after the pulse keeps the proof as long as it is passive. Today the same holds for any zone that fired earlier and then went passive; the pulse extends it to every passive zone from second 60 on, and the 40 C/h plan rows (zones passive for hours) are exactly where the weld gate then fails (section 1).
+- A time limit on the proof does not help: the class (b) false trips are 480 to 3481 s on the n3p41 rows, 2.1 to 3.8 h when the proof ends at 2 h (a build with a 7200 s limit: 40 of 78 trips came back, at 2.07 to 3.77 h), and the weld gate rows weld at 1500 to 6000 s. With any limit the class (b) rows come back after it and the weld rows inside it still fail.
+- A second pulse (refresh) every few minutes would turn a passive zone into an element-driven one (duty 0.18, over the 0.17 that the controller calls passive) and changes the plan temperatures; not specified, not tried.
+- The smallest safe change of the definition would be: proof = `g3_on_a >= thr` AND the proof taken in the last N minutes, N below the weld gate (120 s). That is a pulse every two minutes per passive zone: not a start pulse.
+- So the proof can only be dropped by a relay-on stretch without current (done, tested: first relay-on second below the threshold) or by the next run. For a driven zone that is seconds; for a passive zone, never.
+
+## 7. Options for the owner
+1. Keep guard 3 as it is (G3COAST option 1): class (b) healthy firings of a passive zone on a 40 C/h plan with 3 C reading noise stay faultable.
+2. Build the pulse as the prototype and accept 20 to 50 minute later detection of a weld in a passive zone whose sensor reads zero or partial current (guard 4, the Pico S1/S2 over-temperature and the current path with a working sensor still stand). Requires re-pinning the 10 self-check values and the real-kiln checks below.
+
+## 8. What should be checked on a real kiln (if option 2 is chosen)
+- That an 11 s pulse of a passive zone's element reads on its own sensor at or above `i_present` (and that the sensor settles inside the pulse).
+- That the pulse does not trip guard 3 or the Pico S3, and does not move the first-hour plan (zone readings at 10 and 60 minutes, base against pulse).
+- That a sensor lead disconnected after the pulse loses the proof at the next relay-on second (bench board, not a kiln with elements connected).
+- That a kiln without sensors and a one-zone kiln do not pulse.
+
+## 9. Not checked
+Grid (432 rows) and `n3` (144 rows) of the final build, `rweld15` (150 C/h plan, 684 rows), the G3NOISE weld rows, `sim_at_e3q` (timed out at 300 s under load in the quick host run, not rerun alone), any real kiln.
+
+## 10. Ruling (2026-12-27): option 1, guard 3 stays as it is
+A later detection of a welded relay is not traded for false trips that need noise the kiln does not have. Reading noise in the log of the real autotune of 2026-12-25 (`data/g3pulse/coldnoise.py`, standard deviation of a sample against the line through its two neighbours, 10 s samples, reported readings):
+
+| zone | below 150 C | 150 to 400 C | 400 to 800 C | above 800 C |
+|---|---|---|---|---|
+| top | 0.05 C | 0.06 C | 0.10 C | 2.88 C (the known fault of this thermocouple, `TCNOISE_STUDY.md`) |
+| middle | 0.05 C | 0.10 C | 0.19 C | 0.28 C |
+| bottom | 0.05 C | 0.06 C | 0.10 C | 0.23 C |
+
+The false trips of this study happen in the first hours, on a passive zone in a kiln that is still cold, with 3 C of noise. This is one kiln; another kiln may be noisier. What remains is the pair of rows on bench gains without a stored model (661 and 1201 s), which a stored model removes.

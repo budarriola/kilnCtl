@@ -1,0 +1,18 @@
+compared 684 missing in new 0 same 489 earlier 10 later/hotter 17 lost 0
+LATER (('ok3L', 'rate2', '300', '1', '1', ''), 'guard 3', 492, 344.0, 'guard 3', 503, 346.0) 
+LATER (('ok3L', 'rate2', '300', '2', '1', ''), 'guard 3', 604, 349.0, 'guard 3', 615, 351.0) 
+LATER (('ok3L', 'rate2', 't2400', '2', '1', ''), 'guard 3', 229, 106.0, 'guard 3', 229, 107.0) 
+LATER (('sz6', 'rate2', '300', '1', '1', ''), 'guard 3', 1024, 355.0, 'guard 3', 1060, 357.0) 
+LATER (('sz6', 'rate2', 't2400', '1', '1', ''), 'guard 3', 61, 65.0, 'guard 3', 282, 95.0) BAD
+LATER (('sz6', 'rate2', 't2400', '2', '1', ''), 'guard 3', 61, 67.0, 'guard 3', 289, 97.0) BAD
+LATER (('sz6', 'rate4', '300', '1', '1', ''), 'guard 3', 842, 342.0, 'guard 3', 837, 343.0) 
+LATER (('sz6', 'rate4', '300', '2', '1', ''), 'guard 3', 994, 353.0, 'guard 3', 1056, 357.0) 
+LATER (('sz6', 'rate4', 'hold', '2', '1', ''), 'guard 3', 415, 1074.0, 'guard 3', 430, 1075.0) 
+LATER (('sz6', 'rate4', 't2400', '0', '1', ''), 'guard 3', 61, 68.0, 'guard 3', 302, 96.0) BAD
+LATER (('sz6', 'rate4', 't2400', '1', '1', ''), 'guard 3', 69, 71.0, 'guard 3', 270, 95.0) BAD
+LATER (('sz6', 'rate4', 't2400', '2', '1', ''), 'guard 3', 61, 72.0, 'guard 3', 286, 97.0) BAD
+LATER (('three', 'rate2', 'hold', '1', '1', ''), 'guard 3', 230, 1080.0, 'guard 3', 240, 1080.0) 
+LATER (('three', 'rate4', '300', '2', '1', ''), 'guard 3', 289, 330.0, 'guard 3', 297, 332.0) 
+LATER (('three', 'rate4', 'hold', '1', '1', ''), 'guard 3', 249, 1080.0, 'guard 3', 250, 1080.0) 
+LATER (('three', 'rate4', 'hold', '2', '1', ''), 'guard 3', 285, 1076.0, 'guard 3', 295, 1076.0) 
+LATER (('three', 'zero', '5', '2', '1', ''), 'guard 3', 382, 87.0, 'guard 3', 417, 89.0) 

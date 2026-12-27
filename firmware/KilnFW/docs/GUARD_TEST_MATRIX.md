@@ -120,6 +120,8 @@ with `dt_s` equal to the tick period; the host tests use `dt_s = 10s`.
 
 **Guard 3 coast (G3COAST, 2026-12-27): not built.** No test added or changed; the decay-on-margin prototype (`docs/sim/data/g3coast/g3coast_prototype_v4.patch.txt`, with its own unit test) changed 0 healthy rows, so it was not shipped. The healthy-row and weld-row gate scripts are `docs/sim/data/g3coast/g3coast_gate.sh` and `docs/sim/data/g3early/g3coast_compare.py`.
 
+**Guard 3 start-of-run sensor pulse (G3PULSE, 2026-12-27): not built.** The prototype's unit tests (`test_g3pulse` in `test_profile_executor_prestart.c`, in `docs/sim/data/g3pulse/g3pulse_prototype.patch.txt`: one pulse of 10 to 14 s, proof by current, proof gone at the first relay-on second below the threshold, no time expiry, no pulse for a proven / paused / autotune / above-setpoint / near-maximum / shared-relay / slow-relay / ride-through / no-sensor zone, none for a zone showing current with the relay off, the pulse read as a stale CT sample) pass but are not in the tree; no negative test was run (nothing shipped). Gate scripts: `docs/sim/data/g3pulse/`.
+
 ## Provoking a guard on the board (simulated-plant build)
 
 The "How it is provoked" column above is host-side. A firmware build with
