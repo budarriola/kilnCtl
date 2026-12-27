@@ -8,7 +8,7 @@ const SRC = fs.readFileSync(resolveDriverFile(resolveDriversDir(__dirname), 'mai
 const a = SRC.indexOf('function leadEndNoticeHtml(st) {');
 if (a < 0) throw new Error('leadEndNoticeHtml not found');
 const b = SRC.indexOf('\n}\n', a) + 2;
-const ctx = { zoneName: (i) => ['Bot', 'Mid', 'Top'][i] || ('Zone ' + i), window: { kcUnit: { fmt: (v, d, k) => v.toFixed(d) + (k === 'delta' ? ' C' : ' C abs') } } };
+const ctx = { stallDeadZoneNotice: () => '', zoneName: (i) => ['Bot', 'Mid', 'Top'][i] || ('Zone ' + i), window: { kcUnit: { fmt: (v, d, k) => v.toFixed(d) + (k === 'delta' ? ' C' : ' C abs') } } };
 vm.createContext(ctx);
 vm.runInContext(SRC.slice(a, b), ctx);
 const ac = SRC.indexOf('function capReleaseNoticeHtml(st, w) {');
@@ -68,6 +68,18 @@ check(pe(pw('done', 'plateau_end', 1, -1)).indexOf('could not climb further at f
 check(pe(pw('faulted', 'plateau_end', 1, 1052)) === '' && pe(pw('running', 'plateau_end', 1, 1052)) === '' && pe(pw('done', 'drift_end', 1, 1052)) === '' && pe(pw('done', 'plateau_end', -1, 1052)) === '' && pe({ state: 'done' }) === '',
       'G4CLIMB: only a done firing with reason plateau_end and a zone');
 check(d(pw('done', 'plateau_end', 1, 1052)) === '' && j(pw('done', 'plateau_end', 1, 1052)) === '' && f(pw('done', 'plateau_end', 1, 1052)) === '', 'G4CLIMB: the other end notices do not claim a plateau_end');
+const a6 = SRC.indexOf('function heatworkEndNoticeHtml(st) {');
+if (a6 < 0) throw new Error('heatworkEndNoticeHtml not found');
+vm.runInContext(SRC.slice(a6, SRC.indexOf('\n}\n', a6) + 2), ctx);
+const hw = ctx.heatworkEndNoticeHtml;
+h = hw(pw('done', 'heatwork_end', 1, 1052.4));
+check(h.indexOf('The kiln stopped climbing at 1052 C abs with the heaters at full power') >= 0 && h.indexOf('had already collected the heat work of its cone') >= 0 && h.indexOf('finished short instead of a fault') >= 0 && h.indexOf('Heat is off.') >= 0 &&
+      h.indexOf('check the witness cones') >= 0 && h.indexOf('could not climb') < 0 && h.indexOf('Check the elements') < 0 && h.indexOf('too weak') < 0,
+      'STALLEND: the heatwork_end notice says the cone heat work was reached and the peak was not; it does not say the kiln could not climb or send the user to the elements');
+check(hw(pw('done', 'heatwork_end', 1, -1)).indexOf('stopped climbing with the heaters') >= 0, 'STALLEND: a missing temperature still shows the notice, without a temperature');
+check(hw(pw('faulted', 'heatwork_end', 1, 1052)) === '' && hw(pw('running', 'heatwork_end', 1, 1052)) === '' && hw(pw('done', 'plateau_end', 1, 1052)) === '' && hw(pw('done', 'heatwork_end', -1, 1052)) === '' && hw({ state: 'done' }) === '',
+      'STALLEND: only a done firing with reason heatwork_end and a zone');
+check(pe(pw('done', 'heatwork_end', 1, 1052)) === '' && d(pw('done', 'heatwork_end', 1, 1052)) === '' && j(pw('done', 'heatwork_end', 1, 1052)) === '' && f(pw('done', 'heatwork_end', 1, 1052)) === '', 'STALLEND: the other end notices do not claim a heatwork_end');
 const g = ctx.leadBackoffNoticeHtml;
 const bo = (own, mask, held) => ({ state: 'running', target_c: 1200, ramp_lock_held: held !== false, ramp_lock_lagging_mask: mask, zones: [{ zone: 0, own_setpoint_c: own, trim_applied_c: 0 }, { zone: 1, own_setpoint_c: 1200, trim_applied_c: 0 }, { zone: 2, own_setpoint_c: 1200, trim_applied_c: 0 }] });
 h = g(bo(1190, 4));

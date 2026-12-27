@@ -575,6 +575,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
             for (int k = 0; k < SIM_PLANT_DELAY_MAX_STEPS; k++) ps->delay_ring[k] = sc;
             for (int k = 0; k < SIM_PLANT_DIST_MAX; k++) ps->dist_c[k] = sc;
         }
+        if (s_pc.ok4.on) for (int i = 0; i < SIM_OK4_N; i++) s_ps.ok4_t[i] = sc; /* STALLEND: the ownerkiln plant's own nodes (face, mass, walls) start at the same temperature */
     }
     memset(s_lag, 0, sizeof(s_lag));
 
@@ -677,6 +678,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         g_test_stub_tick += 1000;
         fake_time_advance_ms(1000);
         rx_one_tick();
+        exec_k4_timer_tick(true, (TickType_t)g_test_stub_tick); /* the 3 s contactor timer of watchdog_task_entry (it is not run here); the real firing has K4 closed, so the G12 no-current notice can appear */
         /* RX_EST=3|4 (rtclosed study, sim only): the dead zone's relay is driven by the harness, open loop, at the neighbour's commanded duty times the duty ratio
          * LEARNED before the loss (trailing mean of the one-minute samples, frozen at the loss). 4 also rescales it by the model ratio u_ff(dead)/u_ff(neighbour) at the
          * setpoint now over the same at the loss (clamped 0.5..1.5). The executor still runs its ride-through (end rule off), its own output for that zone is discarded. */
@@ -1542,6 +1544,44 @@ static int rx_selfcheck(void)
         remove(fp);
         _putenv("RX_PWR_X="); _putenv("RX_J7SRC="); _putenv("RX_J7_SHADOW="); _putenv("RX_NOCT="); _putenv("RX_CT_ENV=");
         s_rx_nz = NZ, s_j7 = true;
+    }
+    /* STALLEND (docs/sim/STALLEND_STUDY.md, review L5): one row on the ownerkiln2 plant (variant 4, nominal bracket, three zones with per-zone current sensors, the LOGTUNE2 gains), through the real executor.
+     * Dead top element from 120 s, standard cone 04 profile, seed 0: no guard acts, the lock holds the ramp for ever; the stall end finishes it short (reason plateau_end, no fault). Measured: end 27.447 h, cone -1.75 / -1.75 / -2.18.
+     * The H1 row (cone 6 at 0.87 power, heatwork_end at 49.290 h) is NOT pinned here: together the two rows added 63 s to this 75 s self-check, too close to the 300 s per-exe timeout under load. The H1 end is pinned by the unit tests in test_stall_end.c and test_profile_executor_prestart.c. */
+    {
+        const char *fp = "rx_selfcheck_stallend.tmp";
+        static const struct { const char *tag; int prof; const char *pwr; bool dead; int want_reason; double end_h; double cone[3]; } se[1] = {
+            {"dead top element, cone 04", 14, "", true, 6, 27.447, {-1.75, -1.75, -2.18}}};
+        for (int k = 0; k < 1; k++) {
+            FILE *ff = fopen(fp, "w");
+            if (ff) {
+                fputs("RXPLANT variant 4 ctot 22000 ct 1 maxramp 300\n"
+                      "RXZ 0 kp 0.0188502053 ki 5.47402466e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1111.6612 tau 11478.5778 dead 217.5 fzon 1 fit_t 948.5 fit_a 23.8 lsrc 2 alpha 0.000888713397 beta 4.51660163e-15 tamb 23.8 tlo 717.2 thi 948.5\n"
+                      "RXZ 1 kp 0.0092487523 ki 1.07020511e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 2724.5625 tau 28806.7905 dead 223.75 fzon 1 fit_t 948.5 fit_a 23.8 lsrc 2 alpha 0.000247938674 beta 4.96155344e-14 tamb 23.8 tlo 717.2 thi 948.5\n"
+                      "RXZ 2 kp 0.0187659103 ki 4.60982458e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1182.75581 tau 13569.5042 dead 210 fzon 1 fit_t 948.5 fit_a 23.8 lsrc 2 alpha 0.000698473275 beta 6.12461301e-14 tamb 23.8 tlo 717.2 thi 948.5\n"
+                      "RXPROF 14 cone 19 xc 19 lpc 1.82530647 planf 0.999968349 n 3 | 60 90 3600 150 956.798828 0 60 1056.79883 600 | h10 cone 04\n"
+                      "RXPROF 15 cone 29 xc 29 lpc 0.604096545 planf 0.997895115 n 2 | 150 1112.79333 0 60 1212.79333 600 | h10 cone 6\n", ff);
+                fclose(ff);
+            }
+            rx_row_t row;
+            rx_out_t o;
+            memset(s_zin, 0, sizeof(s_zin));
+            s_plant_seen = false;
+            s_ntrip = 0, s_refused = false, s_maxramp = 400.0f;
+            _putenv("RX_KILN_MAX=1355"); _putenv("RX_MAX_H=100");
+            if (se[k].dead) _putenv("RX_FAULT_T=120");
+            if (se[k].pwr[0]) { char pw[40]; snprintf(pw, sizeof(pw), "RX_PWR_X=%s", se[k].pwr); _putenv(pw); }
+            const bool started = ff != NULL && rx_load_file(fp, se[k].prof, &row) && rx_fire(&row, se[k].dead ? RXF_DEAD_ELEMENT : RXF_NONE, 2, 0.0f, &o);
+            _putenv("RX_FAULT_T="); _putenv("RX_PWR_X=");
+            printf("selfcheck stallend (%s): end %.0f s = %.3f h finished %d faulted %d wzr reason %d cone %+.2f %+.2f %+.2f trips %d\n", se[k].tag, o.t_end_s, o.t_end_s / 3600.0, (int)o.finished, (int)o.faulted, (int)s_exec.wzr.reason, (double)o.off_end[0], (double)o.off_end[1], (double)o.off_end[2], s_ntrip);
+            rx_sc_true("stallend: the stalled ramp ends DONE, finished short, no fault, no trip, heat off, with the pinned release reason (6 plateau_end: the cone's heat work was not there; 7 heatwork_end: it was)",
+                       started && o.finished && !o.faulted && s_ntrip == 0 && s_exec.state == PROFILE_EXEC_DONE && s_exec.finish_short_run && (int)s_exec.wzr.reason == se[k].want_reason && s_exec.fault_reason[0] == '\0' &&
+                           !s_exec.zones[0].relay_commanded_on && !s_exec.zones[1].relay_commanded_on && !s_exec.zones[2].relay_commanded_on);
+            rx_sc_check("stallend: the end hour", o.t_end_s / 3600.0, se[k].end_h, 0.1);
+            for (int z = 0; z < NZ; z++) rx_sc_check("stallend: cone error at the end (bot/mid/top)", (double)o.off_end[z], se[k].cone[z], 0.15);
+        }
+        remove(fp);
+        _putenv("RX_KILN_MAX="); _putenv("RX_MAX_H="); _putenv("RX_FAULT_T="); _putenv("RX_PWR_X=");
     }
     printf("sim_realexec selfcheck: %s (%d failed)\n", s_sc_fail ? "FAILED" : "all passed", s_sc_fail);
     return s_sc_fail ? 1 : 0;

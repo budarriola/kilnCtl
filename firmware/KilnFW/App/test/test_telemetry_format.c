@@ -431,6 +431,24 @@ static void test_drift_end_note(void)
     TEST_CHECK(telemetry_format_drift_end_note(tiny, 0, NULL, 2) == 0, "cap 0 writes nothing");
 }
 
+// STALLEND: the event note of a stalled ramp that had the heat work of its cone ("hwend z<n>"), same append rule as the plateau note.
+static void test_heatwork_end_note(void)
+{
+    char n[EVENT_LOG_NOTE_LEN];
+    TEST_SECTION("STALLEND: heat-work end note");
+    (void)telemetry_format_heatwork_end_note(n, sizeof(n), NULL, 2);
+    TEST_CHECK(strcmp(n, "hwend z2") == 0, "no existing note: hwend z2");
+    char big[64];
+    (void)telemetry_format_heatwork_end_note(big, sizeof(big), "dwc=9s", 1);
+    TEST_CHECK(strcmp(big, "dwc=9s hwend z1") == 0, "with room both are kept, dwc= first");
+    strcpy(n, "dwc=5s");
+    (void)telemetry_format_heatwork_end_note(n, sizeof(n), n, 2);
+    TEST_CHECK(n[0] != '\0' && strstr(n, "hwend z2") != NULL, "aliased in/out is safe");
+    char tiny[5];
+    TEST_CHECK(telemetry_format_heatwork_end_note(tiny, sizeof(tiny), NULL, 2) == 4 && tiny[4] == '\0', "a tiny buffer is truncated and terminated");
+    TEST_CHECK(telemetry_format_heatwork_end_note(tiny, 0, NULL, 2) == 0, "cap 0 writes nothing");
+}
+
 // G4CLIMB: the event note of a plateau end ("plateau z<n>"), an existing dwc= note kept only when both fit.
 static void test_plateau_end_note(void)
 {
@@ -524,6 +542,7 @@ int main(void)
     test_firing_event_allowed_for_autotune_run();
     test_drift_end_note();
     test_plateau_end_note();
+    test_heatwork_end_note();
     test_j7_end_note();
     test_g4_follow_note();
 

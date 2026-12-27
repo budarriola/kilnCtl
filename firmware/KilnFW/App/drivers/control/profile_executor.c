@@ -586,6 +586,7 @@ void profile_executor_ncn_run_start(void)
     EXEC_MASK_CLEAR(g4_sample_mask, 0xFFu);
     for (uint8_t gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) { s_exec.g4_oncur_age_s[gz] = EXEC_G4_ONCUR_NONE; plateau_hist_reset(&s_exec.plateau[gz]); }
     s_exec.ncn_estop = false;
+    stallend_reset(&s_exec.stall_end); /* STALLEND: the window is per firing (a resume starts it empty) */
     g4f_win_reset(); /* g4follow rule E: the current window is per firing (a resume starts it empty) */
 }
 
@@ -1154,6 +1155,9 @@ static void reload_live_profile_if_changed(void)
             clear_dwell = profile_live_pickup_dwell_target_changed(
                 s_exec.dwelling, s_exec.profile.segments[s_exec.segment_index].target_c,
                 candidate->segments[s_exec.segment_index].target_c);
+        }
+        if (profile_live_pickup_plan_changed(&s_exec.profile, candidate)) {
+            stallend_reset(&s_exec.stall_end); /* STALLEND: the stored heat work belongs to the old plan and firing cone; the 3 h window starts again on an edited plan */
         }
         s_exec.profile = *candidate;
         if (clear_dwell) {
@@ -2829,6 +2833,9 @@ void executor_task_entry(void *arg)
             }
         }
 
+        if (!run_faulted_this_tick && stallend_exec_tick(sensor_ok, zone_guard_exempt, dt_s)) {
+            run_faulted_this_tick = true; /* STALLEND: ends the tick like a finished-short guard end does (breadcrumb below) */
+        }
         tcnoise_tick_all(raw_c, sensor_ok, dt_s); /* TCNOISE: reading follows the zone's own heater, advice only (also in an autotune run) */
 
         /* Spare-relay WP-3: aux outputs, evaluated after every zone has
@@ -3147,6 +3154,15 @@ static bool guard9_take_lock_bounded(void)
     return xSemaphoreTake(s_exec.lock, pdMS_TO_TICKS(WATCHDOG_LOCK_TIMEOUT_MS)) == pdTRUE;
 }
 
+/* G12: how long K4 has been known closed (the "no current" notice needs it closed for NOCUR_K4_S); open or unknown restarts it */
+void exec_k4_timer_tick(bool k4_closed, TickType_t kn)
+{
+    if (k4_closed && s_exec.k4_seen) s_exec.k4_closed_s += (float)ticks_to_ms(kn - s_exec.k4_prev_tick) / 1000.0f;
+    else s_exec.k4_closed_s = 0.0f;
+    s_exec.k4_seen = k4_closed;
+    s_exec.k4_prev_tick = kn;
+}
+
 void watchdog_task_entry(void *arg)
 {
     (void)arg;
@@ -3227,13 +3243,7 @@ void watchdog_task_entry(void *arg)
                 safety_k4_closed = safety_status.link_up && (safety_status.flags & SAFETY_FLAG_RELAY) != 0u;
             }
         }
-        { /* G12: how long K4 has been known closed (the "no current" notice needs it closed for NOCUR_K4_S); open or unknown restarts it */
-            const TickType_t kn = xTaskGetTickCount();
-            if (safety_k4_closed && s_exec.k4_seen) s_exec.k4_closed_s += (float)ticks_to_ms(kn - s_exec.k4_prev_tick) / 1000.0f;
-            else s_exec.k4_closed_s = 0.0f;
-            s_exec.k4_seen = safety_k4_closed;
-            s_exec.k4_prev_tick = kn;
-        }
+        exec_k4_timer_tick(safety_k4_closed, xTaskGetTickCount());
         bool safety_link_silent_30s = s_exec.safety != NULL &&
                                        safety_link_is_stale(safety_age_ms, SAFETY_LINK_FIRING_ABORT_SILENCE_MS);
         /* The gap this closes (ROADMAP.md): the link staying HEALTHY while

@@ -274,6 +274,34 @@ const STATUS_ASSIST_OFF = { ramp_assist_enabled: false };
   console.log('  emitted: ' + html.replace(/\n/g, ''));
 }
 
+// ---------------------------------------------------------------------------
+// Group 6 (STALLEND): when the "relay is on but no current flows" notice names a zone, the banner shows it first and does not say "not a fault".
+// ---------------------------------------------------------------------------
+{
+  const CTN_SRC = extractRange('function ctNoneLine(mask, zones) {', '}');
+  const { ctx, lagBannerEl } = makeContext();
+  vm.runInContext(CTN_SRC + '; var rcCtNone = 0;', ctx);
+  vm.runInContext('renderLagBanner(ONE_ZONE_LAG, STATUS_ASSIST_ON)', Object.assign(ctx, { ONE_ZONE_LAG, STATUS_ASSIST_ON }));
+  assert(lagBannerEl.innerHTML.indexOf('not a fault') !== -1, 'no dead-zone notice: the banner keeps its normal "not a fault" text');
+  vm.runInContext('rcCtNone = 2', ctx);
+  vm.runInContext('renderLagBanner(ONE_ZONE_LAG, STATUS_ASSIST_ON)', ctx);
+  const html = lagBannerEl.innerHTML;
+  assert(html.indexOf('relay is on but no current flows') !== -1, 'dead-zone notice present: the banner shows it');
+  assert(html.indexOf('not a fault') === -1, 'dead-zone notice present: the banner no longer says "not a fault"');
+  assert(html.indexOf('falling behind schedule') !== -1 && html.indexOf('cold') !== -1 && html.indexOf('breaker off') !== -1, 'dead-zone notice present: still the banner, hands-on advice says cold kiln and breaker off');
+  assert(html.indexOf('relay is on but no current flows') < html.indexOf('catch up'), 'the dead-zone notice comes before the catch-up text');
+  const HOLD2 = Object.assign({}, ONE_ZONE_LAG, { witness: { hold_clock: 2 } });
+  vm.runInContext('rcCtNone = 0', ctx);
+  vm.runInContext('renderLagBanner(HOLD2, STATUS_ASSIST_ON)', Object.assign(ctx, { HOLD2, STATUS_ASSIST_ON }));
+  assert(lagBannerEl.innerHTML.indexOf('This is not a fault.') !== -1, 'hold timer running, no dead-zone notice: the banner keeps its "This is not a fault." text');
+  vm.runInContext('rcCtNone = 2', ctx);
+  vm.runInContext('renderLagBanner(HOLD2, STATUS_ASSIST_ON)', ctx);
+  assert(lagBannerEl.innerHTML.indexOf('not a fault') === -1 && lagBannerEl.innerHTML.indexOf('relay is on but no current flows') !== -1, 'hold timer running with a dead-zone notice: the banner shows the notice and drops "not a fault"');
+  vm.runInContext('rcCtNone = 128', ctx);
+  vm.runInContext('renderLagBanner(ONE_ZONE_LAG, STATUS_ASSIST_ON)', ctx);
+  assert(lagBannerEl.innerHTML.indexOf('not a fault') !== -1, 'a contactor-only notice (no zone named) does not change the banner');
+}
+
 console.log('');
 console.log(passed + ' passed, ' + failed + ' failed');
 if (failed > 0) {

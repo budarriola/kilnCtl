@@ -62,3 +62,11 @@ bool profile_live_pickup_dwell_target_changed(bool dwelling, float old_target_c,
 {
     return dwelling && (old_target_c != new_target_c);
 }
+
+bool profile_live_pickup_plan_changed(const profile_t *old_profile, const profile_t *new_profile)
+{
+    if (old_profile == NULL || new_profile == NULL) return true;
+    if (old_profile->segment_count != new_profile->segment_count) return true;
+    if (old_profile->trim_seg != new_profile->trim_seg || memcmp(old_profile->zone_trim_c, new_profile->zone_trim_c, sizeof(old_profile->zone_trim_c)) != 0) return true; /* a per-zone peak trim moves a zone's own peak: the firing cone */
+    return memcmp(old_profile->segments, new_profile->segments, sizeof(profile_segment_t) * (size_t)new_profile->segment_count) != 0;
+}

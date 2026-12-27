@@ -246,6 +246,7 @@ try {
         (Join-Path $testDir "test_witness_cone.c"),
         (Join-Path $testDir "test_weak_release.c"),
         (Join-Path $testDir "test_plateau_shape.c"),
+        (Join-Path $testDir "test_stall_end.c"),
         (Join-Path $testDir "test_autotune_allzones_ident.c"),
         (Join-Path $testDir "test_witness_learn.c"),
         (Join-Path $testDir "test_witness_offsets_store.c"),

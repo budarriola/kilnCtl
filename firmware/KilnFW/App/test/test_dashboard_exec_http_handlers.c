@@ -528,7 +528,11 @@ static void test_weak_release_json(void)
     wr.reason = 7;
     o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
     buf[o] = '\0';
-    TEST_CHECK(strstr(buf, "\"reason\":\"none\"") != NULL, "G4CLIMB: the first unknown code after plateau_end maps to none");
+    TEST_CHECK(strstr(buf, "\"reason\":\"heatwork_end\"") != NULL && strstr(buf, "\"zone\":1") != NULL && strstr(buf, "\"e\":1052.500") != NULL, "STALLEND: reason 7 is named heatwork_end with the zone and the zone reading");
+    wr.reason = 8;
+    o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
+    buf[o] = '\0';
+    TEST_CHECK(strstr(buf, "\"reason\":\"none\"") != NULL, "STALLEND: the first unknown code after heatwork_end maps to none");
     wr.reason = 99;
     o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
     buf[o] = '\0';

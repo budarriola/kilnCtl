@@ -1949,6 +1949,56 @@ static bool plateau_trip_ok(uint8_t zi, const thermal_guard_state_t *gs, bool ct
     return false;
 }
 
+/* STALLEND: one executor tick of the stall window. `sensor_ok[zi]` = the zone's reading is valid this tick, `exempt[zi]` = on/off or monitor-only zone. Returns true when it ended the run finished short. */
+bool stallend_exec_tick(const bool *sensor_ok, const bool *exempt, float dt_s)
+{
+    uint8_t drive = 0, valid = 0, stall_zone = 0;
+    bool goal_reached = false;
+    float st_c[MAX31856_CHANNEL_COUNT], st_d[MAX31856_CHANNEL_COUNT];
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        const zone_runtime_t *sz = &s_exec.zones[zi];
+        st_c[zi] = sz->actual_c;
+        st_d[zi] = sz->duty;
+        if (!sz->active) continue;
+        if (sensor_ok[zi] && !sz->tc_held && isfinite(sz->actual_c)) valid |= (uint8_t)(1u << zi);
+        if (!exempt[zi] && !sz->rt_active && !sz->faulted) drive |= (uint8_t)(1u << zi);
+    }
+    const bool eligible = stallend_eligible(s_exec.state == PROFILE_EXEC_RUNNING, s_exec.at_run, s_exec.dwelling, s_exec.ramp_lock_held, exec_guard_sp_cooling(&s_exec, &s_exec.zones[0]));
+    double f_now[MAX31856_CHANNEL_COUNT], f_goal[MAX31856_CHANNEL_COUNT];
+    bool have_hw = false;
+    if (eligible && stallend_closing(&s_exec.stall_end, dt_s)) { /* the heat-work figures are read once per bucket (10 min), never per tick */
+        have_hw = true;
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+            f_now[zi] = f_goal[zi] = NAN;
+            if ((drive & (1u << zi)) && !exec_stall_heat_work(&s_exec, zi, &f_now[zi], &f_goal[zi])) f_now[zi] = f_goal[zi] = NAN; /* not counted: the longer flat window decides */
+        }
+        {
+            float off[MAX31856_CHANNEL_COUNT];
+            for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) off[zi] = (drive & (1u << zi)) ? weak_release_zone_offset_c(&s_exec, zi) : NAN;
+            stallend_note_offsets(&s_exec.stall_end, drive, off); /* a changed cone offset restarts the window: its buckets would mix two offsets */
+        }
+    }
+    return stallend_tick(&s_exec.stall_end, eligible, s_exec.segment_index, drive, valid, st_c, st_d, s_exec.target_c, dt_s, have_hw ? f_now : NULL, have_hw ? f_goal : NULL,
+                         STALLEND_NEED_MAX_H * 3600.0f, &stall_zone, &goal_reached) && finish_short_stall_end(stall_zone, goal_reached);
+}
+
+bool finish_short_stall_end(uint8_t zi, bool goal_reached)
+{
+    if (zi >= (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0]))) return false;
+    if (s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING || zones_config_get_continue_on_zone_trip()) return false;
+    s_exec.wzr.reason = goal_reached ? WZR_HEATWORK_END : WZR_PLATEAU_END; /* the plateau end's notice ("could not climb further at full power"), or, when the cone's heat work is already there, its own notice that says so */
+    s_exec.wzr.released = true;
+    s_exec.wzr.last_mask = (uint8_t)(1u << zi);
+    s_exec.wzr.rel_e = s_exec.zones[zi].actual_c;
+    s_exec.finish_short_run = true;
+    exec_enter_terminal_state(PROFILE_EXEC_DONE);
+    force_all_relays_off();
+    io_segs_force_all_off(false);
+    release_profile_relay_claim();
+    ESP_LOGW(PE_TAG, "zone %u: no zone climbed in 3 h at full power under the ramp lock%s: firing ended early, finished short, not a fault", (unsigned)zi, goal_reached ? " (the heat work of the cone is reached, the peak is not)" : "");
+    return true;
+}
+
 bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, float meas_c)
 {
     if (gs == NULL || zi >= (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0]))) return false;

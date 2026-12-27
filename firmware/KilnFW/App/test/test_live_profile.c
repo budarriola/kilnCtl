@@ -1166,6 +1166,35 @@ static void test_dwell_target_changed_clears_dwell(void)
     TEST_CHECK(!profile_live_pickup_dwell_target_changed(false, 600.0f, 1000.0f), "ramping + new target -> nothing to clear");
 }
 
+// STALLEND (review L1): a live edit that changes the plan restarts the stall window; an identical re-save does not.
+static void test_plan_changed_restarts_stall_window(void)
+{
+    TEST_SECTION("profile_live_pickup_plan_changed -- STALLEND: only an edit of the plan counts");
+    static profile_t a, b;
+    memset(&a, 0, sizeof(a));
+    memset(&b, 0, sizeof(b));
+    a.segment_count = 2;
+    a.segments[0].target_c = 1100.0f;
+    a.segments[1].target_c = 1212.0f;
+    b = a;
+    TEST_CHECK(!profile_live_pickup_plan_changed(&a, &b), "an identical re-save is not a change");
+    b.segments[1].target_c = 1280.0f;
+    TEST_CHECK(profile_live_pickup_plan_changed(&a, &b), "a hotter peak (a different firing cone) is a change");
+    b = a;
+    b.segments[0].ramp_c_per_hr += 10.0f;
+    TEST_CHECK(profile_live_pickup_plan_changed(&a, &b), "a changed ramp rate is a change");
+    b = a;
+    b.segment_count = 1;
+    TEST_CHECK(profile_live_pickup_plan_changed(&a, &b), "a shortened plan is a change");
+    b = a;
+    b.zone_trim_c[1] = 5.0f;
+    TEST_CHECK(profile_live_pickup_plan_changed(&a, &b), "a per-zone peak trim is a change");
+    b = a;
+    b.name[0] = 'x';
+    TEST_CHECK(!profile_live_pickup_plan_changed(&a, &b), "a renamed profile with the same segments is not a change of the plan");
+    TEST_CHECK(profile_live_pickup_plan_changed(NULL, &b) && profile_live_pickup_plan_changed(&a, NULL), "a missing profile counts as a change (restart, never keep stale evidence)");
+}
+
 int main(void)
 {
     // fake_kv.c (the host hal_kv backend) requires every partition to be
@@ -1206,6 +1235,7 @@ int main(void)
     test_window_clearing_trims_is_always_allowed();
     test_pickup_ok_when_window_and_validate_both_pass();
     test_dwell_target_changed_clears_dwell();
+    test_plan_changed_restarts_stall_window();
     test_pickup_refuses_on_window_violation_before_validating();
     test_pickup_refuses_on_hard_validate_failure();
     lpt_mount_fresh_cfg();

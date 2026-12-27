@@ -54,6 +54,7 @@ void run_test_heatwork_estimator(void);
 void run_test_witness_cone(void);
 void run_test_weak_release(void);
 void run_test_plateau_shape(void);
+void run_test_stall_end(void);
 void run_test_autotune_allzones_ident(void);
 void run_test_witness_learn(void);
 void run_test_witness_offsets_store(void);
@@ -230,6 +231,7 @@ int main(void)
     run_test_witness_cone();
     run_test_weak_release();
     run_test_plateau_shape();
+    run_test_stall_end();
     run_test_autotune_allzones_ident();
     run_test_witness_learn();
     run_test_witness_offsets_store();

@@ -12,6 +12,7 @@
 
 /* The TCNOISE line takes turns with the progress block, so it is as high as the block (UI_PAGE_HOME_PROGRESS_WRAP_PX, ui_page_home_internal.h): swapping them never resizes the flex-grow chart. */
 #include "profile_plan_remaining.h"
+#include "profile_executor_weak_release.h" /* WZR_HEATWORK_END */
 #include "autotune_engine.h" /* autotune_engine_allzones_active_unlocked(): Stop stays offered through the relay phase */
 #include "ui_page_home_rail.h"
 
@@ -499,6 +500,7 @@ void ui_home_refresh_cb(lv_timer_t *timer)
             profile_exec_weak_release_t wr;
             profile_executor_get_weak_release(&wr);
             fs_text = ui_page_home_finish_short_text(true, true, ui_page_home_release_reason_is_early_end(wr.reason), fs_buf, sizeof(fs_buf)) > 0;
+            if (fs_text && wr.reason == (uint8_t)WZR_HEATWORK_END) fs_text = ui_page_home_heatwork_end_text(fs_buf, sizeof(fs_buf)) > 0; /* STALLEND: the cone was reached, so not "check elements" */
         }
         /* Every notice but the TCNOISE line uses the standard strip height; the TCNOISE line (below) uses the height of the progress block it alternates with, so the flex-grow chart keeps its size
          * when the line and the progress block take turns every few seconds (LCD: no scrolling, no resizing chart). */
@@ -618,7 +620,15 @@ void ui_home_refresh_cb(lv_timer_t *timer)
              * below) still truncates with an ellipsis rather than wrap or
              * scroll if the name list itself runs long, per the LCD's
              * no-scroll rule. */
-            if (n == 1) {
+            /* STALLEND: when the "relay is on but no current flows" notice names a zone, say that here instead of "waiting on ... to catch up": a zone that draws no current is why the kiln cannot follow. */
+            const uint8_t ct_none_zones = (uint8_t)(st->ct_none_mask & 0x07u);
+            if (ct_none_zones != 0u) {
+                uint8_t cz = 0;
+                while (!(ct_none_zones & (1u << cz))) cz++;
+                char cname[16];
+                if (!(zones_config_get_name(cz, cname, sizeof(cname)) && cname[0])) snprintf(cname, sizeof(cname), "Zone %u", (unsigned)cz + 1u);
+                (void)ui_page_home_no_current_text(cname, notice_buf, sizeof(notice_buf));
+            } else if (n == 1) {
                 const profile_exec_zone_status_t *z = &st->zones[idx[0]];
                 /* Rates in the selected unit (owner 2026-12-05: unit used
                  * everywhere); a rate scales by 9/5 with no +32. */

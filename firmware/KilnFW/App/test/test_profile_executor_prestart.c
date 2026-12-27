@@ -2811,6 +2811,102 @@ static void g4c_setup(thermal_guard_state_t *gs, int zones, bool sensor, thermal
 #define G4C_ENDS(ct, msg) TEST_CHECK(finish_short_plateau_end(0, &gs, (ct), 1020.0f) && s_exec.state == PROFILE_EXEC_DONE && !s_exec.zones[0].faulted && s_exec.fault_reason[0] == '\0' && s_exec.fault_guard == THERMAL_GUARD_TRIP_NONE && \
                                      s_exec.wzr.reason == WZR_PLATEAU_END && s_exec.wzr.last_mask == 0x01u && s_exec.wzr.rel_e == 1020.0f && s_exec.finish_short_run && !gs.is_tripped && g_relay_release_calls == 1, msg)
 #define G4C_FAULT(ct, msg) TEST_CHECK(!finish_short_plateau_end(0, &gs, (ct), 1020.0f) && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped && !s_exec.finish_short_run && s_exec.wzr.reason == WZR_NONE && g_relay_release_calls == 0, msg)
+/* STALLEND: finish_short_stall_end() ends the run DONE through the plateau end's own record (same dashboard and LCD text), not a fault. */
+/* STALLEND wiring: stallend_exec_tick() builds the driving / valid zone sets from the executor state and ends the run through finish_short_stall_end(). One call = one second. */
+static void se_exec_setup(thermal_guard_state_t *gs)
+{
+    g4c_setup(gs, 3, true, THERMAL_GUARD_TRIP_DRIFT);
+    stallend_reset(&s_exec.stall_end);
+    s_exec.dwelling = false;
+    s_exec.ramp_lock_held = true;
+    s_exec.segment_index = 0;
+    s_exec.target_c = 1200.0f;
+    for (uint8_t zi = 0; zi < 3; zi++) { s_exec.zones[zi].duty = 1.0f; s_exec.zones[zi].tc_held = false; }
+}
+static bool se_exec_run(float secs, const bool *ok)
+{
+    static const bool exempt[MAX31856_CHANNEL_COUNT] = {false};
+    for (float t = 0.0f; t < secs; t += 1.0f) {
+        if (stallend_exec_tick(ok, exempt, 1.0f)) return true;
+    }
+    return false;
+}
+static void test_stallend_exec_tick(void)
+{
+    TEST_SECTION("STALLEND: stallend_exec_tick() -- the executor state decides the window");
+    thermal_guard_state_t gs;
+    bool ok[MAX31856_CHANNEL_COUNT] = {true, true, true};
+    se_exec_setup(&gs);
+    TEST_CHECK(!se_exec_run(22000.0f, ok) && s_exec.state == PROFILE_EXEC_RUNNING, "a held ramp at full duty with flat readings and no heat-work figure is still running at 3 h and 6 h less a few minutes");
+    TEST_CHECK(se_exec_run(1500.0f, ok) && s_exec.state == PROFILE_EXEC_DONE && s_exec.finish_short_run && s_exec.wzr.reason == WZR_PLATEAU_END && s_exec.wzr.last_mask == 0x02u && !s_exec.zones[1].faulted,
+               "then it ends finished short, no fault, naming the lowest zone");
+    se_exec_setup(&gs); s_exec.dwelling = true;
+    TEST_CHECK(!se_exec_run(24000.0f, ok) && s_exec.state == PROFILE_EXEC_RUNNING, "a hold never ends this way");
+    se_exec_setup(&gs); s_exec.ramp_lock_held = false;
+    TEST_CHECK(!se_exec_run(24000.0f, ok), "a ramp the lock does not hold never ends this way");
+    se_exec_setup(&gs); s_exec.at_run = true;
+    TEST_CHECK(!se_exec_run(24000.0f, ok) && s_exec.state == PROFILE_EXEC_RUNNING, "an autotune run never ends this way");
+    se_exec_setup(&gs); s_exec.zones[1].duty = 0.85f;
+    TEST_CHECK(!se_exec_run(24000.0f, ok), "a zone at 0.85 duty: no end");
+    se_exec_setup(&gs); s_exec.target_c = 1025.0f;
+    TEST_CHECK(!se_exec_run(24000.0f, ok), "a setpoint within 15 C of the mean reading: no end");
+    se_exec_setup(&gs); ok[1] = false;
+    TEST_CHECK(!se_exec_run(24000.0f, ok), "a zone whose reading is invalid: no end");
+    ok[1] = true;
+    se_exec_setup(&gs); s_exec.zones[1].tc_held = true;
+    TEST_CHECK(!se_exec_run(24000.0f, ok), "a zone holding its last value over a thermocouple drop: no end");
+    se_exec_setup(&gs); s_exec.zones[2].rt_active = true; s_exec.zones[2].actual_c = NAN; s_exec.zones[2].duty = 0.0f; ok[2] = false;
+    TEST_CHECK(se_exec_run(24000.0f, ok) && s_exec.state == PROFILE_EXEC_DONE, "a lost thermocouple riding through on a neighbour is no evidence and no obstacle: the driving zones decide, no fault");
+    ok[2] = true;
+    /* a momentary drop or a segment change in the middle restarts the window (a pause and resume: test_stallend_pause_resume, through the real calls) */
+    se_exec_setup(&gs);
+    TEST_CHECK(!se_exec_run(9000.0f, ok), "2.5 h in, still running");
+    ok[0] = false; (void)se_exec_run(1.0f, ok); ok[0] = true;
+    TEST_CHECK(!se_exec_run(9000.0f, ok), "a momentary reading drop restarts it, no fault");
+    s_exec.segment_index = 1;
+    TEST_CHECK(!se_exec_run(9000.0f, ok), "a segment change restarts it");
+    TEST_CHECK(se_exec_run(23000.0f, ok) && s_exec.state == PROFILE_EXEC_DONE, "and a full quiet window after the last restart ends it");
+}
+/* STALLEND (review M1): the window restarts on a pause and resume. The executor loop never ticks the rule while PAUSED, so the restart has to be done by profile_executor_resume() itself:
+ * this goes through the real pause and resume calls (no tick in the PAUSED state). With no heat-work figure the rule needs 6 h flat, so 5 h before the pause and 1.4 h after it would end the
+ * firing if the buckets from before the pause were kept. */
+static void test_stallend_pause_resume(void)
+{
+    TEST_SECTION("STALLEND: pause and resume restart the window (through the real calls)");
+    thermal_guard_state_t gs;
+    bool ok[MAX31856_CHANNEL_COUNT] = {true, true, true};
+    se_exec_setup(&gs);
+    s_exec.lock = xSemaphoreCreateMutex();
+    TEST_CHECK(!se_exec_run(18000.0f, ok) && s_exec.stall_end.open && s_exec.stall_end.n > 0, "5 h flat at full duty without a heat-work figure: still running, the window is open");
+    TEST_CHECK(profile_executor_pause() && s_exec.state == PROFILE_EXEC_PAUSED, "pause from RUNNING");
+    TEST_CHECK(profile_executor_resume() && s_exec.state == PROFILE_EXEC_RUNNING, "resume from PAUSED");
+    TEST_CHECK(!s_exec.stall_end.open && s_exec.stall_end.n == 0 && s_exec.stall_end.acc_s == 0.0f, "resume leaves the window empty (nothing from before the pause is kept)");
+    s_exec.dwelling = false; s_exec.ramp_lock_held = true; s_exec.target_c = 1200.0f;
+    for (uint8_t zi = 0; zi < 3; zi++) s_exec.zones[zi].duty = 1.0f; /* pause opened the relays; the executor loop would drive the duty again on the first tick */
+    TEST_CHECK(!se_exec_run(5000.0f, ok) && s_exec.state == PROFILE_EXEC_RUNNING, "1.4 h after the resume the run is still running (without the restart it would have ended at 6.4 h in all)");
+    TEST_CHECK(se_exec_run(20000.0f, ok) && s_exec.state == PROFILE_EXEC_DONE && s_exec.wzr.reason == WZR_PLATEAU_END, "and a full quiet window after the resume ends it, finished short");
+}
+static void test_stallend_executor(void)
+{
+    TEST_SECTION("STALLEND: finish_short_stall_end() -- the stall end is a finished-short end, never a fault");
+    thermal_guard_state_t gs;
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT);
+    s_exec.zones[1].actual_c = 1000.0f;
+    TEST_CHECK(finish_short_stall_end(1, false) && s_exec.state == PROFILE_EXEC_DONE && !s_exec.zones[1].faulted && s_exec.fault_reason[0] == '\0' && s_exec.fault_guard == THERMAL_GUARD_TRIP_NONE &&
+               s_exec.wzr.reason == WZR_PLATEAU_END && s_exec.wzr.last_mask == 0x02u && s_exec.wzr.rel_e == 1000.0f && s_exec.finish_short_run && g_relay_release_calls == 1,
+               "a RUNNING firing ends DONE, finished short, heat off, reason plateau_end naming the zone and its reading, no fault");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT); s_exec.zones[1].actual_c = 1000.0f;
+    TEST_CHECK(finish_short_stall_end(1, true) && s_exec.state == PROFILE_EXEC_DONE && s_exec.wzr.reason == WZR_HEATWORK_END && s_exec.finish_short_run && s_exec.fault_reason[0] == '\0' && !s_exec.zones[1].faulted && g_relay_release_calls == 1,
+               "the cone's heat work already reached: the same end, reason heatwork_end (the notice does not say the kiln was too weak)");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT); s_exec.at_run = true;
+    TEST_CHECK(!finish_short_stall_end(0, false) && s_exec.state == PROFILE_EXEC_RUNNING && !s_exec.finish_short_run, "an autotune run is never ended this way");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT); g_continue_on_zone_trip = true;
+    TEST_CHECK(!finish_short_stall_end(0, false) && s_exec.state == PROFILE_EXEC_RUNNING, "the continue-on-zone-trip policy keeps the run going");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT); s_exec.state = PROFILE_EXEC_PAUSED;
+    TEST_CHECK(!finish_short_stall_end(0, false) && s_exec.state == PROFILE_EXEC_PAUSED && g_relay_release_calls == 0, "a paused run is never ended this way");
+    TEST_CHECK(!finish_short_stall_end(200, false), "an out-of-range zone is refused");
+    g_continue_on_zone_trip = false;
+}
 static void test_g4climb_executor(void)
 {
     TEST_SECTION("G4CLIMB: finish_short_plateau_end() -- a plateau at full power ends DONE, every other case stays a fault");
@@ -13351,7 +13447,7 @@ static void test_nocur_never_gates(void)
         "static GUARD3_NOINLINE void nocur_tick(uint8_t zi, const thermal_guard_input_t *gin, bool relay_cmd, float dt_s)",
         "static GUARD3_NOINLINE void nocur_note_trip(uint8_t zi, thermal_guard_state_t *gs)",
         "nocur_tick(zi, gin, z->relay_commanded_on, dt_s);", "nocur_note_trip(zi, &z->guard_state);",
-        "if (safety_k4_closed && s_exec.k4_seen) s_exec.k4_closed_s += (float)ticks_to_ms(kn - s_exec.k4_prev_tick) / 1000.0f;",
+        "if (k4_closed && s_exec.k4_seen) s_exec.k4_closed_s += (float)ticks_to_ms(kn - s_exec.k4_prev_tick) / 1000.0f;",
         "else s_exec.k4_closed_s = 0.0f;",
         "s_exec.ncn_mask &= (uint8_t)~zone_mask;", "s_exec.ncn_seen_mask &= (uint8_t)~zone_mask;", "s_exec.ncn_ok_mask &= (uint8_t)~zone_mask;",
         "out->ct_none_mask = (uint8_t)(s_exec.ncn_mask & 0x07u);",
@@ -16160,6 +16256,105 @@ static void pf_feed_plan(s_exec_state_t *ex, float target_c, int hold_s, int to_
         for (int z = 0; z < 3; z++) heatwork_accumulate(&ex->zones[z].hw, sp - ((z == lag_z && t >= ramp_s) ? lag_c : 0.0f), true, 1.0f, true);
     }
     (void)hold_s;
+}
+
+/* STALLEND: exec_stall_heat_work() gives the stall end the same heat work and the same goal as the peak-hold heat-work end. */
+static void test_stallend_heat_work_figures(void)
+{
+    TEST_SECTION("STALLEND: exec_stall_heat_work() -- the figures are the heat-work end's own");
+    static s_exec_state_t ex;
+    const int hold_s = 600;
+    double fn = -1.0, fg = -1.0;
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    pf_feed_plan(&ex, 1100.0f, hold_s, 0, -1, 0.0f);
+    TEST_CHECK(exec_stall_heat_work(&ex, 0, &fn, &fg) && fn > 0.0 && fg > fn && isfinite(fg), "a cone profile at the start of the hold: a heat work and a goal beyond it");
+    TEST_CHECK(!exec_hold_heat_end(&ex) && fn < fg, "the heat-work end is not yet satisfied there, and the figures agree");
+    pf_feed_plan(&ex, 1100.0f, hold_s, hold_s, -1, 0.0f);
+    double fn2 = -1.0, fg2 = -1.0;
+    TEST_CHECK(exec_stall_heat_work(&ex, 0, &fn2, &fg2) && fg2 == fg && exec_hold_heat_end(&ex), "the same goal later, and the heat-work end is satisfied");
+    double fa = -1.0, fb = -1.0;
+    TEST_CHECK(fn2 > fn && fn2 > 0.98 * fg2, "the followed plan collected heat work and reached the goal");
+    TEST_CHECK(!exec_stall_heat_work(&ex, 200, &fa, &fb), "a zone number out of range: not counted");
+    ex.at_run = true;
+    TEST_CHECK(!exec_stall_heat_work(&ex, 0, &fa, &fb), "an autotune run: not counted");
+    ex.at_run = false;
+    pf_make_peak_profile(&ex, 500.0f, 10);
+    pf_feed_plan(&ex, 500.0f, hold_s, hold_s, -1, 0.0f);
+    TEST_CHECK(!exec_stall_heat_work(&ex, 0, &fa, &fb), "a peak at 500 C (no cone set over the schedule): not counted, the longer flat window decides");
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    pf_feed_plan(&ex, 1100.0f, hold_s, 0, -1, 0.0f);
+    for (int k = 0; k < HEATWORK_KINETICS_COUNT; k++) ex.zones[1].hw.f[k] = NAN;
+    TEST_CHECK(exec_stall_heat_work(&ex, 0, &fa, &fb), "a NaN heat work in another zone does not spoil this zone's figures");
+}
+
+/* STALLEND (review H1): a ramp held by the lock whose zones already have the heat work of the cone ends (reason heatwork_end); the same ramp short of its goal at a zero rate ends as before (plateau_end). Real
+ * stallend_exec_tick() on the executor state, the figures from exec_stall_heat_work(). Both end with the readings flat 190 C under the setpoint, full duty, the lock held: the only difference is the heat work. */
+static void test_stallend_goal_reached_wiring(void)
+{
+    TEST_SECTION("STALLEND: a stalled ramp that has the heat work of its cone ends as heatwork_end, a short one as plateau_end");
+    thermal_guard_state_t gs;
+    bool ok[MAX31856_CHANNEL_COUNT] = {true, true, true};
+    for (int pass = 0; pass < 2; pass++) {
+        se_exec_setup(&gs);
+        pf_make_peak_profile(&s_exec, 1100.0f, 10);
+        pf_feed_plan(&s_exec, 1100.0f, 600, pass == 0 ? 600 : 0, -1, 0.0f); /* pass 0: the whole plan's heat work; pass 1: the start of the hold, short of the goal */
+        s_exec.dwelling = false; s_exec.ramp_lock_held = true; s_exec.segment_index = 0; s_exec.target_c = 1200.0f; s_exec.state = PROFILE_EXEC_RUNNING; s_exec.at_run = false;
+        for (uint8_t zi = 0; zi < 3; zi++) { s_exec.zones[zi].duty = 1.0f; s_exec.zones[zi].tc_held = false; s_exec.zones[zi].actual_c = 1000.0f; s_exec.zones[zi].rt_active = false; s_exec.zones[zi].faulted = false; }
+        double fn = 0.0, fg = 0.0;
+        TEST_CHECK(exec_stall_heat_work(&s_exec, 0, &fn, &fg) && (pass == 0 ? fn >= fg : fn < fg), pass == 0 ? "setup: the heat work is at the goal" : "setup: the heat work is short of the goal");
+        const bool ended = se_exec_run(12000.0f, ok);
+        TEST_CHECK(ended && s_exec.state == PROFILE_EXEC_DONE && s_exec.finish_short_run && !s_exec.zones[0].faulted && s_exec.fault_reason[0] == '\0', "the firing ended finished short, not a fault, within the first window and a half");
+        TEST_CHECK(s_exec.wzr.reason == (pass == 0 ? WZR_HEATWORK_END : WZR_PLATEAU_END), pass == 0 ? "at the goal: reason heatwork_end (the cone was reached)" : "short of the goal: reason plateau_end");
+    }
+}
+
+/* STALLEND: a cone offset that changes between two bucket closes (a look, an undo, a reset of a learned offset) restarts the window, through the real stallend_exec_tick(). */
+static void test_stallend_offset_change_restarts(void)
+{
+    TEST_SECTION("STALLEND: a changed cone offset restarts the window (executor tick)");
+    thermal_guard_state_t gs;
+    bool ok[MAX31856_CHANNEL_COUNT] = {true, true, true};
+    se_exec_setup(&gs);
+    pf_make_peak_profile(&s_exec, 1100.0f, 10);
+    pf_feed_plan(&s_exec, 1100.0f, 600, 0, -1, 0.0f);
+    s_exec.dwelling = false; s_exec.ramp_lock_held = true; s_exec.segment_index = 0; s_exec.target_c = 1200.0f; s_exec.state = PROFILE_EXEC_RUNNING; s_exec.at_run = false;
+    for (uint8_t zi = 0; zi < 3; zi++) { s_exec.zones[zi].duty = 1.0f; s_exec.zones[zi].tc_held = false; s_exec.zones[zi].actual_c = 1000.0f; s_exec.zones[zi].rt_active = false; s_exec.zones[zi].faulted = false; }
+    memset(&s_exec.witness, 0, sizeof s_exec.witness);
+    s_exec.witness.z[0].lz0_set = true; s_exec.witness.z[0].lz0 = 6.0;
+    TEST_CHECK(!se_exec_run(6000.0f, ok) && s_exec.stall_end.n == 10, "setup: ten buckets collected at the unchanged offset");
+    TEST_CHECK(!se_exec_run(600.0f, ok) && s_exec.stall_end.n == 11, "control: the offset unchanged, the window goes on");
+    s_exec.witness.z[0].lz0 = 10.0; /* a look moves the offset from 6 to 10 C */
+    TEST_CHECK(!se_exec_run(600.0f, ok) && s_exec.stall_end.n == 0, "the offset changed: the window restarted (empty, not eleven buckets)");
+    TEST_CHECK(!se_exec_run(600.0f, ok) && s_exec.stall_end.n == 1, "and it goes on at the new offset");
+    memset(&s_exec.witness, 0, sizeof s_exec.witness);
+}
+
+/* STALLEND: a live edit that changes the plan restarts the window (the stored heat work belongs to the old plan); an identical re-save keeps it. The real reload_live_profile_if_changed(). */
+static void test_stallend_live_edit_resets_window(void)
+{
+    TEST_SECTION("STALLEND: a live edit of the plan restarts the stall window, an identical re-save does not");
+    thermal_guard_state_t gs;
+    bool ok[MAX31856_CHANNEL_COUNT] = {true, true, true};
+    se_exec_setup(&gs);
+    pf_make_peak_profile(&s_exec, 1100.0f, 10);
+    pf_feed_plan(&s_exec, 1100.0f, 600, 0, -1, 0.0f);
+    s_exec.dwelling = false; s_exec.ramp_lock_held = true; s_exec.segment_index = 0; s_exec.target_c = 1200.0f; s_exec.state = PROFILE_EXEC_RUNNING; s_exec.at_run = false;
+    s_exec.lock = xSemaphoreCreateMutex();
+    s_exec.profile_id = 1;
+    for (uint8_t zi = 0; zi < 3; zi++) { s_exec.zones[zi].duty = 1.0f; s_exec.zones[zi].tc_held = false; s_exec.zones[zi].actual_c = 1000.0f; s_exec.zones[zi].rt_active = false; s_exec.zones[zi].faulted = false; }
+    memset(&s_exec.witness, 0, sizeof s_exec.witness);
+    TEST_CHECK(!se_exec_run(3000.0f, ok) && s_exec.stall_end.n == 5, "setup: five buckets collected");
+    static profile_t cand;
+    cand = s_exec.profile;
+    arm_live_edit_pickup(&cand);
+    reload_live_profile_if_changed();
+    TEST_CHECK(s_exec.live_edit_last_refusal.valid == false && s_exec.stall_end.n == 5, "an identical re-save: the window is kept");
+    cand.segments[0].target_c += 10.0f;
+    arm_live_edit_pickup(&cand);
+    reload_live_profile_if_changed();
+    TEST_CHECK(s_exec.profile.segments[0].target_c == cand.segments[0].target_c, "the edit of the peak was adopted");
+    TEST_CHECK(s_exec.stall_end.n == 0 && !s_exec.stall_end.open, "the plan changed: the window is empty");
+    s_exec.live_edit_generation = live_profile_generation();
 }
 
 static void test_peakfix_hold_heat_end(void)
@@ -23686,6 +23881,9 @@ void run_test_profile_executor_prestart(void)
     test_finish_short_drift_end();
     test_finish_short_g1_end();
     test_g4climb_executor();
+    test_stallend_executor();
+    test_stallend_exec_tick();
+    test_stallend_pause_resume();
     test_g4follow_try();
     test_escalate_guard_trip_all_zones_faulted_releases_relay_claim();
     test_escalate_guard_trip_on_off_zone_excluded_from_all_faulted();
@@ -23796,6 +23994,10 @@ void run_test_profile_executor_prestart(void)
     test_holdclock_b2();
     test_holdclock_b2_review();
     test_peakfix_hold_heat_end();
+    test_stallend_heat_work_figures();
+    test_stallend_goal_reached_wiring();
+    test_stallend_offset_change_restarts();
+    test_stallend_live_edit_resets_window();
     test_peakfix_hold_heat_tick();
     test_holdclock_status_field();
     test_dwell_too_hot_no_progress_bound();

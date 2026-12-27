@@ -1152,6 +1152,27 @@ bool exec_hold_heat_end(s_exec_state_t *ex)
     return n > 0;
 }
 
+/* STALLEND: the heat work the stall end compares. For one zone: *f_now = its heat work now at its own cone offset and *f_goal = the heat work at which exec_hold_heat_end finishes the firing
+ * (HOLD_HEAT_FRAC of the plan's heat work to the end of the peak hold, the same cone cache and offsets). False when the profile has no cone schedule or no goal for the zone: the stall end
+ * then falls back to its longer flat window. Called once per 10 minutes, from the executor task. */
+bool exec_stall_heat_work(s_exec_state_t *ex, uint8_t zi, double *f_now, double *f_goal)
+{
+    if (zi >= WZR_MAX_ZONES || ex->at_run) return false;
+    int n_full = 0;
+    float dt_z[WZR_MAX_ZONES];
+    for (uint8_t i = 0; i < WZR_MAX_ZONES; i++) dt_z[i] = weak_release_zone_offset_c(ex, i);
+    if (!wzr_build_schedule(ex, &n_full) || !wzr_cone_cache_refresh_z(&ex->wzr_cones, s_wzr_full, n_full, dt_z)) return false;
+    const wzr_cone_cache_t *c = &ex->wzr_cones;
+    const double fp = c->f_hold_z[zi];
+    if (!c->valid || !isfinite(fp) || !(fp > 0.0)) return false;
+    double f = ex->zones[zi].hw.f[c->set.firing];
+    if (c->dt_z[zi] != 0.0f && f > 0.0) f = witness_f_at_offset(f, ex->zones[zi].hw.s[c->set.firing], HEATWORK_KINETICS[c->set.firing].e_j_mol, c->dt_z[zi]);
+    if (!isfinite(f)) return false;
+    *f_now = f;
+    *f_goal = HOLD_HEAT_FRAC * fp;
+    return true;
+}
+
 /* One dwelling tick of part H: latch the first arrival of every driving zone, count wall seconds from it, and ask the heat-work test only once the floor has passed
  * (so the cone cache is first built then, not on the first tick of a drying hold). A true result records the hold length for the status note (hh_end_s). */
 bool exec_hold_heat_tick(s_exec_state_t *ex, float dt_s)

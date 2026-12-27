@@ -251,6 +251,11 @@ static void telemetry_log_task(void *arg)
                     note_ptr = firing_note;
                     firing_zone = (uint8_t)fwr.zone;
                     sev = EVENT_LOG_SEV_WARN;
+                } else if (fwr.exec_state == (uint8_t)PROFILE_EXEC_DONE && fwr.reason == (uint8_t)WZR_HEATWORK_END && fwr.zone >= 0) { /* STALLEND: a stalled ramp that had the heat work of its cone, a warning, no trip */
+                    (void)telemetry_format_heatwork_end_note(firing_note, sizeof(firing_note), note_ptr, (int)fwr.zone + 1);
+                    note_ptr = firing_note;
+                    firing_zone = (uint8_t)fwr.zone;
+                    sev = EVENT_LOG_SEV_WARN;
                 } else if (fwr.exec_state == (uint8_t)PROFILE_EXEC_DONE && fwr.reason == (uint8_t)WZR_DRIFT_END && fwr.zone >= 0) {
                     /* an existing "dwc=" note is kept and the g4 note appended when both fit the note field (they do not today: 15 chars); otherwise the g4 note wins */
                     (void)telemetry_format_drift_end_note(firing_note, sizeof(firing_note), note_ptr, (int)fwr.zone + 1);

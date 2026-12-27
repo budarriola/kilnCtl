@@ -108,6 +108,8 @@ int telemetry_ramp_lag_event_for_transition(bool prev_sustained, bool cur_sustai
 size_t telemetry_format_drift_end_note(char *out, size_t cap, const char *existing, int zone1);
 /* G4CLIMB: the event note of a DONE firing that ended on the plateau test ("plateau z<zone1>", 1-based). An existing "dwc=" note is kept when both fit, else the plateau note wins (it is the record that a guard ended the firing). */
 size_t telemetry_format_plateau_end_note(char *out, size_t cap, const char *existing, int zone1);
+/* STALLEND: the note of a stalled ramp that had the heat work of its cone ("hwend zN", same append rules as the plateau note). */
+size_t telemetry_format_heatwork_end_note(char *out, size_t cap, const char *existing, int zone1);
 size_t telemetry_format_j7_end_note(char *out, size_t cap, const char *existing, int zone1); /* onezone1a: "g1 short zN", an existing dwc= note kept (compact form when both do not fit) */
 
 /* g4follow: the event note of guard 4's hand-off, "g4 stall z<zone1>>z<follow1>" (1-based zones; follow1 <= 0 = not known yet: "g4 stall z<zone1>"). Returns the length written

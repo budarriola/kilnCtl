@@ -360,8 +360,12 @@ size_t ui_page_home_pause_reason_text(const char *reason, char *out, size_t out_
  * Writes into out and returns the length; 0 (out empty) when state_done or finish_short is false. At most ~58 chars, no scrolling. Same words as the web notices. */
 size_t ui_page_home_finish_short_text(bool state_done, bool finish_short, bool early_end, char *out, size_t out_cap);
 
-/* The release reasons (profile_executor_weak_release.h) that end a run early: WZR_DRIFT_END 4, WZR_J7_END 5, WZR_PLATEAU_END 6. */
+/* The release reasons (profile_executor_weak_release.h) that end a run early: WZR_DRIFT_END 4, WZR_J7_END 5, WZR_PLATEAU_END 6, WZR_HEATWORK_END 7. */
 bool ui_page_home_release_reason_is_early_end(uint8_t reason);
+/* STALLEND: the finished-short line for release reason 7 (WZR_HEATWORK_END: the ramp stalled but the cone's heat work was reached; "check elements" would be untrue). At most 55 chars, no scrolling. Returns the length. */
+size_t ui_page_home_heatwork_end_text(char *out, size_t out_cap);
+/* STALLEND: the lag line when the "relay is on but no current flows" notice names a zone: at most 8 chars of the name, then the words (at most 55 chars with a 6-letter name, the strip's safe length). Returns the length. */
+size_t ui_page_home_no_current_text(const char *zone_name, char *out, size_t out_cap);
 
 /* Which message the home notice strip shows this tick (one message, no scrolling). A live trip strip hides it; then the config mismatch, the pause reason, the finished-short line; else the lag notice logic. */
 typedef enum { UI_HOME_NOTICE_LAG = 0, UI_HOME_NOTICE_HIDDEN_BY_TRIP, UI_HOME_NOTICE_DIVERGED, UI_HOME_NOTICE_PAUSE, UI_HOME_NOTICE_FINISH_SHORT } ui_home_notice_t;

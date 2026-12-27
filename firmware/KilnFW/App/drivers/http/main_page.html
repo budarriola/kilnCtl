@@ -2745,6 +2745,7 @@ function renderExec(st) {
   html += driftEndNoticeHtml(st);
   html += j7EndNoticeHtml(st);
   html += plateauEndNoticeHtml(st);
+  html += heatworkEndNoticeHtml(st);
   html += holdHeatEndNoticeHtml(st);
   html += leadBackoffNoticeHtml(st);
   html += renderRunQualityHeadline(st);
@@ -2963,6 +2964,14 @@ function plateauEndNoticeHtml(st) {
   var at = (typeof w.e === 'number' && w.e >= 0) ? ' at ' + window.kcUnit.fmt(w.e, 0, 'abs') : '';
   return '<div class="row kc-live-value">' + zoneName(w.zone) + ' could not climb further' + at + ' at full power, so the firing ended early as finished short instead of a fault. Heat is off. Check the elements first. A thermocouple that reads low gives the same picture, and then the ware can be over-fired, so also check the thermocouples and the ware or witness cones before firing again.</div>';
 }
+// STALLEND (docs/sim/STALLEND_STUDY.md): the ramp stopped climbing at full power under the ramp lock, but every driving zone already had the heat work of the firing cone (98 percent of the plan's heat work to the end of the hold): the cone was reached, the peak temperature was not.
+// State 'done', weak_release.reason 'heatwork_end', weak_release.zone = the lowest zone, weak_release.e = its reading (C) at the end (temperature in the user's unit). Not "too weak to fire": the ware is probably fired to its cone.
+function heatworkEndNoticeHtml(st) {
+  var w = st && st.weak_release;
+  if (!w || w.reason !== 'heatwork_end' || st.state !== 'done' || typeof w.zone !== 'number' || w.zone < 0) return '';
+  var at = (typeof w.e === 'number' && w.e >= 0) ? ' at ' + window.kcUnit.fmt(w.e, 0, 'abs') : '';
+  return '<div class="row kc-live-value">The kiln stopped climbing' + at + ' with the heaters at full power, but the firing had already collected the heat work of its cone, so it ended early as finished short instead of a fault. Heat is off. The ware is probably at its cone: check the witness cones.</div>';
+}
 // Peak hold ended on heat work (docs/sim/PEAKWAIT_STUDY.md): weak_release.hold_heat_end_s seconds after every zone had reached the peak, the coldest zone had the planned heat work.
 function holdHeatEndNoticeHtml(st) {
   var w = st && st.weak_release;
@@ -2986,11 +2995,18 @@ function leadBackoffNoticeHtml(st) {
     }
   });
   if (!out.length) return '';
-  return '<div class="row kc-live-value">' + out.join('. ') + '. This is not a fault.</div>';
+  // A zone named by the "relay is on but no current flows" notice is a fault the user must see: do not say "not a fault" then.
+  return '<div class="row kc-live-value">' + out.join('. ') + (stallDeadZoneNotice() ? '.' : '. This is not a fault.') + '</div>';
 }
 function holdClockNoticeHtml(st) {
   if (!st || st.state !== 'running' || holdClockState(st) !== 2) return '';
   return '<div class="row kc-live-value">' + HOLD_RUNNING_TEXT + '</div>';
+}
+// STALLEND: the "relay is on but no current flows" notice (st.ct_none, zone bits 0..5) names a zone whose element draws nothing. While it does, the lag banner shows that first and drops "not a fault".
+function stallDeadZoneNotice() {
+  var m = (typeof rcCtNone === 'number') ? (rcCtNone & 63) : 0;
+  if (!m) return '';
+  return ctNoneLine(m, typeof zonesCache !== 'undefined' ? zonesCache.zones : null) + ' Only check the element and wiring with the kiln cold and the breaker off.';
 }
 function renderLagBanner(st, data) {
   var el = document.getElementById('lagBanner');
@@ -3033,11 +3049,15 @@ function renderLagBanner(st, data) {
   if (st && typeof st.target_shortfall_c === 'number' && st.target_shortfall_c > 0) {
     shortfallNote = ' Target not reached by ' + window.kcUnit.fmt(st.target_shortfall_c, 1, 'delta') + '.';
   }
+  var deadNote = stallDeadZoneNotice();
+  var catchUp = 'the schedule is being stretched to give ' + (items.length > 1 ? 'these zones' : 'this zone') + ' time to catch up before the next target.';
+  var holdNote = holdRunning ? (deadNote ? '' : 'This is not a fault.')
+    : (deadNote ? 'The schedule is being stretched to give ' + (items.length > 1 ? 'these zones' : 'this zone') + ' time to catch up before the next target.'
+                : 'This is normal ramp-lock behaviour, not a fault &mdash; ' + catchUp);
   el.innerHTML = '<div class="banner lag"><h3>Kiln is falling behind schedule</h3>' +
+    (deadNote ? '<div class="row"><span>' + deadNote + '</span></div>' : '') +
     '<div class="row"><span>' + items.join('; ') + '</span></div>' +
-    '<div class="note">' + (holdRunning ? 'This is not a fault.' : 'This is normal ramp-lock behaviour, not a fault &mdash; ' +
-    'the schedule is being stretched to give ' + (items.length > 1 ? 'these zones' : 'this zone') +
-    ' time to catch up before the next target.') + stretchNote + shortfallNote + '</div></div>';
+    '<div class="note">' + holdNote + stretchNote + shortfallNote + '</div></div>';
 }
 
 // If a start attempt fails, decide whether it failed because the BOARD

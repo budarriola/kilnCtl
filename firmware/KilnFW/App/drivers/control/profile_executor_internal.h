@@ -62,6 +62,7 @@
 #include "heatwork_estimator.h" /* zone_runtime_t::hw */
 #include "profile_executor_weak_release.h" /* s_exec_state_t::wzr */
 #include "profile_executor_plateau.h" /* s_exec_state_t::plateau (G4CLIMB) */
+#include "profile_executor_stall_end.h" /* s_exec_state_t::stall_end (STALLEND) */
 #include "profile_executor_live_pickup.h" /* profile_live_pickup_result_t -- live_edit_last_refusal field below */
 #include "run_state.h"
 #include "zone_coupling_solve.h"
@@ -1053,6 +1054,7 @@ typedef struct {
     /* g4follow rule E (docs/sim/G4FOLLOW_STUDY.md section 11): per zone, the last 120 s of relay-on element current (12 buckets of 10 s: amp-seconds and relay-on seconds). Live data only, never the stored normal. Cleared at run start (profile_executor_ncn_run_start). PSRAM (s_exec). */
     g4f_win_t g4f_win[MAX31856_CHANNEL_COUNT];
     plateau_hist_t plateau[MAX31856_CHANNEL_COUNT]; /* G4CLIMB: per zone, nine 5 min means of the guard-scale reading (52 B a zone, in PSRAM with the rest of s_exec); cleared at run start and with the zone's guard state */
+    stallend_t stall_end; /* STALLEND: the 3 h stall window (about 2.5 KB, PSRAM with the rest of s_exec); reset at run start, resume and a live edit of the plan, and by stallend_tick on every restart condition */
     float k4_closed_s;
     bool k4_seen;
     TickType_t k4_prev_tick;
@@ -1699,6 +1701,12 @@ bool finish_short_g1_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, floa
  * as DONE (reason WZR_PLATEAU_END, finish_short, heat off, no fault) when the zone has the plateau shape (profile_executor_plateau.h). Same tick as the trip. `ct_ev` = this tick's gin.ct_evidence, `meas_c` = gin.measurement_c.
  * Must be called with s_exec.lock held. Nothing else about the trip changes: a trip that is not accepted is escalated as before. */
 bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, float meas_c);
+/* STALLEND: end the firing finished short (same state and texts as the plateau end, not a fault) because no driving zone climbed in 3 h of full duty under the ramp lock. */
+bool finish_short_stall_end(uint8_t zi, bool goal_reached); /* goal_reached: every driving zone already has the heat work of its goal (reason WZR_HEATWORK_END: the cone was reached, the peak was not) */
+bool stallend_exec_tick(const bool *sensor_ok, const bool *exempt, float dt_s); /* one executor tick of the stall window; true = it ended the run */
+bool exec_stall_heat_work(s_exec_state_t *ex, uint8_t zi, double *f_now, double *f_goal); /* STALLEND: a zone's heat work now and the goal of the heat-work end; false: not counted */
+/* G12: advance the K4-closed timer (the watchdog task calls it each period; a host sim calls it each simulated second). */
+void exec_k4_timer_tick(bool k4_closed, TickType_t now);
 /* onezone1a: once per executor tick, before the zones are processed: `usable` = the fresh J7 sample passed thermo_j7_witness_usable() and was not a held value. A usable=false tick clears the rise window (stale = absent). */
 void j7w_tick(float c, bool usable, float dt_s);
 /* g4follow (owner 2026-12-23, docs/sim/G4FOLLOW_STUDY.md): a guard 4 drift trip that is not a finished-short end only because the reading does not climb puts the zone into a latched

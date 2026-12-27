@@ -558,6 +558,7 @@ bool profile_executor_resume(void)
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) { s_exec.zones[zi].cs_ref_valid = false; s_exec.zones[zi].cs_falling = false; s_exec.zones[zi].cs_falling_n = 0; }
     s_exec.state = PROFILE_EXEC_RUNNING;
     s_exec.pause_reason[0] = '\0';
+    stallend_reset(&s_exec.stall_end); /* STALLEND: the kiln may have cooled while paused; the buckets from before the pause are no evidence about the readings after it */
     run_snapshot_buf_t resume_snap;
     capture_run_snapshot(&resume_snap);
     /* Epoch sampled under s_exec.lock -- a halt landing between this unlock

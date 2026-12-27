@@ -312,7 +312,25 @@ size_t ui_page_home_pause_reason_text(const char *reason, char *out, size_t out_
 
 bool ui_page_home_release_reason_is_early_end(uint8_t reason)
 {
-    return reason == 4u || reason == 5u || reason == 6u;
+    return reason == 4u || reason == 5u || reason == 6u || reason == 7u;
+}
+
+size_t ui_page_home_heatwork_end_text(char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    snprintf(out, out_cap, "Cone heat work reached, peak not. Heat is off");
+    return strlen(out);
+}
+
+size_t ui_page_home_no_current_text(const char *zone_name, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    snprintf(out, out_cap, "%.8s: no current. Breaker off, check element", (zone_name != NULL && zone_name[0] != '\0') ? zone_name : "Zone");
+    return strlen(out);
 }
 
 ui_home_notice_t ui_page_home_notice_pick(bool trip_strip_shown, bool standing_diverged, bool pause_text, bool finish_short_text)

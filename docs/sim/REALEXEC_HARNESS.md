@@ -142,7 +142,7 @@ no fault or warning raised by the executor is a finding on its own.
 - One kiln model (owner_real, three zones, J7 as zone 1); the Pico gets `tc_lead_c` 0 where the mirror feeds the sheath lead.
 - Pico input is the mirror's, simplified: no `zone_proven_count` / proof counters, `zone_ct_channel_valid` unset, no link loss. A Pico trip ends the
   run; there is no count mode.
-- The executor watchdog task is not ticked. It also carries the 30 s link-silence abort, the Pico-TRIPPED run abort, the PC-link abort, the heat_enable
+- The executor watchdog task is not ticked (the K4-closed timer is the exception: `exec_k4_timer_tick` runs every simulated second, so the relay-on-no-current notice can fire here; `RX_START_C` now also sets the plant's ok4 nodes). It also carries the 30 s link-silence abort, the Pico-TRIPPED run abort, the PC-link abort, the heat_enable
   Pico state and reboot hold, and the K4-closed timer (profile_executor.c about 3057-3375), so none of those can fire here. The stubbed link status always
   reports flags 0: K4 is never seen closed and E-stop never seen, so the "relay on, no current" notice (profile_executor.c about 522) cannot appear even on
   dead-element rows; the stub never reports a Pico trip back to the executor (the harness stops the loop instead).
