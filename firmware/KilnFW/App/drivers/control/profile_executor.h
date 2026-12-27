@@ -963,6 +963,9 @@ typedef struct {
     uint8_t lb_zone;    /* the zone of that verdict (valid while lb_deferred) */
     bool lb_wait;       /* second review M4/L3: the firing is running after the deferral and still climbing or waiting for a zone (not in a timed hold, not in a programmed cool): the dashboard line about the longer firing shows only then */
     uint8_t exec_state; /* profile_exec_state_t read under the same lock as the fields above (finshort: the telemetry end note must not mix a state and a release of two different moments) */
+    uint8_t boot_fs;     /* FSNOTICE-REBOOT: 1 = the executor is IDLE after a reboot and the last run (stored in the run-state record) ended finished short; set by the dashboard route, 0 from the getter */
+    uint8_t boot_reason; /* FSNOTICE-REBOOT: that run's wzr_reason_t (0 = a plain target miss) */
+    uint8_t boot_mask;   /* FSNOTICE-REBOOT: its zone mask (several bits on a plateau end = check every zone's elements) */
 } profile_exec_weak_release_t;
 void profile_executor_get_weak_release(profile_exec_weak_release_t *out);
 

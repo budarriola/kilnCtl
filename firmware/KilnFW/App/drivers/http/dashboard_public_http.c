@@ -9,10 +9,14 @@
  *   zones[]            zone (index), name, zone_type (0 heater, 1 on/off), thermo_mask, relay_mask, ct_mask
  *                      (which thermocouple, relay and current sensor belong to the zone: the names on the cards,
  *                      the relay chips and the current readings). Only the zones that exist (thermo_count).
+ *                      low_fit_c (only on a zone the start popup's low-level warning judges): the temperature its
+ *                      heating settings were measured at, for a login that cannot read /api/zones_diag.
  *   thermo_count       how many zones exist
  *   relay_names[]      the four relay labels
  *   aux_relays[]       relay numbers (1-based) that are enabled aux outputs: shown read-only, state from /api/status
  *   kiln_config_name   the active kiln configuration's name, or null
+ *   ct_off_cal         (only when true) the safety processor says current sensors are not installed although a zone has a stored normal current
+ *                      (one plain line on the dashboard; no value, no zone, no setting is given)
  *   autotune_active    an autotune run is in progress (the dashboard shows one notice line; details need login)
  * NOT in it, by design: any limit, guard or safety threshold, PID or model value, calibration or current
  * baseline, credential, network or Wi-Fi detail, backup data, update or recovery state. The host test pins that
@@ -35,9 +39,47 @@
 #include "aux_outputs_cfg.h"
 #include "dashboard_json.h"
 #include "kiln_cfg_store.h"
+#include "safety_cfg_store.h"
 #include "zones_config_accessors.h"
 
-/* 3 zones * (~120 B) + 4 names * 34 B + kiln name 50 B + fixed text: well under 1 KiB. */
+/* L5 (NOTICES): the one fact the start popup's low-level warning needs for a login that cannot read /api/zones_diag (admin only): the temperature the zone's
+ * heating settings were measured at, written ONLY for a zone the warning judges (heater with a relay in PID or PID-fuzzy mode, a complete stored model, a known
+ * fit temperature, no stored loss curve; the same rule as main_page.html slowKilnZones + computeLowLevelWarn). Not a gain, not a model value, no other diagnostics. */
+static bool low_fit_temp_c(uint8_t zi, zone_type_t type, uint8_t relay, float *out_c)
+{
+    zone_control_mode_t mode = ZONE_CONTROL_MODE_OFF;
+    float k = 0.0f, tau = 0.0f, dead = 0.0f, fit = 0.0f, amb = 0.0f, a = 0.0f, b = 0.0f, ta = 0.0f, tl = 0.0f, th = 0.0f;
+    uint8_t src = 0;
+    if (type != ZONE_TYPE_HEATER || relay == 0) return false;
+    if (!zones_config_get_control_mode(zi, &mode) || (mode != ZONE_CONTROL_MODE_PID && mode != ZONE_CONTROL_MODE_PID_FUZZY)) return false;
+    if (!zones_config_get_model(zi, &k, &tau, &dead) || !(k > 0.0f && tau > 0.0f && dead > 0.0f)) return false;
+    if (!zones_config_get_model_fit_context(zi, &fit, &amb) || !(fit > -200.0f && fit < 3000.0f)) return false;
+    if (!zones_config_get_loss_model(zi, &src, &a, &b, &ta, &tl, &th) || src != 0u) return false;
+    *out_c = fit;
+    return true;
+}
+
+/* L6 (NOTICES): current sensors are switched off in the setup (the safety processor parameter ct_installed, id 0x0109, set to 0; unset reads as installed) although at least one zone was
+ * calibrated with one (a stored normal current). Only the yes/no leaves this function. */
+static bool ct_off_but_calibrated(uint8_t zone_count)
+{
+    bool off = false;
+    const size_t n = safety_cfg_store_param_count();
+    for (size_t i = 0; i < n && !off; i++) {
+        safety_cfg_param_t row;
+        memset(&row, 0, sizeof(row));
+        if (safety_cfg_store_get_by_index(i, &row) && row.set && row.param_id == 0x0109u && row.value.u8_val == 0u) off = true;
+    }
+    if (!off) return false;
+    for (uint8_t z = 0; z < zone_count; z++) {
+        float amps = 0.0f;
+        bool measured = false;
+        if (zones_config_get_normal_current(z, &amps, &measured) && measured && amps > 0.0f) return true;
+    }
+    return false;
+}
+
+/* 3 zones * (~140 B) + 4 names * 34 B + kiln name 50 B + fixed text: well under 1 KiB. */
 #define DASH_PUBLIC_JSON_CAP 1536u
 
 esp_err_t dashboard_public_get_handler(httpd_req_t *req)
@@ -74,9 +116,13 @@ esp_err_t dashboard_public_get_handler(httpd_req_t *req)
         (void)zones_config_get_ct_mask(i, &ct);
         (void)zones_config_get_zone_type(i, &type);
         json_escape(name, name_escaped, sizeof(name_escaped));
-        APPEND("%s{\"zone\":%u,\"name\":\"%s\",\"zone_type\":%u,\"thermo_mask\":%u,\"relay_mask\":%u,\"ct_mask\":%u}",
+        float low_fit = 0.0f;
+        const bool has_low_fit = low_fit_temp_c(i, type, relay, &low_fit);
+        APPEND("%s{\"zone\":%u,\"name\":\"%s\",\"zone_type\":%u,\"thermo_mask\":%u,\"relay_mask\":%u,\"ct_mask\":%u",
                i == 0 ? "" : ",", (unsigned)i, name_escaped, (unsigned)type, (unsigned)thermo, (unsigned)relay,
                (unsigned)ct);
+        if (has_low_fit) APPEND(",\"low_fit_c\":%.1f", (double)low_fit);
+        APPEND("}");
     }
     APPEND("],\"relay_names\":[");
     for (uint8_t r = 1; r <= AUX_OUTPUTS_COUNT; r++) {
@@ -107,6 +153,7 @@ esp_err_t dashboard_public_get_handler(httpd_req_t *req)
             APPEND("],\"kiln_config_name\":null");
         }
     }
+    if (ct_off_but_calibrated(zone_count)) APPEND(",\"ct_off_cal\":true");
     APPEND(",\"autotune_active\":%s}", autotune_engine_is_active() ? "true" : "false");
 
     httpd_resp_set_type(req, "application/json");

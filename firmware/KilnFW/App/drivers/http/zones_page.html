@@ -3950,7 +3950,7 @@ function azParseStatus(s) {
   return {
     results: res,
     state: String(s.state || ''), phase: azNum(s.az_phase), phaseName: s.az_phase_name ? String(s.az_phase_name) : null,
-    flags: azNum(s.az_flags) || 0, flagNames: names, estRemainingS: azNum(s.est_remaining_s), elapsedS: azNum(s.elapsed_s), holdMaxLeftS: azNum(s.az_dwell_max_left_s) || 0, relayNeedS: azNum(s.az_relay_need_s) || 0,
+    flags: azNum(s.az_flags) || 0, flagNames: names, estRemainingS: azNum(s.est_remaining_s), elapsedS: azNum(s.elapsed_s), holdMaxLeftS: azNum(s.az_dwell_max_left_s) || 0, warmHold: s.az_warmup_hold === true, relayNeedS: azNum(s.az_relay_need_s) || 0,
     tracePeriodS: azNum(s.trace_period_s), dwellS: azNum(s.az_dwell_s),
     abortReason: s.abort_reason ? String(s.abort_reason) : '', saveOnRequest: s.az_save_on_request === true,
     restored: s.az_restored === true, savedAtS: azNum(s.az_saved_at_s) || 0,
@@ -4081,10 +4081,10 @@ function azNoteLine(p) {
 }
 var azStartWarn = ''; /* AT-FIT: the start response's warning (the stored model cannot follow the bring-up schedule, and/or a predicted run time near the 16 hour limit), shown with the status until the next start */
 /* The remaining-time words: 'about N min left', or, when the elapsed time plus the estimate would pass the 16 hour limit, that the run may reach the limit (no end time past it is promised). */
-function azLeftText(rem, elapsed) {
+function azLeftText(rem, elapsed, warmHold) {
   if (rem === null || !(rem > 0)) return '';
   if (elapsed !== null && elapsed > 0 && elapsed + rem > 57600) return ', may reach the 16 hour limit before it finishes';
-  return ', about ' + window.kcLeftText(rem);
+  return ', about ' + window.kcLeftText(rem, undefined, warmHold === true); /* ATCANDLE-L5 */
 }
 /* ATDWELL-A: in the all-zones hold est_remaining_s is the EARLIEST end, so the line says "at least" and gives the latest end (clamped to the 16 hour cap) beside it. */
 function azHoldLeftText(p) {
@@ -4095,7 +4095,7 @@ function azHoldLeftText(p) {
 function azStatusLine(p) {
   var t = 'All zones: ' + (p.phaseName || ('phase ' + (p.phase === null ? '?' : p.phase))) + ' (' + p.state + ')';
   if (p.tTestC !== null) t += ', test ' + azTempText(p.tTestC, p.unit);
-  t += p.holdMaxLeftS > 0 && p.estRemainingS !== null && p.estRemainingS > 0 ? azHoldLeftText(p) : azLeftText(p.estRemainingS, p.elapsedS);
+  t += p.holdMaxLeftS > 0 && p.estRemainingS !== null && p.estRemainingS > 0 ? azHoldLeftText(p) : azLeftText(p.estRemainingS, p.elapsedS, p.warmHold);
   t += '.';
   if (p.longWarmup && p.state !== 'done' && p.state !== 'aborted') t += ' Long warm-up chosen.';
   var sl = azStatedLine(p);

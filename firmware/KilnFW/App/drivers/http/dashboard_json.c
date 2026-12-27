@@ -420,6 +420,8 @@ size_t append_exec_witness_zones_json(char *json, size_t cap, size_t o, const pr
         }
     }
     if (st->ct_none_mask) o = json_append_clamped(json, cap, o, "\"ct_none\":%u,", (unsigned)st->ct_none_mask); /* G12: zones whose relay is on but no current flows (bit 7: every measured zone, the contactor); emitted only when non-zero */
+    if (st->at_warmup_hold) o = json_append_clamped(json, cap, o, "\"at_warmup_hold\":true,"); /* ATCANDLE-L5: the autotune's candle warm-up hold may end early; only when set (<= 20 B) */
+    if (st->ct_silent_mask) o = json_append_clamped(json, cap, o, "\"ct_silent\":%u,", (unsigned)st->ct_silent_mask); /* SENSOR-SILENT: zone bits of a configured current sensor with no usable sample for 300 relay-on seconds this firing; only when non-zero (<= 16 B) */
     return append_zone_status_json(json, cap, o, st, false);
 }
 
@@ -438,6 +440,7 @@ size_t dashboard_exec_append_weak_release_json(char *json, size_t cap, size_t o,
         o = json_append_clamped(json, cap, o, ",\"short_c\":[%d,%d,%d]", (wrp->mask & 1u) ? (int)wrp->short_c[0] : 0, (wrp->mask & 2u) ? (int)wrp->short_c[1] : 0, (wrp->mask & 4u) ? (int)wrp->short_c[2] : 0);
         o = json_append_clamped(json, cap, o, ",\"held_min_z\":[%u,%u,%u]", (wrp->mask & 1u) ? (unsigned)wrp->held_min_z[0] : 0u, (wrp->mask & 2u) ? (unsigned)wrp->held_min_z[1] : 0u, (wrp->mask & 4u) ? (unsigned)wrp->held_min_z[2] : 0u);
     }
+    if (wrp->boot_fs) o = json_append_clamped(json, cap, o, ",\"boot_fs\":{\"reason\":\"%s\",\"mask\":%u}", (wrp->boot_reason < 10u ? reason_name[wrp->boot_reason] : "other"), (unsigned)wrp->boot_mask); /* FSNOTICE-REBOOT: only while IDLE after a reboot, <= 50 B */
     o = json_append_clamped(json, cap, o, "},");
     return (o >= cap - 1) ? o0 : o;
 }

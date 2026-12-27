@@ -52,6 +52,10 @@ size_t profile_executor_get_run_kinds_json(char *buf, size_t cap)
 static uint32_t f_hold_max = 0u, f_hold_need = 0u;
 static int f_hold_reads;
 void autotune_engine_get_hold_times_s(uint32_t *m, uint32_t *r) { f_hold_reads++; *m = f_hold_max; *r = f_hold_need; }
+static bool f_warm_hold;
+bool autotune_engine_get_warmup_hold(void) { return f_warm_hold; }
+static bool f_boot_fs;
+bool run_state_boot_finish_short(uint8_t *weak_reason, uint8_t *weak_mask) { if (f_boot_fs) { *weak_reason = 8; *weak_mask = 1; } return f_boot_fs; }
 /* GET /api/profile_exec (ATDWELL-A M3): the live status the handler reads; the other readers it calls are quiet fakes. */
 static profile_exec_status_t f_exec_st;
 void profile_executor_get_status(profile_exec_status_t *out) { *out = f_exec_st; }
@@ -87,7 +91,8 @@ bool profile_executor_run(uint8_t id, char *err, size_t cap)
     return f_run_result;
 }
 void profile_executor_halt(void) { f_halt_calls++; }
-static bool f_faulted, f_az_active;
+static bool f_faulted, f_az_active, f_at_single;
+bool autotune_engine_is_active_unlocked(void) { return f_at_single; }
 static int f_op_abort_calls;
 bool profile_executor_state_is_faulted(void) { return f_faulted; }
 bool autotune_engine_allzones_active(void) { return f_az_active; }
@@ -914,7 +919,32 @@ static void test_profile_exec_hold_fields(void)
     s_reply_big[0] = 0;
     (void)profile_exec_status_get_handler(&req);
     TEST_CHECK(strstr(s_reply_big, "\"at_test_c\":812.5,") != NULL, "COOLING M3: the autotune's test temperature is published in C");
+    f_warm_hold = true;
+    s_reply_big[0] = 0;
+    (void)profile_exec_status_get_handler(&req);
+    TEST_CHECK(strstr(s_reply_big, "\"at_warmup_hold\":true,") != NULL, "ATCANDLE-L5: the autotune's candle warm-up hold is published when the engine says so");
     f_exec_st.profile_id = 3;
+    s_reply_big[0] = 0;
+    (void)profile_exec_status_get_handler(&req);
+    TEST_CHECK(strstr(s_reply_big, "at_warmup_hold") == NULL, "ATCANDLE-L5: a normal firing never carries it, whatever the engine holds");
+    f_warm_hold = false;
+    {   /* FSNOTICE-REBOOT: the stored line only while the executor is idle and no autotune relay phase drives the relays */
+        const profile_exec_state_t sv = f_exec_st.state; const bool sv_az = f_az_active;
+        f_boot_fs = true; f_az_active = false;
+        s_reply_big[0] = 0; (void)profile_exec_status_get_handler(&req);
+        TEST_CHECK(strstr(s_reply_big, "boot_fs") == NULL, "FSNOTICE-REBOOT: not while a run is live");
+        f_exec_st.state = PROFILE_EXEC_IDLE;
+        s_reply_big[0] = 0; (void)profile_exec_status_get_handler(&req);
+        TEST_CHECK(strstr(s_reply_big, "\"boot_fs\":{\"reason\":\"overfire_end\",\"mask\":1}") != NULL, "FSNOTICE-REBOOT: published while idle");
+        f_az_active = true;
+        s_reply_big[0] = 0; (void)profile_exec_status_get_handler(&req);
+        TEST_CHECK(strstr(s_reply_big, "boot_fs") == NULL, "FSNOTICE-REBOOT: not in the autotune relay phase (executor idle, relays driven)");
+        f_az_active = false; f_at_single = true;
+        s_reply_big[0] = 0; (void)profile_exec_status_get_handler(&req);
+        TEST_CHECK(strstr(s_reply_big, "boot_fs") == NULL, "FSNOTICE-REBOOT: not during a single-zone autotune");
+        f_at_single = false;
+        f_exec_st.state = sv; f_az_active = sv_az; f_boot_fs = false;
+    }
     s_reply_big[0] = 0;
     (void)profile_exec_status_get_handler(&req);
     TEST_CHECK(strstr(s_reply_big, "\"at_test_c\":null,") != NULL, "COOLING M3: a normal firing has no test temperature (not read from the engine)");

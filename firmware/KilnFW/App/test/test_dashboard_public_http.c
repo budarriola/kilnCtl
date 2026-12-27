@@ -50,6 +50,20 @@ bool aux_outputs_cfg_get(uint8_t r, aux_output_t *out)
 int32_t kiln_cfg_store_get_active_id(void) { return f_active_id; }
 bool kiln_cfg_store_get_name(int32_t id, char *out, size_t cap) { if (id < 0 || cap == 0) return false; snprintf(out, cap, "%s", f_kiln_name); return true; }
 bool autotune_engine_is_active(void) { return f_at_active; }
+/* L5: the low-level fit fact. f_low_ok[z] = the zone is a PID heater with a complete model; f_fit[z] = its fit temperature; f_loss[z] = stored loss curve source. */
+static bool f_low_ok[4];
+static float f_fit[4];
+static uint8_t f_loss[4];
+static zone_control_mode_t f_mode[4];
+/* L6: ct_installed row (0x0109): f_ct_set/f_ct_val; stored normal current per zone. */
+static bool f_ct_set; static uint8_t f_ct_val; static float f_norm[4]; static bool f_norm_meas[4];
+size_t safety_cfg_store_param_count(void) { return 2; }
+bool safety_cfg_store_get_by_index(size_t i, safety_cfg_param_t *out) { memset(out, 0, sizeof(*out)); if (i == 0) { out->param_id = 0x0301; out->set = true; return true; } out->param_id = 0x0109; out->set = f_ct_set; out->value.u8_val = f_ct_val; return true; }
+bool zones_config_get_normal_current(uint8_t z, float *a, bool *m) { if (z >= 4) return false; *a = f_norm[z]; *m = f_norm_meas[z]; return true; }
+bool zones_config_get_control_mode(uint8_t z, zone_control_mode_t *m) { if (z >= 4) return false; *m = f_mode[z]; return true; }
+bool zones_config_get_model(uint8_t z, float *k, float *t, float *d) { if (z >= 4) return false; *k = f_low_ok[z] ? 1000.0f : 0.0f; *t = 600.0f; *d = 60.0f; return true; }
+bool zones_config_get_model_fit_context(uint8_t z, float *f, float *a) { if (z >= 4) return false; *f = f_fit[z]; *a = 20.0f; return true; }
+bool zones_config_get_loss_model(uint8_t z, uint8_t *s, float *a, float *b, float *ta, float *tl, float *th) { if (z >= 4) return false; *s = f_loss[z]; *a = *b = *ta = *tl = *th = 0.0f; return true; }
 const char *DASH_TAG = "dash";
 struct dashboard_board_objects s_dash;
 
@@ -90,6 +104,8 @@ static void reset(void)
     f_active_id = 2;
     snprintf(f_kiln_name, sizeof(f_kiln_name), "Big kiln");
     f_at_active = false;
+    memset(f_low_ok, 0, sizeof(f_low_ok)); memset(f_fit, 0, sizeof(f_fit)); memset(f_loss, 0, sizeof(f_loss)); memset(f_mode, 0, sizeof(f_mode));
+    f_ct_set = false; f_ct_val = 1; memset(f_norm, 0, sizeof(f_norm)); memset(f_norm_meas, 0, sizeof(f_norm_meas));
     heap_caps_malloc_test_set_fail(false);
 }
 
@@ -144,6 +160,40 @@ static void test_edges(void)
     TEST_CHECK(s_status == 500 && has("\"ok\":false"), "response-buffer OOM -> 500 JSON, no crash");
 }
 
+static void test_low_fit(void)
+{
+    TEST_SECTION("GET /api/dashboard_public: low_fit_c only on a zone the low-level warning judges (L5)");
+    reset();
+    f_mode[0] = ZONE_CONTROL_MODE_PID; f_low_ok[0] = true; f_fit[0] = 586.0f;
+    f_mode[1] = ZONE_CONTROL_MODE_PID_FUZZY; f_low_ok[1] = true; f_fit[1] = 948.0f; f_loss[1] = 1;   /* a loss curve: not judged */
+    f_mode[2] = ZONE_CONTROL_MODE_BANGBANG; f_low_ok[2] = true; f_fit[2] = 700.0f;                  /* not a PID mode: not judged */
+    get();
+    TEST_CHECK(has("\"ct_mask\":1,\"low_fit_c\":586.0}"), "judged zone: its fit temperature");
+    TEST_CHECK(has("\"zone\":1,") && !has("\"ct_mask\":2,\"low_fit_c\"") && !has("\"ct_mask\":4,\"low_fit_c\""), "loss curve or non-PID zone: no key");
+    f_loss[1] = 0; f_fit[1] = -273.15f; get();
+    TEST_CHECK(!has("\"ct_mask\":2,\"low_fit_c\""), "unknown fit temperature: no key");
+    f_low_ok[0] = false; get();
+    TEST_CHECK(!has("low_fit_c"), "incomplete model: no key");
+    f_low_ok[0] = true; f_type[0] = ZONE_TYPE_ON_OFF; get();
+    TEST_CHECK(!has("low_fit_c"), "on/off zone: no key");
+}
+
+static void test_ct_off(void)
+{
+    TEST_SECTION("GET /api/dashboard_public: ct_off_cal only when sensors are off and a zone has a stored normal current (L6)");
+    reset();
+    f_ct_set = true; f_ct_val = 0; get();
+    TEST_CHECK(!has("ct_off_cal"), "sensors off, no stored normal current: no key");
+    f_norm[1] = 7.5f; f_norm_meas[1] = true; get();
+    TEST_CHECK(has("\"ct_off_cal\":true,\"autotune_active\""), "sensors off and zone 1 calibrated: key");
+    f_ct_val = 1; get();
+    TEST_CHECK(!has("ct_off_cal"), "sensors installed: no key");
+    f_ct_set = false; get();
+    TEST_CHECK(!has("ct_off_cal"), "setting never set reads as installed: no key");
+    f_ct_set = true; f_ct_val = 0; f_norm_meas[1] = false; get();
+    TEST_CHECK(!has("ct_off_cal"), "a value that was never measured does not count");
+}
+
 static void test_forbidden(void)
 {
     TEST_SECTION("GET /api/dashboard_public: nothing from the forbidden list");
@@ -173,6 +223,8 @@ int main(void)
 {
     test_fields();
     test_edges();
+    test_low_fit();
+    test_ct_off();
     test_forbidden();
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     return g_test_failures ? 1 : 0;

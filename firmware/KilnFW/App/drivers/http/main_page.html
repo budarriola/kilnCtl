@@ -556,6 +556,7 @@
      Shown by renderLoggedOutLines() only while the session role is 'none'. -->
 <p id="loggedOutLine" class="hint" hidden>You are logged out. Log in to change settings or control the firing. <a href="/login">Log in</a></p>
 <p id="publicAutotuneNote" class="hint" hidden>An autotune run is in progress. Log in to see its details.</p>
+<p id="ctOffNote" class="warn" hidden>Current sensors are switched off in the setup, although a zone was calibrated with one. The current checks do not work until they are switched on again. If you switched them off on purpose, nothing needs doing.</p>
 <div id="channels"><p class="empty">Loading…</p></div>
 <!-- Owner 2026-12-25: the firing cost card sits below the zone cards. -->
 <div id="costCard" class="card" hidden>
@@ -2520,7 +2521,7 @@ function coolBarModel(st, rows, cool, at) {
 function coolBarRemainingText(st, model, cool, nowMs) {
   if (!model) return '';
   if (st.state === 'running' || st.state === 'paused') {
-    var t = window.kcLeftText(st.remaining_s, nowMs);
+    var t = window.kcLeftText(st.remaining_s, nowMs, st.at_warmup_hold === true); // ATCANDLE-L5
     if (t && model.coolS > 0) t += ', then about ' + window.kcDur(coolRoundS(model.coolS)) + ' cooling';
     return t;
   }
@@ -2971,7 +2972,7 @@ function renderProgress(st) {
   fill.classList.remove('indeterminate');
   var pct = st.total_planned_s > 0 ? Math.max(0, Math.min(100, 100 * st.elapsed_s / st.total_planned_s)) : 100;
   fill.style.width = pct.toFixed(1) + '%';
-  var remText = window.kcLeftText(st.remaining_s);
+  var remText = window.kcLeftText(st.remaining_s, undefined, st.at_warmup_hold === true); // ATCANDLE-L5
   remainingEl.innerHTML = st.remaining_is_estimate
     ? remText + ' <span class="estimate-tag">(estimate)</span>'
     : remText;
@@ -3503,7 +3504,7 @@ function holdStartedHotHtml(st) {
 function renderExec(st) {
   lastExecStData = st;
   renderWitnessIcon(st);
-  rcCtMask = st ? (st.ct_drift | 0) : 0; rcCtMeans = st && st.ct_drift_a ? st.ct_drift_a : null; rcTcdN = st && st.tc_drops ? st.tc_drops : null; rcTcdS = st && st.tc_drop_s ? st.tc_drop_s : null; rcTcdF = st ? (st.tc_fall | 0) : 0; rcCtNone = st ? (st.ct_none | 0) : 0; rcTcStep = st && st.tc_step ? st.tc_step : null; rcTcNoise = st ? (st.tc_noise | 0) : 0; runCardRender();
+  rcCtMask = st ? (st.ct_drift | 0) : 0; rcCtMeans = st && st.ct_drift_a ? st.ct_drift_a : null; rcTcdN = st && st.tc_drops ? st.tc_drops : null; rcTcdS = st && st.tc_drop_s ? st.tc_drop_s : null; rcTcdF = st ? (st.tc_fall | 0) : 0; rcCtNone = st ? (st.ct_none | 0) : 0; rcCtSilent = st ? (st.ct_silent | 0) : 0; rcTcStep = st && st.tc_step ? st.tc_step : null; rcTcNoise = st ? (st.tc_noise | 0) : 0; runCardRender();
   const card = document.getElementById('execCard');
   const picker = document.getElementById('runPicker');
   // #kilnConfigIndicator is read-only (no action to invite refusal of, see
@@ -3511,7 +3512,9 @@ function renderExec(st) {
   // firing state, unlike the removed #kilnConfigPicker this used to ride
   // along with.
   if (st.state === 'idle') {
-    card.innerHTML = '';
+    // FSNOTICE-REBOOT: the one line this card shows while idle (after a reboot, until the next run starts); every other notice is about a live or finished run.
+    var bootLine = bootFinishShortNoticeHtml(st);
+    card.innerHTML = bootLine ? '<div class="exec-card">' + bootLine + '</div>' : '';
     picker.style.display = '';
     return;
   }
@@ -3795,6 +3798,21 @@ function heatworkEndNoticeHtml(st) {
   if (!w || w.reason !== 'heatwork_end' || st.state !== 'done' || typeof w.zone !== 'number' || w.zone < 0) return '';
   var at = (typeof w.e === 'number' && w.e >= 0) ? ' at ' + window.kcUnit.fmt(w.e, 0, 'abs') : '';
   return '<div class="row kc-live-value">The kiln stopped climbing' + at + ' with the heaters at full power, but the firing had already collected the heat work of its cone, so it ended early as finished short instead of a fault. Heat is off. The ware is probably at its cone: check the witness cones.</div>';
+}
+// FSNOTICE-REBOOT: after a reboot the executor is idle and the last run's finished-short flag comes from the stored run record: weak_release.boot_fs = {reason, mask}, only while idle, until the next run starts.
+// Same meanings as the notices above, without the zone name and temperature (a reboot does not keep them), and without "Heat is off": this is about the last firing, and by now a relay may be on again.
+function bootFinishShortNoticeHtml(st) {
+  var b = st && st.weak_release && st.weak_release.boot_fs;
+  if (!b || st.state !== 'idle') return '';
+  if (b.reason === 'heatwork_end') return '<div class="row kc-live-value">The last firing finished short: the kiln stopped climbing with the heaters at full power, but it had already collected the heat work of its cone. The ware is probably at its cone: check the witness cones. This was not a fault.</div>';
+  if (b.reason === 'overfire_end') return '<div class="row kc-live-value">The last firing finished short: it was ended because one zone already had enough heat work while the kiln was still waiting for another zone. The ware in the hotter zone is probably at its cone: check the witness cones. A thermocouple that reads low gives the same picture, and then the ware can be over-fired, so also check the thermocouples. This was not a fault.</div>';
+  if (b.reason === 'slow_end') return '<div class="row kc-live-value">The last firing finished short: the kiln climbed too slowly to finish within a day. The ware is probably under-fired: check the witness cones. A thermocouple that reads low gives the same picture, and then the ware can be over-fired, so also check the thermocouples. This was not a fault.</div>';
+  if (b.reason === 'drift_end' || b.reason === 'j7_end' || b.reason === 'plateau_end') {
+    var all = b.reason === 'plateau_end' && typeof b.mask === 'number' && (b.mask & (b.mask - 1)) !== 0;
+    return '<div class="row kc-live-value">The last firing finished short: it was ended early because the kiln stopped climbing at full power. ' + (all ? 'Check the elements of every zone and the thermocouples.' : 'Check the elements and the thermocouples.') + ' This was not a fault.</div>';
+  }
+  if (b.reason !== 'none' && b.reason !== 'equal_miss' && b.reason !== 'backstop' && b.reason !== 'cap') return '<div class="row kc-live-value">The last firing ended early and finished short. Check the witness cones, the elements and the thermocouples. This was not a fault.</div>'; // a reason this page does not know (another build stored it)
+  return '<div class="row kc-live-value">The last firing finished short: a zone did not reach its target. Check the elements, the thermocouples and the witness cones. This was not a fault.</div>';
 }
 // LEADBACK round 3 M2 (docs/sim/LEADBACK_STUDY.md): the two ends of a longer firing that name no element. 'overfire_end': the firing waited for one zone while another already had 0.30 cone more heat work than the plan;
 // 'slow_end': 12 h or more after the back-off was released the slowest zone still needed more than a day. State 'done', weak_release.zone = the zone, weak_release.e = its reading (C) at the end.
@@ -4364,6 +4382,41 @@ function computeSlowKilnWarn(zones, diags, profileData, thermoCount, stretchPct,
     if (frac >= SLOWKILN_BUDGET_FRAC && (!best || frac > best.frac)) best = { zone: zi, tempC: worstT, seg: worstSeg, frac: frac, extra_s: extra, budget_s: budget };
   }
   return best;
+}
+// ATLOWLVL-START (docs/sim/ATLOW_STUDY.md section 14; simulated firings only): a firing whose peak is more than LOWLVL_GAP_C above the temperature a zone's stored heating settings were measured at
+// may fall behind near the top (in the simulated kiln, settings measured 477 C below the peak worked, 507 C below failed). Advice only, never a refusal. A zone without a stored model, or with the
+// unknown fit temperature (-273.15), is not judged. Neither is a zone with a stored loss curve (its settings follow the temperature) nor a firing with one heating zone: the cause is a neighbour that warms
+// the zone at the low level (section 14; one zone measured at 586 C fired cone 6 as well as at 948 C; same rule as the autotune's low_level flag). Uses the stored fit temperature only, no stored current.
+var LOWLVL_GAP_C = 490;
+function computeLowLevelWarn(zones, diags, profileData, thermoCount) {
+  if (!profileData || !profileData.segments) return null;
+  var peak = -Infinity;
+  profileData.segments.forEach(function (sg) { if ((sg.seg_kind | 0) === 0 && sg.target_c > peak) peak = sg.target_c; });
+  if (!isFinite(peak)) return null;
+  var heaters = 0;
+  for (var hi = 0; hi < 8; hi++) {
+    var hz = zones && zones[hi];
+    if (((profileData.zone_mask | 0) & (1 << hi)) && hz && (hz.zone_type | 0) === 0 && (hz.relay_mask | 0) !== 0 && !(thermoCount !== undefined && hi >= (thermoCount | 0))) heaters++;
+  }
+  if (heaters < 2) return null;
+  // L5: a login with the role user cannot read the zones diagnostics (admin only), so without diags the same two facts come from the public zone list: "low_fit_c" is there only for a zone that is
+  // judged (heater, relay, PID mode, complete model, no loss curve) and is the temperature its settings were measured at.
+  var cand = [], list = [], lowest = Infinity, highest = -Infinity;
+  if (diags) cand = slowKilnZones(zones, profileData, thermoCount);
+  else for (var pi = 0; pi < 8; pi++) { if (((profileData.zone_mask | 0) & (1 << pi)) && zones[pi] && typeof zones[pi].low_fit_c === 'number' && !(thermoCount !== undefined && pi >= (thermoCount | 0))) cand.push(pi); }
+  cand.forEach(function (zi) {
+    var d = diags ? diags[zi] : { model_fit_temp_c: zones[zi].low_fit_c, loss_source: 0 }, fit = d ? d.model_fit_temp_c : NaN;
+    if (typeof fit !== 'number' || !isFinite(fit) || fit <= -200) return;      // unknown fit temperature (-273.15)
+    if ((d.loss_source | 0) > 0) return;                                       // a stored loss curve carries the settings to other temperatures
+    if (peak - fit > LOWLVL_GAP_C) { list.push(zi); if (fit < lowest) lowest = fit; if (fit > highest) highest = fit; }
+  });
+  return list.length ? { zones: list, fitC: lowest, fitHiC: highest, peakC: peak } : null;
+}
+function lowLevelBodyHtml(w) {
+  if (!w) return '';
+  var names = w.zones.map(function (zi) { return (zonesCache.zones[zi] && zonesCache.zones[zi].name) ? zoneName(zi) : ('Zone ' + (zi + 1)); }).join(', ');
+  return '<p class="warn">' + names + ': ' + (w.zones.length > 1 ? 'their' : 'its') + ' heating settings were measured at ' + window.kcUnit.fmt(w.fitC, 0) + (window.kcUnit.fmt(w.fitHiC, 0) !== window.kcUnit.fmt(w.fitC, 0) ? ' to ' + window.kcUnit.fmt(w.fitHiC, 0) : '') + ', far below this firing\'s peak of ' +
+    window.kcUnit.fmt(w.peakC, 0) + '. The kiln may fall behind near the top and the firing may end early. For best results run the autotune at a higher cone first.</p>';
 }
 function slowKilnText(w) {
   if (!w) return '';
@@ -5198,6 +5251,7 @@ function startButtonFlow() {
         if (onSeg) { segNotes = {}; segNotes[w.seg] = slowKilnText(w); } else { noModel += slowKilnBodyHtml(w); }
       }
     } catch (e) { segNotes = null; }
+    try { noModel += lowLevelBodyHtml(computeLowLevelWarn(zonesCache.zones || [], res[1] && Array.isArray(res[1].zones) ? res[1].zones : null, data, zonesCache.thermo_count)); } catch (e) { /* no low-level line */ }
     startFlowPending = false;
     if (summary || noModel) {
       openFeasStartPopup(startName, summary, function () { proceedToStart(id, startName); }, noModel, segNotes);
@@ -5946,7 +6000,7 @@ function rcModel(at, sw, atSeen, swSeen) {
       if (all) {
         var ph = String(at.az_phase_name || '');
         var holdText = ph.toLowerCase() === 'dwell' && typeof window.kcAtHoldText === 'function' ? window.kcAtHoldText((typeof lastExecStatus !== 'undefined' && window.kcAtHoldFields(lastExecStatus)) || at) : '';
-        m.text = holdText ? holdText : 'All-zones autotune' + (ph ? ': ' + ph + ' phase' : '') + (Number(at.est_remaining_s) > 0 ? (Number(at.elapsed_s) > 0 && Number(at.elapsed_s) + Number(at.est_remaining_s) > 57600 ? ', may reach the 16 hour limit before it finishes' : ', about ' + window.kcLeftText(at.est_remaining_s)) : '') + '.';
+        m.text = holdText ? holdText : 'All-zones autotune' + (ph ? ': ' + ph + ' phase' : '') + (Number(at.est_remaining_s) > 0 ? (Number(at.elapsed_s) > 0 && Number(at.elapsed_s) + Number(at.est_remaining_s) > 57600 ? ', may reach the 16 hour limit before it finishes' : ', about ' + window.kcLeftText(at.est_remaining_s, undefined, at.az_warmup_hold === true)) : '') + '.';
         if (ph.toLowerCase() === 'relay') m.relayWarn = 'Stopping now discards this autotune\'s result (relay phase).';
       } else {
         m.text = 'Autotune zone ' + ((Number(at.zone) || 0) + 1) + ': ' + String(at.state).replace(/_/g, ' ') + ', ' + (Number(at.elapsed_s) || 0) + ' s elapsed.';
@@ -6024,6 +6078,19 @@ function tcDropLine(counts, longest, names, fallMask) {
 // G12: /api/profile_exec "ct_none" (present only when non-zero): bit zi = zone zi's relay is on but its own CT shows no current; bit 7 = every zone with a usable CT
 // shows it (the main contactor or the supply). Advice only; kept after the run ends until the next start. Returns escaped HTML (zoneName() escapes).
 var rcCtNone = 0;
+// SENSOR-SILENT: /api/profile_exec "ct_silent" (present only when non-zero): bit zi = zone zi has a configured current sensor that gave no usable reading for 5 minutes of relay-on time this firing
+// (while the safety link was up). Advice only, never a fault; a reading clears it, a new start clears it. Returns escaped HTML (zoneName() escapes).
+var rcCtSilent = 0;
+function ctSilentLine(mask, zones) {
+  if (!mask) return '';
+  var parts = [];
+  for (var zi = 0; zi < 3; zi++) {
+    if (!(mask & (1 << zi))) continue;
+    var z = zones && zones[zi];
+    parts.push('The current sensor of ' + (z && z.name ? zoneName(zi) : 'Zone ' + (zi + 1)) + ' gave no usable reading for 5 minutes in this firing. Check the current sensor setup.');
+  }
+  return parts.join(' ');
+}
 // tcstep: /api/profile_exec "tc_step" (present only when non-zero): per zone the signed size, in C, of a thermocouple reading step that persisted for a minute this firing
 // (one that returns, such as a lid opening, is not reported). Advice only; kept after the run ends until the next start. The size is a DIFFERENCE, so it converts with
 // the delta rule (x 9/5 in F, no +32). Returns escaped HTML (zoneName() escapes).
@@ -6069,6 +6136,8 @@ function runCardRender() {
     if (ht) { m.show = true; m.text = ht; }
   }
   var ctn = ctNoneLine(rcCtNone, typeof zonesCache !== 'undefined' ? zonesCache.zones : null);
+  var cts = ctSilentLine(rcCtSilent, typeof zonesCache !== 'undefined' ? zonesCache.zones : null);
+  if (cts) ctn = ctn ? ctn + ' ' + cts : cts;
   var cnel = document.getElementById('runCardCtNone');
   cnel.innerHTML = ctn; cnel.hidden = !ctn;
   var ctd = ctDriftLine(rcCtMask, rcCtMeans, typeof zonesCache !== 'undefined' ? zonesCache.zones : null);
@@ -7448,6 +7517,16 @@ window.addEventListener('kc-admin-role', function () { pollAutotune(); rcPollSwe
 setInterval(function () { if (!rcFastTimer) pollAutotune(); }, 10000); // matches AUTOTUNE_ENGINE_SAMPLE_PERIOD_S -- the trace can't move faster than that
 // WEBAT: while logged out, refresh the public view (names, aux relays, autotune notice) on the same 10 s beat; a signed-in session reads the admin bodies instead.
 setInterval(function () { if (window.kcSessionRole === 'none') loadPublicView(); }, 10000);
+// L6 (NOTICES): one plain line when the safety processor's setting says no current sensor is installed although a zone has a stored normal current. Read from the public body
+// ("ct_off_cal", true only then) so every role sees it; no fault, nothing on the LCD. Refreshed once a minute: a setup setting does not change faster.
+function refreshCtOffNote() {
+  return fetch('/api/dashboard_public').then(function (r) { return r.ok ? r.json() : null; }).then(function (v) {
+    var el = document.getElementById('ctOffNote');
+    if (el) el.hidden = !(v && v.ct_off_cal === true);
+  }).catch(function () { /* the line keeps its last state */ });
+}
+refreshCtOffNote();
+setInterval(refreshCtOffNote, 60000);
 function pidBtnClick(e) {
   var b = e.target && e.target.closest ? e.target.closest('.pid-btn') : null;
   pidBtnSet(false);

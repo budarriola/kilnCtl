@@ -364,13 +364,9 @@ bool ui_page_home_tc_noise_visible(bool bar_running, uint16_t tick)
     return !bar_running || ui_page_home_tc_noise_show(tick); /* with no progress block (IDLE: after Stop, the autotune relay phase) the line stays: alternating with nothing would resize the chart every few seconds */
 }
 
-size_t ui_page_home_tc_noise_text(uint8_t zone_mask, const char *const *names, size_t name_count, char *out, size_t out_cap)
+/* The zone names (15 characters each, "Zone n" for an unnamed one) of a notice mask, comma separated, and how many zones: shared by the TCNOISE and the SENSOR-SILENT lines. */
+static size_t notice_zone_list(uint8_t zone_mask, const char *const *names, size_t name_count, char *list, size_t list_cap)
 {
-    if (out == NULL || out_cap == 0) {
-        return 0;
-    }
-    out[0] = '\0';
-    char list[64]; /* three 15-character names and their separators */
     size_t n = 0, len = 0;
     list[0] = '\0';
     for (size_t zi = 0; zi < 8 && zi < sizeof(zone_mask) * 8u; zi++) {
@@ -384,12 +380,23 @@ size_t ui_page_home_tc_noise_text(uint8_t zone_mask, const char *const *names, s
             snprintf(piece, sizeof(piece), "%sZone %u", len ? ", " : "", (unsigned)zi + 1u);
         }
         const size_t pl = strlen(piece);
-        if (len + pl < sizeof(list)) {
+        if (len + pl < list_cap) {
             memcpy(list + len, piece, pl + 1u);
             len += pl;
         }
         n++;
     }
+    return n;
+}
+
+size_t ui_page_home_tc_noise_text(uint8_t zone_mask, const char *const *names, size_t name_count, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    out[0] = '\0';
+    char list[64]; /* three 15-character names and their separators */
+    const size_t n = notice_zone_list(zone_mask, names, name_count, list, sizeof(list));
     if (n == 0) {
         return 0;
     }
@@ -397,6 +404,25 @@ size_t ui_page_home_tc_noise_text(uint8_t zone_mask, const char *const *names, s
         snprintf(out, out_cap, "%s thermocouple jumps when its heater switches", list);
     } else {
         snprintf(out, out_cap, "%s: thermocouples jump with their heaters", list);
+    }
+    return strlen(out);
+}
+
+size_t ui_page_home_ct_silent_text(uint8_t zone_mask, const char *const *names, size_t name_count, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    out[0] = '\0';
+    char list[64];
+    const size_t n = notice_zone_list(zone_mask, names, name_count, list, sizeof(list));
+    if (n == 0) {
+        return 0;
+    }
+    if (n == 1) {
+        snprintf(out, out_cap, "%s: no current sensor reading, see web page", list);
+    } else {
+        snprintf(out, out_cap, "No current sensor reading: %s", list);
     }
     return strlen(out);
 }
@@ -411,6 +437,41 @@ size_t ui_page_home_finish_short_text(bool state_done, bool finish_short, bool e
         return 0;
     }
     snprintf(out, out_cap, early_end ? (all_zones ? "Finished short, heat off. Check all elements+thermocouples" : "Finished short, heat off. Check elements + thermocouples") : "Target not reached, see web page");
+    return strlen(out);
+}
+
+size_t ui_page_home_finish_short_boot_text(uint8_t reason, uint8_t mask, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    /* Own words, not the live line's: "Last firing", and no "heat is off" (a relay may be on again by now). At most 458 px in the strip's font. */
+    const char *t;
+    switch (reason) {
+    case 0u: case 1u: case 2u: case 3u: t = "Last firing: target not reached, see web page"; break;
+    case 4u: case 5u: t = "Last firing ended early. Check elements + thermocouples"; break;
+    case 6u: t = (mask & (uint8_t)(mask - 1u)) != 0u ? "Last firing ended early. Check all elements+thermocouples" : "Last firing ended early. Check elements + thermocouples"; break;
+    case 7u: t = "Last firing: cone heat work reached, peak not"; break;                 /* not "check elements" */
+    case 8u: t = "Last firing ended early: enough heat work in one zone"; break;        /* LEADBACK WZR_OVERFIRE_END */
+    case 9u: t = "Last firing ended early: kiln too slow for one day"; break;           /* LEADBACK WZR_SLOW_END */
+    default: t = "Last firing ended early, see web page"; break;                        /* a reason this build does not know (a newer build stored it) */
+    }
+    snprintf(out, out_cap, "%s", t);
+    return strlen(out);
+}
+
+bool ui_page_home_lowlevel_gap(float fit_c, float peak_c)
+{
+    return isfinite(fit_c) && isfinite(peak_c) && fit_c > -200.0f && (peak_c - fit_c) > UI_PAGE_HOME_LOWLEVEL_GAP_C;
+}
+
+size_t ui_page_home_lowlevel_text(int fit_disp, int peak_disp, const char *unit_suffix, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    snprintf(out, out_cap, "Heating settings were measured at %d %s, far below this firing's peak of %d %s. It may end early. Run autotune at a higher cone.", fit_disp,
+             unit_suffix ? unit_suffix : "C", peak_disp, unit_suffix ? unit_suffix : "C");
     return strlen(out);
 }
 
@@ -467,6 +528,12 @@ void ui_page_home_format_clock12(int hour24, int minute, char *out, size_t out_c
 size_t ui_page_home_progress_text(uint32_t elapsed_s, int64_t remaining_s, bool have_finish, int finish_h24,
                                   int finish_min, char *out, size_t out_cap)
 {
+    return ui_page_home_progress_text_ex(elapsed_s, remaining_s, have_finish, finish_h24, finish_min, false, out, out_cap);
+}
+
+size_t ui_page_home_progress_text_ex(uint32_t elapsed_s, int64_t remaining_s, bool have_finish, int finish_h24,
+                                     int finish_min, bool may_end_sooner, char *out, size_t out_cap)
+{
     if (out == NULL || out_cap == 0) {
         return 0;
     }
@@ -481,9 +548,9 @@ size_t ui_page_home_progress_text(uint32_t elapsed_s, int64_t remaining_s, bool 
         if (have_finish) {
             char c[16];
             ui_page_home_format_clock12(finish_h24, finish_min, c, sizeof(c));
-            n = snprintf(out, out_cap, "%s elapsed, %s left, done about %s", e, r, c);
+            n = may_end_sooner ? snprintf(out, out_cap, "%s elapsed, %s left, %s, maybe sooner", e, r, c) : snprintf(out, out_cap, "%s elapsed, %s left, done about %s", e, r, c);
         } else {
-            n = snprintf(out, out_cap, "%s elapsed, %s left", e, r);
+            n = snprintf(out, out_cap, may_end_sooner ? "%s elapsed, %s left, maybe less" : "%s elapsed, %s left", e, r);
         }
     }
     if (n < 0) {

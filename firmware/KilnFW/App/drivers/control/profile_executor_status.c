@@ -220,6 +220,7 @@ bool exec_halt_impl(bool keep_at_lock)
         end_phase = RUN_STATE_PHASE_FAULTED;
     } else if (state_at_halt == PROFILE_EXEC_DONE) {
         end_phase = RUN_STATE_PHASE_DONE;
+        halt_snap.snap.finish_short = false; /* FSNOTICE-REBOOT: the operator dismissed the finished run and its notice: a later reboot does not bring the line back */
     }
     exec_run_state_note(end_phase, &halt_snap.snap);
 
@@ -692,6 +693,7 @@ void profile_executor_get_status(profile_exec_status_t *out)
         if (s_exec.zones[tzi].tcn.latched) out->tc_fall_mask = (uint8_t)(out->tc_fall_mask | (PE_TC_NOISE_BIT0 << tzi)); /* TCNOISE: bits 4 to 6 of tc_fall_mask (profile_executor_state.h) */
     }
     /* G12 "no current" notice: the zone bits, plus 0x80 when at least two zones show it and every zone that had a usable CT this run shows it (the contactor or the supply). */
+    out->ct_silent_mask = (uint8_t)(s_exec.cts_mask & 0x07u); /* SENSOR-SILENT */
     out->ct_none_mask = (uint8_t)(s_exec.ncn_mask & 0x07u);
     const uint8_t ct_none_zones = out->ct_none_mask;
     if (ct_none_zones != 0u && (ct_none_zones & (uint8_t)(ct_none_zones - 1u)) != 0u && (uint8_t)(s_exec.ncn_ok_mask & 0x07u) == ct_none_zones) {

@@ -18,6 +18,7 @@
 #include "profiles_http.h"
 #include "ui_confirm.h"
 #include "ui_lcd_lock.h"
+#include "ui_page_home.h" /* ui_page_home_start_advice_body() */
 #include "ui_page_home_graph.h"
 #include "ui_page_profile_builder_zones.h"
 #include "ui_page_profile_segments.h"
@@ -535,10 +536,11 @@ static void start_btn_gated_cb(void *user_data)
         }
     }
 
-    char body[256];
+    char body[400];
     snprintf(body, sizeof(body), "Start \"%s\" now? This will energise %s for the duration of the "
                                   "firing, which can be hours.",
              prof.name, zones_buf[0] ? zones_buf : "no zones");
+    (void)ui_page_home_start_advice_body(&prof, zones_buf[0] ? zones_buf : "no zones", body, sizeof(body));
 
     ui_confirm_params_t params = {
         .title = "Confirm Start",

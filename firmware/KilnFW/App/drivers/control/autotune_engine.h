@@ -118,6 +118,7 @@ typedef struct {
      * the tuned zones; every other slot is NaN = unmeasured). az_t_test_c is the T_test the climb ended on (the fired zone's last finite reading, or the nominal). */
     float    az_t_test_c;
     bool     az_t_defaulted;     /* atpage: az_t_stated_c is the default that was used (the field was blank) */
+    bool     az_warmup_hold;     /* ATCANDLE-L5: the run is in the candle warm-up hold that may end early (settle rule on: not long_warmup, not ended yet): the time left is an upper bound. Display only. */
     bool     az_long_warmup;     /* ATCANDLE1: the run was started with the fixed 60 min warm-up hold (long_warmup=1); false = the hold ends when the zones settle */
     float    az_t_stated_c;      /* atpage: the T_test stated at the start (or the default that was used), C; NaN = none (idle, or a result restored from flash). Compare with az_t_test_c: the climb detector or the 16 h budget can lower the test */
     float    az_k_i[3];          /* K_i = (T_test - T_amb) / u_inf,i, C per delivered duty */
@@ -655,6 +656,8 @@ float autotune_engine_get_est_remaining_s(void);
 /* ATDWELL-A (public monitoring): the two figures of the all-zones hold's sentence besides est_remaining_s, for the public part of GET /api/profile_exec (profile 255):
  * max_left_s = seconds to the hold's latest end, relay_need_s = the testing time the engine predicts. Both 0 outside the hold and when no all-zones run is in progress. */
 void autotune_engine_get_hold_times_s(uint32_t *max_left_s, uint32_t *relay_need_s);
+/* ATCANDLE-L5: true while an all-zones autotune is in the candle warm-up hold that the settle rule may end early. Lock-free display read, like the hold times above. */
+bool autotune_engine_get_warmup_hold(void);
 
 /* COOLING M3 (public monitoring): the all-zones run's test temperature in C: where the climb ended once it did (az_t_test_c), else the stated one
  * (az_t_stated_c, the default when the field was blank). NAN outside an all-zones run or when none is known. Unlocked display read like

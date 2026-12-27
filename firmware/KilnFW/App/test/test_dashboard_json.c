@@ -1861,7 +1861,7 @@ static size_t whole_doc_render(char *json, size_t cap, bool faulted, size_t *out
     for (uint8_t tz = 0; tz < MAX31856_CHANNEL_COUNT; tz++) { st.tc_drop_n[tz] = 65535u; st.tc_drop_s[tz] = 65535u; } /* tcdrop: the widest values */
     st.tc_fall_mask = 255u; st.tc_held_mask = 255u; /* tcdrop LOW 6: the tags are part of the real worst case */
     for (uint8_t tz = 0; tz < MAX31856_CHANNEL_COUNT; tz++) st.tc_step_c[tz] = -999; /* tcstep: the widest values are part of the real worst case */
-    st.ct_none_mask = 0x87; /* G12: present in the worst-case document */
+    st.ct_none_mask = 0x87; /* G12: present in the worst-case document */ st.ct_silent_mask = 7; st.at_warmup_hold = 1; /* NOTICES: the two new conditional keys too */
     for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
         st.zones[z].duty_mean_valid = true; st.zones[z].duty_mean_300s = 0.999f;
         st.zones[z].own_setpoint_c = -1234.56f; st.zones[z].trim_applied_c = -25.0f;
@@ -1870,7 +1870,7 @@ static size_t whole_doc_render(char *json, size_t cap, bool faulted, size_t *out
     }
     profile_exec_weak_release_t wr;
     memset(&wr, 0, sizeof wr);
-    wr.zone = -1; wr.mask = 255; wr.reason = 3; wr.held_s = 99999999.0f; wr.e = -1.234f; wr.s = -1.234f;
+    wr.zone = -1; wr.mask = 255; wr.reason = 3; wr.held_s = 99999999.0f; wr.e = -1.234f; wr.s = -1.234f; wr.boot_fs = 1; wr.boot_reason = 7; wr.boot_mask = 255; /* FSNOTICE-REBOOT: part of the worst case */
     run_state_record_t rec;
     memset(&rec, 0, sizeof rec);
     rec.profile_id = 255; rec.zone_mask = 255; rec.segment_index = 255; rec.segment_count = 255; rec.fault_guard = 255;
@@ -1896,6 +1896,25 @@ static size_t whole_doc_render(char *json, size_t cap, bool faulted, size_t *out
                                                  "-9223372036854775808", true, plan_ahead, &wr, &rec, true, "interrupted", 255, 255, 255, fake_cone_label, true, 4294967295u, 4294967290u,
                                                  runs, -1234.5f);
     TEST_CHECK(strstr(json, "\"runs\":[0,4294967295,1,4294967295,") != NULL && strstr(json, "\"at_test_c\":-1234.5,") != NULL, "COOLING M1/M3: runs and at_test_c are in the fixed part, at full width");
+    TEST_CHECK(strstr(json, "\"boot_fs\":{\"reason\":\"heatwork_end\",\"mask\":255}") != NULL, "FSNOTICE-REBOOT: the stored finished-short reason and mask are in the weak_release object");
+    wr.boot_reason = 200;
+    dashboard_json_format_exec_status(json, cap, &st, faulted ? "faulted" : "running", "-9223372036854775808", 0xFFFFFFFFu,
+                                      "-9223372036854775808", true, plan_ahead, &wr, &rec, true, "interrupted", 255, 255, 255, fake_cone_label, true, 4294967295u, 4294967290u,
+                                      runs, -1234.5f);
+    TEST_CHECK(strstr(json, "\"boot_fs\":{\"reason\":\"other\",\"mask\":255}") != NULL, "FSNOTICE-REBOOT: a stored reason this build does not know is named other");
+    static const char *const lb_name[2] = {"overfire_end", "slow_end"};
+    for (unsigned lb = 0; lb < 2u; lb++) {
+        wr.boot_reason = (uint8_t)(8u + lb);
+        char want[64], wj[900];
+        snprintf(want, sizeof(want), "\"boot_fs\":{\"reason\":\"%s\",", lb_name[lb]);
+        size_t wo = dashboard_exec_append_weak_release_json(wj, sizeof(wj), 0, &wr);
+        wj[wo] = '\0';
+        TEST_CHECK(strstr(wj, want) != NULL, "FSNOTICE-REBOOT: the two LEADBACK end reasons keep their names after a reboot");
+    }
+    wr.boot_reason = 7;
+    dashboard_json_format_exec_status(json, cap, &st, faulted ? "faulted" : "running", "-9223372036854775808", 0xFFFFFFFFu,
+                                      "-9223372036854775808", true, plan_ahead, &wr, &rec, true, "interrupted", 255, 255, 255, fake_cone_label, true, 4294967295u, 4294967290u,
+                                      runs, -1234.5f);
     dashboard_json_set_witness_extra(NULL);
     TEST_CHECK(strstr(json, "\"zone_blocked_mask\":") != NULL && strstr(json, ",\"at_hold_max_left_s\":4294967295,\"at_relay_need_s\":4294967290,") != NULL, "ATDWELL-A: the public exec document carries the hold's latest end and testing time (the worst case, 10 digits each, still fits the measured budget)");
     size_t zc = 0;
@@ -2071,6 +2090,18 @@ static void test_exec_tail_order_and_full_document(void)
     json[o++] = '}';
     json[o] = '\0';
     TEST_CHECK(json_looks_complete(json) && strstr(json, "ct_none") == NULL, "G12: ct_none is absent when zero");
+    st.ct_silent_mask = 255;
+    o = (size_t)snprintf(json, sizeof json, "{");
+    o = append_exec_witness_zones_json(json, sizeof json, o, &st, fake_cone_label, 0, 0, 0);
+    json[o++] = '}';
+    json[o] = '\0';
+    TEST_CHECK(json_looks_complete(json) && strstr(json, "\"ct_silent\":255,\"zones\":[") != NULL, "SENSOR-SILENT: ct_silent is emitted when non-zero, right before the zones");
+    st.ct_silent_mask = 0;
+    o = (size_t)snprintf(json, sizeof json, "{");
+    o = append_exec_witness_zones_json(json, sizeof json, o, &st, fake_cone_label, 0, 0, 0);
+    json[o++] = '}';
+    json[o] = '\0';
+    TEST_CHECK(json_looks_complete(json) && strstr(json, "ct_silent") == NULL, "SENSOR-SILENT: ct_silent is absent when zero");
     st.ct_norm_drift_mask = 0;
     for (int i = 0; i < MAX31856_CHANNEL_COUNT; i++) st.ct_norm_drift_a[i] = 0.0f;
     o = (size_t)snprintf(json, sizeof json, "{");

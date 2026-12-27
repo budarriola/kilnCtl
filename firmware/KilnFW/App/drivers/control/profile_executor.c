@@ -466,11 +466,49 @@ static GUARD3_NOINLINE void ctn_drift_tick(uint8_t zi, bool ok, float cur_a, boo
  * autotune relay phase and the single-zone autotune engine (profile_executor_at_g3_evidence(), s_g3_at). Probe, per-run latch (g3_on_a / g3_noi_s),
  * current-drift advice (ctn_*) and the five gin->ct_* fields, with the one set of constants above. relay_on is the heater decision, relay_cmd the
  * state the relay actually settled on the previous tick (ctn_drift_tick's note). Per-zone state lives in s_exec, see profile_executor_at_g3_evidence(). */
+#define EXEC_CTS_SET_S 300.0f /* SENSOR-SILENT: relay-on seconds without a usable sample before the notice */
+/* SENSOR-SILENT (docs/sim/G4FOLLOW_STUDY.md 12.6): a zone with a configured current sensor (a measured normal current is stored: only its presence is read, never its value) whose relay is on and that
+ * delivers no usable sample for EXEC_CTS_SET_S relay-on seconds while the safety link is up gets the ct_silent bit. A lost link has its own notice, so those seconds do not count (and do not reset). Any usable
+ * sample clears the count and the bit. A sensor shared by zones or summed for the whole kiln is no evidence for one zone (`ok` is false for good there), but it is not silent: its finite reading counts as a
+ * sample here. A zone with no sensor assigned is never judged. A notice only: no fault, no gating (nothing reads cts_mask but the status). */
+static GUARD3_NOINLINE bool cts_reading_alive(const g3snap_t *g, uint8_t zi)
+{
+    uint8_t mask = 0;
+    if (!zones_config_get_ct_mask(zi, &mask) || (mask & 0x7u) == 0) return !g->summed || isfinite(g->current_a[2]); /* no sensor of its own: nothing to be silent, except the one summed sensor */
+    mask &= 0x7u;
+    bool shared = g->summed;
+    for (uint8_t zj = 0; zj < MAX31856_CHANNEL_COUNT && !shared; zj++) {
+        uint8_t m2 = 0;
+        shared = zj != zi && zones_config_get_ct_mask(zj, &m2) && (m2 & mask) != 0u;
+    }
+    if (!shared) return false; /* its own sensor: only a usable sample (ok) counts */
+    for (uint8_t c = 0; c < 3; c++) {
+        if ((mask & (1u << c)) && !isfinite(g->current_a[c])) return false;
+    }
+    return true;
+}
+static GUARD3_NOINLINE void cts_tick(const g3snap_t *g, uint8_t zi, bool ok, bool relay_on, float dt_s)
+{
+    const uint8_t bit = (uint8_t)(1u << zi);
+    const bool link = g->link_ok && g->link_fresh;
+    if (ok || (link && cts_reading_alive(g, zi))) {
+        s_exec.cts_s[zi] = 0.0f;
+        if (s_exec.cts_mask & bit) EXEC_MASK_CLEAR(cts_mask, bit);
+        return;
+    }
+    if (!relay_on || !link || !isfinite(dt_s) || dt_s <= 0.0f) return;
+    float norm = 0.0f;
+    bool measured = false;
+    if (!(zones_config_get_normal_current(zi, &norm, &measured) && measured && norm > 0.0f)) return;
+    s_exec.cts_s[zi] += dt_s;
+    if (s_exec.cts_s[zi] >= EXEC_CTS_SET_S) EXEC_MASK_SET(cts_mask, bit);
+}
 static GUARD3_NOINLINE void guard3_ct_apply(const g3snap_t *g, thermal_guard_input_t *gin, uint8_t zi, bool relay_on, bool relay_cmd, float dt_s)
 {
     float cur_a = 0.0f, thr_a = 0.0f;
     g3ct_t ct = guard3_ct_probe_snap(g, zi, &cur_a, &thr_a);
     bool ok = (ct == G3CT_OK);
+    cts_tick(g, zi, ok, relay_on, dt_s);
     /* M1: remember the highest CT reading seen with this zone's relay on during THIS run. */
     if (ok && relay_on && cur_a > s_exec.g3_on_a[zi]) s_exec.g3_on_a[zi] = cur_a;
     /* MED-1: the latch must not outlive a failed sensor. Relay-on time with a fresh link and the current below the
@@ -585,6 +623,8 @@ void profile_executor_ncn_run_start(void)
     EXEC_MASK_CLEAR(g4_prevon_mask, 0xFFu);
     EXEC_MASK_CLEAR(g4_seen_mask, 0xFFu);
     EXEC_MASK_CLEAR(g4_sample_mask, 0xFFu);
+    EXEC_MASK_CLEAR(cts_mask, 0xFFu);
+    for (uint8_t gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) s_exec.cts_s[gz] = 0.0f;
     for (uint8_t gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) { s_exec.g4_oncur_age_s[gz] = EXEC_G4_ONCUR_NONE; s_exec.g1nc_s[gz] = 0.0f; s_exec.g1nc_od[gz] = 0.0f; plateau_hist_reset(&s_exec.plateau[gz]); }
     s_exec.ncn_estop = false;
     stallend_reset(&s_exec.stall_end); /* STALLEND: the window is per firing (a resume starts it empty) */
@@ -682,6 +722,8 @@ void profile_executor_at_g3_phase_begin(uint8_t zone_mask, bool carry)
         EXEC_MASK_CLEAR(g4_prevon_mask, zone_mask);
         EXEC_MASK_CLEAR(g4_seen_mask, zone_mask);
         EXEC_MASK_CLEAR(g4_sample_mask, zone_mask);
+        EXEC_MASK_CLEAR(cts_mask, zone_mask); /* SENSOR-SILENT: a new session without an executor run in front (single-zone autotune) does not inherit the last firing's notice */
+        for (uint8_t gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) if (zone_mask & (1u << gz)) s_exec.cts_s[gz] = 0.0f;
         for (uint8_t gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) if (zone_mask & (1u << gz)) { s_exec.g4_oncur_age_s[gz] = EXEC_G4_ONCUR_NONE; s_exec.g1nc_s[gz] = 0.0f; s_exec.g1nc_od[gz] = 0.0f; plateau_hist_reset(&s_exec.plateau[gz]); }
     }
 }

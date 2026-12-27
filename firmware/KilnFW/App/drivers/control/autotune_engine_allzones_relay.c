@@ -1202,6 +1202,7 @@ static AZ_NOINLINE void az_rl_status(az_ws_t *w)
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
     s_at.az_phase = AUTOTUNE_AZ_RELAY;
     s_at.est_remaining_s = left > 0.0f ? left : 0.0f;
+    s_at.az_warmup_hold = false;
     s_at.az_dwell_max_left_s = s_at.az_relay_need_s = 0u; /* ATDWELL-A: the hold is over */
     s_at.az_flags = w->flags;
     s_at.actual_c = mean_c;

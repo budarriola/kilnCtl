@@ -12746,6 +12746,19 @@ static void test_atfit(void)
                 dw->ph = AZ_P_SETTLE;
                 az_status_update(dw, &sn);
                 TEST_CHECK(s_at.az_dwell_max_left_s == 0u && s_at.az_relay_need_s == 0u, "ATDWELL-A status: outside the dwell both are 0");
+                {   /* ATCANDLE-L5: the candle warm-up hold that the settle rule may still end early is flagged; not with the fixed 60 min hold, not once it ended, not outside the hold */
+                    const bool sv_lw = dw->long_warmup, sv_cd = dw->cd_ended; const uint8_t sv_seg = dw->seg_cand; const bool sv_dw = sn.dwelling; const uint8_t sv_si = sn.segment_index;
+                    dw->seg_cand = 2; sn.segment_index = 2; sn.dwelling = true; dw->long_warmup = false; dw->cd_ended = false;
+                    az_status_update(dw, &sn);
+                    TEST_CHECK(s_at.az_warmup_hold, "ATCANDLE-L5: in the candle hold with the settle rule on: flagged");
+                    dw->long_warmup = true; az_status_update(dw, &sn);
+                    TEST_CHECK(!s_at.az_warmup_hold, "ATCANDLE-L5: the fixed 60 min hold is an exact time, not flagged");
+                    dw->long_warmup = false; dw->cd_ended = true; az_status_update(dw, &sn);
+                    TEST_CHECK(!s_at.az_warmup_hold, "ATCANDLE-L5: after the settle end, not flagged");
+                    dw->cd_ended = false; sn.dwelling = false; az_status_update(dw, &sn);
+                    TEST_CHECK(!s_at.az_warmup_hold, "ATCANDLE-L5: the ramp into the hold is not the hold");
+                    dw->long_warmup = sv_lw; dw->cd_ended = sv_cd; dw->seg_cand = sv_seg; sn.dwelling = sv_dw; sn.segment_index = sv_si;
+                }
             }
             s_stub_kiln_volume_dl = 0u;
             memset(s_stub_coil_power_w, 0, sizeof(s_stub_coil_power_w));

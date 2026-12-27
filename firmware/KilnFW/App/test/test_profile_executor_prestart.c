@@ -13821,6 +13821,110 @@ static void test_g12_review_m3(void)
     }
 }
 
+/* SENSOR-SILENT: a configured current sensor (a measured normal is stored) that gives no usable sample for 300 relay-on seconds while the link is up sets the zone's ct_silent bit; advice only. */
+static void pf_dismiss_done_run(void)
+{
+    if (s_exec.lock == NULL) s_exec.lock = xSemaphoreCreateMutex();
+    s_exec.at_run = false;
+    s_exec.finish_short_run = true;
+    s_exec.state = PROFILE_EXEC_DONE;
+    profile_executor_halt();
+    s_exec.finish_short_run = false;
+}
+static void test_ct_silent_notice(void)
+{
+    TEST_SECTION("SENSOR-SILENT: 300 relay-on seconds without a usable sample while the safety link is up");
+    ctn_setup(7.6f, NAN); /* a stored normal, the sensor reads NaN (no usable sample) with the link fresh */
+    s_exec.zones[0].heater_state.relay_on = true;
+    ctn_run_s(299);
+    TEST_CHECK(s_exec.cts_mask == 0, "299 relay-on seconds: no notice yet");
+    ctn_run_s(1);
+    TEST_CHECK(s_exec.cts_mask == 0x01, "the 300th relay-on second sets the zone bit");
+    profile_exec_status_t st;
+    nocur_status(&st);
+    TEST_CHECK(st.ct_silent_mask == 0x01 && st.ct_none_mask == 0, "status carries ct_silent, not the no-current notice");
+    g3_link(true, 500u, 14.0f, 0.0f, 0.0f);
+    ctn_run_s(1);
+    TEST_CHECK(s_exec.cts_mask == 0 && s_exec.cts_s[0] == 0.0f, "one usable sample clears the bit and the count");
+    /* a lost link has its own notice: those seconds neither count nor reset */
+    g3_link(true, 500u, NAN, 0.0f, 0.0f);
+    ctn_run_s(200);
+    g3_link(true, 60000u, NAN, 0.0f, 0.0f);
+    ctn_run_s(1000);
+    TEST_CHECK(s_exec.cts_mask == 0 && s_exec.cts_s[0] > 199.0f && s_exec.cts_s[0] < 201.0f, "a stale link for 1000 s: nothing counted, nothing reset");
+    g3_link(true, 500u, NAN, 0.0f, 0.0f);
+    ctn_run_s(100);
+    TEST_CHECK(s_exec.cts_mask == 0x01, "the 100 more seconds with the link back complete the 300");
+    profile_executor_ncn_run_start();
+    TEST_CHECK(s_exec.cts_mask == 0 && s_exec.cts_s[0] == 0.0f, "a run start clears it");
+    s_exec.zones[0].heater_state.relay_on = false;
+    ctn_run_s(400);
+    TEST_CHECK(s_exec.cts_mask == 0, "relay off: not counted");
+    s_exec.zones[0].heater_state.relay_on = true;
+    ctn_setup(0.0f, NAN); /* no stored normal: no configured sensor */
+    s_exec.zones[0].heater_state.relay_on = true;
+    ctn_run_s(400);
+    TEST_CHECK(s_exec.cts_mask == 0, "no stored normal current (no configured sensor): never");
+    /* a sensor shared by two zones, or one summed sensor for the kiln, is no evidence for one zone but it is not silent */
+    ctn_setup(7.6f, 14.0f);
+    s_exec.zones[0].heater_state.relay_on = true;
+    const uint8_t sv_m1 = g_stub_g3_ct_mask[1];
+    g_stub_g3_ct_mask[1] = g_stub_g3_ct_mask[0];
+    ctn_run_s(400);
+    TEST_CHECK(s_exec.cts_mask == 0, "two zones on one working sensor: no silent-sensor notice");
+    g3_link(true, 500u, NAN, 0.0f, 0.0f);
+    ctn_run_s(400);
+    TEST_CHECK(s_exec.cts_mask == 0x01, "the shared sensor really gives nothing: the notice comes");
+    g_stub_g3_ct_mask[1] = sv_m1;
+    profile_executor_ncn_run_start();
+    g3_stub_params(true, 1, 2.0f, true, true);
+    g3_link(true, 500u, 0.0f, 0.0f, 14.0f);
+    ctn_run_s(400);
+    TEST_CHECK(s_exec.cts_mask == 0, "summed topology with a working sensor: no silent-sensor notice");
+    g3_stub_params(true, 1, 2.0f, true, false);
+    g_stub_g3_ct_mask[0] = 0;
+    ctn_run_s(400);
+    TEST_CHECK(s_exec.cts_mask == 0, "a zone with no sensor assigned any more: never");
+    ctn_setup(7.6f, NAN);
+    s_exec.zones[0].heater_state.relay_on = true;
+    ctn_run_s(300);
+    TEST_CHECK(s_exec.cts_mask == 0x01, "fixture: the notice is set");
+    profile_executor_at_g3_phase_begin(0x01u, true);
+    TEST_CHECK(s_exec.cts_mask == 0x01, "a hand-over inside one autotune keeps it");
+    profile_executor_at_g3_phase_begin(0x01u, false);
+    TEST_CHECK(s_exec.cts_mask == 0 && s_exec.cts_s[0] == 0.0f, "a new session does not inherit it");
+    /* FSNOTICE-REBOOT: dismissing the finished run (halt out of DONE) also dismisses the line for the next boot */
+    pf_dismiss_done_run();
+    TEST_CHECK(g_last_run_state_note_phase == RUN_STATE_PHASE_DONE && !g_last_run_state_note_snap.finish_short, "a dismissed DONE run is recorded DONE without the finished-short line");
+}
+static void test_ct_silent_never_gates(void)
+{
+    TEST_SECTION("SENSOR-SILENT: no guard, control, start or trip source reads the notice");
+    static const char *const files[] = {
+        "control/profile_executor_run.c", "control/profile_executor_start.c", "control/profile_executor_pid_tick.c", "control/profile_executor_relay_io.c", "control/profile_executor_feedforward.c",
+        "control/profile_executor_weak_release.c", "control/thermal_guard.c", "control/autotune_engine.c", "control/relay_authority.c", "control/heat_enable.c", "http/profiles_http.c",
+    };
+    size_t scanned = 0;
+    bool bad = false;
+    for (size_t f = 0; f < sizeof files / sizeof files[0]; f++) {
+        char a[128], b[128], c[160];
+        snprintf(a, sizeof(a), "../drivers/%s", files[f]);
+        snprintf(b, sizeof(b), "App/drivers/%s", files[f]);
+        snprintf(c, sizeof(c), "firmware/KilnFW/App/drivers/%s", files[f]);
+        const char *cands[] = {a, b, c};
+        char *text = test_read_source_anchored(__FILE__, a, cands, 3);
+        if (!text) continue;
+        char *code = pe_strip_c_comments(text);
+        free(text);
+        if (!code) continue;
+        scanned++;
+        if (strstr(code, "cts_mask") || strstr(code, "ct_silent_mask") || strstr(code, "cts_s[")) { bad = true; printf("  the silent-sensor notice is read in %s\n", files[f]); }
+        free(code);
+    }
+    TEST_CHECK(scanned >= 8, "the scan found the source files (a vacuous scan would pass)");
+    TEST_CHECK(!bad, "no start, control, guard or trip source names the notice");
+}
+
 /* The notice is advice only: no guard, control, start gate or trip decision reads it; only the writers, the trip-text note and the status / JSON copies do. */
 static void test_nocur_never_gates(void)
 {
@@ -17453,6 +17557,15 @@ static void test_wzr_executor(void)
         run_snapshot_buf_t sb;
         capture_run_snapshot(&sb);
         TEST_CHECK(sb.snap.weak_mask == 0x2 && sb.snap.weak_reason == (uint8_t)WZR_BACKSTOP, "M3: run-state snapshot names the weak zone and reason");
+        TEST_CHECK(!sb.snap.finish_short, "FSNOTICE-REBOOT: a run without the finish_short flag is recorded without it");
+        s_exec.finish_short_run = true; /* FSNOTICE-REBOOT: the flag of every finished-short reason goes into the durable record */
+        capture_run_snapshot(&sb);
+        TEST_CHECK(sb.snap.finish_short, "FSNOTICE-REBOOT: the run-state snapshot carries the finish_short flag");
+        s_exec.wzr.reason = WZR_PLATEAU_END;
+        s_exec.wzr.last_mask = 0x03u;
+        capture_run_snapshot(&sb);
+        TEST_CHECK(sb.snap.weak_reason == (uint8_t)WZR_PLATEAU_END && sb.snap.weak_mask == 0x03u, "FSNOTICE-REBOOT: a plateau end records the zones to check (several = every element), as the live release does");
+        s_exec.finish_short_run = false;
     }
     memset(&s_exec, 0, sizeof(s_exec));
 
@@ -25832,6 +25945,8 @@ void run_test_profile_executor_prestart(void)
     test_ct_norm_drift_never_gates();
     test_nocur_notice();
     test_nocur_never_gates();
+    test_ct_silent_notice();
+    test_ct_silent_never_gates();
     test_g12_review_m3();
     test_atrelay_ct_weld_trip();
     test_atrelay_ct_no_false_trip();

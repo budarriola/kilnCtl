@@ -546,6 +546,28 @@ void run_test_ui_page_home_graph(void)
             TEST_CHECK(ui_page_home_no_current_text("A very long zone name", hb, sizeof(hb)) > 0 && strstr(hb, "check element") != NULL && strlen(hb) <= 55, "a long zone name is cut to 8 chars so the advice is never cut by the strip");
             TEST_CHECK(ui_page_home_no_current_text(NULL, hb, sizeof(hb)) > 0 && strstr(hb, "Zone") != NULL && ui_page_home_no_current_text("x", NULL, 0) == 0, "no name: 'Zone'; no buffer: nothing");
         }
+        {   /* FSNOTICE-REBOOT: the line after a reboot, from the stored reason and zone mask */
+            char rb[96];
+            TEST_CHECK(ui_page_home_finish_short_boot_text(0, 0, rb, sizeof(rb)) > 0 && strcmp(rb, "Last firing: target not reached, see web page") == 0, "after a reboot: a plain target miss (reason 0) keeps its line");
+            TEST_CHECK(ui_page_home_finish_short_boot_text(3, 1, rb, sizeof(rb)) > 0 && strstr(rb, "target not reached") != NULL, "after a reboot: a weak-zone cap release is a target miss, not an early end");
+            TEST_CHECK(ui_page_home_finish_short_boot_text(4, 1, rb, sizeof(rb)) > 0 && strcmp(rb, "Last firing ended early. Check elements + thermocouples") == 0, "after a reboot: a drift end says the last firing ended early");
+            TEST_CHECK(ui_page_home_finish_short_boot_text(6, 3, rb, sizeof(rb)) > 0 && strstr(rb, "all elements") != NULL, "after a reboot: a plateau end on several zones says all elements");
+            TEST_CHECK(ui_page_home_finish_short_boot_text(6, 2, rb, sizeof(rb)) > 0 && strstr(rb, "all elements") == NULL && strstr(rb, "ended early") != NULL, "after a reboot: a plateau end on one zone names no all-elements advice");
+            TEST_CHECK(ui_page_home_finish_short_boot_text(7, 1, rb, sizeof(rb)) > 0 && strstr(rb, "cone") != NULL && strstr(rb, "element") == NULL, "after a reboot: a heat-work end says the cone was reached");
+            TEST_CHECK(ui_page_home_finish_short_boot_text(8, 1, rb, sizeof(rb)) > 0 && strstr(rb, "enough heat work in one zone") != NULL && strstr(rb, "element") == NULL, "after a reboot: an over-fire end says one zone had enough heat work, no element advice");
+            TEST_CHECK(ui_page_home_finish_short_boot_text(9, 1, rb, sizeof(rb)) > 0 && strstr(rb, "too slow") != NULL && strstr(rb, "element") == NULL, "after a reboot: a slow end says the kiln is too slow, no element advice");
+            TEST_CHECK(ui_page_home_finish_short_boot_text(10, 1, rb, sizeof(rb)) > 0 && strcmp(rb, "Last firing ended early, see web page") == 0, "after a reboot: a reason this build does not know says the plain ended-early line, no guessed advice");
+            { bool heat = false, notlast = false;
+              for (unsigned r = 0; r < 12u; r++) for (unsigned m = 1; m < 4u; m += 2u) { (void)ui_page_home_finish_short_boot_text((uint8_t)r, (uint8_t)m, rb, sizeof(rb)); if (strstr(rb, "eat off") || strstr(rb, "eat is off")) heat = true; if (strncmp(rb, "Last firing", 11) != 0) notlast = true; }
+              TEST_CHECK(!heat && !notlast, "after a reboot: every line speaks of the last firing and none says that heat is off (a relay may be on again)"); }
+            TEST_CHECK(ui_page_home_finish_short_boot_text(0, 0, NULL, 0) == 0, "no buffer: nothing");
+            TEST_CHECK(ui_page_home_lowlevel_gap(586.0f, 1063.0f) == false && ui_page_home_lowlevel_gap(586.0f, 1093.0f) == true, "ATLOWLVL-START: a gap of 477 C is quiet, 507 C warns");
+            TEST_CHECK(ui_page_home_lowlevel_gap(-273.15f, 1300.0f) == false, "ATLOWLVL-START: the unknown fit temperature is never judged");
+            { char ll[200]; size_t lln = ui_page_home_lowlevel_text(586, 1100, "C", ll, sizeof(ll));
+              TEST_CHECK(strcmp(ll, "Heating settings were measured at 586 C, far below this firing's peak of 1100 C. It may end early. Run autotune at a higher cone.") == 0 && lln == strlen(ll) && lln <= 130, "ATLOWLVL-START: the dialog line, exact text, at most 130 chars (2 lines of the 400 px dialog beside the base text)");
+              ui_page_home_lowlevel_text(1087, 2012, "F", ll, sizeof(ll));
+              TEST_CHECK(strstr(ll, "1087 F") != NULL && strstr(ll, "2012 F") != NULL, "ATLOWLVL-START: the user's unit"); }
+        }
         TEST_CHECK(ui_page_home_notice_pick(true, true, true, true) == UI_HOME_NOTICE_HIDDEN_BY_TRIP, "a live trip strip hides every notice");
         TEST_CHECK(ui_page_home_notice_pick(false, true, true, true) == UI_HOME_NOTICE_DIVERGED, "config mismatch beats pause and finished short");
         TEST_CHECK(ui_page_home_notice_pick(false, false, true, true) == UI_HOME_NOTICE_PAUSE, "pause beats finished short");
@@ -568,6 +590,11 @@ void run_test_ui_page_home_graph(void)
         TEST_CHECK(ui_page_home_tc_noise_text(1u, NULL, 0, b, sizeof(b)) > 0 && strncmp(b, "Zone 1 thermocouple", 19) == 0, "no names given: Zone n");
         TEST_CHECK(ui_page_home_tc_noise_text(7u, nm, 3, b, sizeof(b)) > 0 && strlen(b) < 70, "all three zones: short enough for one 480 px strip line");
         TEST_CHECK(ui_page_home_tc_noise_text(1u, nm, 3, b, sizeof(b)) < 55, "one zone with a short name: under 55 characters");
+        TEST_CHECK(ui_page_home_ct_silent_text(0u, nm, 3, b, sizeof(b)) == 0 && b[0] == '\0', "SENSOR-SILENT: empty mask: no text");
+        TEST_CHECK(ui_page_home_ct_silent_text(1u, nm, 3, b, sizeof(b)) > 0 && strcmp(b, "Top: no current sensor reading, see web page") == 0, "SENSOR-SILENT: one zone: exact text");
+        TEST_CHECK(ui_page_home_ct_silent_text(4u, nm, 3, b, sizeof(b)) > 0 && strlen(b) <= 58, "SENSOR-SILENT: a 15 character name still fits one strip line (458 px)");
+        TEST_CHECK(ui_page_home_ct_silent_text(5u, nm, 3, b, sizeof(b)) > 0 && strncmp(b, "No current sensor reading: ", 27) == 0, "SENSOR-SILENT: several zones: names only");
+        TEST_CHECK(ui_page_home_ct_silent_text(2u, NULL, 0, b, sizeof(b)) > 0 && strncmp(b, "Zone 2: no current sensor", 25) == 0, "SENSOR-SILENT: an unnamed zone reads Zone n");
         const char *const nm3[3] = {"AAAAAAAAAAAAAAA", "BBBBBBBBBBBBBBB", "CCCCCCCCCCCCCCC"};
         TEST_CHECK(ui_page_home_tc_noise_text(7u, nm3, 3, b, sizeof(b)) > 0 && strncmp(b, "AAAAAAAAAAAAAAA, BBBBBBBBBBBBBBB, CCCCCCCCCCCCCCC:", 49) == 0, "three 15-character names all fit the list");
         { unsigned shown = 0; for (uint16_t t = 0; t < 200u; t++) if (ui_page_home_tc_noise_show(t)) shown++;
@@ -710,6 +737,12 @@ void run_test_ui_page_home_graph(void)
         TEST_CHECK(strlen(t) * 7 < 440, "longest progress line fits 480 px at about 7 px a glyph");
         ui_page_home_progress_text(600, -1, true, 1, 36, t, sizeof(t));
         TEST_CHECK(strcmp(t, "10 min elapsed") == 0, "unknown remaining: elapsed only, no finish time");
+        ui_page_home_progress_text_ex(3u * 3600u + 43u * 60u, 8 * 3600 + 8 * 60, true, 1, 36, true, t, sizeof(t));
+        TEST_CHECK(strcmp(t, "3 h 43 min elapsed, 8 h 08 min left, 1:36 AM, maybe sooner") == 0 && strlen(t) <= 66, "ATCANDLE-L5: the hold may end early: maybe sooner, no promise of a latest time");
+        ui_page_home_progress_text_ex(3u * 3600u + 43u * 60u, 8 * 3600 + 8 * 60, false, 0, 0, true, t, sizeof(t));
+        TEST_CHECK(strcmp(t, "3 h 43 min elapsed, 8 h 08 min left, maybe less") == 0, "ATCANDLE-L5: maybe less, without a clock");
+        ui_page_home_progress_text_ex(600, -1, true, 1, 36, true, t, sizeof(t));
+        TEST_CHECK(strcmp(t, "10 min elapsed") == 0, "ATCANDLE-L5: unknown remaining stays elapsed only");
         char tiny[8];
         ui_page_home_progress_text(3600, 3600, true, 1, 1, tiny, sizeof(tiny));
         TEST_CHECK(strlen(tiny) == 7, "small buffer truncates, stays terminated");

@@ -816,6 +816,7 @@ typedef struct {
     float    az_t_test_c;     /* E3l: the T_test the climb ended on, and the dwell result (NaN = none); copied out by the exit funnel */
     float    az_k_i[3], az_w_i[3], az_kprime_dwell[3], az_l_meas_s[3];
     uint32_t az_dwell_s;
+    bool     az_warmup_hold;  /* ATCANDLE-L5: display only, set by az_status_update */
     uint32_t az_dwell_max_left_s, az_relay_need_s; /* ATDWELL-A: display only, set by the status update in the dwell, 0 elsewhere */
     az_result_t az_res[3];   /* E3p: the per-zone result (zone-indexed), written by the exit funnel */
     float    az_u_cp[3];     /* E3k: the checkpoint hold duty per tuned zone (NaN = unmeasured), kept after the workspace is freed */

@@ -83,10 +83,11 @@ void run_test_ui_e8_lcd_regressions(void)
                 const char *e = strchr(p, '\n'); size_t n = e ? (size_t)(e - p) : strlen(p);
                 char line[512]; if (n >= sizeof(line)) n = sizeof(line) - 1; memcpy(line, p, n); line[n] = 0;
                 if ((strstr(line, "autotune") || strstr(line, "AUTOTUNE") || strstr(line, "Autotune")) && !strstr(line, "#include \"autotune_engine.h\"") &&
-                    !strstr(line, "ui_page_home_stop_offered(false, autotune_engine_allzones_active_unlocked())) {")) stray++;
+                    !strstr(line, "ui_page_home_stop_offered(false, autotune_engine_allzones_active_unlocked())) {") && !strstr(line, "autotune_engine_get_warmup_hold(); /* ATCANDLE-L5 */") &&
+                    !strstr(line, "if (!fs_text && st->state == PROFILE_EXEC_IDLE && !autotune_engine_is_active_unlocked() && !autotune_engine_allzones_active_unlocked()) { /* FSNOTICE-REBOOT")) stray++;
                 p = e ? e + 1 : p + n;
             }
-            TEST_CHECK(stray == 0, "no autotune token in the Home refresh beyond the include and the one unlocked all-zones read behind the Stop offer");
+            TEST_CHECK(stray == 0, "no autotune token in the Home refresh beyond the include, the one unlocked all-zones read behind the Stop offer, the same read that hides the last-firing line, and the lock-free warm-up-hold read (ATCANDLE-L5)");
             TEST_CHECK(strstr(h, "autotune_engine_allzones_active_unlocked()") != NULL && strstr(h, "autotune_engine_allzones_active()") == NULL,
                        "the Home refresh reads the all-zones flag without taking the engine lock");
             free(h);

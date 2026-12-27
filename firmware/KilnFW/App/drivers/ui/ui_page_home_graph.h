@@ -361,6 +361,18 @@ size_t ui_page_home_pause_reason_text(const char *reason, char *out, size_t out_
  * Writes into out and returns the length; 0 (out empty) when state_done or finish_short is false. At most ~58 chars, no scrolling. Same words as the web notices. */
 size_t ui_page_home_finish_short_text(bool state_done, bool finish_short, bool early_end, bool all_zones, char *out, size_t out_cap);
 
+/* FSNOTICE-REBOOT: the same line for the last run after a reboot (the executor is IDLE, the run-state record says the last run finished short): the stored release reason and zone mask pick
+ * the words ("Last firing ..."; a heat-work end says the cone was reached; a plateau end with several bits in the mask says all elements; the over-fire and slow ends say what happened; reason 0 / a weak-zone
+ * release = "target not reached, see web page"). Never says that heat is off. Never empty. */
+size_t ui_page_home_finish_short_boot_text(uint8_t reason, uint8_t mask, char *out, size_t out_cap);
+
+/* ATLOWLVL-START (docs/sim/ATLOW_STUDY.md section 14; simulated firings only: a gap of 477 C worked, 507 C failed): the Start dialog warns, never refuses, when the firing's peak is more than this many C
+ * above the temperature a zone's stored heating settings were measured at. False for an unknown fit temperature (-273.15, anything below -200). */
+#define UI_PAGE_HOME_LOWLEVEL_GAP_C 490.0f
+bool ui_page_home_lowlevel_gap(float fit_c, float peak_c);
+/* The Start dialog's advice line (display-unit whole numbers, suffix "C" or "F"). At most ~125 chars. Returns the length. */
+size_t ui_page_home_lowlevel_text(int fit_disp, int peak_disp, const char *unit_suffix, char *out, size_t out_cap);
+
 /* The release reasons (profile_executor_weak_release.h) that end a run early: WZR_DRIFT_END 4, WZR_J7_END 5, WZR_PLATEAU_END 6, WZR_HEATWORK_END 7, WZR_OVERFIRE_END 8, WZR_SLOW_END 9. */
 bool ui_page_home_release_reason_is_early_end(uint8_t reason);
 /* STALLEND: the finished-short line for release reason 7 (WZR_HEATWORK_END: the ramp stalled but the cone's heat work was reached; "check elements" would be untrue). At most 55 chars, no scrolling. Returns the length. */
@@ -386,6 +398,9 @@ bool ui_page_home_tc_noise_show(uint16_t tick);
 /* The line's visibility: steadily shown while the progress block is hidden (bar_running false), in turns otherwise. */
 bool ui_page_home_tc_noise_visible(bool bar_running, uint16_t tick);
 size_t ui_page_home_tc_noise_text(uint8_t zone_mask, const char *const *names, size_t name_count, char *out, size_t out_cap);
+/* SENSOR-SILENT: the strip line for zones whose configured current sensor gave no usable reading this firing (profile_exec_status_t::ct_silent_mask, bit n = zone n). It takes turns with the progress block
+ * and with the TCNOISE line like the TCNOISE text. One zone: "<Zone>: no current sensor reading, see web page"; several: "No current sensor reading: <names>". The web page shows the longer text. */
+size_t ui_page_home_ct_silent_text(uint8_t zone_mask, const char *const *names, size_t name_count, char *out, size_t out_cap);
 
 /* Extracts the set bits of a ramp_lock_lagging_mask (profile_exec_status_t's
  * uint8_t bitmask, one bit per zone index) into out_indices, lowest zone
@@ -430,6 +445,10 @@ void ui_page_home_format_clock12(int hour24, int minute, char *out, size_t out_c
  * unknown (line ends after "elapsed"). Returns the length written. */
 size_t ui_page_home_progress_text(uint32_t elapsed_s, int64_t remaining_s, bool have_finish, int finish_h24,
                                   int finish_min, char *out, size_t out_cap);
+
+/* ATCANDLE-L5: the same with may_end_sooner true while the autotune's candle warm-up hold may still end early: "3 h 43 min elapsed, 1 h 05 min left, 1:36 AM, maybe sooner". Not a bound: the later phases
+ * are counted at their expected length. */
+size_t ui_page_home_progress_text_ex(uint32_t elapsed_s, int64_t remaining_s, bool have_finish, int finish_h24, int finish_min, bool may_end_sooner, char *out, size_t out_cap);
 
 /* Kiln average of the zones in mask with a finite reading (drop-outs are skipped, never counted as 0); NAN when none. */
 float ui_page_home_kiln_mean(const float *vals, uint8_t mask, size_t nz);

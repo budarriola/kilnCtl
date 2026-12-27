@@ -419,6 +419,8 @@ typedef struct {
     uint8_t  tc_fall_mask;   /* tcdrop L6: zones that had a fast-fall episode this run (the notice says "reading dropped", else "dropped out"), bits 0 to 2. TCNOISE shares the byte: bits 4 to 6 (PE_TC_NOISE_BIT0 << zone) = the zone's reading jumped at its own heater's switching edges this firing (advice only, kept after the run until the next start); the byte is full, sizeof(profile_exec_status_t) is pinned at its ceiling, so use PE_TC_FALL_MASK / PE_TC_NOISE_MASK to read it */
     uint8_t  ct_none_mask;         /* G12: zones whose relay is on but whose CT shows no current (advice only; kept after the run ends, until the next start); bit 7 (0x80) = every zone with a usable CT shows it, at least two: name the main contactor */
     uint8_t  witness_observed_mask;
+    uint8_t  at_warmup_hold;       /* ATCANDLE-L5: 1 = the all-zones autotune is in the candle warm-up hold that may end early (the time left is an upper bound); filled by the exec status handler (the LCD asks the engine itself), 0 from the executor getter. Fills the second padding byte before the int16 */
+    uint8_t  ct_silent_mask;       /* SENSOR-SILENT: zones whose configured current sensor gave no usable sample for 300 relay-on seconds while the safety link was up (advice only, no fault, no gating); a usable sample clears the bit, a run start clears all. Fills the padding byte before the int16 */
     int16_t  witness_scheduled_dwell_min;
     int16_t  witness_added_min;
     int16_t  witness_headroom_min;

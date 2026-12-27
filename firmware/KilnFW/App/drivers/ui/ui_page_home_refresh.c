@@ -15,6 +15,7 @@
 #include "profile_executor_weak_release.h" /* WZR_HEATWORK_END */
 #include "autotune_engine.h" /* autotune_engine_allzones_active_unlocked(): Stop stays offered through the relay phase */
 #include "ui_page_home_rail.h"
+#include "run_state.h" /* run_state_boot_finish_short(): FSNOTICE-REBOOT */
 
 /* Plan still to come from the present setpoint (times relative to now): PSRAM .bss
  * (200 B), so neither the 8192 B LVGL stack nor internal DRAM grows. */
@@ -105,7 +106,8 @@ static __attribute__((noinline)) void ui_home_progress_line(const profile_exec_s
             fin_m = tmv.tm_min;
         }
     }
-    (void)ui_page_home_progress_text(elapsed_s, left_s, have_finish, fin_h, fin_m, out, cap);
+    const bool upper = st->profile_id == PROFILE_EXEC_AT_PROFILE_ID && st->state == PROFILE_EXEC_RUNNING && autotune_engine_get_warmup_hold(); /* ATCANDLE-L5 */
+    (void)ui_page_home_progress_text_ex(elapsed_s, left_s, have_finish, fin_h, fin_m, upper, out, cap);
 }
 
 static __attribute__((noinline)) float ui_home_live_kiln_mean(const profile_exec_status_t *st)
@@ -519,6 +521,14 @@ void ui_home_refresh_cb(lv_timer_t *timer)
                 fs_text = ui_page_home_lead_end_text(wr.reason, fs_buf, sizeof(fs_buf)) > 0; /* LEADBACK M2: not "check elements" */
             }
         }
+        if (!fs_text && st->state == PROFILE_EXEC_IDLE && !autotune_engine_is_active_unlocked() && !autotune_engine_allzones_active_unlocked()) { /* FSNOTICE-REBOOT: after a reboot the executor is IDLE; the last run's finished-short flag, reason and mask come from the run-state record (until the next run starts) */
+            uint8_t boot_reason = 0, boot_mask = 0;
+            if (run_state_boot_finish_short(&boot_reason, &boot_mask)) {
+                fs_text = ui_page_home_finish_short_boot_text(boot_reason, boot_mask, fs_buf, sizeof(fs_buf)) > 0;
+                /* a kiln still hot after the reboot shows the cooling banner over this strip: its first words say it, as for the live DONE run */
+                s_cool_lead = boot_reason == (uint8_t)WZR_HEATWORK_END ? COOLING_LEAD_CONE : (boot_reason >= (uint8_t)WZR_DRIFT_END ? COOLING_LEAD_SHORT : COOLING_LEAD_TARGET);
+            }
+        }
         /* Every notice but the TCNOISE line uses the standard strip height; the TCNOISE line (below) uses the height of the progress block it alternates with, so the flex-grow chart keeps its size
          * when the line and the progress block take turns every few seconds (LCD: no scrolling, no resizing chart). */
         lv_obj_set_height(s_ui_home_lag_notice, UI_PAGE_HOME_STRIP_HEIGHT_PX);
@@ -574,20 +584,28 @@ void ui_home_refresh_cb(lv_timer_t *timer)
             /* TCNOISE: the lowest-priority text of this strip, advice only: a zone whose thermocouple reading jumps at its own heater's edges this firing.
              * The remedy ("check the thermocouple ... cold and unplugged") is on the web dashboard; this strip is one line. */
             const uint8_t tcn_zones = (uint8_t)((st->tc_fall_mask & PE_TC_NOISE_MASK) / PE_TC_NOISE_BIT0);
+            const uint8_t cts_zones = (uint8_t)(st->ct_silent_mask & 0x07u); /* SENSOR-SILENT: shares the alternation; with both set the two lines take turns every 20 ticks */
             char tcn_buf[96];
             char tcn_name_store[MAX31856_CHANNEL_COUNT][16];
             const char *tcn_names[MAX31856_CHANNEL_COUNT];
             for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
                 tcn_name_store[zi][0] = '\0';
-                tcn_names[zi] = ((tcn_zones & (1u << zi)) && zones_config_get_name(zi, tcn_name_store[zi], sizeof(tcn_name_store[zi])) && tcn_name_store[zi][0]) ? tcn_name_store[zi] : NULL;
+                tcn_names[zi] = (((tcn_zones | cts_zones) & (1u << zi)) && zones_config_get_name(zi, tcn_name_store[zi], sizeof(tcn_name_store[zi])) && tcn_name_store[zi][0]) ? tcn_name_store[zi] : NULL;
             }
             const bool tcn_bar_running = (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED || st->state == PROFILE_EXEC_FAULTED || st->state == PROFILE_EXEC_DONE); /* the progress block is shown */
             static uint16_t s_tcn_tick; /* the notice alternates with the progress block (it is latched for the whole firing) */
-            if (tcn_zones != 0u) {
+            if (tcn_zones != 0u || cts_zones != 0u) {
                 s_tcn_tick++;
                 lv_obj_set_height(s_ui_home_lag_notice, UI_PAGE_HOME_PROGRESS_WRAP_PX); /* same height as the block it swaps with: the chart does not resize */
             }
-            if (ui_page_home_tc_noise_visible(tcn_bar_running, s_tcn_tick) && ui_page_home_tc_noise_text(tcn_zones, tcn_names, MAX31856_CHANNEL_COUNT, tcn_buf, sizeof(tcn_buf)) > 0) {
+            if (cts_zones != 0u && (tcn_zones == 0u || ((s_tcn_tick / 20u) & 1u) != 0u)) {
+                if (ui_page_home_tc_noise_visible(tcn_bar_running, s_tcn_tick) && ui_page_home_ct_silent_text(cts_zones, tcn_names, MAX31856_CHANNEL_COUNT, tcn_buf, sizeof(tcn_buf)) > 0) {
+                    ui_label_set_text_if_changed_dots(s_ui_home_lag_notice, tcn_buf);
+                    lv_obj_remove_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
+                } else {
+                    lv_obj_add_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
+                }
+            } else if (ui_page_home_tc_noise_visible(tcn_bar_running, s_tcn_tick) && ui_page_home_tc_noise_text(tcn_zones, tcn_names, MAX31856_CHANNEL_COUNT, tcn_buf, sizeof(tcn_buf)) > 0) {
                 ui_label_set_text_if_changed_dots(s_ui_home_lag_notice, tcn_buf);
                 lv_obj_remove_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
             } else {

@@ -395,8 +395,64 @@ static void test_boot_interrupted_latch_survives_acknowledge(void)
     reset_all();
 }
 
+static void test_fsnotice_finish_short_survives_reboot(void)
+{
+    TEST_SECTION("FSNOTICE-REBOOT: a DONE run that ended finished short (any reason) keeps the flag across a reboot, in the old reserved byte, same size, no version bump");
+    reset_all();
+    TEST_CHECK(run_state_init() == ESP_OK, "fixture: first boot init");
+    TEST_CHECK(!run_state_boot_finish_short(NULL, NULL), "no stored record: no finished-short line");
+    run_state_snapshot_t snap;
+    memset(&snap, 0, sizeof(snap));
+    snap.profile_id = 4;
+    snap.zone_mask = 0x03;
+    snap.weak_reason = 0; /* a plain target miss: no release reason at all */
+    snap.finish_short = true;
+    run_state_note(RUN_STATE_PHASE_DONE, &snap);
+    TEST_CHECK(run_state_init() == ESP_OK, "reboot");
+    uint8_t reason = 99, mask = 99;
+    TEST_CHECK(run_state_boot_finish_short(&reason, &mask) && reason == 0 && mask == 0, "target miss (reason 0) is kept: the flag, not the reason, says finished short");
+    TEST_CHECK(run_state_acknowledge(), "acknowledge the stored record");
+    TEST_CHECK(run_state_boot_finish_short(NULL, NULL), "acknowledging does not hide the line");
+
+    snap.weak_reason = 6; snap.weak_mask = 0x03;
+    run_state_note(RUN_STATE_PHASE_DONE, &snap);
+    TEST_CHECK(run_state_init() == ESP_OK, "reboot again");
+    TEST_CHECK(run_state_boot_finish_short(&reason, &mask) && reason == 6 && mask == 0x03, "a plateau end keeps its reason and zone mask too");
+    run_state_note(RUN_STATE_PHASE_RUNNING, &snap); /* a newer run writes the record in this boot */
+    TEST_CHECK(!run_state_boot_finish_short(NULL, NULL), "a run since boot: the old boot record is no longer the newest run");
+
+    reset_all();
+    TEST_CHECK(run_state_init() == ESP_OK, "fixture");
+    run_state_note(RUN_STATE_PHASE_DONE, &snap);
+    TEST_CHECK(run_state_init() == ESP_OK && run_state_boot_finish_short(NULL, NULL), "reboot: the line is there");
+    s_rs.live.phase = RUN_STATE_PHASE_RUNNING; /* a run began but its flash write failed: wrote_this_boot stays false */
+    TEST_CHECK(!s_rs.wrote_this_boot && !run_state_boot_finish_short(NULL, NULL), "a run began in this boot, its write failed: the old line is gone all the same");
+    snap.finish_short = false;
+    run_state_note(RUN_STATE_PHASE_DONE, &snap);
+    TEST_CHECK(run_state_init() == ESP_OK, "reboot after a normal finish");
+    TEST_CHECK(!run_state_boot_finish_short(NULL, NULL), "a normal finish shows nothing");
+    snap.finish_short = true;
+    run_state_note(RUN_STATE_PHASE_FAULTED, &snap);
+    TEST_CHECK(run_state_init() == ESP_OK, "reboot after a fault");
+    TEST_CHECK(!run_state_boot_finish_short(NULL, NULL), "a faulted run is never shown as finished short");
+
+    /* an older build's record (the byte is 0) and the layout is unchanged: an older build reads this record as before */
+    reset_all();
+    run_state_record_t old = make_sample_record();
+    old.phase = RUN_STATE_PHASE_DONE;
+    old.finish_short = 0;
+    hal_kv_handle_t h;
+    TEST_CHECK(hal_kv_open(&h, NVS_NAMESPACE, HAL_KV_MODE_READ_WRITE, KILN_NVS_PARTITION) == HAL_OK, "open for write");
+    TEST_CHECK(hal_kv_set_blob(&h, NVS_KEY_RUN, &old, sizeof(old)) == HAL_OK && hal_kv_commit(&h) == HAL_OK, "store an old-style DONE record");
+    hal_kv_close(&h);
+    TEST_CHECK(run_state_init() == ESP_OK && !run_state_boot_finish_short(NULL, NULL), "an old DONE record loads and shows nothing");
+    TEST_CHECK(sizeof(run_state_record_t) == 116 && offsetof(run_state_record_t, finish_short) == 11, "the flag is the old reserved byte: size and offset unchanged (an older build ignores it)");
+    reset_all();
+}
+
 void run_test_run_state(void)
 {
+    test_fsnotice_finish_short_survives_reboot();
     test_boot_interrupted_latch_survives_acknowledge();
     test_psram_stack_run_state_note_hops_to_flash_worker();
     test_ea_med1_stretch_budget_round_trip_and_v1_compat();

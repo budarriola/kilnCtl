@@ -395,6 +395,7 @@ static void fill_live_locked(run_state_phase_t phase, const run_state_snapshot_t
     r->target_shortfall_c = snap->target_shortfall_c;
     r->weak_mask = snap->weak_mask;
     r->weak_reason = snap->weak_reason;
+    r->finish_short = snap->finish_short ? 1u : 0u;
     copy_str(r->profile_name, sizeof(r->profile_name), snap->profile_name);
     copy_str(r->fault_reason, sizeof(r->fault_reason), snap->fault_reason);
 }
@@ -569,6 +570,19 @@ bool run_state_get_boot_record(run_state_record_t *out)
     }
     xSemaphoreGive(s_rs.lock);
     return have;
+}
+
+bool run_state_boot_finish_short(uint8_t *weak_reason, uint8_t *weak_mask)
+{
+    if (!ensure_lock()) {
+        return false;
+    }
+    xSemaphoreTake(s_rs.lock, portMAX_DELAY);
+    const bool yes = s_rs.boot_valid && !s_rs.wrote_this_boot && s_rs.live.phase == RUN_STATE_PHASE_NONE /* a run began, even if its write failed */ && s_rs.boot.phase == RUN_STATE_PHASE_DONE && s_rs.boot.finish_short == 1u;
+    if (yes && weak_reason) *weak_reason = s_rs.boot.weak_reason;
+    if (yes && weak_mask) *weak_mask = s_rs.boot.weak_mask;
+    xSemaphoreGive(s_rs.lock);
+    return yes;
 }
 
 bool run_state_boot_record_interrupted(void)

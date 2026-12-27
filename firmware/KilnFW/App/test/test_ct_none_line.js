@@ -54,5 +54,17 @@ assert(SRC.indexOf('id="runCardCtNone"') > 0, 'the run card has the element');
 assert(/rcCtNone = st \? \(st\.ct_none \| 0\) : 0;/.test(SRC), 'renderExec feeds ct_none (absent = 0, no idle zeroing)');
 assert(/document\.getElementById\('runCard'\)\.hidden = !\(m\.show \|\| rcMsg \|\| rcNotice \|\| ctd \|\| ctn\);/.test(SRC), 'the run card shows for the notice alone');
 
+// SENSOR-SILENT: the "current sensor gave no reading" line
+const sline = (mask, zones) => { ctx.m = mask; ctx.zonesCache.zones = zones || []; ctx.z = zones || []; return vm.runInContext('ctSilentLine(m, z)', ctx); };
+assert(sline(0, ZONES) === '', 'SENSOR-SILENT: no bit, no line');
+assert(sline(1, ZONES) === 'The current sensor of Top gave no usable reading for 5 minutes in this firing. Check the current sensor setup.', 'SENSOR-SILENT: exact wording');
+assert(sline(4, ZONES).indexOf('The current sensor of Zone 3 gave no usable reading') === 0, 'SENSOR-SILENT: an unnamed zone is shown by its number');
+assert(sline(3, ZONES).indexOf('of Top') > 0 && sline(3, ZONES).indexOf('of Bottom') > 0, 'SENSOR-SILENT: two zones, both named');
+ctx.zonesCache.zones = ZONES;
+vm.runInContext('rcCtNone = 0; rcCtSilent = 2; runCardRender();', ctx);
+assert(els.runCard.hidden === false && els.runCardCtNone.innerHTML.indexOf('of Bottom gave no usable reading') > 0, 'SENSOR-SILENT: the card shows for the notice alone');
+vm.runInContext('rcCtSilent = 0; runCardRender();', ctx);
+assert(els.runCard.hidden === true, 'SENSOR-SILENT: cleared, card hidden');
+assert(/rcCtSilent = st \? \(st\.ct_silent \| 0\) : 0;/.test(SRC), 'SENSOR-SILENT: renderExec feeds ct_silent');
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed > 0 ? 1 : 0);

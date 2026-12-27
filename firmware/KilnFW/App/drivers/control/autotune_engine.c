@@ -2134,6 +2134,7 @@ void autotune_engine_get_status(autotune_engine_status_t *out)
     out->az_t_stated_c = s_at.az_t_stated_c;
     out->az_t_defaulted = s_at.az_t_defaulted;
     out->az_long_warmup = s_at.az_long_warmup;
+    out->az_warmup_hold = s_at.az_warmup_hold;
     for (int i = 0; i < 3; i++) {
         out->az_k_i[i] = s_at.az_k_i[i];
         out->az_w_i[i] = s_at.az_w_i[i];
@@ -2288,6 +2289,11 @@ void autotune_engine_get_hold_times_s(uint32_t *max_left_s, uint32_t *relay_need
     if (s_at.lock != NULL && s_at.state == AUTOTUNE_ENGINE_ALLZONES) m = s_at.az_dwell_max_left_s, r = s_at.az_relay_need_s;
     if (max_left_s != NULL) *max_left_s = m;
     if (relay_need_s != NULL) *relay_need_s = r;
+}
+
+bool autotune_engine_get_warmup_hold(void)
+{
+    return s_at.lock != NULL && s_at.state == AUTOTUNE_ENGINE_ALLZONES && s_at.az_warmup_hold;
 }
 
 float autotune_engine_get_test_c(void)

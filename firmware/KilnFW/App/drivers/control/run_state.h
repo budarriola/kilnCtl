@@ -103,7 +103,7 @@ typedef struct {
     uint8_t  acknowledged;     /* operator has seen this record (see run_state_acknowledge) */
     uint8_t  weak_mask;        /* WP-WZ: zones released from the hold-back this run (was reserved, always 0 before: same size, no version bump) */
     uint8_t  weak_reason;      /* WP-WZ: wzr_reason_t of the latest release; 0 none */
-    uint8_t  reserved;         /* explicit, so target_c below is 4-aligned with no implicit padding */
+    uint8_t  finish_short;     /* FSNOTICE-REBOOT: 1 = the run ended finished short, whatever the reason (was reserved, always 0 before: same size, no version bump; an older build ignores it) */
     float    target_c;         /* shared commanded setpoint at write time */
     uint32_t segment_elapsed_s;
     uint32_t uptime_s;         /* esp_timer uptime at write -- see this header's no-wall-clock note */
@@ -135,6 +135,7 @@ typedef struct {
     float       target_shortfall_c;
     uint8_t     weak_mask;      /* WP-WZ */
     uint8_t     weak_reason;
+    bool        finish_short;   /* FSNOTICE-REBOOT: the status finish_short flag at the end of the run */
 } run_state_snapshot_t;
 
 /* Periodic-refresh interval while a firing is RUNNING. See run_state.c for
@@ -169,6 +170,11 @@ void run_state_note_progress(const run_state_snapshot_t *snap);
  * record, or if it has already been acknowledged. This is the operator
  * breadcrumb; the live run's state is profile_executor_get_status()'s job. */
 bool run_state_get_boot_record(run_state_record_t *out);
+
+/* FSNOTICE-REBOOT: true when the record loaded at boot is a DONE run that ended finished short and no run has written the record since boot (so it is still the
+ * newest run). Ignores the acknowledgement (that dismisses the interrupted-firing banner, not this line). The reason (wzr_reason_t) and the released-zone mask
+ * come out when the pointers are not NULL. The home page and the dashboard show the finished-short line from this until the next run starts. */
+bool run_state_boot_finish_short(uint8_t *weak_reason, uint8_t *weak_mask);
 
 /* True if the boot record describes a firing that was never cleanly ended and has not been acknowledged.
  * Purely informational for the operator breadcrumb: control must not branch on THIS one (acknowledging clears it). */

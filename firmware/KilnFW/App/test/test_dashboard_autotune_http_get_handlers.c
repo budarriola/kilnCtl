@@ -297,6 +297,12 @@ static void test_az_status(void)
     TEST_CHECK(strstr(s_reply, "\"trace_period_s\":40") != NULL, "trace_period_s 40");
     TEST_CHECK(strstr(s_reply, "\"est_remaining_s\":3600") != NULL, "est_remaining_s");
     TEST_CHECK(strstr(s_reply, "\"az_dwell_max_left_s\":9000,\"az_relay_need_s\":4500,") != NULL, "ATDWELL-A: the latest end of the hold and the testing time are separate numbers");
+    TEST_CHECK(strstr(s_reply, "az_warmup_hold") == NULL, "ATCANDLE-L5: no warm-up flag unless the run is in the warm-up hold");
+    f_status.az_warmup_hold = true;
+    get(autotune_status_get_handler);
+    TEST_CHECK(strstr(s_reply, "\"az_relay_need_s\":4500,\"az_warmup_hold\":true,\"az_restored\"") != NULL, "ATCANDLE-L5: in the warm-up hold the card is told the time may end early");
+    f_status.az_warmup_hold = false;
+    get(autotune_status_get_handler);
     TEST_CHECK(strstr(s_reply, "\"az_tuned_zones\":[0,1]") != NULL, "tuned zones listed (slot k = k-th tuned zone)");
     TEST_CHECK(f_live_set_calls == 0, "E6b MED-3: the status never reads the live zones config");
     TEST_CHECK(strstr(s_reply, "\"az_k_i\":[100.000,null]") != NULL, "K_i with NaN as null, only the tuned slots");

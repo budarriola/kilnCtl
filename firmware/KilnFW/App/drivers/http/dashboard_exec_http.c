@@ -176,7 +176,7 @@ esp_err_t profile_exec_status_get_handler(httpd_req_t *req)
         return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"out of memory\"}");
     }
     profile_executor_get_status(st);
-
+    if (st->profile_id == PROFILE_EXEC_AT_PROFILE_ID && st->state == PROFILE_EXEC_RUNNING) st->at_warmup_hold = autotune_engine_get_warmup_hold() ? 1u : 0u; /* ATCANDLE-L5: public, the left time is an upper bound */
 
     int64_t total_planned_s, remaining_s;
     uint32_t elapsed_s;
@@ -269,6 +269,8 @@ esp_err_t profile_exec_status_get_handler(httpd_req_t *req)
     }
     profile_exec_weak_release_t wrs;
     profile_executor_get_weak_release(&wrs);
+    if (st->state == PROFILE_EXEC_IDLE && !autotune_engine_is_active_unlocked() && !autotune_engine_allzones_active_unlocked()) /* the autotune relay phase runs with the executor idle */
+        wrs.boot_fs = run_state_boot_finish_short(&wrs.boot_reason, &wrs.boot_mask) ? 1u : 0u; /* FSNOTICE-REBOOT: the last run's finished-short flag from the run-state record, until the next run starts */
     run_state_record_t *lr_buf = persist_scratch_alloc(sizeof(*lr_buf)); /* off the httpd task stack (116 B) */
     run_state_record_t *lr_rec = lr_buf;
     const bool lr_present = lr_buf != NULL && run_state_get_boot_record(lr_buf);

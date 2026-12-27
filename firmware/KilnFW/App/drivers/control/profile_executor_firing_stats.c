@@ -1056,4 +1056,6 @@ void capture_run_snapshot(run_snapshot_buf_t *b)
     b->snap.target_shortfall_c = s_exec.target_shortfall_c;
     b->snap.weak_mask = s_exec.wzr.rel_mask;
     b->snap.weak_reason = (uint8_t)s_exec.wzr.reason;
+    b->snap.finish_short = s_exec.finish_short_run;
+    if (s_exec.wzr.reason == WZR_PLATEAU_END) b->snap.weak_mask = s_exec.wzr.last_mask; /* FSNOTICE-REBOOT: as profile_executor_get_weak_release(): a plateau end's mask is the zones whose elements are to be checked, so the line after a reboot says "all elements" when the live one did */
 }

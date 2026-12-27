@@ -1055,6 +1055,8 @@ typedef struct {
     float ncn_acc_s[MAX31856_CHANNEL_COUNT];
     float ncn_clr_s[MAX31856_CHANNEL_COUNT];
     uint8_t ncn_mask, ncn_seen_mask, ncn_ok_mask;
+    uint8_t cts_mask; /* SENSOR-SILENT: bit zi = the zone's configured current sensor gave no usable sample for EXEC_CTS_SET_S relay-on seconds this run (notice only; cleared by any usable sample and at run start) */
+    float cts_s[MAX31856_CHANNEL_COUNT]; /* SENSOR-SILENT: relay-on seconds without a usable sample while the safety link is up (reset by a usable sample) */
     uint8_t g4_stretch_mask, g4_prevon_mask, g4_seen_mask, g4_sample_mask; /* g4ct: bit zi = the sensor read on-current in the zone's most recent relay-on stretch (MED-2) / the relay was on the previous tick / the sensor read on-current with the relay on at some time this run (HIGH-1); g4_sample_mask (G4CLIMB): the zone's sensor delivered a usable sample (any relay state, any value) at some time this run, so a fitted sensor that reads 0 A all run is not taken for 'no sensor'; 4 bytes in all, cleared at run start */
     float g4_oncur_age_s[MAX31856_CHANNEL_COUNT]; /* onezone1a: relay-on seconds since the sensor last read on-current (0 = this relay-on sample); EXEC_G4_ONCUR_NONE at run start (no evidence yet). Relay-off time does not age it. */
     float g1nc_od[MAX31856_CHANNEL_COUNT]; /* NOCTHOT H1: per zone, running mean (time constant EXEC_NOCTHOT_DUTY_TAU_S) of the highest peer's commanded duty while the zone had no current sample; cleared with g1nc_s. PSRAM. */

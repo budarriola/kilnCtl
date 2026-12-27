@@ -235,6 +235,63 @@ static void ui_home_confirm_stop_yes_cb(void *user_data)
     }
 }
 
+/* ATLOWLVL-START: the lowest stored fit temperature among the profile's heating zones that have a stored model, when the profile's peak is far above it (ui_page_home_lowlevel_gap). Same zones as the web
+ * advice: a relay-driven heater zone in PID / PID_FUZZY with a complete model and no stored loss curve; an unknown fit temperature is not judged, nor a firing with one heating zone. Never a refusal. */
+static bool ui_home_lowlevel_advice(const profile_t *prof, float *fit_c, float *peak_c)
+{
+    float peak = -1.0e9f, lowest = 1.0e9f;
+    unsigned heaters = 0;
+    for (uint8_t si = 0; si < prof->segment_count && si < PROFILE_MAX_SEGMENTS; si++) {
+        if (prof->segments[si].seg_kind == PROFILE_SEG_KIND_ZONE_RAMP && prof->segments[si].target_c > peak) {
+            peak = prof->segments[si].target_c;
+        }
+    }
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        if (!(prof->zone_mask & (1u << zi))) {
+            continue;
+        }
+        zone_type_t type;
+        uint8_t relay_mask = 0;
+        zone_control_mode_t mode;
+        float k = 0, tau = 0, dead = 0, fit = 0, amb = 0;
+        if (!zones_config_get_zone_type(zi, &type) || type != ZONE_TYPE_HEATER || !zones_config_get_relay_mask(zi, &relay_mask) || relay_mask == 0) {
+            continue;
+        }
+        heaters++;
+        uint8_t loss_src = ZONE_LOSS_SOURCE_NONE;
+        float la, lb, lta, lhi, lamb;
+        if (zones_config_get_loss_model(zi, &loss_src, &la, &lb, &lta, &lhi, &lamb) && loss_src != ZONE_LOSS_SOURCE_NONE) {
+            continue; /* the settings follow the temperature */
+        }
+        if (!zones_config_get_control_mode(zi, &mode) || (mode != ZONE_CONTROL_MODE_PID && mode != ZONE_CONTROL_MODE_PID_FUZZY) ||
+            !zones_config_get_model(zi, &k, &tau, &dead) || !(k > 0 && tau > 0 && dead > 0) || !zones_config_get_model_fit_context(zi, &fit, &amb)) {
+            continue;
+        }
+        if (ui_page_home_lowlevel_gap(fit, peak) && fit < lowest) {
+            lowest = fit;
+        }
+    }
+    if (heaters < 2 || lowest > 1.0e8f) {
+        return false;
+    }
+    *fit_c = lowest;
+    *peak_c = peak;
+    return true;
+}
+
+bool ui_page_home_start_advice_body(const profile_t *prof, const char *zones, char *body, size_t cap)
+{
+    float ll_fit = 0, ll_peak = 0;
+    if (!ui_home_lowlevel_advice(prof, &ll_fit, &ll_peak)) {
+        return false;
+    }
+    const unit_pref_t pref = unit_pref_get();
+    char adv[160];
+    ui_page_home_lowlevel_text((int)lroundf(unit_pref_convert(ll_fit, pref, UNIT_PREF_KIND_ABSOLUTE)), (int)lroundf(unit_pref_convert(ll_peak, pref, UNIT_PREF_KIND_ABSOLUTE)), unit_pref_suffix(pref), adv, sizeof(adv));
+    snprintf(body, cap, "Start \"%s\" now? This will energise %s.\n%s", prof->name, zones, adv);
+    return true;
+}
+
 static void ui_home_show_start_confirm(void)
 {
     uint8_t id = 0;
@@ -246,7 +303,7 @@ static void ui_home_show_start_confirm(void)
     profile_t prof;
     bool have_prof = have_id && profiles_http_get(id, &prof);
 
-    char body[256];
+    char body[400];
     if (have_prof) {
         /* Zones this profile drives -- cheap here (profiles_http_get() is a
          * plain NVS-backed struct copy, same call profile_executor.c itself
@@ -277,6 +334,7 @@ static void ui_home_show_start_confirm(void)
         snprintf(body, sizeof(body), "Start \"%s\" now? This will energise %s for the duration of the "
                                       "firing, which can be hours.",
                  prof.name, zones_buf[0] ? zones_buf : "no zones");
+        (void)ui_page_home_start_advice_body(&prof, zones_buf[0] ? zones_buf : "no zones", body, sizeof(body)); /* the 320 px high dialog must not scroll: the advice replaces the "can be hours" sentence */
     } else if (have_id) {
         /* Have an id but profiles_http_get() failed (slot no longer stored,
          * e.g. deleted between boot and now) -- name what we can rather than

@@ -652,6 +652,7 @@ static AZ_NOINLINE void az_commit_start(uint8_t mask, float stated_c, bool defau
     for (int i = 0; i < 3; i++) s_at.az_k_i[i] = s_at.az_w_i[i] = s_at.az_kprime_dwell[i] = s_at.az_l_meas_s[i] = NAN;
     s_at.az_dwell_s = 0u;
     s_at.az_dwell_max_left_s = s_at.az_relay_need_s = 0u;
+    s_at.az_warmup_hold = false;
     for (uint8_t z = 0; z < 3u; z++) memset(&s_at.az_res[z], 0, sizeof(s_at.az_res[z])); /* kind NONE */
     s_at.elapsed_s = 0u;
     s_at.trace_count = 0u;
@@ -1093,6 +1094,7 @@ AZ_NOINLINE void az_finish(az_ws_t *w, bool ok_result, const char *reason)
     for (uint8_t k = 0; k < w->nz; k++) s_at.az_res[w->zi[k]] = w->rs[k];
     s_at.est_remaining_s = 0.0f;
     s_at.az_dwell_max_left_s = s_at.az_relay_need_s = 0u;
+    s_at.az_warmup_hold = false;
     s_at.az_ws = NULL;
     s_at.az_started = false;
     s_at.az_abort_req = false;
@@ -1169,6 +1171,7 @@ static AZ_NOINLINE void az_status_update(az_ws_t *w, const profile_exec_at_snaps
     if (w->ph >= AZ_P_SETTLE || w->t_plan_c > 0.0f) s_at.az_t_test_c = w->t_test_c; /* atplan: a planned level is shown from the checkpoint on */
     s_at.est_remaining_s = shown;
     s_at.az_dwell_max_left_s = max_left_s;
+    s_at.az_warmup_hold = cand && sn->dwelling && !w->long_warmup && !w->cd_ended; /* ATCANDLE-L5: the candle hold the settle rule may still end early */
     s_at.az_relay_need_s = need_s;
     s_at.tau_climb_s = w->tau_climb_s;
     s_at.az_flags = w->flags;
