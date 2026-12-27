@@ -1931,6 +1931,27 @@ static bool plateau_peers_ok(uint8_t zi)
     return true;
 }
 
+/* C10G4: the peers' mean 10 minute climbs (index 3 = the last) for plateau_shape_ok_peers, over the zones that are evidence of the kiln: active, driving (not on/off or monitor-only), a usable reading (not
+ * faulted, not held, not in ride-through or a g4follow hand-off: a held or open-loop zone's climb says nothing about the kiln) and a full history. False when there are none (then today's test only) or when the
+ * tripping zone's own reading is held or faulted (a suspect thermocouple never gets the peer-relative acceptance). */
+static bool plateau_peer_climbs(uint8_t zi, float *out)
+{
+    if (s_exec.zones[zi].tc_held || s_exec.zones[zi].faulted) return false;
+    float sum[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    unsigned n = 0;
+    for (uint8_t pi = 0; pi < (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0])); pi++) {
+        const zone_runtime_t *pz = &s_exec.zones[pi];
+        float pc[4];
+        if (pi == zi || !pz->active || exec_zone_exempt(zone_is_on_off(pi), pz->monitor_only)) continue;
+        if (pz->rt_active || pz->faulted || pz->tc_held || !pz->actual_valid || !isfinite(pz->actual_c) || !plateau_climbs(&s_exec.plateau[pi], pc)) continue;
+        for (unsigned k = 0; k < 4u; k++) sum[k] += pc[k];
+        n++;
+    }
+    if (n == 0u) return false;
+    for (unsigned k = 0; k < 4u; k++) out[k] = sum[k] / (float)n;
+    return true;
+}
+
 /* G4CLIMB: the trip-specific half. Guard 4 needs the guard's own rail judgement; where a usable current sample ever arrived this run (or is usable now) the current rule applies, only a zone that never delivered one
  * counts as sensorless and nothing is asked of the current. Guard 1 needs a live current sensor, the current rule, current on at least half of the window's rail seconds (as the one-zone J7 end asks), and a
  * window that did not fall: a dead element at the plateau cannot be told from the plateau without a current reading, so guard 1 without a sensor stays a fault (owner question open). */
@@ -2003,7 +2024,9 @@ bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev,
 {
     if (gs == NULL || zi >= (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0]))) return false;
     if (s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING || zones_config_get_continue_on_zone_trip()) return false;
-    if (!plateau_trip_ok(zi, gs, ct_ev) || !plateau_shape_ok(&s_exec.plateau[zi], meas_c) || !plateau_peers_ok(zi)) return false;
+    float peer_climb[4];
+    const bool have_peers = plateau_peer_climbs(zi, peer_climb);
+    if (!plateau_trip_ok(zi, gs, ct_ev) || !plateau_shape_ok_peers(&s_exec.plateau[zi], meas_c, have_peers ? peer_climb : NULL) || !plateau_peers_ok(zi)) return false;
     if (j7w_kiln_is_one_zone() && !j7w_has_peer(zi) && j7w_testifies_against(zi, true)) return false; /* one-zone kiln only: a usable safety thermocouple at or over plan, or far from the zone, says the zone reading is false-low: a fault. Cost: a sliding zone thermocouple on a multi-zone kiln ends finished short */
     const int guard = gs->reason == THERMAL_GUARD_TRIP_DRIFT ? 4 : 1;
     s_exec.wzr.reason = WZR_PLATEAU_END;

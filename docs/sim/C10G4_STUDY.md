@@ -1,6 +1,6 @@
 # C10G4: why a cone 10 firing on `ownerkiln3` faults on guard 4, and the smallest rule change
 
-Host simulation only (`sim_realexec`: the real profile executor and guards, one tick per simulated second; no kiln, board or hardware was touched). Every number is a measurement in the sim, none is verified on a kiln. Base: origin/dev `aceedec24` plus the unlanded OKREFIT3 plant commit (`ownerkiln3`, variant 5, `docs/sim/OWNERKILN3_MODEL.md`). The candidate exists only as scratch patch text, nothing shipped was changed.
+Host simulation only (`sim_realexec`: the real profile executor and guards, one tick per simulated second; no kiln, board or hardware was touched). Every number is a measurement in the sim, none is verified on a kiln. Base: origin/dev `aceedec24` plus the unlanded OKREFIT3 plant commit (`ownerkiln3`, variant 5, `docs/sim/OWNERKILN3_MODEL.md`). Candidate D is built into the firmware since 2026-12-26 (section 11; host simulation only, no kiln run); sections 1 to 10 are the study as measured before the build.
 Data, runner and patch: `docs/sim/data/c10g4/` (`c10g4_run.py` matrix runner, `c10g4_trace.py` last-hour table, `c10g4_tab.py` / `c10g4_cmp.py` tables and diffs, `c10g4_proto.patch.txt` the scratch patch, `rows/` every result CSV).
 
 ## Answer
@@ -124,3 +124,129 @@ The harder question the sim leaves open is the one under it: the lead back-off h
 ## 10. Not measured
 
 Any kiln or target build; reading noise other than the harness 0.3 C (the D margin of 0.35 C per 10 min needs a noise sweep, `RX_NOISE_C`); other brackets for the width and fault matrices (nominal only; low and high only for the nine cone 10 rows); element power on ownerkiln3 below 100 % for the guard 4 case (it ends in other ways at 90 % and below, see the table); common-cause rows (lid open, lost phase) for the cost in section 7; the stall-end package built on ownerkiln3; seeds above 2; the one-zone kiln with the candidate beyond the 12 + 24 + 12 rows run; a stored model on the presets. The 12 guard 3 early trips and the 66 sensorless guard 1 faults were counted, not examined.
+
+## 11. Built (2026-12-26)
+
+Host simulation only (`sim_realexec`, no kiln, no board). Base of the comparison: dev with STALLEND (`00a544af6`) and the study (`700addb56`); the "new" side is the same tree plus the change below. Every row below was run on both sides in this session (fresh baseline, 4 workers), result CSVs in `docs/sim/data/c10g4/rows_built/` (`<set>_base.csv`, `<set>_new.csv`). Nothing here is verified on a kiln.
+
+### 11.1 The rule as built
+
+`plateau_shape_ok_peers()` in `firmware/KilnFW/App/drivers/control/profile_executor_plateau.h` (the old `plateau_shape_ok()` is the same function with no peers). Today's test is tried first, unchanged: reading at least 600 C, full 45 min history, heating proven (a 10 C climb seen), last climb under 10 C, the last two climbs not under -1.0 C per 10 min (fall clause), no abrupt stop (a climb above 1.0 C followed by under 0.25 of it). If it accepts, the answer is yes. If only the fall clause or the abrupt-stop clause refuses, and the executor passed the peers' mean climbs for the same four 10 minute windows, it accepts when both hold:
+
+- (a) each of the zone's last two climbs is at most `PLATEAU_PEER_WORSE_C` (0.25 C per 10 min) below the peers' mean climb of that window, and at least `PLATEAU_PEER_FLOOR_C` (-3.0 C per 10 min);
+- (b) every abrupt stop it shows is shared: the peers' climb fell by at least `PLATEAU_PEER_STOP_SHARE` (0.5) of what the zone's own fell over the same two windows.
+
+The 600 C, history, heating-proven and still-climbing clauses are never relaxed. Without usable peers the answer is exactly today's.
+
+The peers are chosen in `plateau_peer_climbs()` (`profile_executor_relay_io.c`), called from `finish_short_plateau_end()` only, so only a guard 4 or guard 1 trip that already passed `plateau_trip_ok` (rail, current rule) and `plateau_peers_ok` (no peer in ride-through, none 150 C below) reaches it. A peer counts when it is active, driving (not on/off, not monitor-only), not faulted, not in ride-through or a g4follow hand-off (`rt_active`), its reading is not a held one (`tc_held`) and valid this tick, and its history is full. Reasons: a held reading or an open-loop (ride-through, follow) zone climbs or falls for reasons that are not the kiln's, so its climb is no evidence of what the kiln does; a flat held peer would also push the mean up and refuse a true shared sag, a following peer's duty is scaled down and would make a sagging zone look average. A zone released by the weak-zone release is kept: its reading is real and it is still driven. A peer on its lead back-off (the middle zone of the repro rows, duty 0.00) is kept: it is the kiln's own reading and it sags with the others. If the tripping zone's own reading is held or the zone is faulted (a suspect thermocouple), the peer rule is not offered at all: today's test only. The plateau end has no cone-flag input; the gross cone-flagged thermocouple rule of the owner decision 2026-12-16 acts at the next start (`no start with a faulted thermocouple`), not here, so nothing was added for it.
+
+No new persistent state: the executor builds a stack array of four floats, `plateau_hist_t` and `profile_exec_status_t` are unchanged, `.dram0.data` unchanged (section 11.5).
+
+### 11.2 Verdicts: fresh baseline against the build
+
+| Set | Rows | Changed | What changed |
+|---|---|---|---|
+| 9 repro rows (ok3, cone 10, bracket nom/low/high x seeds 0..2; the 9 ok2 comparison rows ride along) | 18 | 9 | the 9 ok3 rows: fault guard 4 -> finished short, at the same second (17.03 to 17.86 h); the ok2 rows (6 finished, 3 finished short) unchanged |
+| injected faults (`c10g4_run.py --set faults`) | 128 | 0 | |
+| g4climb / g4follow fault rows (`g4climb_rows.py`) | 96 | 0 | |
+| slide ladder 0.05 to 0.30 C/min, zones 0..2, ok2/ok3, sensors on/off, 600 C and hold | 96 | 0 | |
+| width matrix | 216 | 2 | the two ok3 cone 10 100 % rows (sensors on and off): fault guard 4 -> finished short at 17.478 h |
+
+**Harness correction (2026-12-26, section 12.5):** the three preset plants (`large_3z`, `large_1z`, `small_3z`, 72 of the 216 rows) ignored `RX_PWR_X`, so their 100, 90, 80 and 70 % rows were one firing each (18 firings, not 72). The counts below are from that harness; the corrected counts are in section 12.5.
+
+Width matrix, baseline then built: finished 67 / 67, finished short 56 / 58, fault guard 1 69 / 69, fault guard 3 12 / 12, fault guard 4 2 / 0, unfinished at the cap 10 / 10. The 34 firings that never ended in the study (before STALLEND): on dev with STALLEND 24 of them now end (23 finished short, 1 finished), 10 still run to the cap; the built rule changes none of those 34. The 66 sensorless guard 1 faults and the 12 early guard 3 faults are untouched.
+
+### 11.3 Noise sweep (`RX_NOISE_C`, 0.3 is the harness default and the rows above)
+
+Same rows, baseline and built at the same noise (the 0.3 C row of each table is section 11.2):
+
+| Noise (p2p C) | repro rows ok3 fault -> finished short | repro baseline faults | slide rows changed (of 96) | injected-fault / g4climb rows |
+|---|---|---|---|---|
+| 0.3 | 9 of 9 | 9 | 0 | not rerun (0 of 224 changed above) |
+| 0.6 | 9 of 9 | 9 | 1 | not rerun |
+| 1.0 | 9 of 9 | 9 | 0 | not rerun |
+
+The one slide row that changes at 0.6: ok3 cone 6, zone 0 thermocouple sliding at the slowest rate (0.05 C/min) from 600 C; baseline fault guard 4 at 11.206 h, built finished short at the same second, true cones -5.74 / -5.54 / -6.22 (a kiln that is anyway 5.5 cones under: this plant peaks at 1106 C). It does not change at 0.3 or at 1.0 (the same noise sequence is not shared across levels), so it is the thin margin the study predicted (a 0.05 C/min slide is 0.5 C per 10 min below truth; the limit is 0.25 against the peers). No row moved from a slide fault to finished short at the faster rates (0.10, 0.15, 0.30), and the 9 repro rows stayed finished short at every noise level.
+
+One alternative measured: relative limit 0.15 instead of 0.25 (same floor and stop share; scratch build, not shipped). Result: identical to 0.25 at all three noise levels (repro 9 of 9, the same single slide row at 0.6, none at 0.3 and 1.0; `rows_built/alt015_n*.csv`). It is not better, so 0.25 stays. A tighter value than 0.15 would eat the 0.35 margin the repro rows have; not measured.
+
+### 11.4 Common-cause rows (all zones lose heat together, current flowing)
+
+`RX_LID_AT_S=<s> RX_LID_FRAC=<f>` (sim only, default off): from that second every zone loses an extra f x (element power at 1100 C) per C above ambient (on the ownerkiln plants as extra air flow through the kiln, the same heat). Cone 6, gains L, lid at 50 % and 85 % of the control run's length, f = 0.15 and 0.30; runner `c10g4_lid_run.py`, rows `rows_built/lid_*.csv`.
+
+| Plant | sensors | control | lid rows | baseline verdicts | built verdicts |
+|---|---|---|---|---|---|
+| ownerkiln2 | on | finished 13.9 h | 4 | 1 finished short (already), 2 fault guard 4, 1 fault guard 1 | the same 4 |
+| ownerkiln3 | on | finished 18.1 h | 4 | 4 fault guard 4 (9.3 to 15.6 h) | the same 4 |
+| size_6h_3z | on | finished 23.3 h | 4 | 4 fault guard 1 (19.7 to 22.6 h) | the same 4 |
+| size_6h_3z | off | finished 23.3 h | 4 | 4 fault guard 1 (12.9 to 20.6 h) | the same 4 |
+| ownerkiln2 / ownerkiln3 | off | fault on their own (guard 1 at 13.5 h / guard 3 at 0.38 h; 13.6 h / 15.3 h with the no-model gains) | none run | | |
+
+Result of the first 16 rows: none changes (the plateau end did not accept any of them; the guard 1 rows meet a falling window, which `plateau_trip_ok` refuses regardless of the shape). **Corrected by the review of 2026-12-26 (section 12):** a larger set of slower or later lid rows (120 rows) shows the cost: 14 of 120 change from fault to finished short, 12 of them `ownerkiln3` cone 10, a firing that already ends finished short with no lid. Clear cases: `ownerkiln3` cone 6, lid at 45000 s, fraction 0.08, ends finished short at 12.98 h; `ownerkiln2` cone 10, lid at 56000 s, fraction 0.08, ends at 16.14 h. A slow common-cause loss that every zone shares inside the limits therefore does end finished short; that is the accepted cost (the dashboard text tells the user to check elements, thermocouples and witness cones). Weak elements: 14 of 324 weak-element rows changed; 8 were sudden losses of half an element's power 16 to 25 min before the trip (fixed by the own-climb limit of section 12.1), the other 6 had been fading for longer (5 for hours) and stay finished short.
+
+What a fault does that finished short does not: (1) the zone latch and FAULTED state: after a fault the next start is refused until Stop is pressed, after finished short it can start at once (the difference that matters most); (2) the reboot record says DONE, not FAULTED; (3) the event log has "firing done", severity warning, note "plateau zN", instead of "firing faulted" with the guard reason; (4) no fault reason, guard number or error state on the LCD, and the zone-faulted flag sent to the Pico is not set from this state; (5) live profile editing is not offered. The same in both: relays, aux outputs, relay claims, and no safety-link fault for guards 1 and 4 (K4 not tested).
+
+### 11.5 Tests, budgets, what was not done
+
+Unit rows (`test_plateau_shape.c`, `test_shape_peers`): shared sag accepted; own sag against flat peers refused; sag against climbing peers refused; abrupt stop against climbing peers refused; stop shared accepted, at 1.19 and 1.21 of 2.4 (half) either side; no peers unchanged; non-finite peer climb refused; today's accepts unchanged; the 600 C, never-heated, incomplete-history and still-climbing clauses refuse whatever the peers do; the 0.25 limit at 0.24 / 0.26, on the last climb and on the one before; the -3.0 floor at 2.99 / 3.01, and one climb under it; `plateau_climbs` full and partial history. Executor rows (`test_profile_executor_prestart.c`, `test_c10g4_executor`, through the real `finish_short_plateau_end`): all zones sag, with and without a sensor, ends finished short with heat off and no fault; only the tripping zone sags (flat peers); one peer sags and one climbs; a peer without a full history is ignored; no peer with a full history; a one-zone kiln; a held peer ignored; a held tripping zone; an abrupt stop with climbing and with sharing peers; a shared sag with a dead element (current rule) stays a fault.
+
+Not done: no kiln run; peers' climbs are not used for any other trip; a slow common-cause loss and a larger noise sweep (faults, g4climb rows) were not measured; section 9's open question (the lead back-off starving the laggard) is untouched; no change to guard 1 for zones without a current sensor (another package).
+
+
+## 12. Review fixes (2026-12-26; host simulation only, no kiln)
+
+Review of the build of section 11 (`c10fix_review.md`, findings M1, M2, L1, L2, L3, D1). Rows from `docs/sim/data/c10g4/c10fix_rows.py` (new) and `c10g4_run.py`, result CSVs in `docs/sim/data/c10g4/rows_fix/`. "Base" is the build of section 11, "new" the build with the fixes; same plants, gains L, 3 workers.
+
+### 12.1 M1: the peer rule only near the ceiling
+
+`plateau_shape_ok_peers()` offers the peer rule only when none of the zone's own four 10 minute climbs exceeds `PLATEAU_PEER_OWN_MAX_CLIMB_C` (2.5 C per 10 min): a kiln that was still climbing hard when one element lost power is not a kiln at its ceiling, and the neighbours' sag is no excuse. Unit rows at 2.49 / 2.51 on the oldest and the second own climb (`test_plateau_shape.c`), executor rows through `finish_short_plateau_end` (`test_c10g4_executor`). The abrupt-stop rows of the tests now use 2.4 -> 0.4 (they used 3.0 -> 0.6, which the new limit refuses).
+
+| Check | Rows | Base | New |
+|---|---|---|---|
+| the 9 target rows (`ownerkiln3`, cone 10, nom/low/high x seeds 0..2) | 9 | 9 finished short | 9 finished short, same seconds |
+| injected faults (`--set faults`) | 128 | | 0 changed |
+| slide ladder 0.05 to 0.30 C/min, zones 0..2 | 96 | | 0 changed |
+| width matrix | 216 | | 0 changed |
+| sudden loss: element to half power (`RX_FAULT=weak`, `RX_FAULT_FRAC=0.5`) at 20 to 240 min (step 20) before the control run's peak-hold start, `ownerkiln2`/`ownerkiln3`, cone 6/10, each zone | 144 | 52 finished short, 65 fault guard 4, 19 fault guard 1, 8 unfinished | 42 finished short, 75 fault guard 4: 10 rows go back to a fault (all zone 1, cone 10, trips 16 to 43 min after the loss; 7 of them 16 to 25 min) |
+
+The 42 finished-short sudden-loss rows left are fades whose trip comes 10 to 31 h after the loss (cone 6 rows 10 to 24 h), the ones the review called fair. Margin of the target rows to the limit, tripping zone's largest own climb (5 minute bucket means of the 10 s trace, as the executor's history): noise 0.3 C 1.86 (margin 0.64), 0.6 C 1.92 (0.58), 1.0 C 1.96 (0.54); over all three zones 1.99 / 1.94 / 2.07. All 9 rows end finished short at every noise level. Side effect: 4 of the 24 dropout rows of 12.2 that base ends finished short are faults now (10 -> 6 finished short).
+
+### 12.2 M2: the neighbour choice is tested
+
+`test_c10g4_executor`: four rows where the excluded neighbour is flat and the other sags with the zone, each ends finished short (on/off, monitor-only, no valid reading, faulted), and one row where the tripping zone is itself faulted (fault). `rt_active` cannot be tested at this place: `plateau_peers_ok` already refuses the whole trip for a neighbour in ride-through (comment at the function). Each exclusion was negative-tested with `tools/negtest.ps1` (section 12.6).
+
+### 12.3 L1: the 20 minute sum, measured, not built
+
+Variant (scratch build, not in the tree): compare the zone's sum of its last two climbs against the peers' sum (limit 2 x 0.25 below, floor 2 x -3.0) instead of each window. Rows: the 9 target rows, 24 dropout rows (`ownerkiln3` cone 10, one thermocouple dropout of 30 s or 120 s on each zone at 14.0, 15.0, 16.0 and 16.5 h, sensors on), the 96 slide rows, the 144 sudden-loss rows.
+
+| Rows | new | variant |
+|---|---|---|
+| 9 target | 9 finished short | 9 finished short |
+| 24 dropout | 6 finished short, 18 fault guard 4 | 17 finished short, 7 fault guard 4 (11 of the 18 cured) |
+| 96 slide | 0 changed against base | 5 change from fault guard 4 to finished short (all 0.05 C/min, cone 6, from 600 C: `ownerkiln2` zone 0 and 2 with and without sensors, `ownerkiln3` zone 0) |
+| 144 sudden loss | 42 finished short | the same 42 |
+
+It cures most dropout rows and changes no sudden-loss row, but it changes 5 slide rows (a real sliding thermocouple would end finished short), so it is not built. ROADMAP row updated.
+
+### 12.4 L2: histories ticked together
+
+`plateau_hist_tick` now runs in its own loop in `profile_executor.c` (active and not faulted zones, before the guard loop), not inside the zone loop: a trip in an early zone on the tick a bucket closes no longer leaves its neighbours' windows one bucket old. Same condition as before (the zone loop skipped inactive and faulted zones too). One loop counter, no new buffer: the executor stack and `.dram0.data` budgets are in section 12.6. No dedicated test (the tick is inside the executor loop); the 128 + 96 + 96 + 216 rows are unchanged.
+
+### 12.5 Harness: `RX_PWR_X` on the preset plants
+
+With `RX_PRESET` set, `RX_PWR_X` was ignored (the preset's heater power is not in the owner parameters it scaled), so the 100, 90, 80 and 70 % rows of `large_3z`, `large_1z` and `small_3z` were the same firing. It now scales each zone's `heater_power_w` of the preset (default behaviour unchanged: the line only acts when both variables are set). The per-zone weak-element switches (`RX_WEAK_FRAC`, `RX_WEAK_LOSS`, `RX_FAULT=weak`) act on the plant after the preset is chosen and were never ignored; `RX_CTOT_X` is still ignored with a preset (thermal mass; not changed). Preset rows of the width set (72), before and after:
+
+| | before (old harness) | after |
+|---|---|---|
+| distinct firings | 18 (each 4 times) | 72 |
+| verdicts | 36 finished, 12 finished short, 12 fault guard 1, 8 fault guard 3, 4 unfinished | 24 finished, 5 finished short, 29 fault guard 1, 8 fault guard 3, 1 fault guard 4, 5 unfinished |
+
+Base and new agree on all 72 rows. Corrected width matrix (216, new = base): finished 55, finished short 51, fault guard 1 86, fault guard 3 12, fault guard 4 1, unfinished at the cap 11. The 144 non-preset rows are unchanged from section 11.2 (31 / 46 / 57 / 4 / 0 / 6). The preset rows were not rerun on the firmware before C10G4, so the number of preset rows C10G4 itself changes is not known; the two changed rows of section 11.2 are `ownerkiln3` rows and stand.
+
+### 12.6 Tests and budgets
+
+See the commit messages and the final report of the fix; negative tests, host tests of the touched files, the target build, `.dram0.data` and the executor stack check were run on the commit that carries this section.
+
+### 12.7 Not done
+
+L3 (the neighbours' mean can hide one bad neighbour): nothing, as decided. No kiln run. L1 not built. `RX_CTOT_X` with a preset not changed. Cone 6 sudden losses 15 to 25 min before a trip were not found in this grid (the cone 6 rows that trip do so after 10 h or more); the review's own 8 rows are covered by the cone 10 rows above.

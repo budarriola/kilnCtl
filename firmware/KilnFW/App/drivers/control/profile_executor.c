@@ -2425,6 +2425,10 @@ void executor_task_entry(void *arg)
         }
         guard3_ct_refresh(); /* H2/L6: one link status read and one param scan per tick */
         tcstep_clock(dt_s); /* tcstep: one shared 10 s sample clock for every zone */
+        /* G4CLIMB / C10G4 L2: every zone's plateau history is ticked here, in its own loop before any guard, so a trip in an early zone never leaves its neighbours' buckets one tick (up to one bucket) behind; the guard's own reading scale */
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+            if (s_exec.zones[zi].active && !s_exec.zones[zi].faulted) plateau_hist_tick(&s_exec.plateau[zi], raw_c[zi], dt_s);
+        }
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && !run_faulted_this_tick; zi++) {
             if (!s_exec.zones[zi].active || s_exec.zones[zi].faulted) continue;
             zone_runtime_t *z = &s_exec.zones[zi];
@@ -2683,7 +2687,6 @@ void executor_task_entry(void *arg)
             }
             /* A TC-less on/off zone (thermo_mask 0) has no reading to validate: guard 6 would
              * trip SENSOR_INVALID and fault the whole firing. Skip every guard for it. */
-            plateau_hist_tick(&s_exec.plateau[zi], raw_c[zi], dt_s); /* G4CLIMB: the plateau shape's history, the guard's own reading scale */
             if (ridethru_guards_run(z, zones_config_zone_is_tc_less_onoff(zi)) && /* decision 71: a ride-through zone's guards need its dead TC */
                 thermal_guard_tick(&z->guard_state, &guard_cfg_this_tick, &gin)) {
                 nocur_note_trip(zi, &z->guard_state);

@@ -28,6 +28,7 @@ def jobs():
     elif SET == 'width':
         for pl, (env, fm, fn) in PL.items():
             if pl in ('ok2_1z',): continue
+            if opt('--wplants', '') and pl not in opt('--wplants', '').split(','): continue
             for cone in ('04', '6', '10'):
                 for pwr in ('1.0', '0.9', '0.8', '0.7'):
                     for ct in (1, 0):

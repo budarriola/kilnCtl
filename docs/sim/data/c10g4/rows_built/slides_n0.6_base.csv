@@ -1,0 +1,97 @@
+key,plant,cone,pwr,ct,model,seed,br,fault,state,detail,zone,trip_h,end_h,cones,peak
+ok2_6_1.0_1_1_0_nom_slide600,ok2,6,1.0,1,1,0,nom,slide:600,FAULT,guard 4 (G4 drift),0,11.144,11.144,-5.99/-5.83/-5.96,1106/1109/1107
+ok2_6_1.0_1_1_0_nom_slidehold,ok2,6,1.0,1,1,0,nom,slide:hold,FINISHED,,,,14.031,-0.06/+0.11/-0.07,1183/1186/1183
+ok2_6_1.0_0_1_0_nom_slide600,ok2,6,1.0,0,1,0,nom,slide:600,FAULT,guard 4 (G4 drift),0,11.144,11.144,-5.99/-5.83/-5.96,1106/1109/1107
+ok2_6_1.0_0_1_0_nom_slidehold,ok2,6,1.0,0,1,0,nom,slide:hold,FAULT,guard 1 (G1 heating failed),2,10.055,10.055,-6.13/-5.95/-6.07,1109/1112/1110
+ok3_6_1.0_1_1_0_nom_slide600,ok3,6,1.0,1,1,0,nom,slide:600,FAULT,guard 4 (G4 drift),0,11.206,11.206,-5.74/-5.54/-6.22,1106/1109/1099
+ok3_6_1.0_1_1_0_nom_slidehold,ok3,6,1.0,1,1,0,nom,slide:hold,FINISHED,,,,18.033,-0.26/+0.18/-0.84,1183/1190/1173
+ok3_6_1.0_0_1_0_nom_slide600,ok3,6,1.0,0,1,0,nom,slide:600,FAULT,guard 3 (G3 runaway/weld),2,0.379,0.379,-inf/-inf/-inf,108/119/113
+ok3_6_1.0_0_1_0_nom_slidehold,ok3,6,1.0,0,1,0,nom,slide:hold,FAULT,guard 3 (G3 runaway/weld),2,0.379,0.379,-inf/-inf/-inf,108/119/113
+ok2_6_1.0_1_1_0_nom_slide600,ok2,6,1.0,1,1,0,nom,slide:600,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,9.787,-13.59/-13.50/-13.54,1006/1008/1006
+ok2_6_1.0_1_1_0_nom_slidehold,ok2,6,1.0,1,1,0,nom,slide:hold,FINISHED,,,,14.031,-0.06/+0.11/-0.07,1183/1186/1183
+ok2_6_1.0_0_1_0_nom_slide600,ok2,6,1.0,0,1,0,nom,slide:600,FAULT,guard 1 (G1 heating failed),0,8.895,8.895,-14.93/-14.80/-14.81,1003/1005/1004
+ok2_6_1.0_0_1_0_nom_slidehold,ok2,6,1.0,0,1,0,nom,slide:hold,FAULT,guard 1 (G1 heating failed),2,10.055,10.055,-6.13/-5.95/-6.07,1109/1112/1110
+ok3_6_1.0_1_1_0_nom_slide600,ok3,6,1.0,1,1,0,nom,slide:600,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,10.390,-10.71/-10.83/-11.07,1038/1037/1033
+ok3_6_1.0_1_1_0_nom_slidehold,ok3,6,1.0,1,1,0,nom,slide:hold,FINISHED,,,,18.033,-0.26/+0.18/-0.84,1183/1190/1173
+ok3_6_1.0_0_1_0_nom_slide600,ok3,6,1.0,0,1,0,nom,slide:600,FAULT,guard 3 (G3 runaway/weld),2,0.379,0.379,-inf/-inf/-inf,108/119/113
+ok3_6_1.0_0_1_0_nom_slidehold,ok3,6,1.0,0,1,0,nom,slide:hold,FAULT,guard 3 (G3 runaway/weld),2,0.379,0.379,-inf/-inf/-inf,108/119/113
+ok2_6_1.0_1_1_0_nom_slide600,ok2,6,1.0,1,1,0,nom,slide:600,FAULT,guard 4 (G4 drift),0,8.120,8.120,-21.38/-21.38/-21.44,926/928/926
+ok2_6_1.0_1_1_0_nom_slidehold,ok2,6,1.0,1,1,0,nom,slide:hold,FINISHED,,,,14.031,-0.06/+0.11/-0.07,1183/1186/1183
+ok2_6_1.0_0_1_0_nom_slide600,ok2,6,1.0,0,1,0,nom,slide:600,FAULT,guard 1 (G1 heating failed),0,7.395,7.395,-22.93/-22.86/-22.87,923/925/923
+ok2_6_1.0_0_1_0_nom_slidehold,ok2,6,1.0,0,1,0,nom,slide:hold,FAULT,guard 1 (G1 heating failed),2,10.055,10.055,-6.13/-5.95/-6.07,1109/1112/1110
+ok3_6_1.0_1_1_0_nom_slide600,ok3,6,1.0,1,1,0,nom,slide:600,FAULT,guard 4 (G4 drift),0,8.962,8.962,-16.71/-17.21/-17.48,974/967/964
+ok3_6_1.0_1_1_0_nom_slidehold,ok3,6,1.0,1,1,0,nom,slide:hold,FINISHED,,,,18.033,-0.26/+0.18/-0.84,1183/1190/1173
+ok3_6_1.0_0_1_0_nom_slide600,ok3,6,1.0,0,1,0,nom,slide:600,FAULT,guard 3 (G3 runaway/weld),2,0.379,0.379,-inf/-inf/-inf,108/119/113
+ok3_6_1.0_0_1_0_nom_slidehold,ok3,6,1.0,0,1,0,nom,slide:hold,FAULT,guard 3 (G3 runaway/weld),2,0.379,0.379,-inf/-inf/-inf,108/119/113
+ok2_6_1.0_1_1_0_nom_slide600,ok2,6,1.0,1,1,0,nom,slide:600,FAULT,guard 4 (G4 drift),0,6.122,6.122,-35.88/-36.18/-36.21,801/801/799
+ok2_6_1.0_1_1_0_nom_slidehold,ok2,6,1.0,1,1,0,nom,slide:hold,FINISHED,,,,14.031,-0.06/+0.11/-0.07,1183/1186/1183
+ok2_6_1.0_0_1_0_nom_slide600,ok2,6,1.0,0,1,0,nom,slide:600,FAULT,guard 1 (G1 heating failed),0,5.895,5.895,-36.62/-36.82/-36.84,800/801/799
+ok2_6_1.0_0_1_0_nom_slidehold,ok2,6,1.0,0,1,0,nom,slide:hold,FAULT,guard 1 (G1 heating failed),2,10.055,10.055,-6.13/-5.95/-6.07,1109/1112/1110
+ok3_6_1.0_1_1_0_nom_slide600,ok3,6,1.0,1,1,0,nom,slide:600,FAULT,guard 4 (G4 drift),0,6.804,6.804,-29.80/-31.19/-31.39,852/838/836
+ok3_6_1.0_1_1_0_nom_slidehold,ok3,6,1.0,1,1,0,nom,slide:hold,FINISHED,,,,18.033,-0.26/+0.18/-0.84,1183/1190/1173
+ok3_6_1.0_0_1_0_nom_slide600,ok3,6,1.0,0,1,0,nom,slide:600,FAULT,guard 3 (G3 runaway/weld),2,0.379,0.379,-inf/-inf/-inf,108/119/113
+ok3_6_1.0_0_1_0_nom_slidehold,ok3,6,1.0,0,1,0,nom,slide:hold,FAULT,guard 3 (G3 runaway/weld),2,0.379,0.379,-inf/-inf/-inf,108/119/113
+ok2_6_1.0_1_1_0_nom_slide600,ok2,6,1.0,1,1,0,nom,slide:600,FAULT,guard 4 (G4 drift),1,10.850,10.850,-4.14/-3.89/-4.08,1126/1129/1127
+ok2_6_1.0_1_1_0_nom_slidehold,ok2,6,1.0,1,1,0,nom,slide:hold,FINISHED,,,,14.031,-0.06/+0.11/-0.07,1183/1186/1183
+ok2_6_1.0_0_1_0_nom_slide600,ok2,6,1.0,0,1,0,nom,slide:600,FAULT,guard 4 (G4 drift),1,10.850,10.850,-4.14/-3.89/-4.08,1126/1129/1127
+ok2_6_1.0_0_1_0_nom_slidehold,ok2,6,1.0,0,1,0,nom,slide:hold,FAULT,guard 1 (G1 heating failed),2,10.055,10.055,-6.13/-5.95/-6.07,1109/1112/1110
+ok3_6_1.0_1_1_0_nom_slide600,ok3,6,1.0,1,1,0,nom,slide:600,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",1,,12.953,-0.52/+0.17/-0.86,1169/1180/1165
+ok3_6_1.0_1_1_0_nom_slidehold,ok3,6,1.0,1,1,0,nom,slide:hold,FINISHED,,,,18.033,-0.26/+0.18/-0.84,1183/1190/1173
+ok3_6_1.0_0_1_0_nom_slide600,ok3,6,1.0,0,1,0,nom,slide:600,FAULT,guard 3 (G3 runaway/weld),2,0.379,0.379,-inf/-inf/-inf,108/119/113
+ok3_6_1.0_0_1_0_nom_slidehold,ok3,6,1.0,0,1,0,nom,slide:hold,FAULT,guard 3 (G3 runaway/weld),2,0.379,0.379,-inf/-inf/-inf,108/119/113
+ok2_6_1.0_1_1_0_nom_slide600,ok2,6,1.0,1,1,0,nom,slide:600,FAULT,guard 4 (G4 drift),1,9.434,9.434,-6.40/-6.14/-6.35,1114/1117/1114
+ok2_6_1.0_1_1_0_nom_slidehold,ok2,6,1.0,1,1,0,nom,slide:hold,FINISHED,,,,14.031,-0.06/+0.11/-0.07,1183/1186/1183
+ok2_6_1.0_0_1_0_nom_slide600,ok2,6,1.0,0,1,0,nom,slide:600,FAULT,guard 4 (G4 drift),1,9.434,9.434,-6.40/-6.14/-6.35,1114/1117/1114
+ok2_6_1.0_0_1_0_nom_slidehold,ok2,6,1.0,0,1,0,nom,slide:hold,FAULT,guard 1 (G1 heating failed),2,10.055,10.055,-6.13/-5.95/-6.07,1109/1112/1110
+ok3_6_1.0_1_1_0_nom_slide600,ok3,6,1.0,1,1,0,nom,slide:600,FAULT,guard 4 (G4 drift),1,9.628,9.628,-5.56/-4.60/-5.70,1111/1126/1111
+ok3_6_1.0_1_1_0_nom_slidehold,ok3,6,1.0,1,1,0,nom,slide:hold,FINISHED,,,,18.033,-0.26/+0.18/-0.84,1183/1190/1173
+ok3_6_1.0_0_1_0_nom_slide600,ok3,6,1.0,0,1,0,nom,slide:600,FAULT,guard 3 (G3 runaway/weld),2,0.379,0.379,-inf/-inf/-inf,108/119/113
+ok3_6_1.0_0_1_0_nom_slidehold,ok3,6,1.0,0,1,0,nom,slide:hold,FAULT,guard 3 (G3 runaway/weld),2,0.379,0.379,-inf/-inf/-inf,108/119/113
+ok2_6_1.0_1_1_0_nom_slide600,ok2,6,1.0,1,1,0,nom,slide:600,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",1,,8.427,-10.70/-10.41/-10.64,1060/1063/1060
+ok2_6_1.0_1_1_0_nom_slidehold,ok2,6,1.0,1,1,0,nom,slide:hold,FINISHED,,,,14.031,-0.06/+0.11/-0.07,1183/1186/1183
+ok2_6_1.0_0_1_0_nom_slide600,ok2,6,1.0,0,1,0,nom,slide:600,FAULT,guard 1 (G1 heating failed),1,8.427,8.427,-10.70/-10.41/-10.64,1060/1063/1060
+ok2_6_1.0_0_1_0_nom_slidehold,ok2,6,1.0,0,1,0,nom,slide:hold,FAULT,guard 1 (G1 heating failed),2,10.055,10.055,-6.13/-5.95/-6.07,1109/1112/1110
+ok3_6_1.0_1_1_0_nom_slide600,ok3,6,1.0,1,1,0,nom,slide:600,FAULT,guard 4 (G4 drift),1,9.084,9.084,-6.10/-5.28/-6.47,1119/1129/1114
+ok3_6_1.0_1_1_0_nom_slidehold,ok3,6,1.0,1,1,0,nom,slide:hold,FINISHED,,,,18.033,-0.26/+0.18/-0.84,1183/1190/1173
+ok3_6_1.0_0_1_0_nom_slide600,ok3,6,1.0,0,1,0,nom,slide:600,FAULT,guard 3 (G3 runaway/weld),2,0.379,0.379,-inf/-inf/-inf,108/119/113
+ok3_6_1.0_0_1_0_nom_slidehold,ok3,6,1.0,0,1,0,nom,slide:hold,FAULT,guard 3 (G3 runaway/weld),2,0.379,0.379,-inf/-inf/-inf,108/119/113
+ok2_6_1.0_1_1_0_nom_slide600,ok2,6,1.0,1,1,0,nom,slide:600,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",1,,6.425,-25.52/-25.01/-25.45,904/908/905
+ok2_6_1.0_1_1_0_nom_slidehold,ok2,6,1.0,1,1,0,nom,slide:hold,FINISHED,,,,14.031,-0.06/+0.11/-0.07,1183/1186/1183
+ok2_6_1.0_0_1_0_nom_slide600,ok2,6,1.0,0,1,0,nom,slide:600,FAULT,guard 1 (G1 heating failed),1,6.425,6.425,-25.52/-25.01/-25.45,904/908/905
+ok2_6_1.0_0_1_0_nom_slidehold,ok2,6,1.0,0,1,0,nom,slide:hold,FAULT,guard 1 (G1 heating failed),2,10.055,10.055,-6.13/-5.95/-6.07,1109/1112/1110
+ok3_6_1.0_1_1_0_nom_slide600,ok3,6,1.0,1,1,0,nom,slide:600,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",1,,7.103,-17.77/-16.36/-17.98,981/999/979
+ok3_6_1.0_1_1_0_nom_slidehold,ok3,6,1.0,1,1,0,nom,slide:hold,FINISHED,,,,18.033,-0.26/+0.18/-0.84,1183/1190/1173
+ok3_6_1.0_0_1_0_nom_slide600,ok3,6,1.0,0,1,0,nom,slide:600,FAULT,guard 3 (G3 runaway/weld),2,0.379,0.379,-inf/-inf/-inf,108/119/113
+ok3_6_1.0_0_1_0_nom_slidehold,ok3,6,1.0,0,1,0,nom,slide:hold,FAULT,guard 3 (G3 runaway/weld),2,0.379,0.379,-inf/-inf/-inf,108/119/113
+ok2_6_1.0_1_1_0_nom_slide600,ok2,6,1.0,1,1,0,nom,slide:600,FAULT,guard 4 (G4 drift),2,11.194,11.194,-5.83/-5.65/-5.75,1108/1110/1108
+ok2_6_1.0_1_1_0_nom_slidehold,ok2,6,1.0,1,1,0,nom,slide:hold,FINISHED,,,,14.031,-0.06/+0.11/-0.07,1183/1186/1183
+ok2_6_1.0_0_1_0_nom_slide600,ok2,6,1.0,0,1,0,nom,slide:600,FAULT,guard 4 (G4 drift),2,11.194,11.194,-5.83/-5.65/-5.75,1108/1110/1108
+ok2_6_1.0_0_1_0_nom_slidehold,ok2,6,1.0,0,1,0,nom,slide:hold,FAULT,guard 1 (G1 heating failed),2,10.055,10.055,-6.13/-5.95/-6.07,1109/1112/1110
+ok3_6_1.0_1_1_0_nom_slide600,ok3,6,1.0,1,1,0,nom,slide:600,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,12.102,-6.32/-6.22/-6.70,1085/1087/1081
+ok3_6_1.0_1_1_0_nom_slidehold,ok3,6,1.0,1,1,0,nom,slide:hold,FINISHED,,,,18.033,-0.26/+0.18/-0.84,1183/1190/1173
+ok3_6_1.0_0_1_0_nom_slide600,ok3,6,1.0,0,1,0,nom,slide:600,FAULT,guard 3 (G3 runaway/weld),2,0.379,0.379,-inf/-inf/-inf,108/119/113
+ok3_6_1.0_0_1_0_nom_slidehold,ok3,6,1.0,0,1,0,nom,slide:hold,FAULT,guard 3 (G3 runaway/weld),2,0.379,0.379,-inf/-inf/-inf,108/119/113
+ok2_6_1.0_1_1_0_nom_slide600,ok2,6,1.0,1,1,0,nom,slide:600,FAULT,guard 4 (G4 drift),2,9.760,9.760,-12.49/-12.32/-12.29,1020/1023/1023
+ok2_6_1.0_1_1_0_nom_slidehold,ok2,6,1.0,1,1,0,nom,slide:hold,FINISHED,,,,14.031,-0.06/+0.11/-0.07,1183/1186/1183
+ok2_6_1.0_0_1_0_nom_slide600,ok2,6,1.0,0,1,0,nom,slide:600,FAULT,guard 1 (G1 heating failed),2,9.055,9.055,-13.53/-13.36/-13.35,1019/1022/1021
+ok2_6_1.0_0_1_0_nom_slidehold,ok2,6,1.0,0,1,0,nom,slide:hold,FAULT,guard 1 (G1 heating failed),2,10.055,10.055,-6.13/-5.95/-6.07,1109/1112/1110
+ok3_6_1.0_1_1_0_nom_slide600,ok3,6,1.0,1,1,0,nom,slide:600,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,9.661,-12.73/-12.63/-12.64,1015/1017/1017
+ok3_6_1.0_1_1_0_nom_slidehold,ok3,6,1.0,1,1,0,nom,slide:hold,FINISHED,,,,18.033,-0.26/+0.18/-0.84,1183/1190/1173
+ok3_6_1.0_0_1_0_nom_slide600,ok3,6,1.0,0,1,0,nom,slide:600,FAULT,guard 3 (G3 runaway/weld),2,0.379,0.379,-inf/-inf/-inf,108/119/113
+ok3_6_1.0_0_1_0_nom_slidehold,ok3,6,1.0,0,1,0,nom,slide:hold,FAULT,guard 3 (G3 runaway/weld),2,0.379,0.379,-inf/-inf/-inf,108/119/113
+ok2_6_1.0_1_1_0_nom_slide600,ok2,6,1.0,1,1,0,nom,slide:600,FAULT,guard 1 (G1 heating failed),2,8.055,8.055,-19.38/-19.17/-19.00,951/955/956
+ok2_6_1.0_1_1_0_nom_slidehold,ok2,6,1.0,1,1,0,nom,slide:hold,FINISHED,,,,14.031,-0.06/+0.11/-0.07,1183/1186/1183
+ok2_6_1.0_0_1_0_nom_slide600,ok2,6,1.0,0,1,0,nom,slide:600,FAULT,guard 1 (G1 heating failed),2,7.805,7.805,-19.90/-19.69/-19.54,951/954/955
+ok2_6_1.0_0_1_0_nom_slidehold,ok2,6,1.0,0,1,0,nom,slide:hold,FAULT,guard 1 (G1 heating failed),2,10.055,10.055,-6.13/-5.95/-6.07,1109/1112/1110
+ok3_6_1.0_1_1_0_nom_slide600,ok3,6,1.0,1,1,0,nom,slide:600,FAULT,guard 4 (G4 drift),2,8.595,8.595,-17.60/-17.41/-16.98,963/966/972
+ok3_6_1.0_1_1_0_nom_slidehold,ok3,6,1.0,1,1,0,nom,slide:hold,FINISHED,,,,18.033,-0.26/+0.18/-0.84,1183/1190/1173
+ok3_6_1.0_0_1_0_nom_slide600,ok3,6,1.0,0,1,0,nom,slide:600,FAULT,guard 3 (G3 runaway/weld),2,0.379,0.379,-inf/-inf/-inf,108/119/113
+ok3_6_1.0_0_1_0_nom_slidehold,ok3,6,1.0,0,1,0,nom,slide:hold,FAULT,guard 3 (G3 runaway/weld),2,0.379,0.379,-inf/-inf/-inf,108/119/113
+ok2_6_1.0_1_1_0_nom_slide600,ok2,6,1.0,1,1,0,nom,slide:600,FAULT,guard 1 (G1 heating failed),2,6.305,6.305,-32.82/-32.56/-31.94,828/829/835
+ok2_6_1.0_1_1_0_nom_slidehold,ok2,6,1.0,1,1,0,nom,slide:hold,FINISHED,,,,14.031,-0.06/+0.11/-0.07,1183/1186/1183
+ok2_6_1.0_0_1_0_nom_slide600,ok2,6,1.0,0,1,0,nom,slide:600,FAULT,guard 1 (G1 heating failed),2,6.055,6.055,-33.58/-33.33/-32.77,826/829/833
+ok2_6_1.0_0_1_0_nom_slidehold,ok2,6,1.0,0,1,0,nom,slide:hold,FAULT,guard 1 (G1 heating failed),2,10.055,10.055,-6.13/-5.95/-6.07,1109/1112/1110
+ok3_6_1.0_1_1_0_nom_slide600,ok3,6,1.0,1,1,0,nom,slide:600,FAULT,guard 4 (G4 drift),2,6.831,6.831,-29.05/-28.87/-27.33,858/859/875
+ok3_6_1.0_1_1_0_nom_slidehold,ok3,6,1.0,1,1,0,nom,slide:hold,FINISHED,,,,18.033,-0.26/+0.18/-0.84,1183/1190/1173
+ok3_6_1.0_0_1_0_nom_slide600,ok3,6,1.0,0,1,0,nom,slide:600,FAULT,guard 3 (G3 runaway/weld),2,0.379,0.379,-inf/-inf/-inf,108/119/113
+ok3_6_1.0_0_1_0_nom_slidehold,ok3,6,1.0,0,1,0,nom,slide:hold,FAULT,guard 3 (G3 runaway/weld),2,0.379,0.379,-inf/-inf/-inf,108/119/113

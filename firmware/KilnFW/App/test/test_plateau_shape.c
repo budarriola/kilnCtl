@@ -51,6 +51,100 @@ static void test_shape(void)
     TEST_CHECK(part.n < PLATEAU_BUCKETS && !plateau_shape_ok(&part, 1000.0f), "under 45 minutes of history: rejected");
 }
 
+/* C10G4: a full history whose four 10 minute climbs are exactly c[0..3] (index 3 = the last); heating proven. */
+static plateau_hist_t hist_climbs(float c0, float c1, float c2, float c3)
+{
+    plateau_hist_t h;
+    plateau_hist_reset(&h);
+    h.n = PLATEAU_BUCKETS;
+    h.mean_c[0] = 1000.0f;
+    h.mean_c[2] = h.mean_c[0] + c0;
+    h.mean_c[4] = h.mean_c[2] + c1;
+    h.mean_c[6] = h.mean_c[4] + c2;
+    h.mean_c[8] = h.mean_c[6] + c3;
+    for (unsigned i = 1; i < PLATEAU_BUCKETS; i += 2u) h.mean_c[i] = 0.5f * (h.mean_c[i - 1u] + h.mean_c[i + 1u]);
+    h.best_climb_c = 30.0f;
+    return h;
+}
+
+static void test_shape_peers(void)
+{
+    TEST_SECTION("C10G4 plateau shape against the peers");
+    float pc[4];
+    plateau_hist_t h = hist_climbs(1.8f, 0.6f, -1.2f, -1.2f); /* the sagging top zone of the study: the fall clause refuses it */
+    TEST_CHECK(!plateau_shape_ok(&h, 1140.0f) && !plateau_shape_ok_peers(&h, 1140.0f, NULL), "a sag of -1.2 C per 10 min with no peers: refused, exactly today's test");
+    pc[0] = 1.6f; pc[1] = 0.4f; pc[2] = -1.3f; pc[3] = -1.2f;
+    TEST_CHECK(plateau_shape_ok_peers(&h, 1140.0f, pc), "the peers sag with it: accepted (the kiln, not the thermocouple)");
+    pc[0] = pc[1] = pc[2] = pc[3] = 0.0f;
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 1140.0f, pc), "its own sag against flat peers: refused");
+    pc[0] = pc[1] = pc[2] = pc[3] = 1.0f;
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 1140.0f, pc), "its sag against climbing peers: refused");
+    pc[0] = 1.6f; pc[1] = 0.4f; pc[2] = -1.3f; pc[3] = NAN;
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 1140.0f, pc), "a non-finite peer climb: refused");
+    /* abrupt stop */
+    h = hist_climbs(2.4f, 0.4f, 0.4f, 0.4f); /* 2.4 then 0.4: under a quarter of the first, an abrupt stop without a fall (2.4 is under the 2.5 own-climb limit) */
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 1140.0f, NULL), "an abrupt stop with no peers: refused");
+    pc[0] = 0.9f; pc[1] = 0.4f; pc[2] = 0.4f; pc[3] = 0.4f;
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 1140.0f, pc), "an abrupt stop while the peers keep climbing (they fell 0.5 of the 2.0): refused");
+    pc[0] = 2.4f;
+    TEST_CHECK(plateau_shape_ok_peers(&h, 1140.0f, pc), "the same stop with the peers falling as much: accepted");
+    pc[0] = 1.41f; /* the zone fell 2.0, half is 1.0: the peers fell 1.01 */
+    TEST_CHECK(plateau_shape_ok_peers(&h, 1140.0f, pc), "the peers fell just over half as much (1.01 of 2.0): accepted");
+    pc[0] = 1.39f; /* fell 0.99 */
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 1140.0f, pc), "the peers fell just under half as much (0.99 of 2.0): refused");
+    /* today's accepts never change */
+    h = hist_of(g_smooth_decay);
+    pc[0] = pc[1] = pc[2] = pc[3] = 5.0f;
+    TEST_CHECK(plateau_shape_ok_peers(&h, 1020.0f, pc), "a plateau today's test accepts is accepted whatever the peers do");
+    /* the clauses the peers never relax */
+    h = hist_climbs(1.8f, 0.6f, -1.2f, -1.2f);
+    pc[0] = 1.6f; pc[1] = 0.4f; pc[2] = -1.3f; pc[3] = -1.2f;
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 599.0f, pc), "under 600 C: refused whatever the peers do");
+    h.best_climb_c = 5.0f;
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 1140.0f, pc), "heating never proven: refused whatever the peers do");
+    h = hist_climbs(1.8f, 0.6f, -1.2f, -1.2f);
+    h.n = PLATEAU_BUCKETS - 1u;
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 1140.0f, pc), "an incomplete own history: refused");
+    h = hist_climbs(11.0f, 11.0f, 11.0f, 11.0f);
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 1140.0f, pc), "still climbing fast: refused");
+    /* the two limits at their edges (0.01 C inside and outside) */
+    h = hist_climbs(0.0f, 0.0f, -1.2f, -1.2f);
+    pc[0] = pc[1] = 0.0f; pc[2] = pc[3] = -0.95f; /* 0.25 worse is the limit: 0.24 worse */
+    pc[2] = pc[3] = -0.96f;
+    TEST_CHECK(plateau_shape_ok_peers(&h, 1140.0f, pc), "0.24 C per 10 min worse than the peers: accepted");
+    pc[2] = pc[3] = -0.94f;
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 1140.0f, pc), "0.26 C per 10 min worse than the peers: refused");
+    pc[2] = -0.96f; pc[3] = -0.94f;
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 1140.0f, pc), "one of the last two climbs 0.26 worse: refused");
+    pc[2] = -0.94f; pc[3] = -0.96f;
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 1140.0f, pc), "the other one of the last two climbs 0.26 worse: refused");
+    h = hist_climbs(0.0f, 0.0f, -2.99f, -2.99f);
+    pc[2] = pc[3] = -2.99f;
+    TEST_CHECK(plateau_shape_ok_peers(&h, 1140.0f, pc), "a shared fall of 2.99 C per 10 min: accepted");
+    h = hist_climbs(0.0f, 0.0f, -3.01f, -3.01f);
+    pc[2] = pc[3] = -3.01f;
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 1140.0f, pc), "a shared fall of 3.01 C per 10 min: refused (the floor)");
+    h = hist_climbs(0.0f, 0.0f, -2.99f, -3.01f);
+    pc[2] = pc[3] = -3.01f;
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 1140.0f, pc), "the last climb under the floor: refused");
+    /* M1: the peer rule is offered only when none of the zone's own four climbs exceeds 2.5 C per 10 min (the kiln was already near its ceiling) */
+    pc[0] = 2.4f; pc[1] = 1.4f; pc[2] = -1.3f; pc[3] = -1.2f;
+    h = hist_climbs(2.49f, 1.5f, -1.2f, -1.2f);
+    TEST_CHECK(plateau_shape_ok_peers(&h, 1140.0f, pc), "own climbs all under 2.5 (2.49): the shared sag is accepted");
+    h = hist_climbs(2.51f, 1.5f, -1.2f, -1.2f);
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 1140.0f, pc), "the oldest own climb 2.51: refused (a sudden loss on a climbing kiln)");
+    h = hist_climbs(2.49f, 2.51f, -1.2f, -1.2f);
+    pc[1] = 2.4f;
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 1140.0f, pc), "the second own climb 2.51: refused");
+    pc[1] = 1.4f; pc[2] = -1.3f;
+    /* the climbs helper */
+    float out[4];
+    h = hist_climbs(1.0f, 2.0f, 3.0f, 4.0f);
+    TEST_CHECK(plateau_climbs(&h, out) && fabsf(out[0] - 1.0f) < 1e-3f && fabsf(out[1] - 2.0f) < 1e-3f && fabsf(out[2] - 3.0f) < 1e-3f && fabsf(out[3] - 4.0f) < 1e-3f, "plateau_climbs reads the four climbs");
+    h.n = 4;
+    TEST_CHECK(!plateau_climbs(&h, out) && !plateau_climbs(NULL, out), "a history that is not full gives no climbs");
+}
+
 static void test_hist_edges(void)
 {
     TEST_SECTION("G4CLIMB plateau history");
@@ -85,6 +179,7 @@ static void test_current_rule(void)
 void run_test_plateau_shape(void)
 {
     test_shape();
+    test_shape_peers();
     test_hist_edges();
     test_current_rule();
 }

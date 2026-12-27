@@ -538,8 +538,12 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
     if (s_ctot > 0.0f) p.c_tot_j_per_c = s_ctot;
     p.c_tot_j_per_c *= s_ctot_x_sc; /* finshort: the self-check's pinned guard 4 finish-short row (1.0 everywhere else) */
     if (getenv("RX_CTOT_X")) p.c_tot_j_per_c *= (float)atof(getenv("RX_CTOT_X")); /* capg4 study (sim only): thermal mass times this factor, after the variant and RX_FILE value */
+    if (getenv("RX_PRESET")) { /* C10G4 study (default off): a named generator point (size_6h_3z, size_90min_3z, ...) instead of the ownerkiln plant */
+        if (!sim_kiln_preset_by_name(getenv("RX_PRESET"), &s_pc)) { printf("preset %s failed\n", getenv("RX_PRESET")); return false; }
+    } else
     if (!sim_kiln_preset_owner(&p, &s_pc)) { printf("preset failed\n"); return false; }
     for (int i = 0; i < s_pc.zone_count; i++) s_pc.zone[i].plant.heater_power_w /= (float)rx_ct_of_t(1105.0);
+    if (getenv("RX_PRESET") && getenv("RX_PWR_X")) for (int i = 0; i < s_pc.zone_count; i++) s_pc.zone[i].plant.heater_power_w *= (float)atof(getenv("RX_PWR_X")); /* C10G4 review: a preset ignored RX_PWR_X (its power is not in p.power_w), so the 100/90/80/70 % preset rows were one firing; the ownerkiln path scaled p above */
     s_pc.sensor_noise_c = 0.3f;
     /* stuckhold robustness switches (default off): RX_NOISE_C=<p2p C> replaces the 0.3 C sensor noise; RX_SUPPLY_AMP=<f> [RX_SUPPLY_SEED=<n>] turns on the plant's mains random walk (std f after 1 h, clamped +-2f) */
     if (getenv("RX_NOISE_C")) s_pc.sensor_noise_c = (float)atof(getenv("RX_NOISE_C"));
@@ -737,6 +741,17 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
                     fprintf(tcnf, "%.0f,%d,%d,%.1f,%.2f,%.2f,%.2f,%d,%d,%d,%.4f,%.4f,%.4f,%.1f,%.1f,%.1f,%ld,%ld,%ld\n", t, (int)s_exec.dwelling, (int)s_exec.state, (double)s_exec.target_c, (double)meas[0], (double)meas[1], (double)meas[2],
                             (int)(duty[0] > 0.5f), nz > 1 ? (int)(duty[1] > 0.5f) : 0, nz > 2 ? (int)(duty[2] > 0.5f) : 0, (double)s_exec.zones[0].duty, nz > 1 ? (double)s_exec.zones[1].duty : 0.0, nz > 2 ? (double)s_exec.zones[2].duty : 0.0,
                             (double)s_ps.zone[0].sensor_node_c, (double)s_ps.zone[1].sensor_node_c, (double)s_ps.zone[2].sensor_node_c, tcn_edges[0], tcn_edges[1], tcn_edges[2]);
+            }
+        }
+        { /* C10G4 study (default off): RX_LID_AT_S=<s> RX_LID_FRAC=<f>: from that simulated second every zone loses an extra f x (element power / 1100 C) W per C above ambient (a lid or door left open: all zones lose heat together) */
+            static int lid_done;
+            if (!lid_done && getenv("RX_LID_AT_S") && t >= (float)atof(getenv("RX_LID_AT_S"))) {
+                lid_done = 1;
+                const float lf = getenv("RX_LID_FRAC") ? (float)atof(getenv("RX_LID_FRAC")) : 0.2f;
+                float lid_pw = 0.0f;
+                for (int lz = 0; lz < s_pc.zone_count; lz++) { s_pc.zone[lz].extra_loss_w_per_c += lf * s_pc.zone[lz].plant.heater_power_w / 1100.0f; lid_pw += s_pc.zone[lz].plant.heater_power_w; }
+                if (s_pc.ok4.on) s_pc.ok4.g_inf_w_per_k += (double)(lf * lid_pw / 1100.0f); /* the ownerkiln plants ignore the zone's extra loss: the same heat goes out as extra air flow through the kiln (all zones, rising with their temperature) */
+                printf("RX_LID: t=%.0f s every zone extra loss x%.2f of its element power at 1100 C\n", (double)t, (double)lf);
             }
         }
         sim_kiln_step(&s_ps, &s_pc, duty, 1.0f);
@@ -1195,7 +1210,7 @@ static bool rx_sc_load_rtmodel(void)
 typedef struct { const char *id; bool dead; float ramp_ceiling; double hours; double cone[3]; int guard; double trip_s; } rx_sc_row_t;
 static int rx_selfcheck(void)
 {
-    if (getenv("RX_NOCT") || getenv("RX_FAULT_T") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_WEAK_LOSS") || getenv("RX_LOSS_X") || getenv("RX_CT_NOISE_A") || getenv("RX_COIL_W") || getenv("RX_TRACE2") || getenv("RX_NOISE_C") || getenv("RX_SUPPLY_AMP") || getenv("RX_RT_AT") || getenv("RX_STEP_C") || getenv("RX_STEP_DUR") || getenv("RX_STEP_FALL_S") || getenv("RX_STEP_REC_S") || getenv("RX_TRACE") || getenv("RX_STRETCH_PCT") || getenv("C10W_BO") || getenv("C10W_CAP") || getenv("C10W_EBIAS") || getenv("C10W_TOPHOLD_MIN") || getenv("CAPG4_MODE") || getenv("RX_G4DBG") || getenv("RX_G4FOLLOW_OFF") || getenv("RX_STUBMODEL") || getenv("RX_RTMODEL") || getenv("RX_G4PEAK") || getenv("RX_CTOT_X") || getenv("RX_SEED") || getenv("RX_START_C") || getenv("RX_NOISE") || getenv("RX_CAL_OFFSET_C")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
+    if (getenv("RX_NOCT") || getenv("RX_FAULT_T") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_WEAK_LOSS") || getenv("RX_LOSS_X") || getenv("RX_CT_NOISE_A") || getenv("RX_COIL_W") || getenv("RX_TRACE2") || getenv("RX_NOISE_C") || getenv("RX_PRESET") || getenv("RX_LID_AT_S") || getenv("RX_SUPPLY_AMP") || getenv("RX_RT_AT") || getenv("RX_STEP_C") || getenv("RX_STEP_DUR") || getenv("RX_STEP_FALL_S") || getenv("RX_STEP_REC_S") || getenv("RX_TRACE") || getenv("RX_STRETCH_PCT") || getenv("C10W_BO") || getenv("C10W_CAP") || getenv("C10W_EBIAS") || getenv("C10W_TOPHOLD_MIN") || getenv("CAPG4_MODE") || getenv("RX_G4DBG") || getenv("RX_G4FOLLOW_OFF") || getenv("RX_STUBMODEL") || getenv("RX_RTMODEL") || getenv("RX_G4PEAK") || getenv("RX_CTOT_X") || getenv("RX_SEED") || getenv("RX_START_C") || getenv("RX_NOISE") || getenv("RX_CAL_OFFSET_C")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
     _putenv("RX_QUIET=1");
     /* ramp_ceiling: the zone max ramp for the row (the BRTF6 plans carry 316 C/h, over the owner kiln's 300) */
     static const rx_sc_row_t rows[] = {

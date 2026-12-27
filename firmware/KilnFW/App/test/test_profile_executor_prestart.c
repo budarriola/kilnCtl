@@ -2907,6 +2907,89 @@ static void test_stallend_executor(void)
     TEST_CHECK(!finish_short_stall_end(200, false), "an out-of-range zone is refused");
     g_continue_on_zone_trip = false;
 }
+/* C10G4: a full history whose four 10 minute climbs are c0..c3 (index 3 = the last), heating proven. */
+static void g4c_set_climbs(uint8_t zi, float c0, float c1, float c2, float c3)
+{
+    plateau_hist_t *h = &s_exec.plateau[zi];
+    plateau_hist_reset(h);
+    h->n = PLATEAU_BUCKETS;
+    h->mean_c[0] = 1000.0f;
+    h->mean_c[2] = h->mean_c[0] + c0;
+    h->mean_c[4] = h->mean_c[2] + c1;
+    h->mean_c[6] = h->mean_c[4] + c2;
+    h->mean_c[8] = h->mean_c[6] + c3;
+    for (unsigned i = 1; i < PLATEAU_BUCKETS; i += 2u) h->mean_c[i] = 0.5f * (h->mean_c[i - 1u] + h->mean_c[i + 1u]);
+    h->best_climb_c = 30.0f;
+}
+/* C10G4: the tripping zone 0 sags 1.2 C per 10 min (today's fall clause refuses it); the verdict follows its peers. */
+static void test_c10g4_executor(void)
+{
+    TEST_SECTION("C10G4: finish_short_plateau_end() -- a sag the peers share ends finished short, an own sag stays a fault");
+    thermal_guard_state_t gs;
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT);
+    g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f); g4c_set_climbs(1, 1.6f, 0.4f, -1.3f, -1.2f); g4c_set_climbs(2, 1.7f, 0.5f, -1.1f, -1.1f);
+    G4C_ENDS(false, "guard 4, all three zones sag together: finished short, heat off, no fault");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT);
+    g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f); g4c_set_climbs(1, 1.6f, 0.4f, -1.3f, -1.2f); g4c_set_climbs(2, 1.7f, 0.5f, -1.1f, -1.1f);
+    G4C_ENDS(true, "the same with a current sensor showing current: finished short");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT);
+    g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f); g4c_set_climbs(1, 0.0f, 0.0f, 0.0f, 0.0f); g4c_set_climbs(2, 0.0f, 0.0f, 0.0f, 0.0f);
+    G4C_FAULT(false, "only the tripping zone sags, the peers are flat: a fault");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT);
+    g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f); g4c_set_climbs(1, 1.6f, 0.4f, -1.3f, -1.2f); g4c_set_climbs(2, 1.0f, 1.0f, 1.0f, 1.0f);
+    G4C_FAULT(false, "one peer sags with it and one climbs: the mean is 0.0 to 0.1 above: a fault");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT);
+    g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f); g4c_set_climbs(1, 1.6f, 0.4f, -1.3f, -1.2f); plateau_hist_reset(&s_exec.plateau[2]);
+    G4C_ENDS(false, "a peer without a full history is ignored, the other peer decides: finished short");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT);
+    g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f); plateau_hist_reset(&s_exec.plateau[1]); plateau_hist_reset(&s_exec.plateau[2]);
+    G4C_FAULT(false, "no peer with a full history: today's test only, a fault");
+    g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_DRIFT);
+    g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f);
+    G4C_FAULT(false, "a one-zone kiln has no peers: today's test only, a fault");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT);
+    g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f); g4c_set_climbs(1, 1.6f, 0.4f, -1.3f, -1.2f); g4c_set_climbs(2, 0.0f, 0.0f, 0.0f, 0.0f); s_exec.zones[2].tc_held = true;
+    G4C_ENDS(false, "a peer whose reading is held says nothing about the kiln: ignored");
+    s_exec.zones[2].tc_held = false;
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT);
+    g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f); g4c_set_climbs(1, 1.6f, 0.4f, -1.3f, -1.2f); g4c_set_climbs(2, 1.7f, 0.5f, -1.1f, -1.1f); s_exec.zones[0].tc_held = true;
+    G4C_FAULT(false, "the tripping zone's own reading is held (suspect thermocouple): no peer-relative acceptance, a fault");
+    s_exec.zones[0].tc_held = false;
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT);
+    g4c_set_climbs(0, 2.4f, 0.4f, 0.4f, 0.4f); g4c_set_climbs(1, 0.9f, 0.4f, 0.4f, 0.4f); g4c_set_climbs(2, 0.9f, 0.4f, 0.4f, 0.4f);
+    G4C_FAULT(false, "an abrupt stop with peers that kept climbing: a fault");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT);
+    g4c_set_climbs(0, 2.4f, 0.4f, 0.4f, 0.4f); g4c_set_climbs(1, 2.4f, 0.4f, 0.4f, 0.4f); g4c_set_climbs(2, 2.4f, 0.4f, 0.4f, 0.4f);
+    G4C_ENDS(false, "an abrupt stop the peers share: finished short");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT); s_exec.g4_oncur_age_s[0] = 8.0f;
+    g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f); g4c_set_climbs(1, 1.6f, 0.4f, -1.3f, -1.2f); g4c_set_climbs(2, 1.7f, 0.5f, -1.1f, -1.1f);
+    G4C_FAULT(true, "a shared sag with a dead element (current gone before the trip): still a fault, the current rule is unchanged");
+    /* M1: the kiln was still climbing hard before the sag (one own climb over 2.5 C per 10 min): the peers' sag is no excuse */
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT);
+    g4c_set_climbs(0, 2.49f, 1.5f, -1.2f, -1.2f); g4c_set_climbs(1, 2.4f, 1.4f, -1.3f, -1.2f); g4c_set_climbs(2, 2.4f, 1.4f, -1.1f, -1.1f);
+    G4C_ENDS(true, "own climbs all under 2.5 (2.49) with sharing peers: finished short");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT);
+    g4c_set_climbs(0, 2.51f, 1.5f, -1.2f, -1.2f); g4c_set_climbs(1, 2.4f, 1.4f, -1.3f, -1.2f); g4c_set_climbs(2, 2.4f, 1.4f, -1.1f, -1.1f);
+    G4C_FAULT(true, "one own climb 2.51 (a sudden loss on a kiln that was still climbing): a fault");
+    /* M2: the neighbour choice. The excluded neighbour (zone 1) is flat, the remaining one (zone 2) sags with the zone: each exclusion is what makes this end finished short
+     * (a flat neighbour that counted would pull the mean up and refuse it). A neighbour in ride-through (rt_active) cannot be tested here: plateau_peers_ok already refuses the whole trip for it. */
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); g_stub_zone_is_on_off[1] = true;
+    g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f); g4c_set_climbs(1, 0.0f, 0.0f, 0.0f, 0.0f); g4c_set_climbs(2, 1.7f, 0.5f, -1.1f, -1.1f);
+    G4C_ENDS(false, "an on/off neighbour (a vent zone, flat) is not evidence: the other neighbour's sag decides, finished short");
+    g_stub_zone_is_on_off[1] = false;
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); s_exec.zones[1].monitor_only = true;
+    g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f); g4c_set_climbs(1, 0.0f, 0.0f, 0.0f, 0.0f); g4c_set_climbs(2, 1.7f, 0.5f, -1.1f, -1.1f);
+    G4C_ENDS(false, "a monitor-only neighbour (flat) is not evidence: finished short");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); s_exec.zones[1].actual_valid = false;
+    g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f); g4c_set_climbs(1, 0.0f, 0.0f, 0.0f, 0.0f); g4c_set_climbs(2, 1.7f, 0.5f, -1.1f, -1.1f);
+    G4C_ENDS(false, "a neighbour without a valid reading (flat history) is not evidence: finished short");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); s_exec.zones[1].faulted = true;
+    g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f); g4c_set_climbs(1, 0.0f, 0.0f, 0.0f, 0.0f); g4c_set_climbs(2, 1.7f, 0.5f, -1.1f, -1.1f);
+    G4C_ENDS(false, "a faulted neighbour (flat) is not evidence: finished short");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); s_exec.zones[0].faulted = true;
+    g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f); g4c_set_climbs(1, 1.6f, 0.4f, -1.3f, -1.2f); g4c_set_climbs(2, 1.7f, 0.5f, -1.1f, -1.1f);
+    G4C_FAULT(false, "the tripping zone is itself faulted: no peer-relative acceptance, today's test only, a fault");
+}
 static void test_g4climb_executor(void)
 {
     TEST_SECTION("G4CLIMB: finish_short_plateau_end() -- a plateau at full power ends DONE, every other case stays a fault");
@@ -23935,6 +24018,7 @@ void run_test_profile_executor_prestart(void)
     test_finish_short_drift_end();
     test_finish_short_g1_end();
     test_g4climb_executor();
+    test_c10g4_executor();
     test_stallend_executor();
     test_stallend_exec_tick();
     test_stallend_pause_resume();
