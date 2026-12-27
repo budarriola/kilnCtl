@@ -5,7 +5,7 @@ spec = importlib.util.spec_from_file_location('t', __file__.replace('lb_cmp', 'l
 def zones(r):
     c = t.cones(r)
     if not c or r['state'] not in ('FINISHED', 'FINSHORT'): return None
-    sl = 2 if float(r.get('slip') or 0) > 0 else -1
+    sl = int(r.get('zone') or 2) if float(r.get('slip') or 0) > 0 else -1
     return [v for i, v in enumerate(c) if i != sl]
 base = {r['key']: r for r in t.load(sys.argv[1])}
 print('| variant | rows | fault -> not fault | not fault -> fault | new rows with a lead above +0.35 | rows with a lead above +0.35 (base) | rows with a non-slipped zone below -0.35 (base -> variant) | mean end time change h (finished both) | mean relay edges change %% |'); print('|' + '---|' * 9)

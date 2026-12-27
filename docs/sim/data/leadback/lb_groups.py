@@ -11,7 +11,7 @@ def grp(r): return (r['plant'], r['cone'], r['pwr'], r['ct'])
 def worst(r):
     c = t.cones(r)
     if not c or r['state'] not in ('FINISHED', 'FINSHORT'): return math.inf
-    sl = 2 if float(r.get('slip') or 0) > 0 else -1
+    sl = int(r.get('zone') or 2) if float(r.get('slip') or 0) > 0 else -1
     return max(abs(v) for i, v in enumerate(c) if i != sl)
 healthy = {grp(r) for r in base.values() if float(r['slip']) == 0 and r['state'] == 'FINISHED' and worst(r) <= 0.35}
 def line(name, d, keys):

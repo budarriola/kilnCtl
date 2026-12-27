@@ -11,6 +11,8 @@ W = int(opt('--workers', 4)); SET = opt('--set', 'width'); TRD = os.path.abspath
 CONES = opt('--cones', '04,6,10').split(','); PLS = opt('--plants', '').split(',') if opt('--plants', '') else None
 SLIPS = [float(x) for x in opt('--slips', '0,5,8,10,12').split(',')]; PWRS = opt('--pwrs', '1.0,0.9,0.8').split(','); SEEDS = [int(x) for x in opt('--seeds', '0').split(',')]
 FLT = opt('--faults', 'dead,weld,pulled,detached,slide03,slide005,slide01,frozen').split(',')
+SZ = [int(x) for x in opt('--slipzone', '2').split(',')]   # Round 2: zone(s) that carry the slip (0 bottom, 1 middle, 2 top)
+CHG = set(l.strip() for f in opt('--changed', '').split(',') if f for l in open(f))   # Round 2: only rows whose seed-0 key is in these key files
 EXTRA = {}
 for i, a in enumerate(sys.argv):
     if a == '--env': k, v = sys.argv[i + 1].split('=', 1); EXTRA[k] = v
@@ -34,7 +36,8 @@ def jobs():
             for cone in CONES:
                 for pwr in PWRS:
                     for sl in SLIPS:
-                        for sd in SEEDS: yield dict(plant=pl, cone=cone, pwr=pwr, ct=1, slip=sl, fault='', seed=sd, zone=2)
+                        for sd in SEEDS:
+                            for zn in (SZ if sl else [2]): yield dict(plant=pl, cone=cone, pwr=pwr, ct=1, slip=sl, fault='', seed=sd, zone=zn)
     elif SET == 'nosensor':
         for pl in pls:
             for cone in CONES:
@@ -64,12 +67,13 @@ def run(j):
         if when == 'hold': e['RX_FAULT_HOLD'] = '1'
         else: e['RX_FAULT_AT'] = when
     e.update(EXTRA)
-    key = '_'.join(str(j[k]) for k in ('plant', 'cone', 'pwr', 'ct', 'slip', 'seed')) + ('_' + j['fault'].replace(':', '') if j['fault'] else '')
+    key = keyof(j)
     if TRD: os.makedirs(TRD, exist_ok=True); e['RX_TRACE'] = os.path.join(TRD, TAG + key + '.csv')
     cwd = tempfile.mkdtemp(prefix='lb_')
     try: p = subprocess.run([exe], env=e, cwd=cwd, capture_output=True, text=True, errors='replace', timeout=3000); t = p.stdout
     except Exception as ex: t = 'ERR %s' % ex
     finally: shutil.rmtree(cwd, ignore_errors=True)
+    if os.environ.get('LB_SAVE_OUT'): open(os.path.join(os.environ['LB_SAVE_OUT'], TAG + key + '.out'), 'w').write(t)   # Round 2: keep the raw stdout of a row (diagnostic lines)
     r = dict(j); r['key'] = key
     m = re.search(r"^ROW .*? end of run (\d+) s = ([\d.]+) h .*finished (\d) faulted (\d)", t, re.M)
     fin, flt = (int(m.group(3)), int(m.group(4))) if m else (-1, -1); r['end_h'] = m.group(2) if m else ''
@@ -85,13 +89,15 @@ def run(j):
     if tr and r['state'] == 'FAULT': r['detail'] = tr.group(4); r['trip_h'] = tr.group(2); r['trip_zone'] = tr.group(3)
     rr = re.search(r"^RESULT .*? cone_bot_mid_top (\S+) (\S+) (\S+) peakS (\S+) (\S+) (\S+)", t, re.M)
     if rr: r['cones'] = '/'.join(rr.group(i) for i in (1, 2, 3)); r['peak'] = '/'.join(rr.group(i) for i in (4, 5, 6))
+    r['inj'] = 1 if re.search(r'^FAULT injected at', t, re.M) else 0   # Round 2: was the fault really injected (a run that ends first never gets it)
     ons = re.findall(r"^HWSTAT zone \d ons (\d+)", t, re.M); r['ons'] = sum(int(x) for x in ons) if ons else ''
     ls = re.search(r"^LEADSW flips bot/mid/top (\d+) (\d+) (\d+)", t, re.M); r['flips'] = sum(int(x) for x in ls.groups()) if ls else ''
     return r
 js = list(jobs())
-COLS = ['key', 'plant', 'cone', 'pwr', 'ct', 'slip', 'seed', 'fault', 'state', 'detail', 'trip_h', 'trip_zone', 'end_h', 'cones', 'peak', 'ons', 'flips']
-def keyof(j): return '_'.join(str(j[k]) for k in ('plant', 'cone', 'pwr', 'ct', 'slip', 'seed')) + ('_' + j['fault'].replace(':', '') if j['fault'] else '')
+COLS = ['key', 'plant', 'cone', 'pwr', 'ct', 'slip', 'zone', 'seed', 'fault', 'state', 'detail', 'trip_h', 'trip_zone', 'end_h', 'cones', 'peak', 'ons', 'flips', 'inj']
+def keyof(j): return '_'.join(str(j[k]) for k in ('plant', 'cone', 'pwr', 'ct', 'slip', 'seed')) + ('_' + j['fault'].replace(':', '') if j['fault'] else '') + ('_z%d' % j['zone'] if j['slip'] and j['zone'] != 2 else '')
 done = set(r['key'] for r in csv.DictReader(open(out))) if os.path.exists(out) else set()   # resume: rows already in the file are kept (a killed run continues)
+if CHG: js = [j for j in js if keyof(dict(j, seed=0)) in CHG]
 js = [j for j in js if keyof(j) not in done]; print('rows', len(js), 'to run,', len(done), 'already done', flush=True)
 with ThreadPoolExecutor(W) as ex, open(out, 'a' if done else 'w', newline='') as f:
     w = csv.DictWriter(f, COLS, extrasaction='ignore')

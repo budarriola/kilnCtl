@@ -16,7 +16,7 @@ def cls(r):
     if s in ('UNFINISHED', 'REFUSED', 'NORESULT'): return s.lower()
     c = cones(r)
     if not c: return 'noresult'
-    sl = 2 if float(r.get('slip') or 0) > 0 else -1
+    sl = int(r.get('zone') or 2) if float(r.get('slip') or 0) > 0 else -1
     ok = [v for i, v in enumerate(c) if i != sl]
     if min(ok) < -0.35: return 'under' + ('_short' if s == 'FINSHORT' else '')
     if max(ok) > 0.35: return 'over'
