@@ -1,0 +1,15 @@
+rows 96 identical verdict and time (<=0.02 h): 83
+DIFF ok2_6_1.0_1_0_0_slide005600              today FAULT/guard 4 (G4 dr     11.149 h | floor FAULT/guard 4 (G4 dr     11.177 h
+DIFF ok2_6_1.0_0_0_0_slide005600              today FAULT/guard 4 (G4 dr     11.149 h | floor FAULT/guard 4 (G4 dr     11.177 h
+DIFF ok3_6_1.0_1_0_0_deadhold                 today FINISHED                 18.058 h | floor FINISHED                 17.551 h
+DIFF ok3_6_1.0_1_0_0_weld600                  today FINISHED                 18.101 h | floor FINISHED                 17.521 h
+DIFF ok3_6_1.0_1_0_0_weldhold                 today FINISHED                 18.058 h | floor FINISHED                 17.551 h
+DIFF ok3_6_1.0_1_0_0_pulledhold               today FINISHED                 18.058 h | floor FINISHED                 17.551 h
+DIFF ok3_6_1.0_1_0_0_detachedhold             today FINISHED                 18.058 h | floor FINISHED                 17.551 h
+DIFF ok3_6_1.0_1_0_0_slide03hold              today FINISHED                 18.058 h | floor FINISHED                 17.551 h
+DIFF ok3_6_1.0_1_0_0_slide005hold             today FINISHED                 18.058 h | floor FINISHED                 17.551 h
+DIFF ok3_6_1.0_1_0_0_slide01hold              today FINISHED                 18.058 h | floor FINISHED                 17.551 h
+DIFF ok3_6_1.0_1_0_0_frozenhold               today FINISHED                 18.058 h | floor FINISHED                 17.551 h
+DIFF large_6_1.0_1_0_0_pulled600              today FAULT/guard 1 (G1 he     13.728 h | floor FINISHED                 11.928 h
+DIFF large_6_1.0_0_0_0_pulled600              today FAULT/guard 1 (G1 he     7.933 h | floor FAULT/guard 1 (G1 he     8.766 h
+{'FAULT/guard 1 (G1 he': 21, 'FINISHED': 36, 'FAULT/guard 4 (G4 dr': 12, 'FAULT/guard 8 (G8 fr': 7, 'FINSHORT': 2, 'FAULT/guard 3 (G3 ru': 18}

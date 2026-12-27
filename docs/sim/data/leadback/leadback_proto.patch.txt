@@ -1,0 +1,45 @@
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c b/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c
+index 182a50447..5bd91a6c4 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c
+@@ -62,6 +62,7 @@
+ 
+ #include <math.h>
+ #include <string.h>
++#include <stdlib.h>
+ 
+ #include "cone_table.h"
+ 
+@@ -1462,7 +1463,17 @@ void weak_release_lead_tick(s_exec_state_t *ex, const bool *sensor_ok, float dt_
+     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+         if ((ex->wzr_cand & (1u << zi)) && (elig & (1u << zi)) && ex->zones[zi].actual_c < cand_low) cand_low = ex->zones[zi].actual_c;
+     }
+-    if (cand_low < 1.0e8f) { ex->wzr_low_c = cand_low; ex->wzr_nocand_s = 0.0f; }
++    static int lb_mode = -1; static float lb_rate = 0.1f, lb_floor = 25.0f, lb_drop = 5.0f; bool lb_fell = false; /* LEADBACK scratch */
++    if (lb_mode < 0) { lb_mode = getenv("LB_MODE") ? atoi(getenv("LB_MODE")) : 0; if (getenv("LB_RATE")) lb_rate = (float)atof(getenv("LB_RATE")); if (getenv("LB_FLOOR")) lb_floor = (float)atof(getenv("LB_FLOOR")); if (getenv("LB_DROP")) lb_drop = (float)atof(getenv("LB_DROP")); } /* bits: 1 a ratchet, 2 b slow fall (LB_RATE C/min), 4 c no cooling of a lead, 8 d floor target - LB_FLOOR */
++    if (cand_low < 1.0e8f) {
++        float ref = cand_low; const bool eng = ex->wzr_backoff_mask != 0 && ex->wzr_low_c > 0.0f;
++        if (eng && (lb_mode & 1) && ex->wzr_low_c > ref) ref = ex->wzr_low_c;
++        if (eng && (lb_mode & 2) && ex->wzr_low_c - lb_rate / 60.0f * dt_s > ref) ref = ex->wzr_low_c - lb_rate / 60.0f * dt_s;
++        if ((lb_mode & 8) && ex->target_c - lb_floor > ref) ref = ex->target_c - lb_floor;
++        if (lb_mode & 16) { static float pk = 0.0f; static bool rel = false; /* e: the back-off is released while the laggard is more than LB_DROP below its best reading since the engagement, and returns when it is back within half of it */
++            if (!rel) { if (!eng || cand_low > pk) pk = cand_low; if (eng && cand_low < pk - lb_drop) rel = true; } else if (cand_low >= pk - 0.5f * lb_drop) rel = false;
++            lb_fell = rel; }
++        ex->wzr_low_c = ref; ex->wzr_nocand_s = 0.0f; }
+     else if (ex->wzr_nocand_s < 1.0e6f) ex->wzr_nocand_s += dt_s;
+     const float low = ex->wzr_low_c;
+     /* Engaged while a candidate holds the schedule, and for WZR_BACKOFF_GRACE_S after the last one (an engaged zone only; no new engagement in the grace). */
+@@ -1482,10 +1493,11 @@ void weak_release_lead_tick(s_exec_state_t *ex, const bool *sensor_ok, float dt_
+          * held back stays so (it sits below the target because of the back-off) until it is within half the back-off of the lowest reading. */
+         const bool keeps_up = (ex->target_c + fminf(z->trim_applied_c, 0.0f) - z->actual_c) <= EXEC_RAMP_LOCK_BAND_C(zi);
+         const bool was = (ex->wzr_backoff_mask & (1u << zi)) != 0;
+-        if ((cand_now || grace) && near_peak && !ex->at_run && n >= 2 && (elig & (1u << zi)) && !(ex->wzr_cand & (1u << zi)) &&
++        if (!lb_fell && (cand_now || grace) && near_peak && !ex->at_run && n >= 2 && (elig & (1u << zi)) && !(ex->wzr_cand & (1u << zi)) &&
+             ((!grace && keeps_up && z->actual_c > low + WZR_LEAD_BACKOFF_C) || (was && z->actual_c > low + 0.5f * WZR_LEAD_BACKOFF_C))) {
+             const float sp = zone_base_setpoint_c(z, zi) + z->trim_applied_c;
+-            const float want = low + WZR_LEAD_BACKOFF_C;
++            float want = low + WZR_LEAD_BACKOFF_C;
++            if ((lb_mode & 4) && want < z->actual_c) want = z->actual_c; /* LEADBACK c: a lead is never cooled by the back-off */
+             if (want < sp) { b = want - sp; engaged |= (uint8_t)(1u << zi); }
+         }
+         /* the offset comes back slowly: a lead that was held 19 C down must not see the setpoint jump (guard 1 reads that as a heating failure) */
