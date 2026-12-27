@@ -71,3 +71,69 @@ The criterion (better or equal everywhere, clearly better at low test levels) is
 - One autotune per (level, seed): 15 rows on ownerkiln3 (3 seeds of 586, 715, default, cone 5 and 1000 stated; the 1000 level is lowered to 883 / 905 / 1000 C by the detector). One default row was refused (seed 1, 16 h limit): 14 firing rows.
 - ownerkiln2 (variant 4): `ownerkiln2/at_rows*.jsonl`, 15 of 15 refused, so no firing. The size presets were checked with `sim_at_e3q` (`MCZ` lines, 15 runs of the two presets): every zone two-point.
 - Scripts: `at3_run.py` (copy of the AT_OWNERKILN3 runner), `mc_trace.py`, `mc_cand.py`, `mclib.py`, `mc_fire.py`, `mc_fire_table.py`. Plant cold response and creep caveats of `AT_OWNERKILN3_STUDY.md` apply.
+
+## 5. MIDCURVE-3 (2026-12-27, base origin/dev `c09b941f0`; host simulation only)
+
+**What was decided.** A first version of this package (K bound 20000, tau bound 172800 s, configuration version 31 for such values, a one-term radiative loss curve below 800 C) was built, tested and reviewed, and then taken out. The review found four problems: the version 30/31 pair made every switch to, and restore of, a saved kiln configuration holding a wide value roll back or be refused as corrupted (the swap's byte compare and the package hash saw different version bytes); the one-term curve hid a welded middle relay (found in 0 of 12 runs, 12 of 12 without the curve), because feedforward at 0.25 to 0.6 duty leaves no sustained off stretch for guard 3 (`thermal_guard.c`, about 120 s of commanded off); K over 5000 became saveable from 800 C up with no curve, flag or note (804 C seed 1, cone 6: +0.93 / +1.30 / +0.35 cone, 27.2 h, no trip); and older firmware does not leave a version 31 file alone. The curve is kept as a patch (`docs/sim/data/midcurve/midcurve_proto.patch.txt`, with the one-term code and the study dumps) and the weld result is the reason it is not built.
+
+**Built instead (small).** The store bounds stay as they are (`ZONE_MODEL_K_MAX` 5000, `ZONE_MODEL_TIME_MAX_S` 86400 s, configuration version 30, same layout). When Accept finds a measured model outside them it stores it scaled: `s = min(1, 5000 / K, 86400 / tau)` (`autotune_az_store_scale_inl`), stored K = s x K, stored tau = s x tau; dead time, Kp, Ti and Td are unchanged, so the early slope K / tau (what the controller's first response sees) is the measured one and K is nearer the true value at a higher temperature (the middle zone's K is 8285 at 586 C against 3700 at 948 C). It applies at every test level, also from 800 C up. A result inside the bounds has `s == 1.0` exactly and is stored bit-identically (unit test). The adaptive baseline K is the scaled K; a scaled zone stores no loss curve (a two-point curve belongs to the unscaled K) and its coupling row, column and diagonal are cleared as for every tuned zone, so nothing derived from the old K survives. Only a K over 20000 or a tau over 172800 s (`ZONE_AUTOTUNE_RESULT_K_MAX`, `ZONE_AUTOTUNE_RESULT_TAU_MAX_S`) is still refused as garbage, as is a dead time over 86400 s or a controller gain over its bound. Offer and Accept use the same function (`autotune_az_bounds_inl`, `autotune_az_result_ok.h`): the status field `az_store_refusal` names a refused zone in plain words and replaces the save button on both pages; a result that is only scaled is offered, with a note on both pages that the zone's values were limited and that a much hotter firing needs an autotune at a higher cone. The single-zone step and relay fits keep their own 5000 bound.
+
+**Measured (ownerkiln3, variant 5, nominal bracket and supply; origin/dev executor; autotune results of 586, 715, 800 and 804 C, seeds 0 to 2; all 12 middle zones are over the K bound (5055 to 8285), two of them (586 C seeds 0 and 1) also over the tau bound; arm a = unscaled K and tau as measured, arm b = the pair Accept now stores; `mc3_fire.py`, `mc3_summary.py`, data `docs/sim/data/midcurve/mc3_*`).** Arm a is not a thing the firmware can store (dev refuses all 12 rows); it is the reference.
+
+| level | cone | arm a: finished / trips / cone error range | arm b: finished / trips / cone error range |
+|---|---|---|---|
+| 586 | 04 | 3 / 0 / -0.09..+0.10, 14.8..16.5 h | 3 / 0 / -0.23..0.00, 13.3..13.8 h |
+| 586 | 6 | 0 of 3 (3 trips at 20.9..22.1 h, guard 4) | 0 of 3 (3 trips at 17.4..23.1 h) |
+| 586 | 10 | 0 of 3 (3 trips) | 0 of 3 (3 trips) |
+| 715 | 04 | 3 / 0 / -0.25..+0.03 | 3 / 0 / -0.31..-0.10 |
+| 715 | 6 | 0 of 3 (3 trips) | 2 of 3 finish (-0.76/-0.46/-1.29, and -4.1..-4.6 short), 1 trip |
+| 715 | 10 | 1 of 3 finishes short (-3.1..-4.5), 2 trips | same |
+| 800 | 04 / 6 / 10 | 3 / 0 each; cone 6 -1.60..-0.30; cone 10 -3.57..-1.89 | 3 / 0 each; cone 6 -1.43..+0.06; cone 10 -3.45..-1.79 |
+| 804 | 04 / 6 / 10 | 3 / 0 each; **cone 6 up to +1.30** | 3 / 0 each; cone 6 -0.78..+0.19; cone 10 -3.13..-1.17 |
+
+- Over-fire: arm a has one row over +0.35, 804 C seed 1 at cone 6 (+0.93 / +1.30 / +0.35 cone, 27.2 h, no trip), the row the review found; arm b stores the scaled pair and fires the same row at -0.13 / +0.19 / -0.68 (24.9 h). No arm b row is over +0.35 (10 minute hold; see the late welds and long holds below).
+- The 586 and 715 C results at cone 6 and 10 still end on guard 4 or short, in both arms: the scaled K does not give those levels a curve, and that is what the existing low-level note (saveable on request only, "a hotter firing may need an autotune at a higher level") says. Scaling neither fixes nor worsens it; at 715 C cone 6 it helps (3 trips become 1).
+- Cone 04 (the level these results are closest to): every row finishes with no trip in both arms, inside -0.31..+0.10 cone, about 1 to 3 h faster in arm b at 586 C.
+- Results inside the bounds are not run twice: arm b is the same gains file (bit-identical by construction and by `test_autotune_az_accept`: factor exactly 1.0, K, tau and loss curve unchanged). `size_6h_3z` (5 e3q runs at the default level): no result is refused by the store bounds ("0 unacceptable fired"), so none is scaled and the preset is unchanged; `sim_autotune_e3q` PASS 4443/4443, `sim_autotune_ab` 89/89, `sim_realexec` self-check passed. The 586, 715 and 800 C levels were not run on the size presets.
+
+**Faults with scaled results (586 and 715 C seed 0 results, cones 04 and 6, arm a against arm b).**
+
+| fault | arm a found / 12 | arm b found / 12 | notes |
+|---|---|---|---|
+| middle relay welded at true 500, 700, 900 C | 12 of 12 (7.3..9.1 h) | **10 of 12 (8.0..8.6 h)** | both misses are the weld at 900 C, cone 6 (586 and 715 C seed 0): the firing runs on and finishes -0.40 / +0.14 / -0.97 cone, 12.1 and 12.3 h, no trip |
+| dead element, bottom and middle (700 C) | all trip (4.7..19.2 h) | all trip (4.8..15.7 h) | as today |
+| sliding thermocouple 0.6 C/min from 700 C, bottom and middle | all trip (5.7..8.4 h) | all trip (5.9..8.3 h) | as today |
+
+The requirement that a welded middle relay is found in 12 of 12 is met at 500 and 700 C (8 of 8) and not at 900 C cone 6 (0 of 2; the cone 04 weld at 900 C trips). It is not a new class: the review measured 8 of 12 for the dev results of the default and cone 5 levels with the misses at 900 C only, and the guard-3 rule (current seen in windows commanded off, accumulated instead of sustained) is the repair it named. Scaling lowers the stored K, so feedforward asks for more duty and the off stretches the guard needs get shorter.
+
+**Late welds and long holds (review, 1584 firings on ownerkiln3, a middle relay that welds; 6 ordinary and 12 scaled results).** The tables above use a 10 minute hold and welds up to 900 C; later welds and holds of 0, 30 and 60 minutes show more:
+
+| cone, weld at | ordinary results (missed / a zone over +0.35 / worst) | scaled results |
+|---|---|---|
+| 04, 800 to 1000 C | 24 of 70 / 5 / +0.51 | 13 of 140 / 10 / +0.54 |
+| 6, 800 to 1000 C | 78 of 78 / 2 / +1.05 | 137 of 156 / 2 / +0.96 |
+| 6, 1050 to 1170 C | 78 of 78 / 0 / +0.28 | 145 of 156 / 26 / +1.16 |
+
+**Ruling (2026-12-27):** scaled results are accepted. Detection is not worse than with ordinary results, but a missed weld can over-fire the middle zone by about one cone (17 percent of the late cone 6 welds with scaled results, none of 78 with ordinary ones). The same results stored unscaled do it too. Cause in the traced rows: the hold-back for a weak zone reaches its cap (about 9.4 h) before the rule that ends the firing at +0.30 cone acts. The same cap over-fires healthy cone 6 firings with 30 and 60 minute holds (scaled 4 of 60, worst +0.61; ordinary 2 of 30, worst +0.50): ROADMAP row HOLDCAP.
+
+**Tests.** `test_autotune_az_accept.c`: six real-shaped pairs (K above 5000, tau above 86400, both, the 586 C seed 0 middle zone, the garbage ceilings themselves) store as `s x` K and tau, K / tau kept, dead time, Kp, Ti, Td and the end zone untouched, baseline K scaled, no loss curve, coupling cleared, stored pair inside the bounds; factor exactly 1 inside; K 25000 and tau 200000 s refused with the value named. `test_zones_http.c` `test_midcurve_586_all_seeds_end_to_end`: the three real 586 C results (seeds 0, 1, 2) are storable by the offer predicate, committed by the real `autotune_az_accept_commit` into the real store, equal to the cfg file, reloaded after RAM is wiped, served by `GET /api/zones`, exported as a blob (version 30), normalized and compared the way the kiln configuration switch compares (`zones_config_blob_normalize_for_compare` against a read-back after import), restored, and persisted. `test_dashboard_autotune_http_get_handlers.c`: the status field is empty inside the bounds, names the zone and quantity for a garbage tau or K and turns the save-on-request offer off, and offers K 8285 / tau 100000 s. `test_autotune_all_zones_ui.js`: both pages show the refusal instead of the save button and the limited note for a result above the saved bounds.
+
+
+**C. Same curve at 800 C and above (measured, NOT built).** ownerkiln3, 8 saveable hot rows (default 2, cone 5 3, 1000 stated 3), cones 6 and 10, element power 100 / 95 / 90 percent (`RX_PWR_X`), nominal start; the middle zone's curve replaced as in section 3 (today = K only, C4 = radiative); the executor is origin/dev (gains-file columns are identical there) or the LEADBACK diff (`2e5c56d58..ccdc57be8`, applied to this tree without conflicts). "reach" = finished with all zones inside -1.0..+0.35 cone (cone 10: bottom above -0.6, middle above -1.5). Data `mc2_fire_*.jsonl`, `mc2_summary.py`.
+
+| executor | cone | power | today: reach / hours | C4: reach / hours |
+|---|---|---|---|---|
+| dev | 6 | 100 | 4 of 8 / 19.9..20.6 (other 4 end at plateau 12.3..12.7) | 8 of 8 / 18.2..20.5 |
+| dev | 6 | 95 | 2 of 8 | 1 of 8 |
+| dev | 6 | 90 | 0 | 0 |
+| dev | 10 | 100 | 3 of 8 / 37.8..39.4 | 0 of 8 / 18.8..24.6 (finish short) |
+| LEADBACK | 6 | 100 | 8 of 8 / 19.4..20.8 | 8 of 8 / 18.2..20.5 |
+| LEADBACK | 6 | 95 | 8 of 8 / 20.4..24.1 | 7 of 8 |
+| LEADBACK | 6 | 90 | 0 | 0 |
+| LEADBACK | 10 | 100 | 8 of 8 / 36.5..39.4 | 8 of 8 / 32.7..37.3 |
+| LEADBACK | 10 | 95 and 90 | 0 | 0 |
+
+No row went over +0.35 on either column. **Why 20 h against 12 h:** it is not slower. The rows that reach take the same 19.4..20.8 h today and 18.2..20.5 h with the curve; the 12 h figure is the average of the 4 rows that end early at the plateau (1092 C, "finished short"). The curve only turns those 4 rows into rows that run on to 1186 C. LEADBACK removes the early plateau end itself, which is why today's column then also reaches in 8 of 8; the curve then buys about 3 h at cone 10 and loses one row at 95 percent power. size_6h_3z: the e3q runs give all three zones a two-point curve at T_test 1105 C (`MCZ` lines), so a refused-refit rule does not act: identical by construction (only seed 2 printed by the harness, 3 seeds run, no supply variation run for the preset).
+**Recommendation: do not ship C.** Without LEADBACK it trades cone 10 (3 of 8 to 0 of 8) and 95 percent power (2 to 1) for cone 6 at nominal supply; with LEADBACK it gains nothing. Needs the owner's ruling.
+
+**Not checked:** kiln behaviour; seeds, supply and start variations beyond nominal; ownerkiln2 and the low and high brackets; faults in the top zone; a one-zone kiln (its stored values are bounded as before by the same code, nothing else changed); the effect of the scaled K on the profile feasibility pages (they read the stored K and tau); a run of the full `-Fast` suite (the coordinator batch-runs it).

@@ -212,18 +212,41 @@ int main(void)
     for (int v = 0; v < 5; v++) {
         seed();
         p = plan(0x07u);
-        if (v == 0) p.res[2].k = 6000.0f;          /* over ZONE_AUTOTUNE_K_DC_MAX */
-        if (v == 1) p.res[2].tau_s = 90000.0f;
+        if (v == 0) p.res[2].k = 25000.0f;         /* MIDCURVE-3: over the garbage ceiling ZONE_AUTOTUNE_RESULT_K_MAX (a K just over 5000 is stored scaled, see below) */
+        if (v == 1) p.res[2].tau_s = 200000.0f;  /* over ZONE_AUTOTUNE_RESULT_TAU_MAX_S */
         if (v == 2) p.res[2].l_s = 90000.0f;
         if (v == 3) p.res[2].kp = 1500.0f;
         if (v == 4) { p.res[2].kp = 900.0f; p.res[2].ti_s = 0.5f; } /* ki = 1800 */
         az_accept_status_t st = autotune_az_accept_commit(&p, &n, &info);
         TEST_CHECK(st == AZ_ACC_OUT_OF_BOUNDS && info.zone == 2 && strcmp(info.what, bw[v]) == 0 && s_save_calls == 0 && zone_untouched(0) && zone_untouched(1),
                    "MED1: an out-of-bound value refuses the whole set in pass 1, naming zone and quantity, zones 1 and 2 untouched");
-        TEST_CHECK(v != 0 || info.value == 6000.0f, "the refused value is reported");
+        TEST_CHECK(v != 0 || info.value == 25000.0f, "the refused value is reported");
     }
     seed(); p = plan(0x07u); p.res[2].k = 3000.0f; /* E3x: an overpowered small kiln's extrapolated K (above the old 2500 bound) is accepted and stored */
     TEST_CHECK(autotune_az_accept_commit(&p, &n, &info) == AZ_ACC_OK && s_flash[2].model_k == 3000.0f, "E3x: K 3000 (over the old 2500 bound, inside ZONE_MODEL_K_MAX) is accepted and stored");
+    TEST_SECTION("MIDCURVE-3: a measured model above the stored bounds is stored scaled, early slope K / tau kept");
+    {
+        const struct { float k, tau, s; const char *why; } sc[] = {
+            {6000.0f, 5000.0f, 5000.0f / 6000.0f, "K above 5000"}, {3000.0f, 120000.0f, 86400.0f / 120000.0f, "tau above 86400"},
+            {8285.0f, 86927.0f, 5000.0f / 8285.0f, "the real 586 C seed 0 middle zone (K binds)"}, {6000.0f, 100000.0f, 5000.0f / 6000.0f, "both over, K binds"},
+            {4000.0f, 150000.0f, 86400.0f / 150000.0f, "both over, tau binds"}, {20000.0f, 172800.0f, 0.25f, "the garbage ceilings themselves"}};
+        for (size_t i = 0; i < sizeof(sc) / sizeof(sc[0]); i++) {
+            seed(); p = plan(0x07u); p.res[1].k = sc[i].k; p.res[1].tau_s = sc[i].tau; p.res[1].kp = 0.0034f; p.res[1].ti_s = 777.0f;
+            p.res[1].flags |= AUTOTUNE_AZ_RF_TWO_POINT; p.res[1].l_s = 123.0f;
+            TEST_CHECK(autotune_az_result_storable_inl(&p.res[1]), sc[i].why);
+            TEST_CHECK(autotune_az_accept_commit(&p, &n, &info) == AZ_ACC_OK && n == 3, sc[i].why);
+            TEST_CHECK_NEAR(s_flash[1].model_k, sc[i].k * sc[i].s, sc[i].k * 1e-5, sc[i].why);
+            TEST_CHECK_NEAR(s_flash[1].model_tau, sc[i].tau * sc[i].s, sc[i].tau * 1e-5, sc[i].why);
+            TEST_CHECK(s_flash[1].model_k <= ZONE_MODEL_K_MAX && s_flash[1].model_tau <= ZONE_MODEL_TIME_MAX_S, "the stored pair never exceeds the store bounds");
+            TEST_CHECK_NEAR(s_flash[1].model_k / s_flash[1].model_tau, sc[i].k / sc[i].tau, sc[i].k / sc[i].tau * 1e-5, "the early slope K / tau is kept");
+            TEST_CHECK(s_flash[1].model_l == 123.0f && s_flash[1].kp == 0.0034f && s_flash[1].ki == 0.0034f / 777.0f && s_flash[1].kd == 0.0f, "dead time, Kp and Ti are stored unchanged");
+            TEST_CHECK(s_flash[1].base_k == s_flash[1].model_k, "the adaptive baseline K is the scaled K");
+            TEST_CHECK(s_flash[1].loss_source == ZONE_LOSS_SOURCE_NONE, "a scaled zone stores no loss curve (it belongs to the unscaled K)");
+            TEST_CHECK(s_flash[1].diag == 0.0f && s_flash[1].cell[0] == 0.0f, "its coupling diagonal and cells stay cleared, so none disagrees with the scaled K");
+            TEST_CHECK(s_flash[0].model_k == 100.0f && s_flash[0].loss_source == ZONE_LOSS_SOURCE_DWELL, "a result inside the bounds is stored exactly as before (K, loss curve)");
+        }
+        TEST_CHECK(autotune_az_store_scale_inl(5000.0f, 86400.0f) == 1.0f && autotune_az_store_scale_inl(100.0f, 900.0f) == 1.0f, "inside the bounds the factor is exactly 1");
+    }
     seed(); s_journal = 1; p = plan(0x07u);
     TEST_CHECK(autotune_az_accept_commit(&p, &n, &info) == AZ_ACC_JOURNAL && s_save_calls == 0 && zone_untouched(0), "LOW5: a pending rollback journal refuses before any write");
     seed(); s_save_written_but_failed = 1; p = plan(0x07u);

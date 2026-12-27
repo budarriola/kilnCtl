@@ -216,6 +216,8 @@ bool uart_bridge_ext_is_on_flash_worker(void) { return g_stub_on_flash_worker; }
 #include "../drivers/http/zones_http.c"
 #include "../drivers/persist/zones_config_store.c"
 #include "../drivers/persist/zones_config_accessors.c"
+#include "../drivers/control/autotune_az_accept.c" /* MIDCURVE-3: the real all-zones Accept against the real zones store */
+static void test_midcurve_586_all_seeds_end_to_end(void);
 #include "../drivers/control/pid_fuzzy.c" /* pid_fuzzy_derive_bands() -- zones_http_get.c's
                                             * fuzzy_model_valid call site (GAP 2,
                                             * docs/audits/observability_gaps_closed_2026-09-14.md) */
@@ -18582,6 +18584,7 @@ void run_test_zones_http(void)
     test_zones_diag_get_handler_round_trips_moved_fields();
     test_get_emits_autotune_baseline_k_dc();
     test_e3x_baseline_k_dc_above_2500_round_trip();
+    test_midcurve_586_all_seeds_end_to_end();
     test_get_emits_fuzzy_model_valid();
     test_get_fuzzy_model_valid_single_sourced_past_thermo_count();
     test_get_and_diag_emit_matching_generation();
@@ -18862,6 +18865,106 @@ extern void run_test_zones_blob_golden(void);
 
 /* test_aux_outputs_zones_side.c -- WP-1 of SPARE_RELAY_ONOFF_PLAN: validate hook + kiln-scope list. */
 extern void run_test_aux_outputs_zones_side(void);
+
+// MIDCURVE-3 end to end: the three REAL 586 C all-zones results (ownerkiln3, autotune seeds 0/1/2, docs/sim/data/midcurve/ownerkiln3/at_rows.jsonl, the RXZ lines; middle zone
+// K 8285 / 7923 / 7187 and tau 86927 / 86771 / 74419) are offered (the shared predicate), Accepted by the real commit into the real zones store (K and tau stored scaled), saved to the cfg file,
+// reloaded, served by GET /api/zones, switched to as a saved kiln configuration (the byte compare of kiln_cfg_swap) and exported and restored as a backup.
+static void zfa_seed(void);
+static az_accept_plan_t midcurve_plan_586(float mid_k, float mid_tau)
+{
+    az_accept_plan_t p;
+    memset(&p, 0, sizeof(p));
+    p.tuned_mask = 0x07u;
+    p.t_test_c = 586.099976f;
+    p.t_amb_c = 23.2000008f;
+    p.t_cp_c = 445.375f;
+    const float K[3] = {927.376221f, mid_k, 1397.71594f};
+    const float TAU[3] = {8036.29834f, mid_tau, 12667.2256f};
+    const float KP[3] = {0.0195388868f, 0.00383281708f, 0.0151732722f};
+    const float KI[3] = {8.10443089e-06f, 1.71677954e-07f, 3.99278997e-06f};
+    const float FFL[3] = {230.272659f, 231.50206f, 226.6017f};
+    const float AL[3] = {0.000981034013f, 0.0f, 0.000535277999f};
+    const float BE[3] = {1.01894872e-13f, 0.0f, 1.88728048e-13f};
+    for (int z = 0; z < 3; z++) {
+        az_result_t *r = &p.res[z];
+        r->kind = AUTOTUNE_AZ_RES_QUICK;
+        r->flags = (z == 1) ? 0u : AUTOTUNE_AZ_RF_TWO_POINT;
+        r->k = K[z];
+        r->tau_s = TAU[z];
+        r->l_s = 686.0f;
+        r->ff_l_s = FFL[z];
+        r->kp = KP[z];
+        r->ti_s = KP[z] / KI[z];
+        r->alpha = AL[z];
+        r->beta = BE[z];
+        r->ku = NAN; r->tu_s = NAN; r->l_meas_s = NAN; r->l_use_s = NAN; r->tan_l_s = NAN; r->tan_ratio = NAN; r->shadow_kp = NAN; r->shadow_ti_s = NAN;
+    }
+    return p;
+}
+
+static void test_midcurve_586_all_seeds_end_to_end(void)
+{
+    TEST_SECTION("MIDCURVE-3: the three real 586 C results: offer, Accept (stored scaled), store, reload, GET, switch compare, backup, restore");
+    const float ks[3] = {8285.0f, 7923.0f, 7186.55566f};
+    const float taus[3] = {86927.0f, 86771.0f, 74418.7344f};
+    for (int sd = 0; sd < 3; sd++) {
+        zfa_seed();
+        s_zones.cfg.thermo_count = 3;
+        s_zones.cfg.relay_count = 4;
+        for (uint8_t i = 0; i < 3; i++) {
+            snprintf(s_zones.cfg.zones[i].name, sizeof(s_zones.cfg.zones[i].name), "Z%u", i);
+            s_zones.cfg.zones[i].thermo_mask = (uint8_t)(1u << i);
+            s_zones.cfg.zones[i].relay_mask = (uint8_t)(1u << i);
+            s_zones.cfg.zones[i].zone_type = (uint8_t)ZONE_TYPE_HEATER;
+            s_zones.cfg.zones[i].max_temp_c = 1200.0f;
+            s_zones.cfg.zones[i].hyst_c = 0.0f;
+            s_zones.cfg.zones[i].min_on_s = 0;
+            s_zones.cfg.zones[i].min_off_s = 0;
+            memset(s_zones.cfg.zones[i].settings_source, ZONE_SETTINGS_SOURCE_CUSTOM, sizeof(s_zones.cfg.zones[i].settings_source));
+        }
+        az_accept_plan_t p = midcurve_plan_586(ks[sd], taus[sd]);
+        TEST_CHECK(p.res[1].k > ZONE_MODEL_K_MAX, "the middle K is over the stored bound");
+        for (int z = 0; z < 3; z++) TEST_CHECK(autotune_az_result_storable_inl(&p.res[z]), "the offer predicate (the one Accept uses) is true for the zone");
+        const float s = autotune_az_store_scale_inl(ks[sd], taus[sd]);
+        uint8_t n = 0;
+        az_accept_info_t info;
+        memset(&info, 0, sizeof(info));
+        const az_accept_status_t ast = autotune_az_accept_commit(&p, &n, &info);
+        if (ast != AZ_ACC_OK) printf("  seed %d: Accept status %d zone %u what %s value %g\n", sd, (int)ast, (unsigned)info.zone, info.what, (double)info.value);
+        TEST_CHECK(ast == AZ_ACC_OK && n == 3, "Accept stores all three zones");
+        float k = 0, tau = 0, dead = 0;
+        TEST_CHECK(zones_config_get_model(1, &k, &tau, &dead) && fabsf(k - ks[sd] * s) < 0.01f && fabsf(tau - taus[sd] * s) < 0.1f && k <= ZONE_MODEL_K_MAX && tau <= ZONE_MODEL_TIME_MAX_S,
+                   "RAM holds the scaled middle model, inside the store bounds");
+        TEST_CHECK(fabsf(k / tau - ks[sd] / taus[sd]) < 1e-6f, "the early slope K / tau is the measured one");
+        uint8_t lsrc = 9; float la, lb, lamb, llo, lhi;
+        TEST_CHECK(zones_config_get_loss_model(1, &lsrc, &la, &lb, &lamb, &llo, &lhi) && lsrc == ZONE_LOSS_SOURCE_NONE, "the middle zone has no loss curve");
+        TEST_CHECK(zones_config_get_loss_model(0, &lsrc, &la, &lb, &lamb, &llo, &lhi) && lsrc == ZONE_LOSS_SOURCE_DWELL, "an end zone keeps its two-point curve");
+        TEST_CHECK(zones_config_persisted_equals_ram(), "the cfg file holds exactly what Accept stored");
+        const float kstored = k;
+
+        memset(&s_zones.cfg, 0, sizeof(s_zones.cfg)); /* reload: RAM is dropped, only the cfg file remains */
+        bool found = false, valid = false;
+        TEST_CHECK(nvs_load(&found, &valid) == ESP_OK && found && valid, "the stored config reloads");
+        TEST_CHECK(zones_config_get_model(1, &k, &tau, &dead) && fabsf(k - kstored) < 0.001f, "after the reload the middle K is the stored one");
+
+        httpd_req_t req;
+        memset(&req, 0, sizeof(req));
+        TEST_CHECK(zones_get_handler(&req) == ESP_OK && strstr(s_last_resp_body, "\"model_k_dc\":") != NULL, "GET /api/zones serves the middle model");
+
+        static zones_cfg_t blob, cmp, again;
+        TEST_CHECK(zones_config_export_blob(&blob, sizeof(blob)), "the backup / saved-configuration blob exports");
+        TEST_CHECK(blob.version == ZONES_CFG_VERSION, "the blob carries the ordinary version number (no new one)");
+        memcpy(&cmp, &blob, sizeof(blob));
+        size_t cl = zones_config_blob_normalize_for_compare(&cmp, sizeof(blob), sizeof(cmp));
+        memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+        char reason[96] = "";
+        TEST_CHECK(zones_config_import_blob(&blob, sizeof(blob), reason, sizeof(reason)), "the restore accepts the blob");
+        TEST_CHECK(zones_config_export_blob(&again, sizeof(again)) && cl == sizeof(blob) && memcmp(&again, &cmp, cl) == 0, "the swap's byte compare (normalized target against the read-back) matches");
+        TEST_CHECK(zones_config_get_model(1, &k, &tau, &dead) && fabsf(k - kstored) < 0.001f && zones_config_persisted_equals_ram(), "after the restore the model is back and persisted");
+        nvs_test_enable(false);
+        nvs_test_clear();
+    }
+}
 
 int main(void)
 {

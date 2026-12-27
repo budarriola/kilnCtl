@@ -1,0 +1,13 @@
+018|0|nom                    cone 04  weldz1@500 a: NOFIN -5.92/-5.32/-5.88 trips 4 8.1h [TRIP h10 cone 04 t=28989 s (8.053 h) zon] b: NOFIN -5.81/-5.22/-5.78 trips 4 8.1h [TRIP h10 cone 04 t=28989 s (8.053 h) zon]
+018|0|nom                    cone 04  weldz1@700 a: NOFIN -5.64/-5.05/-5.61 trips 4 8.1h [TRIP h10 cone 04 t=29049 s (8.069 h) zon] b: NOFIN -5.62/-5.03/-5.59 trips 4 8.1h [TRIP h10 cone 04 t=28989 s (8.053 h) zon]
+018|0|nom                    cone 04  weldz1@900 a: NOFIN -6.18/-5.61/-6.10 trips 4 8.6h [TRIP h10 cone 04 t=30789 s (8.553 h) zon] b: NOFIN -5.25/-4.68/-5.22 trips 4 8.6h [TRIP h10 cone 04 t=30849 s (8.569 h) zon]
+018|0|nom                    cone 6   weldz1@500 a: NOFIN -8.91/-8.20/-9.33 trips 4 8.2h [TRIP h10 cone 6 t=29349 s (8.152 h) zone] b: NOFIN -8.91/-8.20/-9.33 trips 4 8.2h [TRIP h10 cone 6 t=29349 s (8.152 h) zone]
+018|0|nom                    cone 6   weldz1@700 a: NOFIN -8.93/-8.22/-9.34 trips 4 8.1h [TRIP h10 cone 6 t=29229 s (8.119 h) zone] b: NOFIN -8.92/-8.21/-9.33 trips 4 8.1h [TRIP h10 cone 6 t=29229 s (8.119 h) zone]
+018|0|nom                    cone 6   weldz1@900 a: NOFIN -7.22/-6.56/-7.68 trips 4 9.1h [TRIP h10 cone 6 t=32649 s (9.069 h) zone] b: fin -0.40/+0.14/-0.97 trips 0 12.1h
+022|0|nom                    cone 04  weldz1@500 a: NOFIN -5.89/-5.30/-5.86 trips 4 8.0h [TRIP h10 cone 04 t=28929 s (8.036 h) zon] b: NOFIN -5.75/-5.16/-5.72 trips 4 8.0h [TRIP h10 cone 04 t=28869 s (8.019 h) zon]
+022|0|nom                    cone 04  weldz1@700 a: NOFIN -5.72/-5.13/-5.68 trips 4 8.0h [TRIP h10 cone 04 t=28929 s (8.036 h) zon] b: NOFIN -5.56/-4.97/-5.53 trips 4 8.0h [TRIP h10 cone 04 t=28869 s (8.019 h) zon]
+022|0|nom                    cone 04  weldz1@900 a: NOFIN -6.17/-5.63/-6.08 trips 4 8.8h [TRIP h10 cone 04 t=31809 s (8.836 h) zon] b: NOFIN -5.13/-4.57/-5.11 trips 4 8.6h [TRIP h10 cone 04 t=31089 s (8.636 h) zon]
+022|0|nom                    cone 6   weldz1@500 a: NOFIN -13.95/-13.09/-14.21 trips 4 7.3h [TRIP h10 cone 6 t=26169 s (7.269 h) zone] b: NOFIN -8.91/-8.20/-9.32 trips 4 8.2h [TRIP h10 cone 6 t=29349 s (8.152 h) zone]
+022|0|nom                    cone 6   weldz1@700 a: NOFIN -13.76/-12.90/-14.03 trips 4 7.3h [TRIP h10 cone 6 t=26169 s (7.269 h) zone] b: NOFIN -6.96/-6.30/-7.42 trips 4 8.6h [TRIP h10 cone 6 t=30909 s (8.586 h) zone]
+022|0|nom                    cone 6   weldz1@900 a: NOFIN -8.90/-8.20/-9.32 trips 4 8.9h [TRIP h10 cone 6 t=32109 s (8.919 h) zone] b: fin -0.40/+0.14/-0.96 trips 0 12.3h
+arm rows over +0.35: 0

@@ -10,7 +10,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("ownerkiln_rows", os.path.join(HERE, "..", "ownerkiln", "ownerkiln_rows.py")); R = importlib.util.module_from_spec(spec); spec.loader.exec_module(R)
 GAINS_L = os.path.join(HERE, "..", "logtune2", "gains", "L.txt")
 GAINS_B = os.path.join(HERE, "..", "logtune2", "gains", "B.txt")
-LEVELS = {"default": None, "022": 586.1, "018": 715.0, "010": 902.8, "06": 997.8, "04": 1062.8, "1": 1137.2, "5": 1186.1, "6": 1222.2, "8": 1248.9, "10": 1285.0}
+LEVELS = {"default": None, "022": 586.1, "800": 800.0, "804": 804.0, "018": 715.0, "010": 902.8, "06": 997.8, "04": 1062.8, "1": 1137.2, "5": 1186.1, "6": 1222.2, "8": 1248.9, "10": 1285.0}
 POWER_W = (3582.0, 3504.0, 3243.0)   # effective zone power at 20 C (OWNERKILN3_MODEL.md), energy = sum duty x power x 30 s
 PH = {0: "RAMP", 1: "HOLD", 2: "CLIMB", 3: "SETTLE", 4: "DWELL", 5: "RELAY"}
 TL = re.compile(r"TL t=(\d+) ph (-?\d+) sp ([-\d.]+) \| rd ([-\d.]+) ([-\d.]+) ([-\d.]+) \| raw ([-\d.]+) ([-\d.]+) ([-\d.]+) \| duty ([-\d.]+) ([-\d.]+) ([-\d.]+)")

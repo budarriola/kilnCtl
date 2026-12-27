@@ -407,6 +407,26 @@ static void test_az_status(void)
         f_status.az_flags = save_flags;
         f_az_res[0].flags = AUTOTUNE_AZ_RF_SECANT_K;
     }
+    {   /* MIDCURVE-3: the offer follows Accept's store bounds (one function): a result Accept would refuse names the reason and is never offered on request; one Accept stores scaled is offered */
+        const uint32_t keep = f_status.az_flags;
+        const float tau_keep = f_az_res[0].tau_s, k_keep = f_az_res[0].k;
+        f_az_res[0].kp = 0.0042f; f_az_res[0].ti_s = 1500.0f;
+        get(autotune_status_get_handler);
+        TEST_CHECK(strstr(s_reply, "\"az_store_refusal\":\"\"") != NULL, "MIDCURVE-3: a result inside every store bound has no refusal text");
+        f_status.az_flags = AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_LOW_LEVEL;
+        f_az_res[0].tau_s = 200000.0f;
+        get(autotune_status_get_handler);
+        TEST_CHECK(strstr(s_reply, "\"az_store_refusal\":\"zone 1: the measured heat-up time is far outside what this board can store, so it cannot be saved\",\"az_save_on_request\":false") != NULL,
+                   "MIDCURVE-3: a garbage-sized tau: the refusal names the zone and the quantity and the save-on-request offer is false");
+        f_az_res[0].tau_s = tau_keep; f_az_res[0].k = 25000.0f;
+        get(autotune_status_get_handler);
+        TEST_CHECK(strstr(s_reply, "\"az_store_refusal\":\"zone 1: the measured heater gain is far outside") != NULL && strstr(s_reply, "\"az_save_on_request\":false") != NULL, "MIDCURVE-3: a garbage-sized K is refused in the offer too");
+        f_az_res[0].k = 8285.0f; f_az_res[0].tau_s = 100000.0f;
+        get(autotune_status_get_handler);
+        TEST_CHECK(strstr(s_reply, "\"az_store_refusal\":\"\",\"az_save_on_request\":true") != NULL, "MIDCURVE-3: K 8285 / tau 100000 s (over the saved bounds, stored scaled) is offered");
+        f_az_res[0].tau_s = tau_keep; f_az_res[0].k = k_keep;
+        f_status.az_flags = keep;
+    }
     {   /* atplan: the planned-lower-level flag is named in the status, spelled as the pages read it */
         const uint32_t save_flags = f_status.az_flags;
         f_status.az_flags |= AUTOTUNE_AZ_FLAG_T_TEST_PLANNED;

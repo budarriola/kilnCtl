@@ -3952,7 +3952,7 @@ function azParseStatus(s) {
     state: String(s.state || ''), phase: azNum(s.az_phase), phaseName: s.az_phase_name ? String(s.az_phase_name) : null,
     flags: azNum(s.az_flags) || 0, flagNames: names, estRemainingS: azNum(s.est_remaining_s), elapsedS: azNum(s.elapsed_s), holdMaxLeftS: azNum(s.az_dwell_max_left_s) || 0, warmHold: s.az_warmup_hold === true, relayNeedS: azNum(s.az_relay_need_s) || 0,
     tracePeriodS: azNum(s.trace_period_s), dwellS: azNum(s.az_dwell_s),
-    abortReason: s.abort_reason ? String(s.abort_reason) : '', saveOnRequest: s.az_save_on_request === true,
+    abortReason: s.abort_reason ? String(s.abort_reason) : '', saveOnRequest: s.az_save_on_request === true, storeRefusal: s.az_store_refusal ? String(s.az_store_refusal) : '',
     restored: s.az_restored === true, savedAtS: azNum(s.az_saved_at_s) || 0,
     unit: s.temp_unit === 'F' || s.temp_unit === 'f' ? 'f' : 'c', tTestC: azNum(s.t_test_c), tStatedC: azNum(s.t_test_stated_c), tDefaulted: s.t_test_defaulted === true, longWarmup: s.long_warmup === true, rows: rows
   };
@@ -4140,7 +4140,7 @@ function azNextAcceptedMsg(p, msg) { return p && p.state !== 'idle' && p.state !
 function azShownStatus(p, msg) { return msg && p.state === 'idle' ? msg : azStatusLine(p); }
 /* The server's rule (autotune_az_result_acceptable): every tuned zone has a result that is FULL, or QUICK/SKIPPED, with finite gains; REFUSED, none or a missing result blocks Accept whatever the run flags say. */
 function azResultsAcceptable(p) {
-  if (!p.rows.length) return false;
+  if (!p.rows.length || p.storeRefusal) return false;
   return p.rows.every(function (row) {
     var r = p.results[row.zone];
     if (!r) return false;
@@ -4209,6 +4209,11 @@ function azResultsHtml(p, esc) {
     h += '</table>';
     var lc = zs.filter(function (z) { return p.results[z].flagNames.indexOf('low_confidence') >= 0 && p.results[z].flagNames.indexOf('kp_clamped') < 0 && p.results[z].flagNames.indexOf('unconverged') < 0; }).map(function (z) { return Number(z) + 1; });
     var nl2 = zs.filter(function (z) { var r = p.results[z]; return (r.kind === 'full' || r.kind === 'skipped' || r.kind === 'quick') && r.flagNames.indexOf('two_point') < 0; }).map(function (z) { return Number(z) + 1; });
+    var sc2 = zs.filter(function (z) { var r = p.results[z]; return (r.kind === 'full' || r.kind === 'skipped' || r.kind === 'quick') && r.k !== null && r.tau !== null && (r.k > 5000 || r.tau > 86400); }).map(function (z) { return Number(z) + 1; });
+    var lowNote = p.saveOnRequest && p.flagNames.indexOf('low_level') >= 0; /* azSaveNote already says what the result is good for: one message, not three */
+    nl2 = lowNote ? [] : nl2.filter(function (z) { return sc2.indexOf(z) < 0; });
+    if (lowNote || p.storeRefusal) sc2 = [];
+    if (sc2.length) h += '<p>Note: zone ' + sc2.join(', ') + ': the measured heating values are larger than can be saved, so the nearest values that can be saved are stored. For a much hotter firing, run the autotune at a higher cone first.</p>';
     if (nl2.length) h += '<p>Note: no loss model for zone ' + nl2.join(', ') + ' (the dwell could not refit it exactly). Accept saves one K for that zone, used at every temperature, so its hold feedforward is less accurate away from the test temperature.</p>';
     var lw = zs.filter(function (z) { return p.results[z].flagNames.indexOf('refused_loop_weak') >= 0; }).map(function (z) { return Number(z) + 1; });
     if (lw.length) h += '<p>Note: zone ' + lw.join(', ') + ' needs the relay test for usable gains (its no-relay gains were refused as too weak); ' + azLoopWeakHint(p) + ' No zone\'s gains are saved; the current gains stay.</p>';
@@ -4255,6 +4260,7 @@ function azRender() {
   var fl = document.getElementById('azFlags'), nt = document.getElementById('azNotes');
   var line = fin ? (azFlagLine(p) || azEndReason(p)) : '';
   if (p.state === 'aborted' && p.rows.length) line = (line ? line + ' ' : '') + 'Accept is unavailable: ' + (azNotAcceptableReason(p, { kind: 'none' }) || 'the run did not finish') + '.';
+  if (fin && p.state === 'done' && p.storeRefusal) line = (line ? line + ' ' : '') + 'Accept is unavailable: ' + p.storeRefusal + '.';
   var note = fin ? azNoteLine(p) : '';
   fl.textContent = line; fl.style.display = line ? '' : 'none';
   nt.textContent = note; nt.style.display = note ? '' : 'none';

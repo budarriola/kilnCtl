@@ -5921,6 +5921,7 @@ function rcSaveNote(at) { // M1: built from parts: what happened, the low-level 
   return t + ' You can save them, or discard them and run again at a lower test temperature.';
 }
 function rcAzVerdict(at) {
+  if (at.state === 'done' && at.az_store_refusal) return { ok: false, reason: String(at.az_store_refusal) }; // MIDCURVE-3: the offer follows Accept's store bounds
   var names = Array.isArray(at.az_flag_names) ? at.az_flag_names.map(String) : [];
   var flagged = names.filter(function (n) { return RC_FLAGGED.indexOf(n) >= 0; });
   var onReq = at.state === 'done' && at.az_save_on_request === true && (flagged.length > 0 || names.indexOf('low_level') >= 0) && flagged.every(function (n) { return RC_SAVE_ON_REQUEST_FLAGS.indexOf(n) >= 0; }) && names.indexOf('dwell_done') >= 0 && names.indexOf('not_soaked') < 0;
@@ -5940,16 +5941,19 @@ function rcAzVerdict(at) {
 function rcAzNotes(at) {
   var t = '';
   if (at.az_restored === true) t += ' This result is from before the restart' + (Number(at.az_saved_at_s) > 0 ? ' (finished ' + new Date(Number(at.az_saved_at_s) * 1000).toLocaleString() + ')' : '') + '.';
-  var lc = [], nl = [], kc = [];
+  var lc = [], nl = [], kc = [], sc = [];
+  var lowNote = (Array.isArray(at.az_flag_names) ? at.az_flag_names : []).indexOf('low_level') >= 0 && at.az_save_on_request === true; // rcSaveNote already says what the result is good for: one message, not three
   (Array.isArray(at.az_result) ? at.az_result : []).forEach(function (r) {
     if (!r || rcNum(r.zone) === null || r.kind === 'none') return;
     var f = Array.isArray(r.flag_names) ? r.flag_names : [];
+    if (rcNum(r.k) !== null && rcNum(r.tau_s) !== null && (Number(r.k) > 5000 || Number(r.tau_s) > 86400) && (r.kind === 'full' || r.kind === 'skipped' || r.kind === 'quick')) { if (!at.az_store_refusal && !lowNote) sc.push(Number(r.zone) + 1); }
+    else if (!lowNote && (r.kind === 'full' || r.kind === 'skipped' || r.kind === 'quick') && f.indexOf('two_point') < 0) nl.push(Number(r.zone) + 1);
     if (f.indexOf('kp_clamped') >= 0) kc.push(Number(r.zone) + 1);
     else if (f.indexOf('low_confidence') >= 0 && f.indexOf('unconverged') < 0) lc.push(Number(r.zone) + 1);
-    if ((r.kind === 'full' || r.kind === 'skipped' || r.kind === 'quick') && f.indexOf('two_point') < 0) nl.push(Number(r.zone) + 1);
   });
   if (kc.length) t += ' Gains limited for zone ' + kc.join(', ') + ': the measured gain was above the safe limit, so a lower gain is stored. The zone may respond a little more slowly. No action needed.';
   if (lc.length) t += ' Low confidence for zone ' + lc.join(', ') + ': the gains are the middle estimate, capped at the relay point.';
+  if (sc.length) t += ' Zone ' + sc.join(', ') + ': the measured heating values are larger than can be saved, so the nearest values that can be saved are stored. For a much hotter firing, run the autotune at a higher cone first.';
   if (nl.length) t += ' No loss model for zone ' + nl.join(', ') + ': Accept saves one K for it, so its hold feedforward is less accurate away from the test temperature.';
   var ucz = rcUnconvZones(at);
   if (ucz.length) t += ' ' + rcUnconvNote(ucz);

@@ -1,0 +1,38 @@
+018|0|nom                    cone 04           a: fin -0.09/-0.17/-0.23 trips 0 13.5h                                    b: fin -0.13/-0.19/-0.27 trips 0 12.9h
+018|0|nom                    cone 10           a: NOFIN -9.90/-9.52/-10.58 trips 4 28.9h [TRIP h10 cone 10 t=103977 s (28.883 h) z] b: NOFIN -9.46/-9.08/-10.14 trips 4 28.4h [TRIP h10 cone 10 t=102398 s (28.444 h) z]
+018|0|nom                    cone 6            a: NOFIN -3.68/-3.42/-4.15 trips 4 18.9h [TRIP h10 cone 6 t=67932 s (18.870 h) zon] b: NOFIN -3.64/-3.39/-4.11 trips 4 18.9h [TRIP h10 cone 6 t=67970 s (18.881 h) zon]
+018|1|nom                    cone 04           a: fin -0.11/-0.18/-0.25 trips 0 13.1h                                    b: fin -0.17/-0.22/-0.31 trips 0 12.6h
+018|1|nom                    cone 10           a: fin -3.64/-3.13/-4.47 trips 0 43.3h                                    b: fin -3.92/-3.43/-4.74 trips 0 41.9h
+018|1|nom                    cone 6            a: NOFIN -3.30/-3.04/-3.78 trips 4 19.1h [TRIP h10 cone 6 t=68924 s (19.146 h) zon] b: fin -0.76/-0.46/-1.29 trips 0 26.6h
+018|2|nom                    cone 04           a: fin +0.03/-0.07/-0.11 trips 0 14.4h                                    b: fin -0.10/-0.17/-0.24 trips 0 13.1h
+018|2|nom                    cone 10           a: NOFIN -10.88/-10.52/-11.52 trips 4 29.0h [TRIP h10 cone 10 t=104459 s (29.016 h) z] b: NOFIN -10.40/-10.03/-11.06 trips 4 28.1h [TRIP h10 cone 10 t=101215 s (28.115 h) z]
+018|2|nom                    cone 6            a: NOFIN -3.77/-3.55/-4.23 trips 4 19.8h [TRIP h10 cone 6 t=71331 s (19.814 h) zon] b: fin -4.13/-3.99/-4.56 trips 0 19.0h
+022|0|nom                    cone 04           a: fin +0.10/-0.02/-0.03 trips 0 16.5h                                    b: fin -0.06/-0.15/-0.20 trips 0 13.7h
+022|0|nom                    cone 10           a: NOFIN -12.20/-11.85/-12.82 trips 4 29.5h [TRIP h10 cone 10 t=106054 s (29.459 h) z] b: NOFIN -11.90/-11.59/-12.51 trips 4 28.0h [TRIP h10 cone 10 t=100625 s (27.951 h) z]
+022|0|nom                    cone 6            a: NOFIN -4.11/-3.93/-4.55 trips 4 22.1h [TRIP h10 cone 6 t=79713 s (22.142 h) zon] b: NOFIN -4.78/-4.64/-5.20 trips 4 19.6h [TRIP h10 cone 6 t=70693 s (19.637 h) zon]
+022|1|nom                    cone 04           a: fin +0.10/-0.01/-0.03 trips 0 16.0h                                    b: fin +0.00/-0.09/-0.14 trips 0 13.8h
+022|1|nom                    cone 10           a: NOFIN -11.90/-11.54/-12.52 trips 4 29.7h [TRIP h10 cone 10 t=106903 s (29.695 h) z] b: NOFIN -10.36/-9.93/-11.04 trips 4 28.6h [TRIP h10 cone 10 t=103047 s (28.624 h) z]
+022|1|nom                    cone 6            a: NOFIN -4.59/-4.43/-5.02 trips 4 21.3h [TRIP h10 cone 6 t=76687 s (21.302 h) zon] b: NOFIN -3.54/-3.42/-3.97 trips 4 23.1h [TRIP h10 cone 6 t=83047 s (23.069 h) zon]
+022|2|nom                    cone 04           a: fin +0.05/-0.04/-0.09 trips 0 14.8h                                    b: fin -0.09/-0.17/-0.23 trips 0 13.3h
+022|2|nom                    cone 10           a: NOFIN -11.44/-11.09/-12.07 trips 4 28.9h [TRIP h10 cone 10 t=104061 s (28.906 h) z] b: NOFIN -10.53/-10.18/-11.18 trips 4 28.7h [TRIP h10 cone 10 t=103196 s (28.666 h) z]
+022|2|nom                    cone 6            a: NOFIN -3.35/-3.09/-3.82 trips 4 20.9h [TRIP h10 cone 6 t=75282 s (20.912 h) zon] b: NOFIN -4.99/-4.80/-5.42 trips 4 17.4h [TRIP h10 cone 6 t=62515 s (17.365 h) zon]
+800|0|nom                    cone 04           a: fin -0.13/-0.17/-0.27 trips 0 12.6h                                    b: fin -0.05/-0.09/-0.20 trips 0 12.7h
+800|0|nom                    cone 10           a: fin -2.71/-2.15/-3.57 trips 0 40.5h                                    b: fin -2.58/-2.02/-3.44 trips 0 40.4h
+800|0|nom                    cone 6            a: fin -0.62/-0.30/-1.16 trips 0 24.9h                                    b: fin -0.90/-0.61/-1.42 trips 0 24.1h
+800|1|nom                    cone 04           a: fin -0.09/-0.13/-0.24 trips 0 12.6h                                    b: fin -0.07/-0.12/-0.22 trips 0 12.6h
+800|1|nom                    cone 10           a: fin -2.45/-1.89/-3.33 trips 0 40.4h                                    b: fin -2.36/-1.79/-3.23 trips 0 40.4h
+800|1|nom                    cone 6            a: fin -0.90/-0.61/-1.42 trips 0 24.1h                                    b: fin -0.27/+0.06/-0.82 trips 0 25.0h
+800|2|nom                    cone 04           a: fin -0.05/-0.09/-0.19 trips 0 12.8h                                    b: fin -0.08/-0.12/-0.23 trips 0 12.6h
+800|2|nom                    cone 10           a: fin -2.70/-2.15/-3.57 trips 0 40.5h                                    b: fin -2.58/-2.03/-3.45 trips 0 40.3h
+800|2|nom                    cone 6            a: fin -1.08/-0.80/-1.60 trips 0 24.1h                                    b: fin -0.91/-0.63/-1.43 trips 0 24.1h
+804|0|nom                    cone 04           a: fin -0.04/-0.09/-0.19 trips 0 12.7h                                    b: fin -0.06/-0.09/-0.20 trips 0 12.6h
+804|0|nom                    cone 10           a: fin -2.31/-1.74/-3.19 trips 0 40.4h                                    b: fin -2.25/-1.68/-3.13 trips 0 40.4h
+804|0|nom                    cone 6            a: fin -0.81/-0.52/-1.34 trips 0 24.1h                                    b: fin -0.19/+0.14/-0.74 trips 0 25.0h
+804|1|nom                    cone 04           a: fin -0.02/-0.07/-0.17 trips 0 12.7h                                    b: fin -0.04/-0.08/-0.19 trips 0 12.6h
+804|1|nom                    cone 10           a: fin -2.07/-1.50/-2.96 trips 0 40.4h                                    b: fin -2.02/-1.44/-2.90 trips 0 40.4h
+804|1|nom                    cone 6            a: fin +0.93/+1.30/+0.35 trips 0 27.2h                                    b: fin -0.13/+0.19/-0.68 trips 0 24.9h
+   OVER +0.35 in arm a
+804|2|nom                    cone 04           a: fin +0.01/-0.03/-0.14 trips 0 12.5h                                    b: fin +0.03/-0.01/-0.12 trips 0 12.6h
+804|2|nom                    cone 10           a: fin -1.79/-1.21/-2.68 trips 0 40.4h                                    b: fin -1.75/-1.17/-2.65 trips 0 40.4h
+804|2|nom                    cone 6            a: fin -0.13/+0.19/-0.68 trips 0 24.6h                                    b: fin -0.23/+0.09/-0.78 trips 0 24.3h
+arm rows over +0.35: 1

@@ -75,6 +75,10 @@ extern "C" {
  * thermal process on this board is slower than this" bound. */
 #define ZONE_MODEL_K_MAX 5000.0f
 #define ZONE_MODEL_TIME_MAX_S 86400.0f
+/* MIDCURVE-3: a measured all-zones result above the store bounds above is stored SCALED (autotune_az_store_scale_inl: K and tau times s = min(1, K_MAX/K, TIME_MAX/tau), so
+ * the early slope K / tau is kept). Only a result above these (garbage) ceilings is refused. */
+#define ZONE_AUTOTUNE_RESULT_K_MAX 20000.0f
+#define ZONE_AUTOTUNE_RESULT_TAU_MAX_S 172800.0f
 
 /* zone_cfg_t::model_source (ZONES_CFG_VERSION 27->28, docs/AUTOTUNE_ALL_ZONES.md C1): who produced
  * model_k_dc/tau/dead_time. Consumers add the coupling row to k_dc only for ISOLATED. */

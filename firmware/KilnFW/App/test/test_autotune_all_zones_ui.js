@@ -243,6 +243,10 @@ assert(/Recommended: <a href="\/settings\/zones#azAutotuneCard">/.test(W), 'wiza
   assert(/low confidence for zone 1 /.test(lowc), 'a low_confidence zone gets the note naming the zone');
   const clamped = az.html(az.parse(Object.assign({}, st2, { az_result: [Object.assign({}, st2.az_result[0], { kind: 'full', flag_names: ['kp_clamped', 'low_confidence'] }), st2.az_result[1]] })), esc);
   assert(/gains limited for zone 1: .*No action needed/.test(clamped) && !/low confidence for zone 1/.test(clamped) && !/gains limited/.test(lowc), 'CKPT W: a kp_clamped zone shows the clamp note only (not the low-confidence note), a plain low_confidence zone does not show it');
+  { const pr = az.parse(Object.assign({}, st2, { state: 'done', az_store_refusal: 'zone 1: the measured heat-up time is far outside what this board can store, so it cannot be saved' }));
+    assert(pr.storeRefusal.length > 0 && az.accEn(pr, false, false) === false && az.accEn(ben, false, false) === true && az.accEn(Object.assign({}, ben, { storeRefusal: pr.storeRefusal }), false, false) === false, 'MIDCURVE-3 zones page: a store refusal disables Accept, and only the refusal does (the same result without it is enabled)'); }
+  { const lim = az.html(az.parse(Object.assign({}, st2, { az_result: [Object.assign({}, st2.az_result[0], { kind: 'full', flag_names: ['two_point'], k: 8285, tau_s: 86927 }), Object.assign({}, st2.az_result[1], { kind: 'full', flag_names: ['two_point'], k: 900, tau_s: 8000 })] })), esc);
+    assert(/zone 1: the measured heating values are larger than can be saved.*higher cone/.test(lim) && !/zone 2: the measured/.test(lim), 'MIDCURVE-3 zones page: a result above the saved bounds gets the limited note and a normal one does not'); }
   const noloss = az.html(az.parse(Object.assign({}, st2, { az_result: [Object.assign({}, st2.az_result[0], { kind: 'full', flag_names: [] }), Object.assign({}, st2.az_result[1], { kind: 'full', flag_names: ['two_point'] })] })), esc);
   assert(/no loss model for zone 1 /.test(noloss) && !/no loss model for zone 1, 2/.test(noloss) && !/no loss model for zone 2/.test(noloss), 'E5: a tuned zone without the two_point flag gets the no-loss-model note, one with it does not');
 }
@@ -550,6 +554,8 @@ assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.te
   });
   assert(ctx.rcAzVerdict(Object.assign({}, base, { az_save_on_request: false, az_flag_names: ['dwell_done', 'low_level'] })).onRequest !== true, 'ATLOWLVL main: without the server field it is not offered on request');
   assert(ctx.rcAzVerdict(Object.assign({}, base, { az_flag_names: ['dwell_done'] })).onRequest === false, 'ATLOWLVL main: a normal result is not on request');
+  { const rv = ctx.rcAzVerdict(Object.assign({}, base, { az_flag_names: ['dwell_done', 'low_level'], az_store_refusal: 'zone 2: the measured heat-up time is far outside what this board can store, so it cannot be saved' })); assert(rv.ok === false && /far outside/.test(rv.reason), 'MIDCURVE-3 main: a store refusal from the server replaces the save offer with its reason'); }
+  assert(/Number\(r\.k\) > 5000 \|\| Number\(r\.tau_s\) > 86400/.test(MAINP) && /Zone ' \+ sc\.join\(', '\) \+ ': the measured heating values are larger than can be saved[\s\S]{0,160}higher cone/.test(MAINP) && /if \(!at\.az_store_refusal && !lowNote\) sc\.push/.test(MAINP), 'MIDCURVE-3 main: the dashboard notes a result above the saved bounds (limited, stored scaled, higher cone)');
   { // M1 (main page): the save note from parts, the same texts as the zones page
     ctx.F = false;
     const Y = '586 \u00b0C', S = '1000 \u00b0C';

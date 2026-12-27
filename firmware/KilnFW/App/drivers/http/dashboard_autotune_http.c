@@ -5,6 +5,7 @@
 
 #include "persist_scratch.h" // persist_scratch_alloc(): PSRAM-first scratch (IRAMGATE)
 #include "dashboard_http_internal.h"
+#include "autotune_az_result_ok.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -158,6 +159,24 @@ static __attribute__((noinline)) size_t az_result_append(char *json, size_t cap,
     return o;
 }
 
+/* MIDCURVE-3: the offer must never promise what Accept refuses. Same predicate as Accept's pass 1 (autotune_az_result_ok.h): a zone whose result is acceptable but outside a store
+ * bound (garbage-sized: a result merely above the saved bounds is stored scaled) gives a plain-words reason here, shown instead of the save button ("" = no refusal). noinline: the
+ * result copy lives only in this frame. */
+static __attribute__((noinline)) void az_store_refusal_text(uint8_t tuned_mask, char *out, size_t cap)
+{
+    out[0] = '\0';
+    for (uint8_t z = 0; z < 3u; z++) {
+        az_result_t r;
+        const char *what = NULL;
+        float val = 0.0f;
+        if (!(tuned_mask & (1u << z)) || !autotune_engine_get_az_result(z, &r)) continue;
+        if (!autotune_az_result_acceptable_inl(&r) || autotune_az_bounds_inl(&r, &what, &val)) continue;
+        const char *plain = !strcmp(what, "K") ? "the measured heater gain" : !strcmp(what, "tau") ? "the measured heat-up time" : !strcmp(what, "L") ? "the measured delay" : "a controller gain";
+        snprintf(out, cap, "zone %u: %s is far outside what this board can store, so it cannot be saved", (unsigned)z + 1u, plain);
+        return;
+    }
+}
+
 /* Replaces the closing '}' of the status document (json[n-1]) with the all-zones block and a new '}'. Returns the new length,
  * or n unchanged (document stays valid) when the block does not fit. noinline: its frame is released before the send. */
 static __attribute__((noinline)) int az_status_append(char *json, size_t cap, int n, const autotune_engine_status_t *st)
@@ -166,14 +185,16 @@ static __attribute__((noinline)) int az_status_append(char *json, size_t cap, in
     size_t o = (size_t)n - 1;
     const uint8_t tuned_mask = st->az_tuned_mask; /* E6b: the run's own set, not the live zones config */
     const unsigned phase = (unsigned)st->az_phase;
+    char refusal[112];
+    az_store_refusal_text(tuned_mask, refusal, sizeof(refusal));
     int w = snprintf(json + o, cap - o,
                      ",\"scope\":\"all\",\"az_phase\":%u,\"az_phase_name\":\"%s\",\"az_flags\":%lu,\"temp_unit\":\"%s\","
-                     "\"trace_period_s\":%u,\"az_dwell_s\":%lu,\"az_dwell_max_left_s\":%lu,\"az_relay_need_s\":%lu,%s\"az_restored\":%s,\"az_saved_at_s\":%lu,\"az_save_on_request\":%s,\"az_flag_names\":[",
+                     "\"trace_period_s\":%u,\"az_dwell_s\":%lu,\"az_dwell_max_left_s\":%lu,\"az_relay_need_s\":%lu,%s\"az_restored\":%s,\"az_saved_at_s\":%lu,\"az_store_refusal\":\"%s\",\"az_save_on_request\":%s,\"az_flag_names\":[",
                      phase, phase < 5u ? k_az_phase_names[phase] : "unknown", (unsigned long)st->az_flags,
                      unit_pref_suffix(unit_pref_get()), (unsigned)st->trace_period_s, (unsigned long)st->az_dwell_s, (unsigned long)st->az_dwell_max_left_s, (unsigned long)st->az_relay_need_s,
                      st->az_warmup_hold ? "\"az_warmup_hold\":true," : "", /* ATCANDLE-L5: the warm-up hold may end early; only when set */
                      st->az_restored ? "true" : "false", (unsigned long)st->az_saved_at_s,
-                     autotune_az_flags_save_on_request(st->az_flags) ? "true" : "false");
+                     refusal, (autotune_az_flags_save_on_request(st->az_flags) && refusal[0] == '\0') ? "true" : "false");
     if (w < 0 || (size_t)w >= cap - o) goto undo;
     o += (size_t)w;
     bool first = true;

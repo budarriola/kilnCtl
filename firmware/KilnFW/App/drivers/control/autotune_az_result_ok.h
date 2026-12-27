@@ -22,12 +22,36 @@ static inline float autotune_az_stored_l_inl(const az_result_t *r)
     return (isfinite(r->ff_l_s) && r->ff_l_s > 0.0f) ? r->ff_l_s : r->l_s;
 }
 
+/* MIDCURVE-3: the factor s = min(1, K_MAX / K, TIME_MAX / tau) a result is stored with (K and tau times s, dead time, Kp, Ti, Td unchanged): the early slope K / tau stays the
+ * same. 1.0 exactly for a result inside the bounds, so those store bit-identically. */
+static inline float autotune_az_store_scale_inl(const float k, const float tau_s)
+{
+    float s = 1.0f;
+    const float kmax = ZONE_MODEL_K_MAX < ZONE_AUTOTUNE_K_DC_MAX ? ZONE_MODEL_K_MAX : ZONE_AUTOTUNE_K_DC_MAX;
+    if (k > kmax) s = kmax / k;
+    if (tau_s > ZONE_MODEL_TIME_MAX_S && ZONE_MODEL_TIME_MAX_S / tau_s < s) s = ZONE_MODEL_TIME_MAX_S / tau_s;
+    return s;
+}
+
+/* The stored K and tau of a result: scaled, then clamped (float rounding must never leave one a hair above its store bound). */
+static inline float autotune_az_stored_k_inl(const az_result_t *r)
+{
+    const float v = r->k * autotune_az_store_scale_inl(r->k, r->tau_s);
+    return v > ZONE_MODEL_K_MAX ? ZONE_MODEL_K_MAX : v;
+}
+
+static inline float autotune_az_stored_tau_inl(const az_result_t *r)
+{
+    const float v = r->tau_s * autotune_az_store_scale_inl(r->k, r->tau_s);
+    return v > ZONE_MODEL_TIME_MAX_S ? ZONE_MODEL_TIME_MAX_S : v;
+}
+
 static inline bool autotune_az_bounds_inl(const az_result_t *r, const char **what, float *val)
 {
     const float ki = r->kp / r->ti_s;
-    const float kmax = ZONE_MODEL_K_MAX < ZONE_AUTOTUNE_K_DC_MAX ? ZONE_MODEL_K_MAX : ZONE_AUTOTUNE_K_DC_MAX;
-    if (r->k > kmax) { *what = "K"; *val = r->k; return false; }
-    if (r->tau_s > ZONE_MODEL_TIME_MAX_S) { *what = "tau"; *val = r->tau_s; return false; }
+    /* MIDCURVE-3: K and tau above the store bounds are not refused, they are stored scaled (autotune_az_store_scale_inl); only a garbage-sized value is. */
+    if (r->k > ZONE_AUTOTUNE_RESULT_K_MAX) { *what = "K"; *val = r->k; return false; }
+    if (r->tau_s > ZONE_AUTOTUNE_RESULT_TAU_MAX_S) { *what = "tau"; *val = r->tau_s; return false; }
     const float l = autotune_az_stored_l_inl(r);
     if (l > ZONE_MODEL_TIME_MAX_S) { *what = "L"; *val = l; return false; }
     if (r->kp > ZONE_PID_GAIN_MAX) { *what = "Kp"; *val = r->kp; return false; }

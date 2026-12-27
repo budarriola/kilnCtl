@@ -44,7 +44,7 @@ static bool az_accept_write_zone(uint8_t z, const az_accept_plan_t *p, zones_set
 {
     const az_result_t *r = &p->res[z];
     const float ki = r->kp / r->ti_s; /* kp is duty per C, Ti seconds: ki = kp / Ti */
-    zones_set_result_t m = zones_config_set_model_no_save_checked(z, r->k, r->tau_s, az_accept_stored_l(r));
+    zones_set_result_t m = zones_config_set_model_no_save_checked(z, autotune_az_stored_k_inl(r), autotune_az_stored_tau_inl(r), az_accept_stored_l(r));
     if (m != ZONES_SET_OK) {
         *busy = m;
         return false;
@@ -58,10 +58,10 @@ static bool az_accept_write_zone(uint8_t z, const az_accept_plan_t *p, zones_set
     /* The stale loss model goes before the fit context moves (the store refuses a fit temperature outside a stored model's range). */
     if (!zones_config_set_loss_model_no_save(z, ZONE_LOSS_SOURCE_NONE, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f)) return false;
     if (!zones_config_set_model_fit_context_no_save(z, p->t_test_c, p->t_amb_c)) return false;
-    if (!zones_config_set_autotune_baseline_k_dc_no_save(z, r->k)) return false;
+    if (!zones_config_set_autotune_baseline_k_dc_no_save(z, autotune_az_stored_k_inl(r))) return false;
     /* The loss model only when the dwell refit it exactly (two points: the K above is the incremental K that model belongs to); a checkpoint-only
      * curve is not stored (its range cannot hold the T_test fit temperature), and the store would refuse a model it does not accept anyway. */
-    if ((r->flags & AUTOTUNE_AZ_RF_TWO_POINT) && isfinite(r->alpha) && isfinite(r->beta) && isfinite(p->t_cp_c) &&
+    if ((r->flags & AUTOTUNE_AZ_RF_TWO_POINT) && autotune_az_store_scale_inl(r->k, r->tau_s) == 1.0f && isfinite(r->alpha) && isfinite(r->beta) && isfinite(p->t_cp_c) &&
         zone_loss_params_valid(ZONE_LOSS_SOURCE_DWELL, r->alpha, r->beta, p->t_amb_c, p->t_cp_c, p->t_test_c)) {
         if (!zones_config_set_loss_model_no_save(z, ZONE_LOSS_SOURCE_DWELL, r->alpha, r->beta, p->t_amb_c, p->t_cp_c, p->t_test_c)) return false;
     }
