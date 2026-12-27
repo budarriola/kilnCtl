@@ -30,7 +30,7 @@ const DONE = (o) => Object.assign({ state: 'done', method: 'allzones', zone: 0, 
       window: { kcSessionRole: 'admin' }, JSON, Number, Math, Date, Object, Array, String, isNaN, Promise, console,
       rcSeq: 0, runCardUpdate() {}, rcClear() {}, updateChartMode() { c.updates++; },
       pushCappedPoint(a, p) { a.push(p); }, isAutotuneActive: (s) => s === 'stepping' || s === 'settling',
-      lastExecStatus: { state: 'idle' },
+      lastExecStatus: { state: 'idle' }, wgActive: () => false, /* WEBGRAPH: no whole-firing log here */
       fetch: (url) => { c.calls.push(url); const a = c.answers.shift() || { ok: true, text: '' };
         if (a.hang) return new Promise(() => {});
         if (a.reject) return Promise.reject(new Error('net'));
@@ -113,7 +113,7 @@ const DONE = (o) => Object.assign({ state: 'done', method: 'allzones', zone: 0, 
   {
     const calls = [];
     const ctx = { lastExecStatus: { state: 'idle' }, lastAutotuneStatus: null, lastChannelsData: {}, autotuneTrace: [], isAutotuneActive: (s) => s === 'stepping',
-      drawAutotuneChart() { calls.push('autotune'); }, drawIdleDots() { calls.push('idle'); }, pollHistory() { calls.push('history'); } };
+      drawAutotuneChart() { calls.push('autotune'); }, drawIdleDots() { calls.push('idle'); }, pollHistory() { calls.push('history'); }, wgActive: () => false, drawWholeChart() { calls.push('whole'); } };
     vm.createContext(ctx);
     vm.runInContext(fn(MAIN, 'currentChartView') + '\n' + fn(MAIN, 'redrawChartView'), ctx);
     const r = (at, ex) => { calls.length = 0; ctx.lastAutotuneStatus = at; ctx.lastExecStatus = ex; vm.runInContext('redrawChartView()', ctx); return calls.join(); };

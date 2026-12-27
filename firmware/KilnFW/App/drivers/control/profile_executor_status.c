@@ -1386,6 +1386,15 @@ bool profile_executor_get_active_id(uint8_t *out_id)
     return active;
 }
 
+bool profile_executor_state_is_running_or_paused(void)
+{
+    if (s_exec.lock == NULL) return false;
+    xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    const bool active = s_exec.state == PROFILE_EXEC_RUNNING || s_exec.state == PROFILE_EXEC_PAUSED;
+    xSemaphoreGive(s_exec.lock);
+    return active;
+}
+
 bool profile_executor_state_is_faulted(void)
 {
     if (s_exec.lock == NULL) return false;
@@ -1604,6 +1613,7 @@ size_t profile_executor_kiln_log_sample(const float *off_s, size_t n, float *out
  * (the mask is kept for the cooling after the run; no run yet, or no mask: every configured zone), calibrated, never counting an invalid reading
  * as 0; a mask with no valid zone is a GAP (never a step to another set of zones). The setpoint is stored only while RUNNING or PAUSED. */
 static bool s_klog_prev_engine; /* executor task only */
+static bool s_klog_prev_live;   /* executor task only: a run was live at the previous feed_due (M1: the first tick after it still collects the guard codes) */
 
 static bool klog_run_live_locked(void)
 {
@@ -1615,21 +1625,42 @@ bool kiln_log_feed_due(void)
     if (s_exec.lock == NULL) return false;
     const uint32_t now_s = profile_executor_mono_s();
     xSemaphoreTake(s_exec.lock, portMAX_DELAY);
-    if (s_exec.klog.temp_dc == NULL) ktl_init(&s_exec.klog, s_exec.klog_temp, s_exec.klog_set); /* a harness that built s_exec without profile_executor_start() */
+    if (s_exec.klog.temp_dc == NULL) ktl_init_rows(&s_exec.klog, s_exec.klog_temp, s_exec.klog_set, s_exec.klog_row); /* a harness that built s_exec without profile_executor_start() */
     const bool engine = autotune_engine_is_active(); /* s_exec.lock -> s_at.lock is the allowed order */
     const bool at_active = s_exec.at_run && (s_exec.at_board_lock || klog_run_live_locked());
     if (!s_exec.klog.valid) {
         ktl_start(&s_exec.klog, now_s, KTL_LIVE);
         s_exec.klog_mask = 0;
+        s_exec.klog_rows_mask = 0;
         s_exec.klog_live_c = NAN;
+        memset(&s_exec.klog_acc, 0, sizeof(s_exec.klog_acc));
     } else if (engine && !s_klog_prev_engine && !at_active && !klog_run_live_locked() && !autotune_engine_allzones_active()) {
         /* M5: a single-zone or relay autotune runs with the executor IDLE and no executor run of its own (an all-zones one has, and
          * profile_executor_run() starts the epoch for it) */
         ktl_start(&s_exec.klog, now_s, KTL_FIRING);
         s_exec.klog_mask = 0;
+        s_exec.klog_rows_mask = 0;
         s_exec.klog_live_c = NAN;
+        memset(&s_exec.klog_acc, 0, sizeof(s_exec.klog_acc));
     }
     s_klog_prev_engine = engine;
+    /* WEBGRAPH-C: the per-slot duty is a MEAN over the slot, so every executor tick adds its zone duties here (a few float adds under the lock
+     * already held; no bus read) and the 30 s feed takes the mean. Only a live run drives a duty; a monitor-only zone has none. */
+    const bool run_live_now = klog_run_live_locked();
+    if (run_live_now || s_klog_prev_live) {
+        /* M1: a trip that ends the firing sets the reason and moves the state to FAULTED inside one locked tick, so the guard code is only
+         * visible on the first tick after the live run: that tick still copies the zones' nonzero reasons (once), and adds no duty. */
+        for (uint8_t zi = 0; zi < KTL_ZONES; zi++) {
+            const zone_runtime_t *az = &s_exec.zones[zi];
+            if (!az->active || az->monitor_only) continue;
+            if (run_live_now) {
+                s_exec.klog_acc.dsum[zi] += isfinite(az->duty) ? az->duty : 0.0f;
+                if (s_exec.klog_acc.dn[zi] < UINT16_MAX) s_exec.klog_acc.dn[zi]++;
+            }
+            if (az->guard_state.reason != 0) s_exec.klog_acc.g[zi] = (uint8_t)az->guard_state.reason;
+        }
+    }
+    s_klog_prev_live = run_live_now;
     const bool due = ktl_due(&s_exec.klog, now_s);
     xSemaphoreGive(s_exec.lock);
     return due;
@@ -1639,31 +1670,45 @@ void kiln_log_feed(const ThermoChannelSnapshot *snap)
 {
     if (s_exec.lock == NULL || snap == NULL) return;
     const uint32_t now_s = profile_executor_mono_s();
-    uint8_t mask;
+    uint8_t mask, rows_mask;
     xSemaphoreTake(s_exec.lock, portMAX_DELAY);
     if (klog_run_live_locked()) { /* this run's zones, minus the ones that dropped out of it */
         mask = KLOG_MASK_SET;
+        rows_mask = KLOG_MASK_SET;
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+            if (s_exec.zones[zi].active) rows_mask |= (uint8_t)(1u << zi);
             if (s_exec.zones[zi].active && !s_exec.zones[zi].faulted) mask |= (uint8_t)(1u << zi);
         }
         s_exec.klog_mask = mask;
+        s_exec.klog_rows_mask = (uint8_t)(rows_mask & ~KLOG_MASK_SET);
     } else {
         mask = s_exec.klog_mask; /* the cooling keeps the run's zones */
+        rows_mask = (mask & KLOG_MASK_SET) != 0u ? (uint8_t)(KLOG_MASK_SET | s_exec.klog_rows_mask) : 0u;
     }
     xSemaphoreGive(s_exec.lock);
 
+    _Static_assert(KTL_ZONES == MAX31856_CHANNEL_COUNT, "kiln log rows hold every executor zone");
+    float zc[KTL_ZONES];
+    uint8_t zmask_row = 0;
+    for (uint8_t zi = 0; zi < KTL_ZONES; zi++) zc[zi] = NAN;
     float sum = 0.0f;
     uint8_t nvalid = 0;
     size_t nz = zones_config_get_thermo_count();
     if (nz > MAX31856_CHANNEL_COUNT) nz = MAX31856_CHANNEL_COUNT;
     for (uint8_t zi = 0; zi < nz; zi++) {
-        if ((mask & KLOG_MASK_SET) != 0u && (mask & (uint8_t)(1u << zi)) == 0u) continue;
+        const bool in_mean = ((mask & KLOG_MASK_SET) == 0u) || (mask & (uint8_t)(1u << zi)) != 0u;
+        const bool in_rows = ((rows_mask & KLOG_MASK_SET) == 0u) || (rows_mask & (uint8_t)(1u << zi)) != 0u;
+        if (!in_mean && !in_rows) continue;
         uint8_t tmask = 0;
         zones_config_get_thermo_mask(zi, &tmask);
         bool valid = false;
         float combined = thermo_combine(snap->raw_c, snap->ok, THERMO_SNAPSHOT_CHANNELS, tmask, &valid);
         float cal_c = valid ? zones_config_apply_cal(zi, combined) : NAN;
-        if (valid && isfinite(cal_c)) { sum += cal_c; nvalid++; }
+        if (in_rows) { /* L3: a faulted zone with a good thermocouple keeps its curve; only the kiln mean leaves it out */
+            zmask_row |= (uint8_t)(1u << zi);
+            if (valid && isfinite(cal_c)) zc[zi] = cal_c;
+        }
+        if (in_mean && valid && isfinite(cal_c)) { sum += cal_c; nvalid++; }
     }
     const float mean_c = (nvalid > 0) ? sum / (float)nvalid : NAN;
 
@@ -1674,10 +1719,45 @@ void kiln_log_feed(const ThermoChannelSnapshot *snap)
     s_exec.klog_live_c = mean_c;
     if (ktl_due(&s_exec.klog, now_s)) {
         const float set_c = run_live ? s_exec.target_c : NAN;
-        ktl_push(&s_exec.klog, now_s, mean_c, set_c);
+        /* WEBGRAPH-C: the row of this sample. Phase: firing / autotune (executor run, or an engine-only run) / relay check (the all-zones
+         * autotune's board lock after its executor run ended) / cooling (a FIRING epoch with nothing running) / idle (the live epoch). */
+        ktl_row_t row;
+        ktl_row_clear(&row);
+        row.zmask = zmask_row;
+        row.phase = (s_exec.klog.kind != KTL_FIRING) ? KTL_PH_IDLE
+                  : run_live ? (s_exec.at_run ? KTL_PH_AUTOTUNE : KTL_PH_FIRING)
+                  : at_active ? KTL_PH_RELAY_CHECK
+                  : s_klog_prev_engine ? KTL_PH_AUTOTUNE : KTL_PH_COOLING;
+        for (uint8_t zi = 0; zi < KTL_ZONES; zi++) {
+            row.z_dc[zi] = ktl_pack(zc[zi]);
+            if (s_exec.klog_acc.dn[zi] > 0u && row.phase != KTL_PH_COOLING) { /* L1: a cooling row has no duty (the mean covers only the ticks before the stop) */
+                float pct = s_exec.klog_acc.dsum[zi] / (float)s_exec.klog_acc.dn[zi] * 100.0f;
+                if (pct < 0.0f) pct = 0.0f;
+                if (pct > 100.0f) pct = 100.0f;
+                row.duty[zi] = (uint8_t)(pct + 0.5f);
+                row.w[zi] = 1u;
+            }
+            row.guard[zi] = s_exec.klog_acc.g[zi];
+        }
+        memset(&s_exec.klog_acc, 0, sizeof(s_exec.klog_acc));
+        ktl_push_row(&s_exec.klog, now_s, mean_c, set_c, &row);
         ktl_note_cooling(&s_exec.klog, run_active, mean_c);
     }
     xSemaphoreGive(s_exec.lock);
+}
+
+/* WEBGRAPH-C: a copy of the whole log for GET /api/history.csv?whole=1. Under s_exec.lock it is one memcpy of count slots (at most 720 * 22 B =
+ * 15.8 KB, PSRAM to PSRAM: well under 1 ms), so the lock time is bounded and the caller formats from the copy. */
+bool profile_executor_kiln_log_snapshot(ktl_snapshot_t *out)
+{
+    if (!out) return false;
+    memset(out, 0, offsetof(ktl_snapshot_t, temp_dc));
+    if (s_exec.lock == NULL) return false;
+    const uint32_t now_s = profile_executor_mono_s();
+    xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    ktl_snapshot(&s_exec.klog, now_s, out);
+    xSemaphoreGive(s_exec.lock);
+    return out->valid;
 }
 
 float profile_executor_kiln_log_live_c(void)

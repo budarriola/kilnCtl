@@ -1604,6 +1604,8 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     s_exec.run_start_c = baseline_target_c;
     s_exec.total_elapsed_s = 0;
     s_exec.total_elapsed_rem_ms = 0;
+    runk_clear(&s_runk); /* COOLING M1: a new run's list; a run that starts mid-profile after a restart says so */
+    if (s_exec.warm_started) runk_mark_unknown(&s_runk);
 
     /* PID_EXPANSION_PLAN.md sec 3.6d: seed every zone's own capped setpoint
      * at the same value s_exec.target_c starts this run/warm-start from --
@@ -1961,13 +1963,15 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     /* LCDIDLE: the whole-firing kiln log starts HERE, under the lock, in the same step that makes the run RUNNING: after the last refusal (a
      * refused start never erases the last firing's curve) and in one step with the state (the LCD feeder can never see a new run with the old log
      * or a half-started one). A normal firing and an all-zones autotune both come through here, once. The zones averaged are this run's. */
-    if (s_exec.klog.temp_dc == NULL) ktl_init(&s_exec.klog, s_exec.klog_temp, s_exec.klog_set); /* a harness that built s_exec without profile_executor_start() */
+    if (s_exec.klog.temp_dc == NULL) ktl_init_rows(&s_exec.klog, s_exec.klog_temp, s_exec.klog_set, s_exec.klog_row); /* a harness that built s_exec without profile_executor_start() */
     ktl_start(&s_exec.klog, profile_executor_mono_s(), KTL_FIRING);
     s_exec.klog_mask = KLOG_MASK_SET;
+    s_exec.klog_rows_mask = 0;
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
-        if (s_exec.zones[zi].active) s_exec.klog_mask |= (uint8_t)(1u << zi);
+        if (s_exec.zones[zi].active) { s_exec.klog_mask |= (uint8_t)(1u << zi); s_exec.klog_rows_mask |= (uint8_t)(1u << zi); }
     }
     s_exec.klog_live_c = NAN;
+    memset(&s_exec.klog_acc, 0, sizeof(s_exec.klog_acc));
 
     /* Ask the safety processor to permit heating -- i.e. close K4. THE fix
      * of 2026-08-29: this call did not exist, so every firing this firmware

@@ -501,8 +501,11 @@ size_t dashboard_json_format_exec_status(char *json, size_t cap, const profile_e
                                          const char *total_planned, uint32_t elapsed_s, const char *remaining, bool remaining_is_estimate,
                                          const char *plan_ahead, const profile_exec_weak_release_t *wrp, const run_state_record_t *rec, bool rec_interrupted,
                                          const char *rec_phase, uint8_t trim_mask, uint8_t trim_why, uint8_t trim_zone,
-                                         const char *(*cone_label)(int cone_index), bool autotune_active, uint32_t at_hold_max_left_s, uint32_t at_relay_need_s)
+                                         const char *(*cone_label)(int cone_index), bool autotune_active, uint32_t at_hold_max_left_s, uint32_t at_relay_need_s,
+                                         const char *runs_json, float at_test_c)
 {
+    char at_test_text[16];
+    if (isfinite(at_test_c)) snprintf(at_test_text, sizeof(at_test_text), "%.1f", (double)at_test_c); else snprintf(at_test_text, sizeof(at_test_text), "null");
     char name_escaped[sizeof(st->profile_name) * 2 + 1];
     json_escape(st->profile_name, name_escaped, sizeof(name_escaped));
     char reason_escaped[sizeof(st->fault_reason) * 2 + 1];
@@ -517,7 +520,7 @@ size_t dashboard_json_format_exec_status(char *json, size_t cap, const profile_e
         "\"ramp_dwell_credit_applied_s\":%.2f,"
         "\"fault_reason\":\"%s\",\"pause_reason\":\"%s\",\"fault_guard\":%u,\"mode_state_fault_latched\":%s,"
         "\"mode_state_violation_count\":%lu,\"zone_blocked_mask\":%u,\"autotune_active\":%s,\"at_hold_max_left_s\":%lu,\"at_relay_need_s\":%lu,"
-        "\"total_planned_s\":%s,\"elapsed_s\":%lu,\"remaining_s\":%s,\"remaining_is_estimate\":%s,\"plan_ahead\":%s,",
+        "\"total_planned_s\":%s,\"elapsed_s\":%lu,\"remaining_s\":%s,\"remaining_is_estimate\":%s,\"plan_ahead\":%s,\"runs\":%s,\"at_test_c\":%s,",
         state_name, st->profile_id, name_escaped, st->zone_mask, st->segment_index,
         st->segment_count, st->dwelling ? "true" : "false", (double)st->target_c,
         (unsigned long)st->segment_elapsed_s, (unsigned long)st->dwell_remaining_s,
@@ -527,7 +530,7 @@ size_t dashboard_json_format_exec_status(char *json, size_t cap, const profile_e
         st->mode_state_fault_latched ? "true" : "false", (unsigned long)st->mode_state_violation_count,
         (unsigned)st->zone_blocked_mask, autotune_active ? "true" : "false", (unsigned long)at_hold_max_left_s, (unsigned long)at_relay_need_s,
         total_planned, (unsigned long)elapsed_s, remaining, remaining_is_estimate ? "true" : "false",
-        plan_ahead != NULL ? plan_ahead : "null");
+        plan_ahead != NULL ? plan_ahead : "null", runs_json != NULL && runs_json[0] != '\0' ? runs_json : "[]", at_test_text);
     size_t o = (n < 0 || (size_t)n >= cap) ? cap - 1 : (size_t)n;
     /* last_run BEFORE the zones array on purpose: the zones array is the unbounded-ish one, so a verbose fault can never be what drops it. */
     if (o < cap - 1) o = dashboard_exec_append_weak_release_json(json, cap, o, wrp);

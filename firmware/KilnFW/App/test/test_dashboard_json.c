@@ -34,6 +34,8 @@ int g_test_count = 0;
 
 #include "../drivers/http/dashboard_json.c"
 #include "../drivers/safety/safety_trip_words.h"
+#include "../drivers/control/cooling_estimate.h" /* COOLING: the "cooling" object in the status worst case */
+#include "../drivers/control/run_kinds.h" /* COOLING M1 */
 
 // ---------------------------------------------------------------------------
 // Small helpers: fill a profile_exec_status_t with the WORST-CASE field
@@ -1170,6 +1172,26 @@ static bool render_worst_case_status_json(char *json, size_t cap, size_t channel
         STATUS_APPEND(",\"cfg_fs_format_reason\":\"%s\"", why);
     }
 
+    /* COOLING: the "cooling" object at its widest, produced by the REAL writer (cooling_report_json). */
+    {
+        cooling_report_t cr;
+        memset(&cr, 0, sizeof(cr));
+        cr.info.state = COOLING_COOLING;
+        cr.info.sensor = 2;
+        cr.info.rate_valid = true;
+        cr.info.rate_c_per_h = 192000.0f;
+        cr.info.eta_valid = true;
+        cr.info.eta_s = COOLING_ETA_MAX_S;
+        cr.info.hot_c = -300.0f;
+        cr.info.safe_c = 148.9f;
+        cr.src = 2;
+        for (int i = 0; i < COOLING_TBL_N; i++) cr.tbl_s[i] = COOLING_ETA_MAX_S;
+        char cj[COOLING_JSON_MAX];
+        const size_t cn = cooling_report_json(&cr, cj, sizeof(cj));
+        TEST_CHECK(cn > 0 && cn < COOLING_JSON_MAX, "the cooling object fits COOLING_JSON_MAX at its widest");
+        STATUS_APPEND("%s", cj);
+    }
+
     if (extra_field) {
         /* A plausible future field of the same shape/width as the real
          * flush_last_us/flush_max_us/flush_count trio this endpoint already
@@ -1862,8 +1884,18 @@ static size_t whole_doc_render(char *json, size_t cap, bool faulted, size_t *out
     plan_ahead[pa++] = '[';
     for (int pi = 0; pi < 25; pi++) pa += (size_t)snprintf(plan_ahead + pa, sizeof plan_ahead - pa, "%s[4294967295,-1234.5]", pi ? "," : "");
     plan_ahead[pa++] = ']'; plan_ahead[pa] = '\0';
+    char runs[RUNK_JSON_MAX]; /* COOLING M1: the worst case, 32 pairs of 10-digit seconds, and the autotune test temperature at full width */
+    {
+        runk_list_t rl;
+        runk_clear(&rl);
+        rl.n = RUNK_MAX;
+        for (unsigned ri = 0; ri < RUNK_MAX; ri++) { rl.e[ri].kind = (uint8_t)(ri % 4u); rl.e[ri].s = 4294967295u; }
+        TEST_CHECK(runk_json(&rl, runs, sizeof runs) > 0, "the worst-case run list fits RUNK_JSON_MAX");
+    }
     size_t n = dashboard_json_format_exec_status(json, cap, &st, faulted ? "faulted" : "running", "-9223372036854775808", 0xFFFFFFFFu,
-                                                 "-9223372036854775808", true, plan_ahead, &wr, &rec, true, "interrupted", 255, 255, 255, fake_cone_label, true, 4294967295u, 4294967290u);
+                                                 "-9223372036854775808", true, plan_ahead, &wr, &rec, true, "interrupted", 255, 255, 255, fake_cone_label, true, 4294967295u, 4294967290u,
+                                                 runs, -1234.5f);
+    TEST_CHECK(strstr(json, "\"runs\":[0,4294967295,1,4294967295,") != NULL && strstr(json, "\"at_test_c\":-1234.5,") != NULL, "COOLING M1/M3: runs and at_test_c are in the fixed part, at full width");
     dashboard_json_set_witness_extra(NULL);
     TEST_CHECK(strstr(json, "\"zone_blocked_mask\":") != NULL && strstr(json, ",\"at_hold_max_left_s\":4294967295,\"at_relay_need_s\":4294967290,") != NULL, "ATDWELL-A: the public exec document carries the hold's latest end and testing time (the worst case, 10 digits each, still fits the measured budget)");
     size_t zc = 0;
@@ -1934,7 +1966,7 @@ static void test_exec_whole_document_worst_case_fits_buffer(void)
             TEST_CHECK(pa && pt && pa < pt && strstr(pa + 1, "\"autotune_active\"") == NULL, "autotune_active is a top-level key, once");
             static profile_exec_status_t idle; static char one[DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE];
             memset(&idle, 0, sizeof idle);
-            (void)dashboard_json_format_exec_status(one, sizeof one, &idle, "idle", "null", 0, "null", false, NULL, &(profile_exec_weak_release_t){0}, NULL, false, NULL, 0, 0, 0, fake_cone_label, false, 0u, 0u);
+            (void)dashboard_json_format_exec_status(one, sizeof one, &idle, "idle", "null", 0, "null", false, NULL, &(profile_exec_weak_release_t){0}, NULL, false, NULL, 0, 0, 0, fake_cone_label, false, 0u, 0u, NULL, NAN);
             TEST_CHECK(strstr(one, "\"autotune_active\":false,") != NULL && json_looks_complete(one), "no autotune: autotune_active is false and the document is complete");
         }
         { /* the page reads st.witness.hold_clock: the key must sit INSIDE the witness object of the whole document, once, before its zones[] */

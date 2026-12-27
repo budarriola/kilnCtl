@@ -643,6 +643,9 @@ void autotune_engine_compute_rga(const autotune_coupling_matrix_t *m, autotune_r
  * RELAY_APPROACH/RELAY_CYCLING (relay method). Both methods hold the zone's
  * relay authority for exactly as long as this is true. */
 bool autotune_engine_is_active(void);
+/* COOLING: the same answer without the lock (one aligned word read, no RTOS call), for the once-a-second cooling observer in the executor task, which
+ * must never wait on s_at.lock. At most one refresh stale; nothing may ACT on it (use autotune_engine_is_active()). */
+bool autotune_engine_is_active_unlocked(void);
 
 /* The same est_remaining_s autotune_engine_get_status() reports (one source), without the big status copy.
  * While an all-zones run is in progress: the estimate, 0 when it has none yet (a finite, never negative number).
@@ -652,6 +655,11 @@ float autotune_engine_get_est_remaining_s(void);
 /* ATDWELL-A (public monitoring): the two figures of the all-zones hold's sentence besides est_remaining_s, for the public part of GET /api/profile_exec (profile 255):
  * max_left_s = seconds to the hold's latest end, relay_need_s = the testing time the engine predicts. Both 0 outside the hold and when no all-zones run is in progress. */
 void autotune_engine_get_hold_times_s(uint32_t *max_left_s, uint32_t *relay_need_s);
+
+/* COOLING M3 (public monitoring): the all-zones run's test temperature in C: where the climb ended once it did (az_t_test_c), else the stated one
+ * (az_t_stated_c, the default when the field was blank). NAN outside an all-zones run or when none is known. Unlocked display read like
+ * autotune_engine_get_hold_times_s(). */
+float autotune_engine_get_test_c(void);
 
 /* True if an autotune run is currently SETTLING/STEPPING on zone_index
  * specifically -- profile_executor_run() checks this per zone (TODO.md

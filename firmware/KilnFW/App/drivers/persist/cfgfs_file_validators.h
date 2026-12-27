@@ -17,6 +17,7 @@ bool adaptive_tune_kibase_file_validate(const void *bytes, size_t len); /* ki_ba
 bool ramp_assist_cfg_file_validate(const void *bytes, size_t len);      /* ramp_assist.dat */
 bool time_sync_tz_file_validate(const void *bytes, size_t len);         /* tz.dat */
 bool energy_rates_cfg_file_validate(const void *bytes, size_t len);     /* energy_rates.dat */
+bool cooling_cfg_file_validate(const void *bytes, size_t len);          /* cooling.dat */
 bool aux_outputs_cfg_file_validate(const void *bytes, size_t len);      /* aux_out.dat */
 bool display_power_cfg_file_validate(const void *bytes, size_t len);    /* display_power.dat */
 bool profiles_builtin_hidden_file_validate(const void *bytes, size_t len); /* profiles/hidden.json */

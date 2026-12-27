@@ -98,7 +98,7 @@
  * weak_release, last_run, witness + hook, trim_drop, ct_drift, 3 zones, aux): 7431 B worst case (FAULTED; 7335 B RUNNING), so 4352 + 640 + 3 * 1024 = 8064 B (4416 + 640 + 3 * 1024 = 8128 B since 2026-12-20: hold_clock and hot_stop_zone / hot_stop_c grew the witness object past its 896 B sub-budget, now 960 B; heap, not internal RAM) ; the G12 `"ct_none":135,` key adds 14 B (7445 B worst case, inside the same sub-budgets)
  * leaves 633 B. The old 2816 fixed part (6528 B) dropped the third zone and the aux array. PSRAM heap (dashboard_exec_http.c): no internal
  * .bss and no task stack. */
-#define DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE (4672 + DASHBOARD_JSON_WITNESS_HOOK_BUDGET + DASHBOARD_JSON_PLAN_AHEAD_BUDGET + MAX31856_CHANNEL_COUNT * 1024) /* WP7b: +896 B for the witness object and trim_drop; WP10b: + the hook; stop package LOW-5: +256 B, two further packages add keys */
+#define DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE (5184 + DASHBOARD_JSON_WITNESS_HOOK_BUDGET + DASHBOARD_JSON_PLAN_AHEAD_BUDGET + MAX31856_CHANNEL_COUNT * 1024) /* WP7b: +896 B for the witness object and trim_drop; WP10b: + the hook; stop package LOW-5: +256 B, two further packages add keys */
 
 /* Aux on_time_s/switch_count (uint32, 10B each) add 49B per object, 4 x = ~200B;
  * the fixed part was raised 1344 -> 1920 to carry them. */
@@ -203,7 +203,8 @@
  * cfg_fs_format_reason can be 64 B longer. PSRAM-allocated. */
 /* 2026-11-29: 5888 -> 6016 (+128). Each channel no zone owns now carries ",\"unassigned\":true" (19 B,
  * only when true); the worst case (every channel unassigned) left 42 B. PSRAM-allocated. */
-#define DASHBOARD_JSON_STATUS_BUF_SIZE 6016
+/* 2026-12-26: 6016 -> 6272 (+256). COOLING: the "cooling" object, COOLING_JSON_MAX (224) B worst case. PSRAM-allocated. */
+#define DASHBOARD_JSON_STATUS_BUF_SIZE 6272
 
 /* Spare-relay WP-6: /api/status's `"aux":[...]` block, one object per ENABLED
  * aux output (an empty array when none): `{"relay":N,"on":b,"source":"s"}`,
@@ -297,7 +298,10 @@ size_t dashboard_json_format_exec_status(char *json, size_t cap, const profile_e
                                          const char *total_planned, uint32_t elapsed_s, const char *remaining, bool remaining_is_estimate,
                                          const char *plan_ahead, const profile_exec_weak_release_t *wrp, const run_state_record_t *rec, bool rec_interrupted,
                                          const char *rec_phase, uint8_t trim_mask, uint8_t trim_why, uint8_t trim_zone,
-                                         const char *(*cone_label)(int cone_index), bool autotune_active, uint32_t at_hold_max_left_s, uint32_t at_relay_need_s);
+                                         const char *(*cone_label)(int cone_index), bool autotune_active, uint32_t at_hold_max_left_s, uint32_t at_relay_need_s,
+                                         const char *runs_json, float at_test_c);
+/* COOLING M1/M3 (public, ~430 B and ~20 B worst case): runs_json = "[kind,seconds,...]" what the firing did (profile_executor_get_run_kinds_json(); NULL = "[]"),
+ * at_test_c = the all-zones autotune's test temperature in C (NaN = none: null). Both follow plan_ahead in the fixed part (fixed part raised 4672 -> 5184 B). */
 /* autotune_active (public, ~24 B): an all-zones autotune is active in ANY phase (bring-up, relay phase with the executor IDLE, hand-over, firing). The handler passes
  * the lock-free engine read; false never proves there is no run, only that no autotune was seen. */
 /* ATDWELL-A: at_hold_max_left_s / at_relay_need_s (public, ~50 B): the all-zones hold's latest end and predicted testing time, 0 outside the hold, so the logged-out dashboard shows the same

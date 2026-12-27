@@ -148,6 +148,8 @@ V4_COUPLING_KEY_PREFIX = "coupling_c"
 ADDITIVE_TOP_LEVEL_KEYS = ("relay_cycles", "unit", "ramp_assist", "display_power",
                            "hidden_builtin_profiles", "tz", "relay_names", "stale_or_unknown_stores",
                            "ramp_assist_stretch_max_pct", "witness_offsets", "tc_suspect", "kiln_volume_l",
+                           # COOLING (2026-12-26): the safe opening temperature, tenths of a degree C, carried verbatim.
+                           "cooling_safe_open_dc",
                            # ROADMAP COST r1: the electricity rate schedule object (GET /api/rates shape), carried verbatim.
                            "energy_rates")
 
@@ -171,6 +173,8 @@ KNOWN_ADDITIVE_ZONE_KEYS = frozenset({
     # 2026-12-21 wizsize: the TOP-LEVEL kiln inside volume in liters (ADDITIVE_TOP_LEVEL_KEYS carries it); listed here only because the
     # mirror-drift check's extraction does not tell a zone key from a top-level key in the same file.
     "kiln_volume_l",
+    # COOLING (2026-12-26): top-level as well, listed here for the same reason.
+    "cooling_safe_open_dc",
     # Group 3: a zone's index into the top-level timing_profiles[] bundle,
     # and the bundle's own per-entry field vocabulary (the mirror-drift
     # check's extraction regex does not distinguish a per-zone key from a

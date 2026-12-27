@@ -341,7 +341,9 @@
     var d = new Date(now.getTime() + Math.round(r) * 1000);
     var clock = window.kcClock12(d.getHours() * 60 + d.getMinutes());
     var sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
-    return (sameDay ? '' : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()] + ' ') + clock;
+    var far = d.getTime() - now.getTime() > 5 * 86400000; // from 6 days on a weekday alone is ambiguous: add the date
+    var day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()] + (far ? ' ' + d.getDate() + ' ' + ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()] : '');
+    return (sameDay ? '' : day + ' ') + clock;
   };
   // "13 h 24 min left, done around 7:35 AM" (the caller marks it as an estimate). '' when the remaining time is unknown.
   window.kcLeftText = function (remainingS, nowMs) {

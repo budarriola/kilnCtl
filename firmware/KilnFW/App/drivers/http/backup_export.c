@@ -47,6 +47,7 @@
 #include "tc_suspect_store.h" /* top-level "tc_suspect" suspect-thermocouple latch (decision 70) */
 #include "witness_offsets_store.h" /* top-level "witness_offsets" learned cone offsets */
 #include "aux_outputs_cfg.h" /* top-level "aux_outputs" array (spare-relay on/off outputs) */
+#include "cooling_cfg.h" /* top-level "cooling_safe_open_dc" (COOLING) */
 #include "display_power_cfg.h" /* top-level "display_power" object */
 #include "profiles_builtin.h" /* top-level "hidden_builtin_profiles" array */
 #include "ramp_assist_cfg.h" /* top-level "ramp_assist" bool */
@@ -323,6 +324,8 @@ static BACKUP_EXPORT_NOINLINE void backup_export_prefs(backup_stream_t *s)
                          (unsigned)display_power_cfg_timeout_setting(),
                          display_power_cfg_keep_on_while_firing() ? "true" : "false",
                          display_power_cfg_display_on_error() ? "true" : "false");
+    /* COOLING: the safe opening temperature, tenths of a degree C (the unit-free stored value). */
+    backup_stream_printf(s, ",\"cooling_safe_open_dc\":%d", (int)cooling_cfg_safe_open_dc());
     backup_stream_printf(s, ",\"hidden_builtin_profiles\":[");
     bool first = true;
     for (size_t i = 0; i < g_builtin_profile_count; i++) {

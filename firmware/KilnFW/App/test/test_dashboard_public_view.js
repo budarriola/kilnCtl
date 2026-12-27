@@ -294,7 +294,7 @@ const flush = async () => { for (let i = 0; i < 20; i++) await new Promise((r) =
     t.sb.drawDutyTicks({ ctx, cssW: 360, padR: 46, padT: 10, plotH: 200, muted: '#888', border: '#ccc' });
     const texts = ops.filter((o) => o.indexOf('text:') === 0);
     assert(texts.length === 6 && texts[0] === 'text:0%@318,210' && texts[5] === 'text:100%@318,18' && ops.filter((o) => o === 'stroke').length === 6 && ops.indexOf('font:10px sans-serif') >= 0, 'WEBAT L7: 6 short tick marks and 6 labels right of the plot (x = cssW - padR + 4), same 10px font as the temperature labels, no grid lines');
-    assert((MAIN.match(/drawDutyTicks\(g\);/g) || []).length === 2 && !/fillText\(fmtDutyPct\(1\)/.test(MAIN), 'WEBAT L7: both the history chart and the autotune chart draw the duty ticks');
+    assert((MAIN.match(/drawDutyTicks\(g\);/g) || []).length === 3 && !/fillText\(fmtDutyPct\(1\)/.test(MAIN), 'WEBAT L7: the history chart, the autotune chart and the whole-firing chart draw the duty ticks');
   }
   // ---- fix round 2: every duty tick sits at the trace's own y for that duty; 0 % at the plot bottom, 100 % at the top
   {

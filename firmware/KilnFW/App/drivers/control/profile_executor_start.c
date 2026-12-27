@@ -27,7 +27,7 @@ esp_err_t profile_executor_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo
                                   SafetyLinkClass *safety_or_null)
 {
     memset(&s_exec, 0, sizeof(s_exec));
-    ktl_init(&s_exec.klog, s_exec.klog_temp, s_exec.klog_set); /* LCDIDLE: the always-on kiln temperature log starts empty */
+    ktl_init_rows(&s_exec.klog, s_exec.klog_temp, s_exec.klog_set, s_exec.klog_row); /* LCDIDLE: the always-on kiln temperature log starts empty */
     s_exec.witness_seg = WITNESS_REC_SEG_NONE; /* WP7a: .bss is zero, "no witness segment" is 0xFF */
     witness_rec_reset(&s_exec.witness, false, 0);
     s_exec.io = io_or_null;

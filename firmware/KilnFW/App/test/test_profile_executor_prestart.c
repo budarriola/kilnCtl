@@ -23621,6 +23621,59 @@ static void test_elapsed_accumulates_ms_without_rounding_loss(void)
     TEST_CHECK(sec == 5 && rem == 0, "negative / NaN dt adds nothing");
 }
 
+/* COOLING M1: the run-length list of what the firing did, through the REAL task tick. Heating (also the setpoint's climb), hold, cooling (also the
+ * ramp-lock wait of a falling segment), pauses not counted, the list kept after a stop, cleared by the next start. */
+static runk_kind_t cooling_kind_at(unsigned i) { return (runk_kind_t)s_runk.e[i].kind; }
+static void test_cooling_run_kinds_through_the_tick(void)
+{
+    TEST_SECTION("COOLING M1: the executor keeps what the firing did (heating, hold, cooling), pauses are not counted, the list survives a stop");
+    profile_t p;
+    memset(&p, 0, sizeof(p));
+    p.zone_mask = 0x01;
+    p.segment_count = 2;
+    p.segments[0] = zone_ramp_seg(305.0f, 100.0f, 1); /* 180 s of heating from the 300 C start, a 1 min hold */
+    p.segments[1] = zone_ramp_seg(150.0f, 600.0f, 0); /* a fall the zone (held at 305) never follows: the ramp-lock wait, counted as cooling */
+    warm_start_test_setup(&p, 300.0f);
+    aux_test_reset_stubs();
+    memset(g_stub_relay_mask, 0, sizeof(g_stub_relay_mask));
+    g_stub_relay_mask[0] = 0x01;
+    g_stub_thermo_count = 1;
+    char err[128] = {0};
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "a run starts");
+    TEST_CHECK(s_runk.n == 0, "the list starts empty");
+    for (int i = 0; i < 60; i++) wp11_step_tick(300.0f);
+    TEST_CHECK(s_runk.n == 1 && cooling_kind_at(0) == RUNK_HEAT && s_runk.e[0].s >= 58u && s_runk.e[0].s <= 61u, "60 s into the ramp up: one heating entry of about 60 s");
+    for (int i = 0; i < 400 && !(s_exec.segment_index == 0 && s_exec.dwelling); i++) wp11_step_tick(305.0f);
+    for (int i = 0; i < 30; i++) wp11_step_tick(305.0f);
+    TEST_CHECK(s_runk.n == 2 && cooling_kind_at(1) == RUNK_HOLD && s_runk.e[1].s >= 28u, "the dwell is a hold entry");
+    const uint32_t before_pause = runk_total_s(&s_runk);
+    TEST_CHECK(profile_executor_pause(), "pause");
+    for (int i = 0; i < 20; i++) aux_test_run_task_ticks(1);
+    TEST_CHECK(runk_total_s(&s_runk) == before_pause, "a pause is not counted (20 s paused: the total did not move)");
+    TEST_CHECK(profile_executor_resume(), "resume");
+    for (int i = 0; i < 90 && s_exec.segment_index == 0; i++) wp11_step_tick(305.0f);
+    for (int i = 0; i < 60; i++) wp11_step_tick(305.0f);
+    TEST_CHECK(s_exec.segment_index == 1 && s_runk.n == 3 && cooling_kind_at(2) == RUNK_COOL && s_runk.e[2].s >= 50u,
+               "the falling segment (also while the ramp-lock waits for the zone) is a cooling entry");
+    {
+        char js[RUNK_JSON_MAX];
+        const size_t jn = profile_executor_get_run_kinds_json(js, sizeof js);
+        TEST_CHECK(jn > 8 && strncmp(js, "[0,", 3) == 0 && strstr(js, ",1,") != NULL && strstr(js, ",2,") != NULL && js[jn - 1] == ']', "the getter renders the list as [kind,seconds,...]");
+    }
+    const uint32_t total_at_stop = runk_total_s(&s_runk);
+    TEST_CHECK(total_at_stop >= s_exec.total_elapsed_s - 2u && total_at_stop <= s_exec.total_elapsed_s + 2u, "the list's total is the run's elapsed time (pauses out)");
+    profile_executor_halt();
+    TEST_CHECK(s_runk.n == 3 && runk_total_s(&s_runk) == total_at_stop, "kept after a stop (for the page)");
+    for (int i = 0; i < 20; i++) aux_test_run_task_ticks(1);
+    TEST_CHECK(runk_total_s(&s_runk) == total_at_stop, "an ended run adds nothing");
+    warm_start_test_setup(&p, 300.0f);
+    aux_test_reset_stubs();
+    g_stub_thermo_count = 1;
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)) && s_runk.n == 0, "the next start clears the list");
+    profile_executor_halt();
+    s_exec.state = PROFILE_EXEC_IDLE;
+}
+
 static void run_test_aux_wp3(void)
 {
     test_aux_start_control_run_succeeds();
@@ -23646,6 +23699,7 @@ static void run_test_aux_wp3(void)
     test_aux_handoff_write_failure_sets_pending();
     test_aux_status_reports_claimed_aux();
     test_aux_off_pending_retried_by_task_loop();
+    test_cooling_run_kinds_through_the_tick();
     test_aux_fault_drop_via_task_tick();
     test_monitor_only_zone_tick_wiring();
     test_guard_trip_tick_never_writes_relay_on_first();
@@ -27083,7 +27137,8 @@ static void klog_feed_at(uint32_t sec, float c0, float c1, float c2)
 static void klog_reset(void)
 {
     g_test_stub_tick = (TickType_t)1000u * (TickType_t)configTICK_RATE_HZ;
-    ktl_init(&s_exec.klog, s_exec.klog_temp, s_exec.klog_set);
+    ktl_init_rows(&s_exec.klog, s_exec.klog_temp, s_exec.klog_set, s_exec.klog_row);
+    memset(&s_exec.klog_acc, 0, sizeof(s_exec.klog_acc));
     s_exec.klog_mask = 0;
     s_exec.klog_live_c = NAN;
     g_stub_engine_active = false;
@@ -27304,6 +27359,190 @@ static void test_lcdidle_klog_autotune(void)
     klog_run_cleanup();
 }
 
+static void test_webgraphc_rows(void)
+{
+    TEST_SECTION("WEBGRAPH-C: the per-zone rows ride the log -- epoch, phases (firing, autotune, relay check, cooling), mean duty, guard, refused start, run after autotune");
+    char err[160] = {0};
+    ktl_snapshot_t *snap = (ktl_snapshot_t *)malloc(sizeof(*snap));
+    TEST_CHECK(snap != NULL, "snapshot buffer");
+    if (!snap) return;
+    klog_run_setup(0x03, 50.0f, 50.0f, 50.0f);
+    klog_feed_at(1000, 500.0f, 600.0f, 100.0f);
+    TEST_CHECK(profile_executor_kiln_log_snapshot(snap) && snap->count == 1u && snap->row[0].phase == KTL_PH_IDLE && !snap->firing, "no firing: a live epoch, phase 0");
+    TEST_CHECK(snap->row[0].duty[0] == KTL_DUTY_NONE && snap->row[0].zmask == 0x07u, "no run: no duty, every configured zone in the row");
+    const uint64_t live_epoch = snap->epoch;
+
+    g_test_stub_tick = (TickType_t)2000u * (TickType_t)configTICK_RATE_HZ;
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "firing starts");
+    (void)profile_executor_kiln_log_snapshot(snap);
+    TEST_CHECK(snap->epoch != live_epoch && snap->count == 0u && snap->firing, "a new firing is a new epoch, empty");
+    const uint64_t fire_epoch = snap->epoch;
+    s_exec.zones[0].duty = 0.2f; s_exec.zones[1].duty = 1.0f;
+    s_exec.zones[1].guard_state.reason = (thermal_guard_trip_t)2;
+    klog_feed_at(2000, 500.0f, 600.0f, 100.0f); /* slot 0: one tick */
+    s_exec.zones[1].guard_state.reason = (thermal_guard_trip_t)0;
+    g_test_stub_tick = (TickType_t)2010u * (TickType_t)configTICK_RATE_HZ;
+    (void)kiln_log_feed_due(); /* a tick inside slot 1 at duty 0.2 */
+    s_exec.zones[0].duty = 0.6f;
+    klog_feed_at(2030, 500.0f, 600.0f, 100.0f); /* and the sample tick at 0.6 -> mean 0.4 */
+    s_exec.zones[0].duty = 0.0f;
+    klog_feed_at(2060, 510.0f, 610.0f, 100.0f);
+    (void)profile_executor_kiln_log_snapshot(snap);
+    TEST_CHECK(snap->count == 3u && snap->epoch == fire_epoch && snap->row[0].phase == KTL_PH_FIRING, "firing: phase 1, same epoch");
+    TEST_CHECK(snap->row[0].duty[0] == 20u && snap->row[1].duty[0] == 40u && snap->row[2].duty[0] == 0u && snap->row[1].duty[1] == 100u,
+               "duty is the mean of the ticks in the slot (0.2 and 0.6 -> 40 %), per slot");
+    TEST_CHECK(snap->row[0].guard[1] == 2u && snap->row[0].guard[0] == 0u && snap->row[1].guard[1] == 0u, "a guard code seen inside the slot is kept for it");
+    TEST_CHECK(snap->row[0].z_dc[0] == 5000 && snap->row[0].z_dc[1] == 6000 && snap->row[0].zmask == 0x03u && snap->row[0].duty[2] == KTL_DUTY_NONE,
+               "zone temperatures and the run's zone mask; the unfired zone has no duty");
+    CHECK_FIN_NEAR(ktl_set_at(&s_exec.klog, 0.0f), s_exec.target_c, 0.51f, "the setpoint is the log's own");
+
+    /* a refused start leaves the log intact */
+    s_exec.state = PROFILE_EXEC_DONE;
+    s_test_heat_zone_claim_refused = true;
+    g_test_stub_tick = (TickType_t)2500u * (TickType_t)configTICK_RATE_HZ;
+    TEST_CHECK(!profile_executor_run(0, err, sizeof(err)), "a late-refused start");
+    (void)profile_executor_kiln_log_snapshot(snap);
+    TEST_CHECK(snap->epoch == fire_epoch && snap->count == 3u && snap->row[1].duty[0] == 40u, "refused start: epoch, count and rows intact");
+    s_test_heat_zone_claim_refused = false;
+
+    /* cooling after the end */
+    klog_feed_at(2090, 800.0f, 700.0f, 100.0f);
+    (void)profile_executor_kiln_log_snapshot(snap);
+    TEST_CHECK(snap->count == 4u, "the cooling is added");
+    TEST_CHECK(snap->row[snap->count - 1u].phase == KTL_PH_COOLING && snap->row[snap->count - 1u].duty[0] == KTL_DUTY_NONE, "after the end: phase 4, no duty");
+    klog_run_cleanup();
+
+    /* all-zones autotune: run (2), relay check (3), then cooling (4) */
+    profile_t p;
+    profile_exec_at_cfg_t cfg;
+    e3g_profile(&p);
+    e3g_cfg(&cfg);
+    e3g_model_off();
+    warm_start_test_setup(&p, 50.0f);
+    g_stub_thermo_count = 3;
+    klog_reset();
+    g_test_stub_tick = (TickType_t)3000u * (TickType_t)configTICK_RATE_HZ;
+    g_stub_allzones_active = true;
+    g_stub_engine_active = true;
+    s_klog_prev_engine = false;
+    TEST_CHECK(profile_executor_run_autotune(&p, &cfg, err, sizeof(err)), "autotune starts");
+    klog_feed_at(3000, 22.0f, NAN, NAN);
+    s_exec.state = PROFILE_EXEC_IDLE; /* relay check: executor idle, board lock held */
+    klog_feed_at(3030, 22.0f, NAN, NAN);
+    s_exec.at_board_lock = false;
+    g_stub_engine_active = false;
+    klog_feed_at(3060, 22.0f, NAN, NAN);
+    (void)profile_executor_kiln_log_snapshot(snap);
+    TEST_CHECK(snap->count == 3u && snap->row[0].phase == KTL_PH_AUTOTUNE && snap->row[1].phase == KTL_PH_RELAY_CHECK && snap->row[2].phase == KTL_PH_COOLING,
+               "autotune: 2, then relay check 3, then cooling 4");
+    const uint64_t at_epoch = snap->epoch;
+    klog_run_cleanup();
+
+    /* a run after the autotune: a new epoch, nothing of the autotune's rows */
+    klog_run_setup(0x01, 50.0f, 50.0f, 50.0f);
+    ktl_start(&s_exec.klog, 2000u, KTL_FIRING);
+    g_test_stub_tick = (TickType_t)4000u * (TickType_t)configTICK_RATE_HZ;
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "a firing after the autotune");
+    klog_feed_at(4000, 100.0f, NAN, NAN);
+    (void)profile_executor_kiln_log_snapshot(snap);
+    TEST_CHECK(snap->epoch != at_epoch && snap->count == 1u && snap->row[0].phase == KTL_PH_FIRING, "new epoch, first row is the firing's");
+    klog_run_cleanup();
+    free(snap);
+}
+
+static void test_webgraphc_fix_round(void)
+{
+    TEST_SECTION("WEBGRAPH-C fix round: M1 guard code of the ending trip, L1 cooling row without duty, L3 faulted zone keeps its curve, L4 phase/monitor/clear rules");
+    char err[160] = {0};
+    ktl_snapshot_t *snap = (ktl_snapshot_t *)malloc(sizeof(*snap));
+    TEST_CHECK(snap != NULL, "snapshot buffer");
+    if (!snap) return;
+
+    /* M1: the trip that ends the firing (escalate_guard_trip -> FAULTED inside one tick) still leaves its code in the log */
+    klog_run_setup(0x03, 50.0f, 50.0f, 50.0f);
+    g_test_stub_tick = (TickType_t)2000u * (TickType_t)configTICK_RATE_HZ;
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "M1: firing starts");
+    s_exec.zones[0].duty = 0.5f; s_exec.zones[1].duty = 0.5f;
+    klog_feed_at(2000, 500.0f, 600.0f, 100.0f);
+    s_exec.zones[1].guard_state.reason = THERMAL_GUARD_TRIP_HEATING_FAILED;
+    TEST_CHECK(escalate_guard_trip(1, THERMAL_GUARD_TRIP_HEATING_FAILED, "zone 1 guard 1") && s_exec.state == PROFILE_EXEC_FAULTED, "M1: the production trip path ends the run (FAULTED)");
+    klog_feed_at(2030, 500.0f, 600.0f, 100.0f);
+    klog_feed_at(2060, 500.0f, 600.0f, 100.0f);
+    (void)profile_executor_kiln_log_snapshot(snap);
+    TEST_CHECK(snap->count == 3u && snap->row[1].guard[1] == (uint8_t)THERMAL_GUARD_TRIP_HEATING_FAILED && snap->row[1].guard[0] == 0u,
+               "M1: the first row after the trip carries the guard code of the tripped zone");
+    TEST_CHECK(snap->row[2].guard[1] == 0u && snap->row[0].guard[1] == 0u, "M1: only that row (collected once)");
+    klog_run_cleanup();
+
+    /* L1: a run that ends inside a slot leaves the first cooling row without duty */
+    klog_run_setup(0x01, 50.0f, 50.0f, 50.0f);
+    g_test_stub_tick = (TickType_t)2000u * (TickType_t)configTICK_RATE_HZ;
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "L1: firing starts");
+    s_exec.zones[0].duty = 0.5f;
+    klog_feed_at(2000, 500.0f, NAN, NAN);
+    g_test_stub_tick = (TickType_t)2010u * (TickType_t)configTICK_RATE_HZ;
+    (void)kiln_log_feed_due();
+    s_exec.state = PROFILE_EXEC_DONE;
+    klog_feed_at(2030, 480.0f, NAN, NAN);
+    (void)profile_executor_kiln_log_snapshot(snap);
+    TEST_CHECK(snap->count == 2u && snap->row[1].phase == KTL_PH_COOLING && snap->row[1].duty[0] == KTL_DUTY_NONE, "L1: the first cooling row has phase 4 and no duty");
+    klog_run_cleanup();
+
+    /* L3 + monitor-only duty: a faulted zone with a good thermocouple keeps its curve, only the mean leaves it out */
+    klog_run_setup(0x07, 50.0f, 50.0f, 50.0f);
+    g_test_stub_tick = (TickType_t)2000u * (TickType_t)configTICK_RATE_HZ;
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "L3: firing starts");
+    s_exec.zones[1].faulted = true;
+    s_exec.zones[2].monitor_only = true;
+    s_exec.zones[0].duty = 0.3f; s_exec.zones[2].duty = 0.9f;
+    klog_feed_at(2000, 500.0f, 600.0f, 700.0f);
+    s_exec.state = PROFILE_EXEC_DONE;
+    klog_feed_at(2030, 480.0f, 580.0f, 680.0f);
+    (void)profile_executor_kiln_log_snapshot(snap);
+    CHECK_FIN_NEAR(ktl_temp_at(&s_exec.klog, 0.0f), 600.0f, 0.051f, "L3: the kiln mean leaves the faulted zone (500 and 700)");
+    TEST_CHECK(snap->row[0].z_dc[1] == 6000 && (snap->row[0].zmask & 0x02u) != 0u, "L3: the faulted zone keeps its temperature and its mask bit while the run lives");
+    TEST_CHECK(snap->row[1].z_dc[1] == 5800 && (snap->row[1].zmask & 0x02u) != 0u, "L3: and through the cooling");
+    TEST_CHECK(snap->row[0].duty[2] == KTL_DUTY_NONE && snap->row[0].duty[0] == 30u, "L4: a monitor-only zone has no duty");
+    klog_run_cleanup();
+
+    /* L4: an engine-only autotune is phase 2 */
+    klog_run_setup(0x01, 50.0f, 50.0f, 50.0f);
+    s_exec.state = PROFILE_EXEC_IDLE;
+    s_exec.at_run = false;
+    klog_feed_at(1000, 390.0f, NAN, NAN);
+    g_stub_allzones_active = false;
+    g_stub_engine_active = true;
+    klog_feed_at(1600, 390.0f, NAN, NAN);
+    klog_feed_at(1630, 391.0f, NAN, NAN);
+    (void)profile_executor_kiln_log_snapshot(snap);
+    TEST_CHECK(snap->count == 2u && snap->row[1].phase == KTL_PH_AUTOTUNE, "L4: an engine-only autotune row is phase 2");
+    klog_run_cleanup();
+
+    /* L4: run start clears the accumulator */
+    klog_run_setup(0x01, 50.0f, 50.0f, 50.0f);
+    s_exec.klog_acc.dsum[0] = 100.0f; s_exec.klog_acc.dn[0] = 5u; s_exec.klog_acc.g[0] = 3u;
+    g_test_stub_tick = (TickType_t)2000u * (TickType_t)configTICK_RATE_HZ;
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "L4: firing starts");
+    TEST_CHECK(s_exec.klog_acc.dn[0] == 0u && s_exec.klog_acc.g[0] == 0u && s_exec.klog_acc.dsum[0] == 0.0f, "L4: run start clears the duty and guard accumulator");
+    klog_run_cleanup();
+
+    /* L4: a missed slot has an empty row, never the older firing's data left in the buffer */
+    klog_reset();
+    ktl_start(&s_exec.klog, 1000u, KTL_FIRING);
+    ktl_row_t r;
+    ktl_row_clear(&r);
+    r.phase = KTL_PH_FIRING; r.duty[0] = 77u; r.w[0] = 1u; r.guard[0] = 4u; r.z_dc[0] = 1234; r.zmask = 1u;
+    for (uint32_t i = 0; i < 5u; i++) ktl_push_row(&s_exec.klog, 1000u + 30u * i, 100.0f, 100.0f, &r);
+    ktl_start(&s_exec.klog, 5000u, KTL_FIRING);
+    ktl_push_row(&s_exec.klog, 5000u, 100.0f, 100.0f, &r);
+    ktl_push_row(&s_exec.klog, 5090u, 100.0f, 100.0f, &r); /* slots 1 and 2 missed */
+    TEST_CHECK(s_exec.klog.count == 4u && s_exec.klog.row[1].phase == KTL_PH_NONE && s_exec.klog.row[1].duty[0] == KTL_DUTY_NONE && s_exec.klog.row[2].guard[0] == 0u
+               && s_exec.klog.row[2].zmask == 0u && s_exec.klog.row[2].z_dc[0] == KTL_GAP,
+               "L4: a missed slot's row is cleared, nothing of the earlier firing shows through");
+    klog_reset();
+    free(snap);
+}
+
 static void test_lcdidle_klog_wiring(void)
 {
     TEST_SECTION("LCDIDLE: source wiring -- one reading per tick, the start under the lock inside run(), no start from the feeder's peek");
@@ -27373,6 +27612,8 @@ static void run_test_lcdidle_klog(void)
     test_lcdidle_klog_stop_and_cooling();
     test_lcdidle_klog_zone_subset();
     test_lcdidle_klog_autotune();
+    test_webgraphc_rows();
+    test_webgraphc_fix_round();
     test_lcdidle_klog_wiring();
 }
 

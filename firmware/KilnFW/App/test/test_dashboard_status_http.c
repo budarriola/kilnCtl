@@ -106,6 +106,14 @@ void dashboard_get_status(dashboard_status_t *out)
     memcpy(out, &s_fake_status, sizeof(*out));
 }
 
+// COOLING: cooling_service_get() fake -- the "cooling" object is written by the REAL cooling_report_json() (cooling_estimate.c linked).
+#include "../drivers/control/cooling_service.h"
+static cooling_report_t s_fake_cooling;
+void cooling_service_get(cooling_report_t *out)
+{
+    *out = s_fake_cooling;
+}
+
 // ---- trivial fakes for every OTHER real function dashboard_status_get_
 // handler() actually calls (verified line by line against the handler body,
 // not against comment text naming these functions) -----------------------
@@ -847,8 +855,45 @@ static void test_status_j7_ride_fields(void)
     }
 }
 
+static void test_status_cooling_object_public_and_complete(void)
+{
+    TEST_SECTION("dashboard_status_get_handler -- the cooling object is on the public route, logged out, with every key the page reads");
+    httpd_req_t req;
+    web_auth_policy_t policy = { .web_enabled = true, .lcd_enabled = false,
+                                  .web_timeout_s = -1, .lcd_timeout_s = -1 };
+    TEST_CHECK(hal_kv_init_partition(NULL) == HAL_OK, "setup: init default nvs partition");
+    TEST_CHECK(web_auth_store_set_policy(&policy) == HAL_OK, "setup: policy persisted");
+    reset_fake_status_with_known_build_identity();
+    memset(&s_fake_cooling, 0, sizeof(s_fake_cooling));
+    s_fake_cooling.info.state = COOLING_COOLING;
+    s_fake_cooling.info.rate_valid = true;
+    s_fake_cooling.info.rate_c_per_h = 105.3f;
+    s_fake_cooling.info.eta_valid = true;
+    s_fake_cooling.info.eta_s = 22800u;
+    s_fake_cooling.info.hot_c = 412.3f;
+    s_fake_cooling.info.safe_c = 93.3f;
+    s_fake_cooling.src = COOLING_SRC_MEASURED;
+    s_fake_cooling.tbl_s[0] = 1000u;
+    stub_headers_reset();
+    memset(&req, 0, sizeof(req));
+    TEST_CHECK(dashboard_status_get_handler(&req) == ESP_OK, "cooling: handler returns ESP_OK");
+    TEST_CHECK(strstr(s_last_resp_body, "\"cooling\":{\"state\":2,\"sensor\":0,\"rate_c_h\":105.3,\"eta_s\":22800,\"hot_c\":412.3,\"safe_c\":93.3,\"src\":2,\"tbl_s\":[1000,") != NULL,
+               "cooling: the object is present for a caller with no session while web auth is on");
+    s_fake_cooling.info.state = COOLING_MEASURING;
+    s_fake_cooling.info.sensor = 2;
+    s_fake_cooling.info.rate_valid = false;
+    s_fake_cooling.info.eta_valid = false;
+    stub_headers_reset();
+    memset(&req, 0, sizeof(req));
+    TEST_CHECK(dashboard_status_get_handler(&req) == ESP_OK, "cooling measuring: handler returns ESP_OK");
+    TEST_CHECK(strstr(s_last_resp_body, "\"state\":1,\"sensor\":2,\"rate_c_h\":null,\"eta_s\":null") != NULL,
+               "cooling: measuring has no rate and no time (null), never a number; a missing sensor is published");
+    TEST_CHECK(strstr(s_last_resp_body, "\"cooling\"") < strrchr(s_last_resp_body, '}'), "cooling: inside the one JSON document");
+}
+
 static void run_test_dashboard_status_http(void)
 {
+    test_status_cooling_object_public_and_complete();
     test_status_unassigned_channel_flag();
     test_status_j7_ride_fields();
     test_status_swap_boot_fault_kind_not_truncated();

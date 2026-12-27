@@ -16,6 +16,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "boot_guard.h"
+#include "cooling_service.h" /* COOLING: the "cooling" object */
 
 #include "lvgl_port.h"
 #include "dashboard_json.h"
@@ -1099,6 +1100,18 @@ esp_err_t dashboard_status_get_handler(httpd_req_t *req)
             }
             APPEND(",\"cfg_fs_format_reason\":\"%s\"", why);
         }
+    }
+
+    /* COOLING (owner 2026-12-26): the cooling estimate, public like the rest of this route (the banner and the progress bar's cooling part
+     * show logged out too). At most COOLING_JSON_MAX bytes, counted in DASHBOARD_JSON_STATUS_BUF_SIZE. */
+    {
+        cooling_report_t cr;
+        cooling_service_get(&cr);
+        const size_t cn = cooling_report_json(&cr, json + o, DASHBOARD_STATUS_JSON_BUF_SIZE - o);
+        if (cn == 0) {
+            goto truncated;
+        }
+        o += cn;
     }
 
     APPEND("}");

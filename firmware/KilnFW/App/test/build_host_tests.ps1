@@ -243,6 +243,9 @@ try {
         (Join-Path $testDir "test_iter_tune.c"),
         (Join-Path $testDir "test_cone_table.c"),
         (Join-Path $testDir "test_heatwork_estimator.c"),
+        (Join-Path $testDir "test_cooling_estimate.c"),
+        (Join-Path $testDir "test_cooling_cfg.c"),
+        (Join-Path $testDir "test_run_kinds.c"),
         (Join-Path $testDir "test_witness_cone.c"),
         (Join-Path $testDir "test_weak_release.c"),
         (Join-Path $testDir "test_plateau_shape.c"),
@@ -300,6 +303,8 @@ try {
         (Join-Path $driversDir "control/pid.c"),
         (Join-Path $driversDir "control/cone_table.c"),
         (Join-Path $driversDir "control/heatwork_estimator.c"),
+        (Join-Path $driversDir "control/cooling_estimate.c"),
+        (Join-Path $driversDir "persist/cooling_cfg.c"),
         (Join-Path $driversDir "control/witness_cone.c"),
         (Join-Path $driversDir "control/profile_executor_weak_release.c"),
         (Join-Path $driversDir "control/autotune_allzones_ident.c"),
@@ -1065,6 +1070,8 @@ try {
             # stamps to the learned-offset store, and cfgfs_file_validate.c names its validator.
             "`"$(Join-Path $driversDir 'persist/witness_offsets_store.c')`" " +
             "`"$(Join-Path $driversDir 'persist/tc_suspect_store.c')`" " +
+            # COOLING: cfgfs_file_validate.c names cooling_cfg_file_validate().
+            "`"$(Join-Path $driversDir 'persist/cooling_cfg.c')`" " + "`"$(Join-Path $driversDir 'control/cooling_estimate.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'common/hal_status.c')`" " +
             "`"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`" " +
             # Owner request 2026-09-10: zones_http_post.c (#included above via
@@ -1831,7 +1838,7 @@ try {
     $cmd9 = "cl /I`"$dashStatusStubDir`" @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$dashStatusObjDir\\`" /Fe:`"$exe9`" " +
             "`"$(Join-Path $testDir 'test_dashboard_status_http.c')`" " +
-            "`"$(Join-Path $driversDir 'http/dashboard_json.c')`" " +
+            "`"$(Join-Path $driversDir 'http/dashboard_json.c')`" `"$(Join-Path $driversDir 'control/cooling_estimate.c')`" " +
             "`"$(Join-Path $driversDir 'safety/ct_leak_alarm.c')`" " +
             # touch_dev.c linked for REAL (not stubbed): /api/status's
             # touch_cal_supported value is produced by the production
@@ -2170,9 +2177,19 @@ try {
     $djObjDir = Join-Path $outDir "dj"
     New-Item -ItemType Directory -Force -Path $djObjDir | Out-Null
     $cmd15 = "cl @`"$hostTestsRsp`" /std:c11 " +
-            "/Fo:`"$djObjDir\\`" /Fe:`"$exe15`" `"$(Join-Path $testDir 'test_dashboard_json.c')`""
+            "/Fo:`"$djObjDir\\`" /Fe:`"$exe15`" `"$(Join-Path $testDir 'test_dashboard_json.c')`"" + " `"$(Join-Path $driversDir 'control/cooling_estimate.c')`""
 
     Invoke-HostTestExe -Name "dashboard_json" -ExePath $exe15 -BuildCmd $cmd15
+
+    # ---- test_cooling_service.c (COOLING fix round, L8): control/cooling_service.c is #included by the test (its statics are reached), the modules it
+    # calls are faked in the test; cooling_estimate.c and thermo_combine.c are the real ones. Own main, own executable.
+    $exeCsv = Join-Path $outDir "kilnctl_host_tests_cooling_service.exe"
+    $csvObjDir = Join-Path $outDir "csv"
+    New-Item -ItemType Directory -Force -Path $csvObjDir | Out-Null
+    $cmdCsv = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$csvObjDir\\`" /Fe:`"$exeCsv`" `"$(Join-Path $testDir 'test_cooling_service.c')`" `"$(Join-Path $driversDir 'control/cooling_estimate.c')`" `"$(Join-Path $driversDir 'control/thermo_combine.c')`""
+
+    Invoke-HostTestExe -Name "cooling_service" -ExePath $exeCsv -BuildCmd $cmdCsv
 
     # ---- test_telemetry_format.c: its own SIXTEENTH, separate executable ------
     # telemetry_format.c (firing/autotune telemetry line formatters,
@@ -4480,7 +4497,8 @@ try {
     # 130 -> 131: run_energy_http (cost-e2 GET /api/run_energy)
     # 131 -> 132: sim_ownerkiln (the owner's real kiln as a sim plant, replay gate against the Python replay and the log)
     # 132 -> 133: sim_ownerkiln2 (the second generation of that plant, refitted to the complete 2026-12-25/26 run)
-    $totalExpected = 133 - $script:tierSkipped.Count
+    # 133 -> 134: cooling_service (the cooling estimate behind the banner, scenario table and randomized test)
+    $totalExpected = 134 - $script:tierSkipped.Count
     if ($Only) {
         if ($script:onlySelected.Count -eq 0) {
             Write-Host "-Only '$Only' matched no host-test executable"

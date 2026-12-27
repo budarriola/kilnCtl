@@ -2263,6 +2263,11 @@ size_t autotune_engine_get_trace(autotune_sample_t *out, size_t start_index, siz
     return count;
 }
 
+bool autotune_engine_is_active_unlocked(void)
+{
+    return s_at.lock != NULL && state_is_running(s_at.state);
+}
+
 bool autotune_engine_is_active(void)
 {
     /* See autotune_begin_run_locked()'s guard comment above. */
@@ -2283,6 +2288,13 @@ void autotune_engine_get_hold_times_s(uint32_t *max_left_s, uint32_t *relay_need
     if (s_at.lock != NULL && s_at.state == AUTOTUNE_ENGINE_ALLZONES) m = s_at.az_dwell_max_left_s, r = s_at.az_relay_need_s;
     if (max_left_s != NULL) *max_left_s = m;
     if (relay_need_s != NULL) *relay_need_s = r;
+}
+
+float autotune_engine_get_test_c(void)
+{
+    if (s_at.lock == NULL || s_at.state != AUTOTUNE_ENGINE_ALLZONES) return NAN;
+    const float v = isfinite(s_at.az_t_test_c) ? s_at.az_t_test_c : s_at.az_t_stated_c;
+    return isfinite(v) && v > 0.0f ? v : NAN;
 }
 
 float autotune_engine_get_est_remaining_s(void)

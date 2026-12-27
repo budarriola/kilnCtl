@@ -128,7 +128,9 @@ function runColorGuard(src) {
 // series per enabled zone, disabled/faulted zones omitted, ASYMMETRIC
 // fixture so a transposed or off-by-one zone index fails rather than passes.
 // ---------------------------------------------------------------------------
-const ZONE_SAMPLING_SRC = extractRange(
+// WEBGRAPH review 2: the series go by zone through its thermo_mask (zoneActualC); the owner-identity mapping (zone N on channel N) keeps this fixture's meaning.
+const ZONE_MAP_STUB = 'var HISTORY_ZONE_COUNT = 3; var zonesCache = { zones: [{ thermo_mask: 1 }, { thermo_mask: 2 }, { thermo_mask: 4 }] }; function zoneLagC() { return 0; }\n';
+const ZONE_SAMPLING_SRC = ZONE_MAP_STUB + extractRange(
   'var CLIENT_ZONE_SAMPLE_MIN_INTERVAL_S = 5;', // pulls through pushCappedPoint's closing brace too
   '}'
 ) + '\n' + extractRange(
@@ -143,6 +145,9 @@ const ZONE_SAMPLING_SRC = extractRange(
 ) + '\n' + extractRange(
   'var firingZoneSeries = {};',
   'var wasFiringActive = false;'
+) + '\n' + extractRange(
+  'function zoneActualC(zi, st, data) {',
+  '}'
 ) + '\n' + extractRange(
   'function sampleFiringZoneTemps(data, st) {',
   '}'

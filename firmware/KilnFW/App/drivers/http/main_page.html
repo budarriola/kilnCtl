@@ -178,7 +178,7 @@
      area"), a DOM element after the <canvas> in source order is
      unambiguously below it -- unlike text drawn inside the canvas's own
      padding band, which reads as part of the chart image itself. */
-  #chartMeta { margin-top: 0.4em; }
+  #chartMeta { margin-top: 0.4em; min-height: 3.2em; } /* WEBGRAPH: the caption + legend keep their room, no layout jump when the view changes */
   /* Witness-cone icon (plan sec 6): one button holds every set, >= 44 px tall, theme variables only; under 400 px it sits on its own line below the legend. */
   #witnessConeIcon { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6em; min-height: 44px; margin-top: 0.3em; padding: 0.2em 0.6em;
                      background: var(--card-bg); color: var(--fg); border: 1px solid var(--border); border-radius: var(--ui-radius); cursor: pointer; }
@@ -214,7 +214,7 @@
      "100% done"; the no-total state skips the track/fill entirely and shows
      elapsed-only text, since a bar with no denominator has nothing honest
      to show as its fill amount. */
-  #progressWrap { margin-top: 0.6em; }
+  #progressWrap { margin: 0.6em 0; }
   .progress-track { height: 10px; border: 1px solid var(--border); border-radius: 999px;
                      background: var(--card-bg); overflow: hidden; }
   .progress-fill { height: 100%; background: var(--ok); width: 0%; }
@@ -229,6 +229,32 @@
   .progress-label { display: flex; justify-content: space-between; font-size: 0.8em;
                       color: var(--muted); margin-top: 0.3em; }
   .progress-label .estimate-tag { font-style: italic; }
+  /* COOLING (owner 2026-12-26): banner over the graph, whole-firing bar: red heating, yellow holds, blue cooling. Solid = done, pale = still to come. */
+  :root { --cb-heat: #c62828; --cb-hold: #e8b800; --cb-cool: #1f5fbf; --cb-heat-pale: rgba(198,40,40,.25); --cb-hold-pale: rgba(232,184,0,.4); --cb-cool-pale: rgba(31,95,191,.25); --cb-unk: #777; --cb-unk-pale: rgba(119,119,119,.25); }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --cb-heat: #ef6b64; --cb-hold: #ffd23f; --cb-cool: #5aa2f0; --cb-heat-pale: rgba(239,107,100,.3); --cb-hold-pale: rgba(255,210,63,.4); --cb-cool-pale: rgba(90,162,240,.3); --cb-unk: #aaa; --cb-unk-pale: rgba(170,170,170,.3); } }
+  :root[data-theme="dark"] { --cb-heat: #ef6b64; --cb-hold: #ffd23f; --cb-cool: #5aa2f0; --cb-heat-pale: rgba(239,107,100,.3); --cb-hold-pale: rgba(255,210,63,.4); --cb-cool-pale: rgba(90,162,240,.3); --cb-unk: #aaa; --cb-unk-pale: rgba(170,170,170,.3); }
+  .cool-banner { margin: 0 0 0.5em; padding: 0.5em 0.7em; border: 1px solid var(--cb-cool); border-left-width: 4px; border-radius: 4px; background: var(--card-bg); color: var(--fg); font-size: 0.95em; overflow-wrap: anywhere; }
+  .cool-banner.cool-warn { border-color: var(--cb-heat); }
+  .cool-banner .cool-b-line { margin-top: 0.25em; font-size: 0.85em; opacity: 0.9; }
+  .cool-banner[hidden] { display: none; }
+  .cool-bar[hidden] { display: none; }
+  .cool-track-box { position: relative; padding: 4px 0; }
+  .cool-track { display: flex; height: 12px; gap: 1px; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--card-bg); }
+  .cool-track .cb { display: block; min-width: 2px; height: 100%; }
+  .cool-track .cb i { display: block; height: 100%; }
+  .cb-heat { background: var(--cb-heat-pale); } .cb-heat i { background: var(--cb-heat); }
+  .cb-hold { background: var(--cb-hold-pale); } .cb-hold i { background: var(--cb-hold); }
+  .cb-cool { background: var(--cb-cool-pale); } .cb-cool i { background: var(--cb-cool); }
+  .cb-unk { background: var(--cb-unk-pale); } .cb-unk i { background: var(--cb-unk); }
+  .cool-marker { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1px; background: var(--fg); border-radius: 1px; pointer-events: none; }
+  .cool-legend { display: flex; flex-wrap: wrap; gap: 0.2em 1em; font-size: 0.75em; color: var(--fg); margin-top: 0.2em; }
+  .cool-legend i { display: inline-block; width: 0.9em; height: 0.9em; margin-right: 0.3em; vertical-align: -0.1em; border-radius: 2px; }
+  .cool-legend i { border: 1px solid var(--border); box-sizing: border-box; }
+  .cool-legend [hidden] { display: none; }
+  .cool-now { font-size: 0.85em; margin-top: 0.15em; font-weight: 600; overflow-wrap: anywhere; }
+  .cool-legend i.cb-unk { background: var(--cb-unk); }
+  .cool-legend i.cb-heat { background: var(--cb-heat); } .cool-legend i.cb-hold { background: var(--cb-hold); } .cool-legend i.cb-cool { background: var(--cb-cool); }
+  .progress-label { flex-wrap: wrap; gap: 0 0.8em; }
   .cost-note { font-size: 0.85em; opacity: 0.8; }
   /* 2026-08-21 idle-dot swatch: ties a channel's dot colour on the (now
      always-visible) chart back to that same channel's row in the list
@@ -460,6 +486,7 @@
      the empty case is now handled (hide the canvas, nothing else) so no
      dangling getElementById('historyEmpty') is left for the poll loop to
      dereference into a TypeError. -->
+<div id="coolBanner" class="cool-banner" role="status" hidden></div>
 <canvas id="historyChart" width="600" height="220"></canvas>
 <!-- Legend/span caption for historyChart -- see #chartMeta's own <style>
      comment for why this is real DOM text rather than canvas fillText.
@@ -472,7 +499,12 @@
   <button id="witnessConeIcon" type="button" hidden aria-label="Witness cones"></button>
 </div>
 <div id="progressWrap" style="display:none">
-  <div class="progress-track"><div id="progressFill" class="progress-fill"></div></div>
+  <div id="coolBarWrap" class="cool-bar" hidden>
+    <div class="cool-track-box"><div class="cool-track"></div><div class="cool-marker"></div></div>
+    <div class="cool-legend"><span><i class="cb-heat"></i>Heating</span><span><i class="cb-hold"></i>Hold</span><span><i class="cb-cool"></i>Cooling</span><span class="cool-leg-unk" hidden><i class="cb-unk"></i>Not recorded</span></div>
+    <div class="cool-now" id="coolNow" aria-live="polite"></div>
+  </div>
+  <div id="plainTrack" class="progress-track"><div id="progressFill" class="progress-fill"></div></div>
   <div class="progress-label"><span id="progressElapsed"></span><span id="progressRemaining"></span></div>
 </div>
 <div id="runPicker">
@@ -908,20 +940,28 @@ function closePidPopup() {
 // Where a zone's temperature comes from, the same source its dashboard card uses: a zone on a MAX31856 channel reads that channel
 // (the lowest bit of thermo_mask, NOT the zone index); a zone on the Pico's J7 thermocouple (thermo_mask 8) has no channel row and reads
 // its /api/profile_exec per-zone value while a run owns it, else safety_temp_c. Returns a display string, or 'no reading'.
-function pidPopupActualText(zi, st) {
+// The one place that turns a zone into its temperature (the tiles, the PID popup, the graph's live tail and the client-side series all use it, so
+// they show the same quantity). Returns a number in C, or NaN when the zone has no reading. data = a /api/status document (channels, safety_temp_c),
+// st = /api/profile_exec (null when not running). /api/status channels are thermocouple channels, never zones: a zone reads the channel of the lowest
+// bit of its thermo_mask (bits 0..2), or, for mask 8, the J7 value described above.
+function zoneActualC(zi, st, data) {
   var z = zonesCache && zonesCache.zones && zonesCache.zones[zi];
   var mask = z ? Number(z.thermo_mask) || 0 : 0;
   if (mask === 8) {
     var zj = (st && isFiringActive(st.state)) ? (st.zones || []).filter(function (q) { return q.zone === zi; })[0] : null;
-    if (zj && zj.actual_valid !== undefined) return zj.actual_valid ? window.kcUnit.fmt(zj.actual_c - zoneLagC(zj)) : 'no reading';
-    var sc = lastChannelsData && lastChannelsData.safety_temp_c;
-    return (sc === null || sc === undefined) ? 'no reading' : window.kcUnit.fmt(sc);
+    if (zj && zj.actual_valid !== undefined) return zj.actual_valid ? zj.actual_c - zoneLagC(zj) : NaN;
+    var sc = data && data.safety_temp_c;
+    return (typeof sc === 'number' && isFinite(sc)) ? sc : NaN;
   }
   var chIdx = -1;
   for (var b = 0; b < 3; b++) { if (mask & (1 << b)) { chIdx = b; break; } }
-  var ch = chIdx >= 0 && lastChannelsData && lastChannelsData.channels &&
-    lastChannelsData.channels.filter(function (c) { return c.channel === chIdx; })[0];
-  return (ch && ch.valid && !ch.spi_failed) ? window.kcUnit.fmt(ch.temp_c) : 'no reading';
+  if (chIdx < 0 || !data || !data.channels) return NaN;
+  var ch = data.channels.filter(function (c) { return c.channel === chIdx; })[0];
+  return (ch && ch.valid && !ch.spi_failed && typeof ch.temp_c === 'number') ? ch.temp_c : NaN;
+}
+function pidPopupActualText(zi, st) {
+  var v = zoneActualC(zi, st, lastChannelsData);
+  return isNaN(v) ? 'no reading' : window.kcUnit.fmt(v);
 }
 
 // A firing is running or paused, or an autotune is. POST /api/zones/pid refuses (409) in every one of those states, so Apply is
@@ -1805,6 +1845,14 @@ function renderChartMeta(mode, opts) {
     if (opts.partialZoneSeries) {
       note += " (coupling zones' traces and per-zone duty only cover time since this page was opened)";
     }
+  } else if (mode === 'whole') {
+    // WEBGRAPH: the whole firing (and its cooling) on one clock; zone lines, the plan as commanded and still to come, duty, guard marks.
+    (opts.zoneItems || []).forEach(function (it) { items.push(chartLegendItem(it.color, it.label)); });
+    items.push(chartLegendItem(SERIES_COLORS.plan, opts.planShown ? 'planned (dashed ahead of now)' : 'planned'));
+    items.push(chartLegendItem(SERIES_COLORS.duty, opts.dutyLabel || 'duty'));
+    if (opts.guardShown) items.push(chartLegendItem(SERIES_COLORS.guard, 'guard trip'));
+    if (opts.freezingShown) items.push(chartLegendItem(opts.faultColor || '#b00', 'freezing (' + window.kcUnit.fmt(0, 0).replace(' ', '') + ')', true));
+    note = wgCaptionNote(opts);
   } else if (mode === 'autotune') {
     // PID_EXPANSION_PLAN.md Phase 7b: the phase label is REQUIRED here, not
     // decoration -- a flat settling segment and a stalled step look
@@ -2124,9 +2172,757 @@ function setActivePlanFor(id) {
 //   - remaining_is_estimate true: the run has overrun (or could overrun)
 //     its plan -- the label says "estimate" explicitly rather than
 //     presenting a countdown the operator could mistake for exact.
+// COOLING_UI_BEGIN
+// COOLING (owner 2026-12-26): the banner over the graph and the whole-firing bar (red = heating, yellow = holds, blue = cooling).
+// Pure functions below (a test extracts this block between the two marker lines); the render functions after them touch the DOM.
+// The numbers come from the PUBLIC /api/status "cooling" object (state 0 none, 1 measuring, 2 cooling, 3 safe; sensor 0 fine, 1 a reading is not
+// trustworthy, 2 a zone's sensor is missing; rate_c_h, eta_s, safe_c, hot_c, tbl_s = the whole cooldown length from peaks 500..1300 C) and
+// /api/profile_exec (elapsed_s, remaining_s, plan_ahead, runs, at_test_c), so a logged-out viewer sees both. Every field is optional: an older
+// firmware without one of them gets no banner or the older drawing, never an error. The unit is the selected one (kcUnit); the clock is the browser's.
+var COOL_TBL_FROM_C = [500, 700, 900, 1100, 1300];
+var COOL_AMB_C = 20;            // the firmware's fixed ambient for its cooling table
+var COOL_RAMP_C_PER_H = 3;      // a planned or recorded setpoint moving faster than this is a ramp, slower is a hold
+var COOL_SLOPE_WINDOW_S = 600;  // a recorded slope is taken over this window (slow controlled cooling of 5 to 10 C/h is not a hold)
+var COOL_MIN_RUN_S = 300;       // a recorded stretch shorter than this is absorbed by its neighbour (sample noise)
+var COOL_KIND_OF_CODE = ['heat', 'hold', 'cool', 'unk'];   // the firmware's run kinds 0..3
+var COOL_CHECK_LINE = 'Always check yourself before opening the lid.';
+function coolUnitLetter() { return window.kcUnit.label().replace('°', ''); }
+function coolIsState(cool, n) { return !!cool && typeof cool === 'object' && cool.state === n; }
+function coolNum(v) { return (typeof v === 'number' && isFinite(v)) ? v : null; }
+// 0 fine, 1 a reading is not trustworthy, 2 a sensor is missing. An unknown nonzero number counts as in doubt (never a false "fine").
+function coolSensor(cool) {
+  if (!cool || typeof cool !== 'object') return 0;
+  var s = coolNum(cool.sensor);
+  if (s === null || s === 0) return 0;
+  return s === 2 ? 2 : 1;
+}
+function coolTempText(c) { var v = coolNum(c); return v === null ? '' : String(Math.round(window.kcUnit.toDisplay(v, 'abs'))) + ' ' + coolUnitLetter(); }
+// The sentence over the graph; '' when there is nothing to say (state 0 and no sensor trouble, or no cooling object: older firmware).
+// A sensor in doubt: no time, never "safe", and the hottest reading is only named for a missing sensor (it is then a true statement about the working ones).
+function coolBannerText(cool, nowMs) {
+  if (!cool || typeof cool !== 'object') return '';
+  var sensor = coolSensor(cool);
+  var st = coolNum(cool.state);
+  if (sensor === 1) {
+    return 'A thermocouple reading is not trustworthy: it fell faster than a closed kiln can cool (a lid opened early does this too), or it is not changing. No time estimate is shown.';
+  }
+  if (sensor === 2) {
+    var w = coolTempText(cool.hot_c);
+    return 'A thermocouple is not reading, so part of the kiln may be hotter than shown.' + (w && st !== 0 ? ' The working sensors read ' + w + '.' : '') +
+      ' No time estimate is shown.';
+  }
+  var safe = coolTempText(cool.safe_c), u = coolUnitLetter();
+  // A statement about the READING, never "safe": a person must still check (the banner's own last line says so).
+  if (st === 3) {
+    var hotNow = coolTempText(cool.hot_c);
+    // L2: state 3 is held up to 2 C above the limit (release band): at or above the limit the sentence says "about", never "below".
+    var hc = coolNum(cool.hot_c), sc = coolNum(cool.safe_c), word = (hc !== null && sc !== null && hc >= sc) ? 'about' : 'below';
+    return (hotNow ? 'The kiln reads ' + hotNow + ', ' + word : 'The kiln reads ' + word) + ' your safe opening temperature' + (safe ? ' of ' + safe : '') + '.';
+  }
+  if (st === 1) return 'Cooling. The time estimate appears in a few minutes.';
+  if (st === 2) {
+    var rate = coolNum(cool.rate_c_h), eta = coolNum(cool.eta_s);
+    if (rate === null || eta === null || eta < 0) return 'Cooling. The time estimate appears in a few minutes.';
+    var r = Math.round(window.kcUnit.toDisplay(rate, 'rate'));
+    var hot = coolTempText(cool.hot_c);
+    return 'Cooling: ' + r + ' ' + u + ' per hour.' + (hot ? ' Hottest zone now ' + hot + '.' : '') + ' Should be below ' + (safe || 'the safe opening temperature') +
+      ' in about ' + window.kcDur(eta) + ', around ' + window.kcDoneAround(eta, nowMs) + '.';
+  }
+  return '';
+}
+// Seconds the kiln needs from tC down to the safe temperature, from the firmware's table (peaks 500..1300 C), linear in ln(T - ambient) between the
+// table points and the safe temperature (0 s). null when the table is missing. Above 1300 C it holds the 1300 C figure.
+function coolTblAt(cool, tC) {
+  if (!cool || !Array.isArray(cool.tbl_s) || cool.tbl_s.length !== COOL_TBL_FROM_C.length || !isFinite(Number(tC))) return null;
+  var safe = Number(cool.safe_c);
+  if (!isFinite(safe)) return null;
+  var xs = [Math.log(Math.max(safe - COOL_AMB_C, 1))], ys = [0];
+  for (var i = 0; i < COOL_TBL_FROM_C.length; i++) {
+    var v = cool.tbl_s[i];
+    if (typeof v !== 'number' || !isFinite(v) || v < 0) return null;
+    if (COOL_TBL_FROM_C[i] - COOL_AMB_C <= Math.exp(xs[xs.length - 1])) continue; // a safe temperature at or above a table peak: that point adds nothing
+    xs.push(Math.log(COOL_TBL_FROM_C[i] - COOL_AMB_C)); ys.push(v);
+  }
+  if (tC <= safe) return 0;
+  var x = Math.log(Math.max(tC - COOL_AMB_C, 1));
+  if (x >= xs[xs.length - 1]) return ys[ys.length - 1];
+  for (var j = 1; j < xs.length; j++) {
+    if (x <= xs[j]) return ys[j - 1] + (ys[j] - ys[j - 1]) * (x - xs[j - 1]) / (xs[j] - xs[j - 1]);
+  }
+  return ys[ys.length - 1];
+}
+// "about" figure for a cooling length: under 10 min to the minute, under an hour to 5 min, from an hour to 10 min (the firmware's rounding).
+function coolRoundS(s) {
+  s = Number(s);
+  if (!isFinite(s) || s < 0) return 0;
+  if (s < 600) return Math.max(60, Math.round(s / 60) * 60);
+  if (s < 3600) return Math.round(s / 300) * 300;
+  return Math.round(s / 600) * 600;
+}
+function coolKindOfSlope(cPerH) { return cPerH > COOL_RAMP_C_PER_H ? 'heat' : (cPerH < -COOL_RAMP_C_PER_H ? 'cool' : 'hold'); }
+// Join runs of the same kind, then absorb a recorded run shorter than minRun into the one before it (the first run stays).
+function coolMergeRuns(runs, minRun) {
+  var out = [];
+  runs.forEach(function (r) {
+    if (!(r.s > 0)) return;
+    if (out.length && out[out.length - 1].k === r.k) out[out.length - 1].s += r.s; else out.push({ k: r.k, s: r.s });
+  });
+  if (minRun > 0) {
+    var again = true;
+    while (again && out.length > 1) {
+      again = false;
+      for (var i = 1; i < out.length; i++) {
+        if (out[i].s < minRun) { out[i - 1].s += out[i].s; out.splice(i, 1); again = true; break; }
+      }
+      for (var j = 1; j < out.length; j++) { if (out[j].k === out[j - 1].k) { out[j - 1].s += out[j].s; out.splice(j, 1); again = true; break; } }
+    }
+  }
+  return out;
+}
+// The executor's own run-length list [kind, seconds, ...] (kinds 0 heating, 1 hold, 2 cooling, 3 unknown; pauses are not in it) as [{k, s}].
+// null when it is missing, empty or malformed (the caller then falls back to the history rows).
+function coolRunsSegs(runs) {
+  if (!Array.isArray(runs) || runs.length < 2 || runs.length % 2 !== 0) return null;
+  var out = [];
+  for (var i = 0; i < runs.length; i += 2) {
+    var kind = runs[i], s = runs[i + 1];
+    if (typeof kind !== 'number' || typeof s !== 'number' || !isFinite(kind) || !isFinite(s) || kind < 0 || kind > 3 || Math.floor(kind) !== kind || s < 0) return null;
+    if (s > 0) out.push({ k: COOL_KIND_OF_CODE[kind], s: s });
+    else if (kind === 3) out.push({ k: 'unk', s: 0, stub: true });   // a resumed run after a power cut: a short grey stub for the unrecorded part (L3)
+  }
+  var any = false;
+  out.forEach(function (m) { if (!m.stub) any = true; });
+  return any ? out : null;
+}
+// Fallback without the run list (older firmware): what the commanded setpoint did (rows = parseHistoryCsv, t in seconds from the start, WALL time, so a
+// pause is inside it; elapsedS does not count pauses). When the rows add up to more than elapsedS the lengths are scaled down to elapsedS at the end (the
+// position of the pause is not known, so none of the recorded kinds is dropped); the slope is taken over about 5 minutes either side of a step.
+function coolPastSegs(rows, elapsedS) {
+  var runs = [], last = 0, lastKind = 'hold';
+  var good = [];
+  if (Array.isArray(rows)) rows.forEach(function (r) { if (r && isFinite(r.t) && isFinite(r.target)) good.push(r); });
+  var pts = [];
+  good.forEach(function (r) { var t = r.t; if (t >= 0) pts.push({ t: t, target: r.target }); });
+  pts.forEach(function (r, i) {
+    if (i === 0) { last = Math.max(0, r.t); if (last > 0) runs.push({ k: 'unk', s: last }); return; }
+    var prev = pts[i - 1];
+    if (r.t > prev.t) {
+      // the slope over about 5 minutes before the step AND after it (a slow ramp of 5 to 10 C/h is not a hold; the first step of a hold after a ramp is one)
+      var lo = i - 1, hi = i;
+      while (lo > 0 && pts[lo - 1].t >= r.t - COOL_SLOPE_WINDOW_S / 2) lo--;
+      while (hi < pts.length - 1 && pts[hi + 1].t <= prev.t + COOL_SLOPE_WINDOW_S / 2) hi++;
+      var back = coolKindOfSlope((r.target - pts[lo].target) / (r.t - pts[lo].t) * 3600);
+      var fwd = hi > i ? coolKindOfSlope((pts[hi].target - prev.target) / (pts[hi].t - prev.t) * 3600) : back;
+      lastKind = back === fwd ? back : 'hold';
+      runs.push({ k: lastKind, s: r.t - prev.t });
+      last = r.t;
+    }
+  });
+  if (elapsedS > last) runs.push({ k: runs.length ? lastKind : 'unk', s: elapsedS - last });
+  var merged = coolMergeRuns(runs, COOL_MIN_RUN_S);
+  var sum = 0; merged.forEach(function (m) { sum += m.s; });
+  if (sum > elapsedS && sum > 0) merged.forEach(function (m) { m.s = m.s * elapsedS / sum; });
+  return merged;
+}
+// The planned part still to come: plan_ahead = [[seconds from now, C], ...]. null when it does not add up to remainingS (then the caller does not guess).
+function coolAheadSegs(planAhead, remainingS) {
+  if (!Array.isArray(planAhead) || planAhead.length < 2) return null;
+  var runs = [];
+  for (var i = 1; i < planAhead.length; i++) {
+    var a = planAhead[i - 1], b = planAhead[i];
+    if (!Array.isArray(a) || !Array.isArray(b)) return null;
+    var dt = Number(b[0]) - Number(a[0]);
+    if (!isFinite(dt) || dt < 0) return null;
+    if (dt > 0) runs.push({ k: coolKindOfSlope((Number(b[1]) - Number(a[1])) / dt * 3600), s: dt });
+  }
+  var sum = 0; runs.forEach(function (m) { sum += m.s; });
+  if (Math.abs(sum - remainingS) > Math.max(5, remainingS * 0.01)) return null;
+  return coolMergeRuns(runs, 0);
+}
+// Joins neighbours of the same kind (the end of the recorded part and the start of the planned part are often one ramp or one hold).
+function coolJoinSegs(segs) {
+  var out = [];
+  segs.forEach(function (m) {
+    var p = out[out.length - 1];
+    if (p && p.k === m.k && !p.stub && !m.stub) { p.s += m.s; p.est = p.est || m.est; } else out.push({ k: m.k, s: m.s, done: 0, est: m.est, stub: !!m.stub });
+  });
+  return out;
+}
+// Seconds of cooling already in the whole-firing log: the last row's time minus the first phase 4 row's. NaN when the rows carry no phase 4.
+function coolLogDoneS(rows) {
+  if (!Array.isArray(rows) || !rows.length) return NaN;
+  var first = null;
+  for (var i = 0; i < rows.length; i++) { if (rows[i] && rows[i].phase === 4 && isFinite(rows[i].t)) { first = rows[i]; break; } }
+  var last = rows[rows.length - 1];
+  if (!first || !last || !isFinite(last.t)) return NaN;
+  return Math.max(0, last.t - first.t);
+}
+// The hottest zone reading of a history row, or its commanded setpoint when it has none.
+function coolRowHotC(r) {
+  if (r && Array.isArray(r.zoneActual)) {
+    var za = r.zoneActual.filter(function (v) { return isFinite(v); });
+    if (za.length) return Math.max.apply(null, za);
+  }
+  return r ? r.target : NaN;
+}
+// Seconds of climbing left to the autotune's test temperature, from the rise over the last ~10 minutes of rows; NaN when it cannot be told.
+function coolClimbLeftS(rows, testC) {
+  var good = [];
+  if (Array.isArray(rows)) rows.forEach(function (r) { if (r && isFinite(r.t) && isFinite(coolRowHotC(r))) good.push(r); });
+  if (good.length < 2 || !isFinite(testC)) return NaN;
+  var L = good[good.length - 1], E = null;
+  for (var i = good.length - 2; i >= 0; i--) { E = good[i]; if (good[i].t <= L.t - COOL_SLOPE_WINDOW_S) break; }
+  if (!E || L.t - E.t < 120) return NaN;
+  var rate = (coolRowHotC(L) - coolRowHotC(E)) / (L.t - E.t);
+  var left = testC - coolRowHotC(L);
+  if (!(rate > 0.0005) || !(left > 0)) return NaN;
+  return left / rate;
+}
+// The marker never goes back (a firing's bar, one start to the next): the held fraction is kept here, reset at a new start.
+var coolHeldFrac = 0, coolHeldLive = false, coolHeldElapsed = -1;
+function coolHeldReset() { coolHeldFrac = 0; coolHeldLive = false; coolHeldElapsed = -1; }
+function coolHoldMarker(model, st) {
+  var live = st.state === 'running' || st.state === 'paused';
+  var el = Number(st.elapsed_s);
+  // M1: only after the run has ended is the mark held. During a run it is the elapsed time (a live edit may lengthen the plan, the autotune estimate or
+  // a ramp-lock wait may grow: the fraction then falls, and that is true), and a new start begins at 0.
+  if (live) { coolHeldFrac = 0; coolHeldLive = true; coolHeldElapsed = isFinite(el) ? el : -1; return; }
+  coolHeldLive = false; coolHeldElapsed = -1;
+  if (!(model.total > 0)) return;
+  var f = model.marker / model.total;
+  if (f < coolHeldFrac) { f = coolHeldFrac; model.marker = f * model.total; }
+  coolHeldFrac = Math.min(1, f);
+}
+function coolFillDone(segs, marker) {
+  var at = 0;
+  segs.forEach(function (m) { m.done = Math.max(0, Math.min(m.s, marker - at)); at += m.s; });
+}
+// The whole bar. st = /api/profile_exec, rows = history rows, cool = status.cooling, at = all-zones autotune running. Returns null when no bar is to be shown
+// (the caller then keeps the plain progress bar); else { segs: [{k, s, done, est}], total, marker, coolS, coolEst, coolLeftS, pastS }.
+//   past part  : the executor's run-length list (what really happened, pauses not counted), else the recorded commanded setpoint, to elapsed_s
+//   future part: plan_ahead, i.e. the same calculation as remaining_s (so a ramp-lock wait already lengthens it); an autotune: the climb to at_test_c
+//                red when it is still climbing, then the test hold and relay part as a hold
+//   cooling    : a running firing: the table at the plan's last setpoint (the autotune's test temperature) ("about"); after the end: the table at the last
+//                setpoint of the run, with the time left from the firmware's own estimate, else from the hottest reading, so the marker moves through the
+//                blue part until the kiln reads below the safe opening temperature. The marker only moves forward.
+// L3 (review 4, follow-up): does the executor's run list (st.runs) belong to the run whose log/cooling is shown? The list is cleared only by an executor
+// run, so after a single-zone autotune (the engine, not the executor) it is still the PREVIOUS firing's. The whole-firing log knows the last run:
+//   rows with no phase (older firmware's ring export, no log): cannot be told, the list is kept as before.
+//   last run phase 1 (a firing): the list is its own (an executor run) unless it is longer than the log's run part (pauses are in the log, not in the list).
+//   last run phase 2/3 (an autotune): the all-zones autotune is an executor run (profile 255, its own list, same length as the log's run part); a
+//   single-zone autotune is not. Told by last_run.profile_id when the record is present, else by the list's total against the log's run part (+-5 %, 60 s).
+function coolRunsOwned(st, rows) {
+  if (!Array.isArray(rows) || !rows.length) return false; // the log has not arrived (a reload in the cooling): do not draw an older run meanwhile
+  var first = null, last = null;
+  rows.forEach(function (r) { if (r && isFinite(r.t) && typeof r.phase === 'number' && r.phase > 0) { if (first === null) first = r; if (r.phase !== 4) last = r; } });
+  if (!first || !last) return true; // no phase information (older firmware) or no run part yet
+  var total = 0, l = Array.isArray(st.runs) ? st.runs : [];
+  for (var i = 1; i < l.length; i += 2) total += Number(l[i]) || 0;
+  var logS = Math.max(0, last.t - first.t);
+  if (total > logS * 1.05 + 60) return false; // longer than the log's whole run part: an older run
+  if (last.phase === 1) return true;
+  var lr = st.last_run;
+  if (lr && lr.present === true) return Number(lr.profile_id) === 255;
+  return total >= logS * 0.95 - 60;
+}
+function coolBarModel(st, rows, cool, at) {
+  if (!st) return null;
+  var live = st.state === 'running' || st.state === 'paused', ended = st.state === 'done' || st.state === 'faulted' || st.state === 'idle';
+  if (!live && !ended) return null;
+  var hasCool = !!cool && typeof cool === 'object';
+  var cstate = hasCool ? coolNum(cool.state) : null;
+  var sensor = coolSensor(cool);
+  var coolOn = hasCool && Array.isArray(cool.tbl_s) && (st.state !== 'idle' || (cstate !== null && cstate !== 0));
+  // L3: the executor's run list is from the last executor run: while an autotune drives the kiln with the executor idle it is the PREVIOUS firing's, not this run's
+  var runsSegs = (st.state === 'idle' && ((typeof wgAtActive === 'function' && wgAtActive()) || !coolRunsOwned(st, rows))) ? null : coolRunsSegs(st.runs);
+  var lastRow = null;
+  if (Array.isArray(rows)) rows.forEach(function (r) { if (r && isFinite(r.t) && isFinite(r.target)) lastRow = r; });
+  var elapsed = Number(st.elapsed_s);
+  if (st.state === 'idle') { // a stopped run whose kiln is still cooling: the recorded run is the past part
+    if (!coolOn || (!lastRow && !runsSegs)) return null;
+    elapsed = lastRow ? lastRow.t : 0;
+  }
+  var segs, pastS, realS = 0;
+  if (runsSegs) {
+    segs = runsSegs.map(function (m) { return { k: m.k, s: m.s, done: 0, est: false, stub: !!m.stub }; });
+    segs.forEach(function (m) { realS += m.s; });
+    segs.forEach(function (m) { if (m.stub) m.s = Math.max(60, realS * 0.015); });   // the stub is drawn, not measured: 1.5 % of the recorded part
+    pastS = 0; segs.forEach(function (m) { pastS += m.s; });
+  } else {
+    if (!isFinite(elapsed) || elapsed < 0) return null;
+    segs = coolPastSegs(rows, elapsed).map(function (m) { return { k: m.k, s: m.s, done: 0, est: false }; });
+    pastS = realS = elapsed;
+  }
+  var endC = lastRow ? lastRow.target : NaN;
+  if (lastRow && ended) { var hz = coolRowHotC(lastRow); if (isFinite(hz) && Array.isArray(lastRow.zoneActual)) endC = hz; }
+  var atTest = (typeof st.at_test_c === 'number' && isFinite(st.at_test_c)) ? st.at_test_c : NaN;
+  var noEndKnown = false;
+  if (live) {
+    var rem = st.remaining_s;
+    if (rem === null || rem === undefined || !isFinite(Number(rem))) return null; // unknown length ahead: the plain striped bar
+    rem = Number(rem);
+    var ahead = at ? null : coolAheadSegs(st.plan_ahead, rem);
+    if (ahead) {
+      ahead.forEach(function (m) { segs.push({ k: m.k, s: m.s, done: 0, est: true }); });
+      endC = Number(st.plan_ahead[st.plan_ahead.length - 1][1]);
+    } else if (at) {
+      // an autotune: the climb is red, the test hold and relay part are a hold; the cooling starts from the test temperature (unknown: no cooling part)
+      var lastKind = segs.length ? segs[segs.length - 1].k : 'heat';
+      var climb = (lastKind === 'heat' || !segs.length) ? coolClimbLeftS(rows, atTest) : NaN;
+      if (isFinite(climb) && climb > 0 && rem > 0) {
+        var c = Math.min(climb, rem);
+        segs.push({ k: 'heat', s: c, done: 0, est: true });
+        if (rem - c > 0) segs.push({ k: 'hold', s: rem - c, done: 0, est: true });
+      } else if (rem > 0) segs.push({ k: 'hold', s: rem, done: 0, est: true });
+      endC = atTest; noEndKnown = !isFinite(atTest);
+    } else if (rem > 0) {
+      segs.push({ k: 'unk', s: rem, done: 0, est: true });
+    }
+  } else if (at && isFinite(atTest)) endC = atTest;
+  segs = coolJoinSegs(segs);
+  var pastTotal = 0; segs.forEach(function (m) { pastTotal += m.s; });
+  var model = { segs: segs, total: pastTotal, marker: pastS, coolS: 0, coolEst: true, coolLeftS: null, pastS: pastS, realS: realS, sensor: sensor };
+  if (coolOn && !noEndKnown) {
+    // the peak of an ended run comes from the history rows; before they have arrived the bar is provisional (never held by the marker rule)
+    if (ended && !isFinite(endC)) model.provisional = true;
+    var tbl = isFinite(endC) ? coolTblAt(cool, endC) : ((ended && sensor !== 0) ? null : coolTblAt(cool, Number(cool.hot_c)));
+    if (tbl !== null) {
+      var coolS = tbl, doneS = 0, exact = false;
+      var eta = hasCool ? coolNum(cool.eta_s) : null;
+      if (ended && sensor === 0) {
+        var logDone = coolLogDoneS(rows); // the cooling that really passed, from the whole-firing log (NaN without one: the firmware's table stays the basis)
+        if (cstate === 3) { if (isFinite(logDone) && logDone > 0) coolS = logDone; doneS = coolS; exact = true; }
+        else if (cstate === 2 && eta !== null && eta >= 0) {
+          if (isFinite(logDone)) { coolS = logDone + eta; doneS = logDone; }
+          else { if (eta > coolS) coolS = eta; doneS = Math.max(0, coolS - eta); }
+          model.coolLeftS = eta; exact = true;
+        } else {
+          // state 0 or 1: never move the mark back; place it from the hottest reading (the last one in state 0)
+          var hot = coolNum(cool.hot_c);
+          if (hot !== null && hot > 0) { var left = coolTblAt(cool, hot); if (left !== null) doneS = Math.max(0, Math.min(coolS, coolS - left)); }
+        }
+        model.coolEst = !exact;
+      }
+      if (coolS > 0) {
+        segs.push({ k: 'cool', s: coolS, done: 0, est: !exact });
+        model.coolS = coolS;
+        model.total += coolS;
+        if (ended) model.marker = pastS + doneS;
+      }
+    }
+  }
+  model.segs = coolJoinSegs(segs);
+  if (!model.provisional) coolHoldMarker(model, st);
+  coolFillDone(model.segs, model.marker);
+  return model;
+}
+// The text under the bar's right end.
+function coolBarRemainingText(st, model, cool, nowMs) {
+  if (!model) return '';
+  if (st.state === 'running' || st.state === 'paused') {
+    var t = window.kcLeftText(st.remaining_s, nowMs);
+    if (t && model.coolS > 0) t += ', then about ' + window.kcDur(coolRoundS(model.coolS)) + ' cooling';
+    return t;
+  }
+  if (coolSensor(cool) !== 0) return 'cooling time unknown: check the temperature yourself';
+  var cs = cool ? coolNum(cool.state) : null;
+  if (cs === 3) { var hr = cool ? coolTempText(cool.hot_c) : ''; return hr ? 'cooled to ' + hr : 'cooled'; }
+  if (cs === 2 && model.coolLeftS !== null) return 'about ' + window.kcDur(coolRoundS(model.coolLeftS)) + ' of cooling left';
+  if (cs === 1) return 'cooling, time estimate soon';
+  return '';
+}
+var COOL_KIND_WORD = { heat: 'Heating', hold: 'Hold', cool: 'Cooling', unk: 'Not recorded' };
+// "Now: heating": the kind of the stretch the mark is in, in words (colour is never the only cue).
+function coolNowText(st, model, cool) {
+  if (!st || !model) return '';
+  var live = st.state === 'running' || st.state === 'paused';
+  var word = '';
+  if (live) {
+    var rs = coolRunsSegs(st.runs), k = null;
+    if (rs) k = rs[rs.length - 1].k;
+    else { var at = 0; model.segs.forEach(function (m) { if (k === null && model.marker <= at + m.s) k = m.k; at += m.s; }); }
+    word = (k === 'heat' ? 'heating' : k === 'hold' ? 'hold' : k === 'cool' ? 'cooling' : '');
+    if (st.state === 'paused') return 'Now: paused' + (word ? ' (' + word + ')' : '');
+    return word ? 'Now: ' + word : '';
+  }
+  if (coolSensor(cool) !== 0) return coolSensor(cool) === 2 ? 'Now: cooling (a thermocouple is not reading)' : 'Now: cooling (thermocouple reading in doubt)';
+  var cs = cool ? coolNum(cool.state) : null;
+  if (cs === 3) { var hn = cool ? coolTempText(cool.hot_c) : ''; return hn ? 'Now: cooled to ' + hn : 'Now: cooled'; }
+  // L4: once the kiln has cooled (the firmware's state is back to 0 after 12 h, its last reading is below the limit) the line ends
+  var hotLast = cool ? coolNum(cool.hot_c) : null, safeLast = cool ? coolNum(cool.safe_c) : null;
+  if (cs === 0 && hotLast !== null && safeLast !== null && hotLast > 0 && hotLast < safeLast) return '';
+  if (st.state === 'faulted') return 'Now: stopped by a fault, cooling';
+  return model.coolS > 0 ? 'Now: cooling' : '';
+}
+// DOM: the bar. Segment widths follow planned time, the done part is solid, the rest pale, the marker sits at now.
+function coolRenderBar(model, wrapEl) {
+  var track = wrapEl.querySelector('.cool-track'), mk = wrapEl.querySelector('.cool-marker');
+  var h = '', anyUnk = false;
+  model.segs.forEach(function (m) {
+    var pct = m.s > 0 ? Math.max(0, Math.min(100, 100 * m.done / m.s)) : 0;
+    if (m.k === 'unk') anyUnk = true;
+    var tip = m.stub ? 'Not recorded (the controller was off or restarted); drawn as a short stub' : COOL_KIND_WORD[m.k] + ', ' + (m.est ? 'about ' : '') + window.kcDur(Math.round(m.s));
+    h += '<span class="cb cb-' + m.k + '" style="flex:' + m.s.toFixed(1) + ' 1 0" title="' + window.kcEscapeHtml(tip) + '"><i style="width:' + pct.toFixed(1) + '%"></i></span>';
+  });
+  track.innerHTML = h;
+  mk.style.left = (model.total > 0 ? Math.max(0, Math.min(100, 100 * model.marker / model.total)) : 0).toFixed(2) + '%';
+  var unkLeg = wrapEl.querySelector('.cool-leg-unk');
+  if (unkLeg) unkLeg.hidden = !anyUnk;
+}
+
+var lastCooling = null, barRows = [], barRowsAt = 0;
+// The banner over the graph, from the public /api/status document. Hidden when there is nothing to say or while a firing is running (the bar
+// carries the cooling estimate then; the firmware reports state 0 during a run anyway). The last line is always there while the banner is.
+function renderCoolBanner(data, st) {
+  var el = document.getElementById('coolBanner');
+  if (!el) return;
+  lastCooling = data && data.cooling && typeof data.cooling === 'object' ? data.cooling : null;
+  var running = st && (st.state === 'running' || st.state === 'paused');
+  var text = running ? '' : coolBannerText(lastCooling, Date.now());
+  var esc = function (s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
+  el.innerHTML = text === '' ? '' : '<div class="cool-b-main">' + esc(text) + '</div><div class="cool-b-line">' + esc(COOL_CHECK_LINE) + '</div>';
+  el.className = 'cool-banner' + (text !== '' && coolSensor(lastCooling) !== 0 ? ' cool-warn' : '');
+  el.hidden = text === '';
+  if (barRows.length === 0 && Date.now() - barRowsAt > 10000) pollBarRows(); // the first rows without waiting for the 15 s timer
+  if (lastExecStatus) renderProgress(lastExecStatus);
+}
+function barRowsWanted() {
+  var st = lastExecStatus;
+  if (!st) return false;
+  if (st.state === 'idle') return !!lastCooling && lastCooling.state !== 0;
+  return true;
+}
+function pollBarRows() { // the history chart's own poll feeds barRows while that chart is showing; this covers the idle-but-cooling case
+  if (!barRowsWanted() || currentChartView(lastExecStatus, lastAutotuneStatus) === 'history' || wgActive()) return; // wgActive: the whole-log read feeds barRows
+  barRowsAt = Date.now();
+  fetch('/api/history.csv').then(function (r) { return r.text(); }).then(function (text) {
+    barRows = parseHistoryCsv(text);
+    if (lastExecStatus) renderProgress(lastExecStatus);
+  }).catch(function () {});
+}
+
+// COOLING_UI_END
+
+// WHOLEGRAPH_UI_BEGIN
+// WEBGRAPH (owner 2026-12-26: "the graph always shows the whole firing"). The dashboard graph reads GET /api/history.csv?whole=1 (the same
+// whole-firing log the LCD draws: at most 720 rows, 30 s per row, halved to 60/120/240 s on long firings) ONCE on load and after a gap, and
+// then only extends it from the values the page already polls (temperatures, duty, setpoint, plan ahead), so the kiln's single httpd task
+// serves one export (about 50 KB at most) per event, never one per poll. Re-reads: the epoch header changed (a new firing or autotune), the
+// log's Age went DOWN (a restart: the epoch number repeats across boots), a failed poll (a gap), the page was hidden for over a minute,
+// a run just started, and otherwise at most every 5 minutes while the log is still open (it then also picks up a halved interval). An older
+// firmware ignores the parameter and sends no X-Kiln-Log-Epoch header: wg.supported becomes false and the page keeps today's behaviour.
+// The time basis is the log's own clock: a row's t is seconds from the epoch start; "now" is the Age of the last read plus the time since.
+// Seam: a row is the slot's maximum, drawn at the slot's start, so where the log ends and the polled tail begins the curve can run up to one slot
+// early and then stay level for up to that slot (at 240 s and 300 C/h: 20 C early, level for 4 min). No row is doubled and time never goes back.
+var WG_REFETCH_MS = 300000, WG_HIDDEN_MS = 60000, WG_MIN_GAP_MS = 15000, WG_TAIL_MAX = 240, WG_FETCH_TIMEOUT_MS = 30000;
+var wg = { supported: null, epoch: '', interval: 30, closed: false, age0: 0, fetchedAt: 0, rows: [], tail: [], inflight: false, need: 'first',
+           lastTry: 0, hiddenAt: 0, firing: false, lastActive: false, lastBusy: false, lastElapsed: -1, reads: 0, startGen: 0, failed: false };
+function wgNum(f, i) { return (i === undefined || f[i] === undefined || f[i] === '') ? NaN : parseFloat(f[i]); }
+// The whole-log CSV by its header names (a column order change cannot shift a value). Row shape = parseHistoryCsv's, plus phase. nan stays NaN
+// (a gap, never 0). z<N>_lead_c is nan in this export and is not read: z<N>_actual_c is the measured value, the one the tiles show.
+function wgParse(text) {
+  var lines = String(text || '').split('\n');
+  if (lines.length < 2) return [];
+  var col = {};
+  lines[0].replace(/\r$/, '').split(',').forEach(function (h, i) { col[h] = i; });
+  if (col.elapsed_s === undefined) return [];
+  var rows = [];
+  for (var li = 1; li < lines.length; li++) {
+    if (lines[li].replace(/\s+$/, '') === '') continue;
+    var f = lines[li].replace(/\r$/, '').split(',');
+    var t = wgNum(f, col.elapsed_s);
+    if (!isFinite(t)) continue;
+    var za = [], zd = [], zg = [], zl = [];
+    for (var zi = 0; zi < HISTORY_ZONE_COUNT; zi++) {
+      za.push(wgNum(f, col['z' + zi + '_actual_c']));
+      zd.push(wgNum(f, col['z' + zi + '_duty']));
+      var g = wgNum(f, col['z' + zi + '_guard']);
+      zg.push(isNaN(g) ? 0 : g);
+      zl.push(NaN);
+    }
+    var m = wgNum(f, col.zone_mask), ph = wgNum(f, col.phase);
+    rows.push({ t: t, target: wgNum(f, col.desired_c), zoneActual: za, zoneDuty: zd, zoneGuard: zg, zoneMask: isNaN(m) ? 0 : m, zoneLead: zl, phase: isNaN(ph) ? 0 : ph });
+  }
+  return rows;
+}
+function wgNow(nowMs) { return wg.age0 + ((nowMs === undefined ? Date.now() : nowMs) - wg.fetchedAt) / 1000; }
+// Takes a finished read. A new epoch or an Age below what the clock predicts is a different log (a restart repeats the epoch number): the tail goes.
+function wgApply(res, nowMs) {
+  var restart = wg.fetchedAt > 0 && (wg.epoch !== res.epoch || res.age < wgNow(nowMs) - 5);
+  wg.epoch = res.epoch; wg.interval = res.interval > 0 ? res.interval : 30; wg.closed = res.closed;
+  wg.age0 = res.age; wg.fetchedAt = nowMs; wg.rows = res.rows; wg.supported = true; wg.reads++;
+  wg.firing = res.rows.some(function (r) { return r.phase > 0; });
+  var lastT = res.rows.length ? res.rows[res.rows.length - 1].t : -1;
+  // the polled tail that the log has not reached yet stays (no flicker back); a different log drops it
+  wg.tail = restart ? [] : wg.tail.filter(function (p) { return p.t > lastT + wg.interval; });
+  wgFeedBar();
+}
+function wgAllRows() { return wg.tail.length ? wg.rows.concat(wg.tail) : wg.rows; }
+function wgFeedBar() { if (wg.firing) barRows = wgAllRows(); }
+function wgActive() { return wg.supported === true && wg.firing; }
+function wgGapMax() { return Math.max(180, 4 * wg.interval); }
+// An autotune is running, in any phase: the executor may be idle in the relay check (state allzones), so rcAtActive and the public view are asked too.
+function wgAtActive() {
+  return !!(typeof rcAtActive === 'function' && rcAtActive(lastAutotuneStatus)) || !!(typeof publicView !== 'undefined' && publicView && publicView.autotune_active === true);
+}
+function wgTailPoint(data, st, t, active, at) {
+  var za = [], zd = [], zg = [];
+  for (var zi = 0; zi < HISTORY_ZONE_COUNT; zi++) {
+    var d = NaN;
+    var v = (data && data.thermo_ready) ? zoneActualC(zi, st, data) : NaN; // the zone's thermocouple through its thermo_mask, as the tiles show it
+    if (active && st.zones) st.zones.forEach(function (z) { if (z.zone === zi && typeof z.duty === 'number') d = z.duty; });
+    za.push(v); zd.push(d); zg.push(0);
+  }
+  var lastMask = wg.rows.length ? wg.rows[wg.rows.length - 1].zoneMask : 0;
+  // L4: a single-zone autotune with the executor idle (logged out, or a moment between polls) is still phase 2, not the relay check: reuse the last row's phase
+  var lastRow = wg.tail.length ? wg.tail[wg.tail.length - 1] : (wg.rows.length ? wg.rows[wg.rows.length - 1] : null);
+  var atPhase = (lastRow && lastRow.phase === 2) ? 2 : 3;
+  return { t: t, target: (active && typeof st.target_c === 'number') ? st.target_c : NaN, zoneActual: za, zoneDuty: zd, zoneGuard: zg,
+           zoneMask: active ? (st.zone_mask | 0) : lastMask, zoneLead: [NaN, NaN, NaN], phase: active ? (st.profile_id === 255 ? 2 : 1) : (at ? atPhase : 4) };
+}
+// Called by poll() with each tick's /api/status and /api/profile_exec (either may be null: a failed poll is a gap).
+function wgNoteLive(data, st, nowMs) {
+  if (wg.supported === false) return;
+  if (!data && !st) { if (!wg.need) wg.need = 'gap'; return; }
+  var active = !!st && isFiringActive(st.state), at = wgAtActive(), busy = active || at;
+  var el = st ? Number(st.elapsed_s) : NaN;
+  if (!st) { // M2: a failed /api/profile_exec says nothing about a start or an end: keep the last known state (lastBusy, lastActive, lastElapsed), skip the detection
+    if (wg.hiddenAt && nowMs - wg.hiddenAt > WG_HIDDEN_MS) wg.need = wg.need || 'hidden';
+    if (typeof document === 'undefined' || !document.hidden) wg.hiddenAt = 0;
+    wgFeedBar();
+    wgMaybeFetch(nowMs);
+    return;
+  }
+  if ((busy && !wg.lastBusy) || (active && isFinite(el) && el < wg.lastElapsed - 5)) { // a run or an autotune started: the old log is not this one any more
+    wg.need = 'start'; wg.firing = false; wg.tail = []; wg.rows = []; wg.startGen++;
+  } else if (!busy && wg.lastBusy && !wg.need) wg.need = 'end'; // the end (a trip's guard mark, the first cooling rows) is read at once, not up to 5 min late
+  wg.lastBusy = busy; wg.lastActive = active; wg.lastElapsed = (active && isFinite(el)) ? el : -1;
+  if (wg.hiddenAt && nowMs - wg.hiddenAt > WG_HIDDEN_MS) wg.need = wg.need || 'hidden';
+  if (typeof document === 'undefined' || !document.hidden) wg.hiddenAt = 0; // poll() also runs while hidden: only a visible tick ends the hidden time
+  if (wg.fetchedAt > 0 && nowMs < wg.fetchedAt && !wg.need) wg.need = 'clock'; // the clock was set back: the log's clock basis is wrong, read again
+  if (wg.fetchedAt > 0 && wg.firing && !wg.closed) {
+    var t = wgNow(nowMs), last = wg.tail.length ? wg.tail[wg.tail.length - 1].t : (wg.rows.length ? wg.rows[wg.rows.length - 1].t : -1);
+    var rowT = wg.rows.length ? wg.rows[wg.rows.length - 1].t : -1;
+    if (t > rowT + wg.interval && t - last >= Math.max(8, wg.interval / 3) && st && data) { // a failed /api/status alone would put nan points in the tail
+      wg.tail.push(wgTailPoint(data, st, t, active, at));
+      if (wg.tail.length > WG_TAIL_MAX) wg.tail.shift();
+    }
+    if (!wg.need && nowMs - wg.fetchedAt >= WG_REFETCH_MS) wg.need = 'periodic';
+  }
+  if (busy && wg.fetchedAt > 0 && !wg.firing && !wg.need) wg.need = 'retry'; // the new epoch had no row yet
+  wgFeedBar();
+  wgMaybeFetch(nowMs);
+}
+function wgMaybeFetch(nowMs) {
+  if (!wg.need || wg.inflight || wg.supported === false) return;
+  if (typeof document !== 'undefined' && document.hidden) return;
+  var need = wg.need;
+  var since = nowMs - wg.lastTry; // negative: the clock was set back, so the gap is not measurable and must not hold the re-read
+  if (!((need === 'first' || need === 'start') && !wg.failed) && since >= 0 && since < WG_MIN_GAP_MS) return;
+  var gen = wg.startGen, ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  var to = (ac && typeof setTimeout === 'function') ? setTimeout(function () { ac.abort(); }, WG_FETCH_TIMEOUT_MS) : null; // a hung download must not block every later read
+  function done() { if (to !== null && typeof clearTimeout === 'function') clearTimeout(to); wg.inflight = false; }
+  function failed() { done(); wg.failed = true; if (!wg.need) wg.need = need; } // the reason stays; the minimum gap spaces the retries
+  wg.inflight = true; wg.lastTry = nowMs; wg.need = ''; // cleared when the read starts: a start that comes while it is in flight sets it again
+  fetch('/api/history.csv?whole=1', ac ? { signal: ac.signal } : undefined).then(function (r) {
+    if (!r.ok) throw new Error('http ' + r.status); // an out-of-memory 500 is a failure to retry, not an older firmware
+    var ep = r.headers && r.headers.get ? r.headers.get('X-Kiln-Log-Epoch') : null;
+    if (ep === null || ep === undefined) { done(); wg.supported = false; wg.need = ''; wg.firing = false; return null; }
+    var iv = Number(r.headers.get('X-Kiln-Log-Interval')), ag = Number(r.headers.get('X-Kiln-Log-Age')), cl = r.headers.get('X-Kiln-Log-Closed') === '1';
+    return r.text().then(function (text) { return { epoch: String(ep), interval: iv, age: isFinite(ag) ? ag : 0, closed: cl, rows: wgParse(text) }; });
+  }).then(function (res) {
+    if (!res) { redrawChartView(); return; }
+    done(); wg.failed = false;
+    if (gen !== wg.startGen) return; // asked before a start: that log is the old firing's; the start's own read follows
+    wgApply(res, Date.now());
+    redrawChartView();
+    if (lastExecStatus) renderProgress(lastExecStatus);
+  }).catch(function () { failed(); });
+}
+function wgInstallVisibility() {
+  if (typeof document === 'undefined' || !document.addEventListener) return;
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) wg.hiddenAt = Date.now();
+    else if (wg.hiddenAt && Date.now() - wg.hiddenAt > WG_HIDDEN_MS) { wg.hiddenAt = 0; if (!wg.need) wg.need = 'hidden'; wgMaybeFetch(Date.now()); }
+    else wg.hiddenAt = 0;
+  });
+}
+// The plan still to come, on the log's clock: the executor's plan_ahead from the present setpoint while running or paused; the stored plan's
+// later points (the first one after now) only as the fallback an older plan_ahead-less firmware needs.
+function wgPlanAhead(st, tNow) {
+  if (!st || !isFiringActive(st.state)) return [];
+  if (Array.isArray(st.plan_ahead) && st.plan_ahead.length) {
+    var out = [];
+    for (var i = 0; i < st.plan_ahead.length; i++) {
+      var q = st.plan_ahead[i];
+      if (!Array.isArray(q) || !isFinite(Number(q[0])) || !isFinite(Number(q[1]))) return [];
+      out.push({ t: tNow + Number(q[0]), c: Number(q[1]) });
+    }
+    return out;
+  }
+  var base = ((activePlan && activePlan.points) || []).filter(function (p) { return p.t > tNow; });
+  return base;
+}
+// Where the phase changes: the first relay-check row, and the first cooling row after a firing or an autotune. t is the middle of the slot's
+// boundary (half an interval before the row). label is short; the caption names the end time.
+function wgPhaseMarks(rows, interval) {
+  var marks = [], prev = 0;
+  for (var i = 0; i < rows.length; i++) {
+    var ph = rows[i].phase;
+    if (ph === 3 && prev !== 3 && prev > 0) marks.push({ t: Math.max(0, rows[i].t - interval / 2), label: 'relay check', kind: 3 });
+    if (ph === 4 && prev > 0 && prev !== 4) marks.push({ t: Math.max(0, rows[i].t - interval / 2), label: (prev === 1) ? 'firing ended' : 'autotune ended', kind: 4 });
+    if (ph > 0) prev = ph;
+  }
+  return marks;
+}
+function wgTickLabel(s) {
+  s = Math.round(s);
+  if (s <= 0) return '0';
+  if (s < 3600) return Math.round(s / 60) + ' min';
+  var m = Math.round(s / 60), h = Math.floor(m / 60), mm = m % 60;
+  return h + ' h' + (mm ? ' ' + (mm < 10 ? '0' : '') + mm : '');
+}
+// Ticks on round steps (never "780:00"): about one per 60 px of the plot, from 0.
+function wgTicks(tMax, plotW) {
+  var want = Math.max(2, Math.floor(plotW / 62)), steps = [300, 600, 900, 1800, 3600, 7200, 10800, 14400, 21600, 43200, 86400], step = steps[steps.length - 1];
+  for (var i = 0; i < steps.length; i++) { if (tMax / steps[i] <= want) { step = steps[i]; break; } }
+  var out = [];
+  for (var t = 0; t <= tMax + 0.5; t += step) out.push(t);
+  return out;
+}
+function wgSegmentsBreak(prevT, t) { return prevT !== null && t - prevT > wgGapMax(); }
+// The caption names what is drawn and where the firing ended.
+function wgCaptionNote(opts) {
+  var note = 'Showing ' + fmtElapsed(0) + ' to ' + fmtElapsed(opts.actualMaxT) + ' elapsed';
+  if (opts.endMark) note += (opts.endMark.kind === 4 ? ', ' + opts.endMark.label + ' at ' + fmtElapsed(opts.endMark.t) : '');
+  // the log's clock counts pauses, the planned time does not: after a pause "of" would read 13 h of 12 h 30, so it is left out then
+  else if (opts.totalPlannedS !== null && opts.totalPlannedS !== undefined && opts.totalPlannedS >= opts.actualMaxT) note += ' of ' + fmtElapsed(opts.totalPlannedS) + ' planned';
+  if (opts.interval >= 60) note += ', one point per ' + Math.round(opts.interval / 60) + ' min';
+  return note;
+}
+function drawWholeChart() {
+  var g = setupChart();
+  if (!g) return;
+  var ctx = g.ctx, padL = g.padL, padT = g.padT, plotW = g.plotW, plotH = g.plotH;
+  var rows = wgAllRows(), tNow = wgNow(Date.now());
+  if (!rows.length) return;
+  var st = lastExecStatus, interval = wg.interval;
+  var tMin = 0, actualMaxT = rows[rows.length - 1].t, tMax = actualMaxT;
+  var planPts = wgPlanAhead(st, tNow);
+  if (planPts.length && planPts[planPts.length - 1].t > tMax) tMax = planPts[planPts.length - 1].t;
+  if (tMax <= tMin) tMax = tMin + 1;
+  var vals = [], act = [];
+  rows.forEach(function (r) {
+    for (var zi = 0; zi < HISTORY_ZONE_COUNT; zi++) { if (!isNaN(r.zoneActual[zi])) { vals.push(r.zoneActual[zi]); act.push(r.zoneActual[zi]); } }
+    if (!isNaN(r.target)) vals.push(r.target);
+  });
+  planPts.forEach(function (p) { vals.push(p.c); });
+  var lo = vals.length ? Math.min.apply(null, vals) : 0, hi = vals.length ? Math.max.apply(null, vals) : 1;
+  var wd = widenRangeToMinSpan(lo, hi); lo = wd[0]; hi = wd[1];
+  lo -= (hi - lo) * 0.05; hi += (hi - lo) * 0.05;
+  var belowFreezing = act.length > 0 && Math.min.apply(null, act) < CHART_FREEZING_C;
+  if (!belowFreezing) { lo = Math.max(lo, CHART_FREEZING_C); if (hi <= lo) hi = lo + 1; }
+  if (hi - lo < graphMinSpanC()) hi = lo + graphMinSpanC();
+  function x(t) { return padL + (t - tMin) / (tMax - tMin) * plotW; }
+  function yTemp(v) { return padT + plotH - (v - lo) / (hi - lo) * plotH; }
+  drawYAxis(g, yTemp, lo, hi);
+  drawDutyTicks(g);
+  drawDutyAxisLabel(g);
+  // duty: the mean over the zones that have one; nan (the relay check, cooling, a zone without one) breaks the line, it is never "off"
+  ctx.beginPath();
+  var ds = false, pt = null;
+  rows.forEach(function (r) {
+    var d = avgMaskedDuty(r.zoneDuty, r.zoneMask, popcount8(r.zoneMask));
+    if (isNaN(d) || wgSegmentsBreak(pt, r.t)) ds = false;
+    pt = r.t;
+    if (isNaN(d)) return;
+    if (!ds) { ctx.moveTo(x(r.t), dutyY(padT, plotH, d)); ds = true; } else ctx.lineTo(x(r.t), dutyY(padT, plotH, d));
+  });
+  ctx.strokeStyle = SERIES_COLORS.duty; ctx.lineWidth = 1.5; ctx.stroke();
+  var zoneItems = [];
+  for (var zi = 0; zi < HISTORY_ZONE_COUNT; zi++) {
+    if (!rows.some(function (r) { return !isNaN(r.zoneActual[zi]); })) continue;
+    ctx.beginPath();
+    var zs = false; pt = null;
+    rows.forEach(function (r) {
+      var v = r.zoneActual[zi];
+      if (isNaN(v) || wgSegmentsBreak(pt, r.t)) zs = false;
+      pt = r.t;
+      if (isNaN(v)) return;
+      if (!zs) { ctx.moveTo(x(r.t), yTemp(v)); zs = true; } else ctx.lineTo(x(r.t), yTemp(v));
+    });
+    ctx.strokeStyle = zoneTileColor(zi, zi); ctx.lineWidth = 1.3; ctx.stroke();
+    zoneItems.push({ color: zoneTileColor(zi, zi), label: zoneName(zi) });
+  }
+  // the plan as commanded (solid), then the plan still to come (dashed, from the last commanded point)
+  ctx.beginPath();
+  var ps = false, lastTgt = null; pt = null;
+  rows.forEach(function (r) {
+    if (isNaN(r.target) || wgSegmentsBreak(pt, r.t)) ps = false;
+    pt = r.t;
+    if (isNaN(r.target)) return;
+    if (!ps) { ctx.moveTo(x(r.t), yTemp(r.target)); ps = true; } else ctx.lineTo(x(r.t), yTemp(r.target));
+    lastTgt = { t: r.t, c: r.target };
+  });
+  ctx.strokeStyle = SERIES_COLORS.plan; ctx.lineWidth = 1.5; ctx.stroke();
+  var ahead = planPts.filter(function (p) { return !lastTgt || p.t > lastTgt.t; });
+  if (ahead.length) {
+    ctx.save(); ctx.setLineDash([6, 4]); ctx.strokeStyle = SERIES_COLORS.plan; ctx.lineWidth = 1.5; ctx.beginPath();
+    (lastTgt ? [lastTgt].concat(ahead) : ahead).forEach(function (p, i) { if (i === 0) ctx.moveTo(x(p.t), yTemp(p.c)); else ctx.lineTo(x(p.t), yTemp(p.c)); });
+    ctx.stroke(); ctx.restore();
+  }
+  function hasGuard(r) { return r.zoneGuard.some(function (v) { return v && v !== 0; }); }
+  var prevGuard = '';
+  rows.forEach(function (r) { // a line only where the code differs from the row before (continue_on_zone_trip repeats it on every later row)
+    var sig = r.zoneGuard.join(',');
+    var same = sig === prevGuard; prevGuard = sig;
+    if (!hasGuard(r) || same) return;
+    ctx.strokeStyle = SERIES_COLORS.guard; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x(r.t), padT); ctx.lineTo(x(r.t), padT + plotH); ctx.stroke();
+  });
+  // the phases, lightly: a thin dotted line and a small label (on the card colour, so lines behind it do not cut it) where the relay check
+  // started and where the firing or autotune ended; two labels that would touch go on two text rows
+  var marks = wgPhaseMarks(rows, interval), lastRight = [-1e9, -1e9];
+  var cardBg = (getComputedStyle(document.documentElement).getPropertyValue('--card-bg') || '').trim() || '#f7f7f7';
+  ctx.save();
+  ctx.setLineDash([2, 3]); ctx.lineWidth = 1; ctx.strokeStyle = g.muted; ctx.font = '9px sans-serif'; ctx.textBaseline = 'alphabetic';
+  marks.forEach(function (m) {
+    var mx = x(m.t);
+    ctx.beginPath(); ctx.moveTo(mx, padT); ctx.lineTo(mx, padT + plotH); ctx.stroke();
+  });
+  ctx.setLineDash([]);
+  marks.forEach(function (m) {
+    var mx = x(m.t), tw = ctx.measureText(m.label).width, lx = (mx + 4 + tw > g.cssW - g.padR) ? mx - 4 - tw : mx + 4, row = 0;
+    if (lx < lastRight[0] + 3) row = 1;
+    if (row === 1 && lx < lastRight[1] + 3) return; // no room for a third: the dotted line still marks the place
+    var ly = padT + 10 + row * 11;
+    ctx.fillStyle = cardBg; ctx.fillRect(lx - 1, ly - 9, tw + 2, 11);
+    ctx.fillStyle = g.fg; ctx.fillText(m.label, lx, ly);
+    lastRight[row] = lx + tw;
+  });
+  ctx.restore();
+  // time axis in h and min on round steps
+  ctx.font = '9px sans-serif'; ctx.fillStyle = g.muted; ctx.textAlign = 'left';
+  wgTicks(tMax, plotW).forEach(function (t) {
+    var tx = x(t), lab = wgTickLabel(t), tw = ctx.measureText(lab).width;
+    ctx.strokeStyle = g.border; ctx.beginPath(); ctx.moveTo(tx, padT + plotH); ctx.lineTo(tx, padT + plotH + 3); ctx.stroke();
+    ctx.fillText(lab, Math.max(0, Math.min(g.cssW - tw, tx - tw / 2)), g.cssH - 4);
+  });
+  if (belowFreezing) drawFreezingRef(g, yTemp, lo, hi);
+  var endMark = null;
+  marks.forEach(function (m) { if (m.kind === 4) endMark = m; });
+  renderChartMeta('whole', {
+    actualMaxT: actualMaxT, zoneItems: zoneItems, dutyLabel: 'whole-kiln avg duty', interval: interval, endMark: endMark,
+    totalPlannedS: (st && isFiringActive(st.state) && st.total_planned_s !== undefined) ? st.total_planned_s : null,
+    planShown: ahead.length > 0, guardShown: rows.some(hasGuard), freezingShown: belowFreezing, faultColor: g.fault,
+  });
+}
+// WHOLEGRAPH_UI_END
+
 function renderProgress(st) {
   const wrap = document.getElementById('progressWrap');
   const fill = document.getElementById('progressFill');
+  const plain = document.getElementById('plainTrack');
+  const cbar = document.getElementById('coolBarWrap');
   const elapsedEl = document.getElementById('progressElapsed');
   const remainingEl = document.getElementById('progressRemaining');
 
@@ -2135,9 +2931,27 @@ function renderProgress(st) {
              st.hasOwnProperty('remaining_is_estimate');
   var running = st && (st.state === 'running' || st.state === 'paused' ||
                         st.state === 'faulted' || st.state === 'done');
-  if (!have || !running) { wrap.style.display = 'none'; return; }
+  // COOLING: a stopped run whose kiln is still cooling keeps the bar (idle state, the recorded run is the past part).
+  var model = have ? coolBarModel(st, barRows, lastCooling, st.profile_id === 255) : null;
+  if (!have || !(running || model)) { wrap.style.display = 'none'; return; }
   wrap.style.display = '';
 
+  if (model) {
+    cbar.hidden = false; plain.hidden = true;
+    coolRenderBar(model, cbar);
+    elapsedEl.textContent = 'Elapsed ' + fmtDuration(st.state === 'idle' ? model.realS : st.elapsed_s);
+    remainingEl.textContent = '';
+    var span = document.createElement('span');
+    span.textContent = coolBarRemainingText(st, model, lastCooling, Date.now());
+    remainingEl.appendChild(span);
+    var nowEl = document.getElementById('coolNow');
+    if (nowEl) nowEl.textContent = coolNowText(st, model, lastCooling);
+    if (st.remaining_is_estimate && (st.state === 'running' || st.state === 'paused')) {
+      var tag = document.createElement('span'); tag.className = 'estimate-tag'; tag.textContent = ' (estimate)'; remainingEl.appendChild(tag);
+    }
+    return;
+  }
+  cbar.hidden = true; plain.hidden = false;
   elapsedEl.textContent = 'Elapsed ' + fmtDuration(st.elapsed_s);
 
   if (st.total_planned_s === null || st.total_planned_s === undefined) {
@@ -4944,7 +5758,9 @@ function pollHistory() {
   if (currentChartView(lastExecStatus, lastAutotuneStatus) !== 'history') return;
   fetch('/api/history.csv').then(function (r) { return r.text(); }).then(function (text) {
     if (currentChartView(lastExecStatus, lastAutotuneStatus) !== 'history') return;
-    drawHistoryChart(parseHistoryCsv(text));
+    barRows = parseHistoryCsv(text);
+    drawHistoryChart(barRows);
+    if (lastExecStatus) renderProgress(lastExecStatus);
   }).catch(function () {});
 }
 
@@ -5519,14 +6335,16 @@ function sampleAutotuneZoneTemps(data) {
   var t = estimateAutotuneElapsedS();
   if (t === null) return;
   var testedZone = lastAutotuneStatus.zone;
-  data.channels.forEach(function (ch) {
-    if (ch.unassigned || !ch.valid || ch.spi_failed || ch.channel === testedZone) return;
-    var arr = autotuneZoneSeries[ch.channel];
-    if (!arr) { arr = autotuneZoneSeries[ch.channel] = []; }
+  for (var zi = 0; zi < HISTORY_ZONE_COUNT; zi++) { // by zone through its thermo_mask (zoneActualC), never channel N as zone N
+    if (zi === testedZone) continue;
+    var v = zoneActualC(zi, null, data);
+    if (isNaN(v)) continue;
+    var arr = autotuneZoneSeries[zi];
+    if (!arr) { arr = autotuneZoneSeries[zi] = []; }
     var last = arr[arr.length - 1];
-    if (last && (t - last.t) < CLIENT_ZONE_SAMPLE_MIN_INTERVAL_S) return;
-    pushCappedPoint(arr, { t: t, c: ch.temp_c });
-  });
+    if (last && (t - last.t) < CLIENT_ZONE_SAMPLE_MIN_INTERVAL_S) continue;
+    pushCappedPoint(arr, { t: t, c: v });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -5643,14 +6461,16 @@ function sampleFiringZoneTemps(data, st) {
   if (!data || !data.thermo_ready || !data.channels) return;
   var repZone = zoneMaskLowestBit(st.zone_mask);
   var t = st.total_elapsed_s || 0;
-  data.channels.forEach(function (ch) {
-    if (ch.unassigned || !ch.valid || ch.spi_failed || ch.channel === repZone) return;
-    var arr = firingZoneSeries[ch.channel];
-    if (!arr) { arr = firingZoneSeries[ch.channel] = []; }
+  for (var zi = 0; zi < HISTORY_ZONE_COUNT; zi++) { // by zone through its thermo_mask (zoneActualC), never channel N as zone N
+    if (zi === repZone) continue;
+    var v = zoneActualC(zi, st, data);
+    if (isNaN(v)) continue;
+    var arr = firingZoneSeries[zi];
+    if (!arr) { arr = firingZoneSeries[zi] = []; }
     var last = arr[arr.length - 1];
-    if (last && (t - last.t) < CLIENT_ZONE_SAMPLE_MIN_INTERVAL_S) return;
-    pushCappedPoint(arr, { t: t, c: ch.temp_c });
-  });
+    if (last && (t - last.t) < CLIENT_ZONE_SAMPLE_MIN_INTERVAL_S) continue;
+    pushCappedPoint(arr, { t: t, c: v });
+  }
   // Whole-kiln average duty top-up (2026-09-02, same change as
   // drawHistoryChart's dutyPts above) -- average every zone /api/profile_exec
   // reports active (st.zones only ever contains active zones, see
@@ -5866,6 +6686,9 @@ var lastExecStatus = null;
 function currentChartView(execSt, atSt) {
   var idleNow = !execSt || execSt.state === 'idle';
   var atState = atSt && atSt.state;
+  // WEBGRAPH: with a whole-firing log (newer firmware) the graph is the whole firing, its cooling after it and an autotune's end, until the
+  // next firing starts; only a RUNNING autotune keeps its own live view. Without the log (older firmware) the views below are unchanged.
+  if (wgActive() && !isAutotuneActive(atState)) return 'whole';
   // M5: a result restored after a restart has no trace (sample_count 0): there is nothing to draw, so the idle view stays
   if (isAutotuneActive(atState) || ((atState === 'done' || atState === 'aborted') && idleNow && atSt.sample_count > 0)) {
     return 'autotune';
@@ -5878,6 +6701,7 @@ function redrawChartView() {
   var view = currentChartView(lastExecStatus, lastAutotuneStatus);
   if (view === 'autotune') drawAutotuneChart(lastAutotuneStatus, autotuneTrace);
   else if (view === 'idle') drawIdleDots(lastChannelsData);
+  else if (view === 'whole') drawWholeChart();
   else pollHistory();
 }
 function updateChartMode(st) {
@@ -5889,6 +6713,8 @@ function updateChartMode(st) {
     drawAutotuneChart(lastAutotuneStatus, autotuneTrace);
   } else if (view === 'idle') {
     drawIdleDots(lastChannelsData);
+  } else if (view === 'whole') {
+    drawWholeChart();
   } else if (wasIdle) {
     pollHistory();
   }
@@ -6444,6 +7270,7 @@ function poll() {
       renderSafetyTcReconfigGaveUp(data);
       renderSafetyGuardDisabledByZero(data);
       renderSafetyTrip(data);
+      renderCoolBanner(data, st);
       renderCtLeakAlarm(data);
       // Client-side multi-zone autotune trace sampling (see
       // sampleAutotuneZoneTemps's own header comment) -- a no-op whenever no
@@ -6456,6 +7283,7 @@ function poll() {
       // hand from this same Promise.all tick.
       sampleFiringZoneTemps(data, st);
     }
+    wgNoteLive(data, st, Date.now()); // WEBGRAPH: the whole-firing log's live tail and its re-read rules (before the bar below reads barRows)
     if (st) {
       renderExec(st);
       renderLastRun(st);
@@ -6562,6 +7390,7 @@ window.addEventListener('kc-logout', loadPublicView); // WEBAT: a session that j
 
 /* Deferred: app.js is <script defer>, so window.kc* helpers do not exist while this inline script runs. */
 function bootPage() {
+wgInstallVisibility();
 loadAuxDash();
 loadZones().then(function () {
   loadProfileList().then(function () {
@@ -6577,6 +7406,7 @@ loadZones().then(function () {
   loadKilnConfigIndicator();
   poll();
 });
+setInterval(pollBarRows, 15000);
 setInterval(pollHistory, 15000); // history only gains a new sample every 30s -- no need to poll faster
 pollAutotune();
 // AF-01: the load-time poll above runs before the first session poll resolves the role; poll
@@ -6615,7 +7445,8 @@ window.addEventListener('kcunitchange', function () {
   if (lastChannelsData) renderChannels(lastChannelsData, lastJ7St);
   if (lastExecStData) { renderExec(lastExecStData); renderLastRun(lastExecStData); }
   pollHistory();
-  if (currentChartView(lastExecStatus, lastAutotuneStatus) === 'autotune') redrawChartView(); // L9
+  var kcView = currentChartView(lastExecStatus, lastAutotuneStatus);
+  if (kcView === 'autotune' || kcView === 'whole') redrawChartView(); // L9; the whole view has no other redraw until the next poll
 });
 
 (function () {

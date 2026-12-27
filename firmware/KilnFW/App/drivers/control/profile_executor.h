@@ -76,8 +76,10 @@
 
 #include "MAX31856.h"
 #include "kiln_io.h"
+#include "kiln_temp_log.h" /* WEBGRAPH-C: ktl_snapshot_t */
 #include "pid.h"
 #include "profiles_types.h"
+#include "thermo_channel_read.h" /* ThermoChannelSnapshot: the cooling tick hook */
 #include "witness_record.h" /* WP7a: witness_rec_snap_t and the record API */
 #include "safety_link.h"
 #include "kilnlink/kilnlink_version.h" /* KILNLINK_PROTOCOL_VERSION_CONV_COUNTER (profile_executor_j7_ride_ready) */
@@ -512,6 +514,8 @@ bool profile_executor_kiln_log_view(profile_kiln_log_view_t *out);
 size_t profile_executor_kiln_log_sample(const float *off_s, size_t n, float *out_temp_c, float *out_set_c);
 /* The newest kiln average the log took (the same zones as the curve), NAN = none valid yet: the "now" point of the idle views. */
 float profile_executor_kiln_log_live_c(void);
+/* WEBGRAPH-C: copies the whole log with its per-zone rows (kiln_temp_log.h) for the web export. false = no epoch yet (out->valid false, count 0). */
+bool profile_executor_kiln_log_snapshot(ktl_snapshot_t *out);
 
 /* Brings the module up and starts its control task plus a second,
  * independent watchdog task (guard 9 -- "a control loop cannot be its own
@@ -756,8 +760,20 @@ bool profile_executor_zone_is_active(uint8_t zone_index);
  * profile_executor_get_status() from any task with a tight stack budget
  * (e.g. uart_bridge_ext_control.c's bx_flash_worker handlers). */
 bool profile_executor_get_active_id(uint8_t *out_id);
+/* COOLING M1: what the firing did, as "[kind,seconds,kind,seconds,...]" (kind 0 heating, 1 hold, 2 cooling, 3 unknown; run_kinds.h): at most 32
+ * pairs, seconds without pauses, kept after the run ends (done, stopped or faulted) until the next start. Returns the length, 0 when buf is too
+ * small (RUNK_JSON_MAX is enough). A separate narrow getter because profile_exec_status_t is at its size ceiling. */
+size_t profile_executor_get_run_kinds_json(char *buf, size_t cap);
 /* LOW-2: the executor is FAULTED right now (a narrow read for the LCD's Stop decision; no struct copy). */
 bool profile_executor_state_is_faulted(void);
+/* COOLING: a firing is RUNNING or PAUSED right now (a narrow read, no struct copy; takes s_exec.lock briefly, never call with it held). */
+bool profile_executor_state_is_running_or_paused(void);
+/* COOLING: two callbacks run once a second from the executor task, outside its lock, never a second bus read. due(): a reading is wanted
+ * this tick even if the control tick needs none (idle: once a minute; never during a run). feed(snap_or_NULL): called every tick with the
+ * snapshot THIS tick already read (NULL: it read nothing). */
+typedef bool (*profile_executor_tick_due_fn)(void);
+typedef void (*profile_executor_tick_feed_fn)(const ThermoChannelSnapshot *snap_or_null);
+void profile_executor_set_tick_hook(profile_executor_tick_due_fn due, profile_executor_tick_feed_fn feed);
 
 /* Spare-relay WP-6: bit (relay-1) set for every aux relay the current run has
  * taken over (s_exec.aux_claim_mask), 0 when idle or before

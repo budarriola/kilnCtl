@@ -85,6 +85,7 @@
 #include "tc_suspect_store.h" /* top-level "tc_suspect" suspect-thermocouple latch (decision 70) */
 #include "witness_offsets_store.h" /* top-level "witness_offsets" learned cone offsets */
 #include "aux_outputs_cfg.h" /* top-level "aux_outputs" (spare-relay on/off outputs) */
+#include "cooling_cfg.h" /* top-level "cooling_safe_open_dc" */
 #include "display_power_cfg.h" /* top-level "display_power" */
 #include "profiles_builtin.h" /* top-level "hidden_builtin_profiles" */
 #include "ramp_assist_cfg.h" /* top-level "ramp_assist" */
@@ -4070,6 +4071,8 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_tc_suspect(const char *body, bo
 _Static_assert(PROFILE_BUILTIN_ID_BASE + BACKUP_HIDDEN_MASK_BITS - 1u <= 255u, "hidden ids must fit uint8_t");
 typedef struct {
     bool has_unit, has_ramp, has_display, has_hidden, has_tz, has_names;
+    bool has_safe_open;
+    int16_t safe_open_dc;
     unit_pref_t unit;
     bool ramp;
     bool has_ramp_pct;
@@ -4169,6 +4172,15 @@ static BACKUP_IMPORT_NOINLINE bool backup_prefs_parse(const char *body, backup_p
         p->brightness = (uint8_t)bd;
         p->timeout = (display_timeout_setting_t)(int)td;
     }
+    v = backup_json_obj_find(body, "cooling_safe_open_dc");
+    if (v != NULL) {
+        if (!backup_prefs_int(v, COOLING_SAFE_OPEN_MIN_DC, COOLING_SAFE_OPEN_MAX_DC, &d)) {
+            snprintf(err_msg, err_cap, "cooling_safe_open_dc must be 378..1489 (tenths of a degree C, 100..300 F)");
+            return false;
+        }
+        p->has_safe_open = true;
+        p->safe_open_dc = (int16_t)(int)d;
+    }
     v = backup_json_obj_find(body, "hidden_builtin_profiles");
     if (v != NULL) {
         if (*backup_json_skip_ws(v) != '[') {
@@ -4257,7 +4269,8 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_prefs(const char *body, bool co
         return false;
     }
     if (!commit) {
-        if (plan != NULL && (p.has_unit || p.has_ramp || p.has_ramp_pct || p.has_display || p.has_hidden || p.has_tz || p.has_names)) {
+        if (plan != NULL && (p.has_unit || p.has_ramp || p.has_ramp_pct || p.has_display || p.has_hidden || p.has_tz || p.has_names ||
+                         p.has_safe_open)) {
             kiln_cfg_plan_add(plan, "preferences in this backup (unit/ramp_assist/display_power/hidden profiles/tz/"
                                     "relay names) are restored; keys absent from it are kept");
         }
@@ -4275,6 +4288,9 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_prefs(const char *body, bool co
         }
     }
     if (p.has_display && display_power_cfg_set(p.brightness, p.timeout, p.keep_on, p.on_error) != ESP_OK) {
+        ok = false;
+    }
+    if (p.has_safe_open && cooling_cfg_set_safe_open_dc(p.safe_open_dc) != ESP_OK) {
         ok = false;
     }
     if (p.has_hidden) {

@@ -988,4 +988,99 @@ void run_test_ui_page_home_graph(void)
         TEST_CHECK(ui_page_home_graph_mode(false, true) == UI_HOME_GRAPH_RELAY, "relay phase (executor idle, autotune heating): its own whole-firing view, never the quiet one");
         TEST_CHECK(ui_page_home_graph_mode(false, false) == UI_HOME_GRAPH_AFTER, "nothing live: the finished firing stays (log view), not the executor's leftover ring");
     }
+    TEST_SECTION("WEBGRAPH-C: the per-zone rows of the whole-firing log (merge rules, halving, 24 h and 48 h)");
+    {
+        static int16_t tb[KTL_SLOTS], sb[KTL_SLOTS];
+        static ktl_row_t rb[KTL_SLOTS];
+        ktl_t k;
+        ktl_init_rows(&k, tb, sb, rb);
+        ktl_row_t a, b;
+        /* mean duty with uneven fill: a slot that is the mean of 3 windows (30 %) merged with a slot of 1 window (70 %) is 40 %, not 50 % */
+        ktl_row_clear(&a); ktl_row_clear(&b);
+        a.duty[0] = 30; a.w[0] = 3; b.duty[0] = 70; b.w[0] = 1;
+        ktl_row_merge(&a, &b, false);
+        TEST_CHECK(a.duty[0] == 40 && a.w[0] == 4, "mean duty weights each half by the windows it holds (30 x3 + 70 x1 -> 40)");
+        ktl_row_clear(&a); ktl_row_clear(&b);
+        a.duty[0] = 100; a.w[0] = 1;
+        ktl_row_merge(&a, &b, false); /* the other half is a missed slot: no duty, no weight */
+        TEST_CHECK(a.duty[0] == 100 && a.w[0] == 1, "a half with no duty changes nothing");
+        ktl_row_clear(&a); ktl_row_clear(&b);
+        b.duty[1] = 55; b.w[1] = 2;
+        ktl_row_merge(&a, &b, false);
+        TEST_CHECK(a.duty[1] == 55 && a.w[1] == 2 && a.duty[0] == KTL_DUTY_NONE, "an empty older half takes the newer duty");
+        /* guard: nonzero survives, the newer nonzero wins, zero never erases */
+        ktl_row_clear(&a); ktl_row_clear(&b);
+        a.guard[0] = 3; a.guard[1] = 4; b.guard[1] = 6; b.guard[2] = 0;
+        ktl_row_merge(&a, &b, false);
+        TEST_CHECK(a.guard[0] == 3 && a.guard[1] == 6 && a.guard[2] == 0, "guard: a nonzero code survives a merge, the newer nonzero one wins");
+        /* phase: the later wins, a missed slot does not erase it */
+        ktl_row_clear(&a); ktl_row_clear(&b);
+        a.phase = KTL_PH_FIRING; b.phase = KTL_PH_COOLING;
+        ktl_row_merge(&a, &b, false);
+        TEST_CHECK(a.phase == KTL_PH_COOLING, "phase: a slot spanning two phases keeps the later");
+        ktl_row_clear(&b);
+        ktl_row_merge(&a, &b, false);
+        TEST_CHECK(a.phase == KTL_PH_COOLING, "phase: a missed slot (no sample) changes nothing");
+        /* temperature row: the moment of the kiln maximum; a gap loses; two gaps keep the larger setpoint */
+        {
+            int16_t t = ktl_pack(100.0f), s = ktl_pack(110.0f);
+            ktl_row_clear(&a); ktl_row_clear(&b);
+            a.z_dc[0] = ktl_pack(90.0f); a.z_dc[1] = ktl_pack(110.0f); a.zmask = 3;
+            b.z_dc[0] = ktl_pack(120.0f); b.z_dc[1] = ktl_pack(80.0f); b.zmask = 7;
+            ktl_merge_row(&t, &s, &a, ktl_pack(100.0f), ktl_pack(111.0f), &b); /* equal kiln value: the older row stays */
+            TEST_CHECK(a.z_dc[0] == ktl_pack(90.0f) && a.zmask == 3, "equal maxima: the older row stays");
+            ktl_merge_row(&t, &s, &a, ktl_pack(101.0f), ktl_pack(112.0f), &b);
+            TEST_CHECK(t == ktl_pack(101.0f) && a.z_dc[0] == ktl_pack(120.0f) && a.z_dc[1] == ktl_pack(80.0f) && a.zmask == 7 && s == ktl_pack(112.0f),
+                       "the row of the larger kiln value wins as a whole (temperatures, mask, setpoint)");
+            ktl_row_clear(&b); b.z_dc[0] = KTL_GAP;
+            ktl_merge_row(&t, &s, &a, KTL_GAP, ktl_pack(500.0f), &b);
+            TEST_CHECK(a.z_dc[0] == ktl_pack(120.0f), "a gap sample never replaces the row");
+            int16_t t2 = KTL_GAP, s2 = ktl_pack(5.0f);
+            ktl_row_clear(&a); ktl_row_clear(&b);
+            ktl_merge_row(&t2, &s2, &a, KTL_GAP, ktl_pack(9.0f), &b);
+            TEST_CHECK(t2 == KTL_GAP && s2 == ktl_pack(9.0f) && a.z_dc[0] == KTL_GAP, "two gaps stay a gap row, the larger setpoint");
+        }
+        /* 24 h and 48 h firings, one 30 s peak with its own row, a guard code and a phase change near the end */
+        for (int day2 = 0; day2 < 2; day2++) {
+            const uint32_t total = (day2 ? 48u : 24u) * 3600u, peak_at = total - 7200u + 90u;
+            ktl_start(&k, 500u, KTL_FIRING);
+            for (uint32_t sec = 0; sec < total; sec += 30u) {
+                if (!ktl_due(&k, 500u + sec)) continue;
+                ktl_row_t r;
+                ktl_row_clear(&r);
+                const bool peak = (sec == peak_at), early = (sec == 3630u); /* M2: a second peak at about 1 h goes through every halving */
+                const float tk = peak ? 1000.0f : early ? 900.0f : 500.0f;
+                r.z_dc[0] = ktl_pack(tk); r.z_dc[1] = ktl_pack(peak ? 940.0f : early ? 860.0f : 480.0f); r.zmask = 3;
+                r.duty[0] = (uint8_t)(peak ? 90u : early ? 70u : 10u); r.w[0] = 1; r.guard[1] = peak ? 5u : early ? 7u : 0u;
+                r.phase = (sec + 1800u >= total) ? KTL_PH_COOLING : KTL_PH_FIRING;
+                ktl_push_row(&k, 500u + sec, tk, 700.0f, &r);
+            }
+            TEST_CHECK(k.interval_s == (day2 ? 240u : 120u) && k.count <= KTL_SLOTS, day2 ? "48 h: 240 s slots" : "24 h: 120 s slots");
+            uint32_t pi = 0;
+            for (uint32_t i = 0; i < k.count; i++) if (k.temp_dc[i] > k.temp_dc[pi]) pi = i;
+            TEST_CHECK(k.temp_dc[pi] == ktl_pack(1000.0f) && k.row[pi].z_dc[0] == ktl_pack(1000.0f) && k.row[pi].z_dc[1] == ktl_pack(940.0f),
+                       "the short peak survives with the temperatures of its own moment");
+            TEST_CHECK(k.row[pi].guard[1] == 5u, "and its guard code");
+            const uint32_t ws = k.interval_s / 30u;
+            TEST_CHECK(k.row[pi].w[0] == ws && (int)k.row[pi].duty[0] >= (int)((90u + (ws - 1u) * 10u) / ws) - 1 && (int)k.row[pi].duty[0] <= (int)((90u + (ws - 1u) * 10u) / ws) + 1, "its duty is the mean over the slot, not the value at the peak");
+            TEST_CHECK(k.row[0].phase == KTL_PH_FIRING && k.row[k.count - 1u].phase == KTL_PH_COOLING, "phases at the two ends");
+            {   /* M2: the early peak (about 1 h, halved 3 or 4 times) keeps its row: temperatures, duty mean, guard */
+                const uint32_t ei = 3630u / k.interval_s;
+                TEST_CHECK(k.temp_dc[ei] == ktl_pack(900.0f) && k.row[ei].z_dc[0] == ktl_pack(900.0f) && k.row[ei].z_dc[1] == ktl_pack(860.0f) && k.row[ei].guard[1] == 7u,
+                           "an early peak survives every halving with the temperatures and guard of its own moment");
+                const int want = (int)((70u + (ws - 1u) * 10u) / ws);
+                TEST_CHECK(k.row[ei].duty[0] != KTL_DUTY_NONE && (int)k.row[ei].duty[0] >= want - 1 && (int)k.row[ei].duty[0] <= want + 1, "and its duty mean");
+            }
+        }
+        /* no rows: the same log still works and ktl_push leaves rows alone */
+        ktl_init(&k, tb, sb);
+        ktl_start(&k, 0u, KTL_FIRING);
+        ktl_push(&k, 0u, 50.0f, 60.0f);
+        TEST_CHECK(k.count == 1u && k.row == NULL, "a log without row storage is unchanged");
+        ktl_init_rows(&k, tb, sb, rb);
+        ktl_start(&k, 0u, KTL_FIRING);
+        const uint32_t s1 = k.seq;
+        ktl_start(&k, 0u, KTL_FIRING);
+        TEST_CHECK(k.seq == s1 + 1u, "every start counts a new epoch");
+    }
 }

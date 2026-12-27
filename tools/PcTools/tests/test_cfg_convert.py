@@ -354,5 +354,16 @@ def test_kiln_volume_l_kept_unchanged_and_never_fabricated():
     assert "kiln_volume_l" not in out  # an older backup: no size is invented (the board keeps what it has)
 
 
+def test_cooling_safe_open_dc_kept_unchanged_and_never_fabricated():
+    base = json.loads((FIXTURES / "v1_synthesized.json").read_text(encoding="utf-8"))
+    for tenths in (378, 933, 1489):
+        doc = dict(base, cooling_safe_open_dc=tenths)
+        for target in (1, 4, int(doc["version"])):
+            out, _ = cfg_convert.convert(doc, target)
+            assert out["cooling_safe_open_dc"] == tenths, (tenths, target)
+    out, _ = cfg_convert.convert(dict(base), 4)
+    assert "cooling_safe_open_dc" not in out  # an older backup: the board keeps its own setting
+
+
 def test_relay_not_a_known_zone_key():
     assert "relay" not in cfg_convert.KNOWN_ADDITIVE_ZONE_KEYS

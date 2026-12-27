@@ -17,6 +17,10 @@ int g_test_count = 0;
 #include "test_common.h"
 #include "esp_heap_caps.h" // stub (persist_scratch.h needs it too)
 
+#define KILNCTL_PERSIST_SCRATCH_TEST_HOOK 1
+size_t persist_scratch_test_fail_size = 0;
+int persist_scratch_test_fail_nth = 0;
+int persist_scratch_test_seen = 0;
 #define __attribute__(x)
 #include "../drivers/http/dashboard_exec_http.c"
 /* The REAL dashboard_json.c (json_escape, json_append_clamped, append_trim_drop_json, append_exec_witness_zones_json, the weak_release appender);
@@ -35,6 +39,16 @@ int64_t profile_feasibility_plan_curve(const profile_segment_t *s, uint8_t n, fl
     return f_plan_total;
 }
 float autotune_engine_get_est_remaining_s(void) { return f_at_est; }
+static float f_at_test_c = NAN;
+float autotune_engine_get_test_c(void) { return f_at_test_c; }
+static const char *f_runs = "[0,3600,1,600]";
+size_t profile_executor_get_run_kinds_json(char *buf, size_t cap)
+{
+    const size_t n = strlen(f_runs);
+    if (n + 1u > cap) return 0;
+    memcpy(buf, f_runs, n + 1u);
+    return n;
+}
 static uint32_t f_hold_max = 0u, f_hold_need = 0u;
 static int f_hold_reads;
 void autotune_engine_get_hold_times_s(uint32_t *m, uint32_t *r) { f_hold_reads++; *m = f_hold_max; *r = f_hold_need; }
@@ -141,7 +155,17 @@ size_t profile_executor_get_history(profile_history_entry_t *out, size_t start, 
 }
 static char s_csv[4096];
 static size_t s_csv_len;
-esp_err_t httpd_resp_set_hdr(httpd_req_t *r, const char *k, const char *v) { (void)r; (void)k; (void)v; return ESP_OK; }
+static char s_hdr_k[8][40], s_hdr_v[8][40]; /* WEBGRAPH-C: every header set (the pointer is kept as the real server keeps it; copied at the call) */
+static int s_hdr_n;
+static const char *s_hdr_ptr[8];
+esp_err_t httpd_resp_set_hdr(httpd_req_t *r, const char *k, const char *v)
+{
+    (void)r;
+    if (s_hdr_n < 8) { snprintf(s_hdr_k[s_hdr_n], 40, "%s", k); snprintf(s_hdr_v[s_hdr_n], 40, "%s", v); s_hdr_ptr[s_hdr_n] = v; s_hdr_n++; }
+    return ESP_OK;
+}
+static ktl_snapshot_t f_ksnap;
+bool profile_executor_kiln_log_snapshot(ktl_snapshot_t *out) { *out = f_ksnap; return out->valid; }
 esp_err_t httpd_resp_send_chunk(httpd_req_t *r, const char *b, ssize_t n)
 {
     (void)r;
@@ -787,6 +811,66 @@ static void test_history_csv_shape(void)
     TEST_CHECK(strstr(row0, "\n60,") != NULL, "second row follows");
 }
 
+static const char *hdr_of(const char *k)
+{
+    for (int i = 0; i < s_hdr_n; i++) if (strcmp(s_hdr_k[i], k) == 0) return s_hdr_v[i];
+    return NULL;
+}
+
+static void test_history_csv_whole(void)
+{
+    TEST_SECTION("GET /api/history.csv?whole=1: the whole-firing log, same columns plus phase, headers; without the parameter the ring export is unchanged");
+    static const char *want_hdr = "elapsed_s,desired_c,z0_actual_c,z0_duty,z0_guard,z1_actual_c,z1_duty,z1_guard,z2_actual_c,z2_duty,z2_guard,zone_mask,"
+                                  "z0_lead_c,z1_lead_c,z2_lead_c,phase\n";
+    memset(&f_ksnap, 0, sizeof(f_ksnap));
+    f_ksnap.valid = true; f_ksnap.firing = true; f_ksnap.closed = true;
+    f_ksnap.epoch = 123456789012ull; f_ksnap.interval_s = 120u; f_ksnap.age_s = 5000u; f_ksnap.count = 5u;
+    const uint8_t ph[5] = { KTL_PH_IDLE, KTL_PH_FIRING, KTL_PH_AUTOTUNE, KTL_PH_RELAY_CHECK, KTL_PH_COOLING };
+    for (uint32_t i = 0; i < 5u; i++) {
+        ktl_row_clear(&f_ksnap.row[i]);
+        f_ksnap.row[i].phase = ph[i];
+        f_ksnap.row[i].z_dc[0] = ktl_pack(100.0f + (float)i); f_ksnap.row[i].z_dc[1] = KTL_GAP; f_ksnap.row[i].z_dc[2] = ktl_pack(50.5f);
+        f_ksnap.row[i].duty[0] = (uint8_t)(10u * i); f_ksnap.row[i].w[0] = 1; f_ksnap.row[i].guard[2] = (uint8_t)i; f_ksnap.row[i].zmask = 5;
+        f_ksnap.temp_dc[i] = ktl_pack(100.0f + (float)i);
+        f_ksnap.set_dc[i] = (i == 4u) ? KTL_GAP : ktl_pack(200.0f + (float)i);
+    }
+    f_ksnap.row[2].phase = KTL_PH_NONE; /* a missed slot carries the phase before it */
+    f_query = "whole=1";
+    s_csv_len = 0; s_csv[0] = 0; s_hdr_n = 0;
+    httpd_req_t req; memset(&req, 0, sizeof(req));
+    TEST_CHECK(history_csv_get_handler(&req) == ESP_OK, "handler ok");
+    TEST_CHECK(strncmp(s_csv, want_hdr, strlen(want_hdr)) == 0, "header: the ring export's columns in order, then phase");
+    TEST_CHECK(hdr_of("X-Kiln-Log-Epoch") && strcmp(hdr_of("X-Kiln-Log-Epoch"), "123456789012") == 0, "X-Kiln-Log-Epoch");
+    TEST_CHECK(hdr_of("X-Kiln-Log-Interval") && strcmp(hdr_of("X-Kiln-Log-Interval"), "120") == 0, "X-Kiln-Log-Interval");
+    TEST_CHECK(hdr_of("X-Kiln-Log-Closed") && strcmp(hdr_of("X-Kiln-Log-Closed"), "1") == 0, "X-Kiln-Log-Closed");
+    TEST_CHECK(hdr_of("X-Kiln-Log-Age") && strcmp(hdr_of("X-Kiln-Log-Age"), "5000") == 0, "X-Kiln-Log-Age");
+    for (int i = 0; i < s_hdr_n; i++) TEST_CHECK(strcmp(s_hdr_ptr[i], s_hdr_v[i]) == 0 || strncmp(s_hdr_k[i], "X-Kiln", 6) != 0, "header values are still the same text after the call");
+    const char *r0 = s_csv + strlen(want_hdr);
+    static const char *w0 = "0,200.00,100.00,0.000,0,nan,nan,0,50.50,nan,0,5,nan,nan,nan,0\n";
+    TEST_CHECK(strncmp(r0, w0, strlen(w0)) == 0, "row 0: elapsed from the epoch start, gap zone and no duty print nan, phase 0");
+    TEST_CHECK(strstr(r0, "\n240,202.00,102.00,0.200,0,nan,nan,0,50.50,nan,2,5,nan,nan,nan,1\n") != NULL, "row 2: elapsed 240, duty 20 % as 0.200, a missed slot repeats the phase before it");
+    TEST_CHECK(strstr(r0, "\n360,203.00,103.00,0.300,0,nan,nan,0,50.50,nan,3,5,nan,nan,nan,3\n") != NULL, "row 3: relay check phase");
+    TEST_CHECK(strstr(r0, "\n480,nan,104.00,0.400,0,nan,nan,0,50.50,nan,4,5,nan,nan,nan,4\n") != NULL, "row 4: no setpoint prints nan, cooling phase 4");
+    int rows = 0; for (const char *c = s_csv; *c; c++) rows += (*c == '\n');
+    TEST_CHECK(rows == 6, "header + 5 rows");
+    /* an empty log */
+    memset(&f_ksnap, 0, sizeof(f_ksnap));
+    s_csv_len = 0; s_csv[0] = 0; s_hdr_n = 0;
+    TEST_CHECK(history_csv_get_handler(&req) == ESP_OK && strcmp(s_csv, want_hdr) == 0 && strcmp(hdr_of("X-Kiln-Log-Epoch"), "0") == 0, "no epoch yet: the header line only, epoch 0");
+    /* out of memory: 500 as the ring export */
+    s_status = 0; s_hdr_n = 0;
+    persist_scratch_test_fail_size = sizeof(history_whole_t); persist_scratch_test_fail_nth = 1; persist_scratch_test_seen = 0;
+    TEST_CHECK(history_csv_get_handler(&req) == ESP_OK && s_status == 500, "out of memory answers 500");
+    persist_scratch_test_fail_nth = 0;
+    /* other values and no parameter: the ring export, byte for byte as before */
+    f_query = "whole=0";
+    memset(f_hist, 0, sizeof(f_hist)); f_hist_n = 1; f_hist[0].elapsed_s = 30; f_hist[0].zone_mask = 1;
+    s_csv_len = 0; s_csv[0] = 0; s_hdr_n = 0;
+    TEST_CHECK(history_csv_get_handler(&req) == ESP_OK && strstr(s_csv, "z2_lead_c\n30,") != NULL && strstr(s_csv, "phase") == NULL && hdr_of("X-Kiln-Log-Epoch") == NULL,
+               "whole=0: the ring export (no phase column, no log headers)");
+    f_query = "profile_id=3";
+}
+
 static void test_profile_exec_hold_fields(void)
 {
     TEST_SECTION("GET /api/profile_exec: the autotune hold's latest end and testing time are read for the autotune pseudo-profile only, in this order");
@@ -804,6 +888,16 @@ static void test_profile_exec_hold_fields(void)
     (void)profile_exec_status_get_handler(&req);
     TEST_CHECK(f_hold_reads == 1 && strstr(s_reply_big, ",\"autotune_active\":true,\"at_hold_max_left_s\":7320,\"at_relay_need_s\":3115,") != NULL,
                "autotune profile (255): the handler reads the engine's hold times once and the document carries autotune_active, at_hold_max_left_s 7320 and at_relay_need_s 3115 in that order");
+    TEST_CHECK(strstr(s_reply_big, "\"runs\":[0,3600,1,600],\"at_test_c\":null,") != NULL, "COOLING M1/M3: the run list is published as received and an autotune without a known test temperature says null");
+    f_at_test_c = 812.5f;
+    s_reply_big[0] = 0;
+    (void)profile_exec_status_get_handler(&req);
+    TEST_CHECK(strstr(s_reply_big, "\"at_test_c\":812.5,") != NULL, "COOLING M3: the autotune's test temperature is published in C");
+    f_exec_st.profile_id = 3;
+    s_reply_big[0] = 0;
+    (void)profile_exec_status_get_handler(&req);
+    TEST_CHECK(strstr(s_reply_big, "\"at_test_c\":null,") != NULL, "COOLING M3: a normal firing has no test temperature (not read from the engine)");
+    f_at_test_c = NAN;
     f_exec_st.profile_id = 3;
     f_hold_reads = 0;
     s_reply_big[0] = 0;
@@ -840,6 +934,7 @@ static void test_profile_exec_hold_fields(void)
 int main(void)
 {
     test_history_csv_shape();
+    test_history_csv_whole();
     test_profile_exec_hold_fields();
     test_plan_exec_fields_autotune();
     test_plan_exec_fields_remaining();

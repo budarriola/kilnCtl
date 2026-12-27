@@ -102,6 +102,7 @@ const char *PE_TAG = "profile_executor";
  *   duty     whole percent, u8; 255 encodes "no value"
  * The graph this feeds is a multi-hour trend, not a scope trace. */
 EXT_RAM_BSS_ATTR s_exec_state_t s_exec;
+EXT_RAM_BSS_ATTR runk_list_t s_runk; /* COOLING M1, see profile_executor_internal.h */
 
 _Static_assert(TC_LAG_COMP_TAU_MAX_S == (unsigned)ZONE_TC_SHEATH_TAU_MAX_S &&
                    TC_LAG_COMP_TAU_MIN_S == (unsigned)ZONE_TC_SHEATH_TAU_MIN_S,
@@ -909,6 +910,28 @@ static const profile_segment_t *exec_eff_seg(void)
     return &s_seg_eff;
 }
 
+/* COOLING M1: what the firing is doing this tick, from the REAL plan segment: heating = the shared setpoint climbs towards the segment's target (also
+ * while a ramp-lock wait holds it back: the wait counts to the segment's kind), cooling = it falls (also a descending dwell that still waits for a
+ * too-hot zone to come down), hold = a dwell or a relay segment. Read-only (exec_eff_seg() has side effects). Caller holds s_exec.lock. */
+static runk_kind_t exec_run_kind(void)
+{
+    if (s_exec.segment_index >= s_exec.profile.segment_count) return RUNK_HOLD;
+    const profile_segment_t *p = &s_exec.profile.segments[s_exec.segment_index];
+    if (p->seg_kind != PROFILE_SEG_KIND_ZONE_RAMP) return RUNK_HOLD;
+    if (s_exec.dwelling) return (s_exec.dwell_arrived_hot && !s_exec.hold_clock_started) ? RUNK_COOL : RUNK_HOLD;
+    return p->target_c >= s_exec.target_c ? RUNK_HEAT : RUNK_COOL;
+}
+
+/* COOLING M1: the run-length list as "[kind,seconds,...]" text for /api/profile_exec (lock-brief, no struct copy). */
+size_t profile_executor_get_run_kinds_json(char *buf, size_t cap)
+{
+    if (s_exec.lock == NULL || buf == NULL) return 0;
+    xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    const size_t n = runk_json(&s_runk, buf, cap);
+    xSemaphoreGive(s_exec.lock);
+    return n;
+}
+
 static bool exec_credit_suppressed(uint8_t seg_idx)
 {
     return exec_witness_segment(&s_exec, seg_idx);
@@ -1269,6 +1292,18 @@ static void exec_elapsed_accumulate(uint32_t *seconds, uint16_t *rem_ms, float d
     *rem_ms = (uint16_t)(ms % 1000u);
 }
 
+/* Not inlined into executor_task_entry(): its frame is at the stack budget ceiling (check_executor_task_stack_budget). */
+#if defined(__GNUC__)
+static __attribute__((noinline)) void exec_tick_account(uint32_t dt_ms, float dt_s)
+#else
+static void exec_tick_account(uint32_t dt_ms, float dt_s)
+#endif
+{
+    exec_elapsed_accumulate(&s_exec.total_elapsed_s, &s_exec.total_elapsed_rem_ms, dt_s);
+    runk_add(&s_runk, exec_run_kind(), dt_ms);
+}
+
+
 /* Heat-work estimate after the run left RUNNING (done/faulted/aborted/paused): keep integrating the natural
  * cool until each zone is HEATWORK_COOL_STOP_BELOW_PEAK_C under its own peak (heatwork_estimator.h), then
  * stop (hw_live = false). PAUSED is still a live run, so it keeps run_active = true. Caller holds s_exec.lock
@@ -1294,6 +1329,36 @@ static void heatwork_cooling_tick(TickType_t now, const ThermoChannelSnapshot *s
         if (!zr->hw.frozen) any_live = true;
     }
     if (!any_live) s_exec.hw_live = false;
+}
+
+/* COOLING: a once-a-second observer, registered at boot (NULL in host tests, which link no cooling code). */
+static profile_executor_tick_due_fn s_exec_tick_due;
+static profile_executor_tick_feed_fn s_exec_tick_feed;
+void profile_executor_set_tick_hook(profile_executor_tick_due_fn due, profile_executor_tick_feed_fn feed)
+{
+    s_exec_tick_due = due;
+    s_exec_tick_feed = feed;
+}
+
+/* Out of line: executor_task_entry()'s frame is at the stack budget ceiling (check_executor_task_stack_budget). */
+#if defined(__GNUC__)
+#define EXEC_NOINLINE __attribute__((noinline))
+#else
+#define EXEC_NOINLINE
+#endif
+static bool s_exec_tick_read; /* this tick read the bus */
+/* The pre-lock bus read of one tick: the control tick needs it (control_needs_it), or the cooling service asked for it (idle, once a minute). Kept out of
+ * executor_task_entry() so its frame stays small; the read itself stays in the entry (source-order tests pin it there). */
+static EXEC_NOINLINE bool exec_tick_read(bool control_needs_it)
+{
+    s_exec_tick_read = control_needs_it || (s_exec_tick_due != NULL && s_exec_tick_due());
+    return s_exec_tick_read;
+}
+/* The cooling estimate feeds from THIS tick's own reading, never a second bus read (two reads in a tick can pass guard 9's 10 s); outside s_exec.lock
+ * (the feed takes the lock itself, briefly). */
+static EXEC_NOINLINE void exec_cooling_feed(const ThermoChannelSnapshot *snap)
+{
+    if (s_exec_tick_feed != NULL) s_exec_tick_feed(s_exec_tick_read ? snap : NULL);
 }
 
 void executor_task_entry(void *arg)
@@ -1332,11 +1397,14 @@ void executor_task_entry(void *arg)
         ThermoChannelSnapshot pre_lock_snap;
         /* Heat-work cooling tail needs the same pre-lock read after the run ended (hw_live, tolerated-race peek). */
         const bool peek_hw_cool = !peek_running && s_exec.hw_live;
-        const bool tick_read = (peek_running || peek_hw_cool || klog_due);
+        const bool tick_read = exec_tick_read(peek_running || peek_hw_cool || klog_due); /* ONE read per tick: control, heat-work tail, LCD log, COOLING hook (the service may ask for it too) */
         if (tick_read) {
             thermo_channels_read(s_exec.thermo_bus, &pre_lock_snap);
         }
         kiln_log_feed(tick_read ? &pre_lock_snap : NULL); /* LCDIDLE: the log feeds from this tick's own reading, never a second bus read */
+        /* COOLING: the cooling estimate feeds from THIS tick's own reading too (two reads in a tick can pass guard 9's 10 s); outside
+         * s_exec.lock (it takes the lock itself, briefly). exec_cooling_feed passes NULL when no read was made. */
+        exec_cooling_feed(&pre_lock_snap);
 
         /* F1/F2: fresh Pico TRIPPED report, read outside s_exec.lock (same
          * rule as the watchdog's safety_link_get_status()). */
@@ -1501,7 +1569,7 @@ void executor_task_entry(void *arg)
          * remaining_s estimate quietly falls behind), only excluded while
          * PAUSED, since this whole block is skipped then. See
          * profile_exec_status_t.total_elapsed_s. */
-        exec_elapsed_accumulate(&s_exec.total_elapsed_s, &s_exec.total_elapsed_rem_ms, dt_s);
+        exec_tick_account(dt_ms, dt_s); /* elapsed time + COOLING M1 run-length list: same time base (pauses are not ticks) */
         if (s_exec.at_run && s_exec.at_ticks < UINT16_MAX) s_exec.at_ticks++; /* E3h */
 
         /* TODO relay/IO segments: tick every active NON-BLOCKING segment's

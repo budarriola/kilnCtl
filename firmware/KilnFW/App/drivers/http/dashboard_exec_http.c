@@ -32,6 +32,7 @@
 #include "esp_attr.h" /* EXT_RAM_BSS_ATTR */
 #include "relay_authority.h"
 #include "run_state.h"
+#include "run_kinds.h" /* RUNK_JSON_MAX: COOLING M1 */
 #include "safety_trip_words.h"
 #include "sim_backend.h"
 #include "system_mode_gate.h"
@@ -274,13 +275,16 @@ esp_err_t profile_exec_status_get_handler(httpd_req_t *req)
     uint8_t tm = 0, tw = 0, tz = 0; /* WP7b (WP5b hand-off): the peak trims the run start dropped (mask, profile_trim_verdict_t why, first zone) */
     (void)profile_executor_get_trim_drop(&tm, &tw, &tz);
     /* PLAN-LEFT: plan_ahead text and its point scratch, one off-stack block (the httpd stack has no room for the 200 B array). */
-    char *pa_block = persist_scratch_alloc(sizeof(profile_plan_point_t) * (PROFILE_MAX_SEGMENTS * 2 + 1) + DASHBOARD_JSON_PLAN_AHEAD_MAX);
+    char *pa_block = persist_scratch_alloc(sizeof(profile_plan_point_t) * (PROFILE_MAX_SEGMENTS * 2 + 1) + DASHBOARD_JSON_PLAN_AHEAD_MAX + RUNK_JSON_MAX);
     char *pa_text = NULL;
     if (pa_block != NULL) {
         pa_text = pa_block + sizeof(profile_plan_point_t) * (PROFILE_MAX_SEGMENTS * 2 + 1);
         (void)dashboard_json_render_plan_ahead(st, (profile_plan_point_t *)pa_block, PROFILE_MAX_SEGMENTS * 2 + 1, pa_text,
                                                DASHBOARD_JSON_PLAN_AHEAD_MAX);
     }
+    char *runs_text = pa_block != NULL ? pa_block + sizeof(profile_plan_point_t) * (PROFILE_MAX_SEGMENTS * 2 + 1) + DASHBOARD_JSON_PLAN_AHEAD_MAX : NULL;
+    if (runs_text != NULL && profile_executor_get_run_kinds_json(runs_text, RUNK_JSON_MAX) == 0u) runs_text = NULL; /* COOLING M1: what the firing did */
+    const float at_test_c = st->profile_id == PROFILE_EXEC_AT_PROFILE_ID ? autotune_engine_get_test_c() : NAN; /* COOLING M3 */
     uint32_t at_hold_max = 0u, at_relay_need = 0u;   /* ATDWELL-A: public, so the logged-out dashboard shows the same hold sentence */
     if (st->profile_id == PROFILE_EXEC_AT_PROFILE_ID) autotune_engine_get_hold_times_s(&at_hold_max, &at_relay_need);
     size_t o = dashboard_json_format_exec_status(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, st, exec_state_name(st->state),
@@ -289,7 +293,7 @@ esp_err_t profile_exec_status_get_handler(httpd_req_t *req)
                                                  lr_present && run_state_boot_record_interrupted(),
                                                  lr_present ? run_state_phase_name((run_state_phase_t)lr_rec->phase) : NULL,
                                                  tm, tw, tz, witness_cone_label,
-                                                 autotune_engine_allzones_active_unlocked(), at_hold_max, at_relay_need);
+                                                 autotune_engine_allzones_active_unlocked(), at_hold_max, at_relay_need, runs_text, at_test_c);
 
     httpd_resp_set_type(req, "application/json");
     esp_err_t ret = httpd_resp_send(req, json, o);
@@ -645,8 +649,79 @@ esp_err_t firing_history_get_handler(httpd_req_t *req)
  * row. */
 #define HISTORY_CSV_LINE_CAP (64u + 40u * MAX31856_CHANNEL_COUNT)
 
+/* WEBGRAPH-C: GET /api/history.csv?whole=1 -- the whole-firing log (kiln_temp_log.h), the same one the LCD graph draws, with its per-zone rows.
+ * Same route, same column names in the same order, one trailing column `phase` (0 no firing, 1 firing, 2 autotune, 3 relay check at the end of
+ * an autotune, 4 cooling after the end). elapsed_s counts from the epoch's start in steps of X-Kiln-Log-Interval. A value that is not known
+ * prints as "nan" exactly like the ring export (a gap in the kiln maximum, a zone without a reading or without a duty, the setpoint outside a
+ * run, every z<N>_lead_c: the log keeps no lag lead). duty is a fraction 0..1 with 3 decimals as in the ring export, the MEAN over the slot.
+ * Response headers: X-Kiln-Log-Epoch (changes when a new log starts within a boot: start second and a counter; not unique across a restart, so a page also starts over when Age goes down), X-Kiln-Log-Interval
+ * (seconds between rows), X-Kiln-Log-Closed (1 once the log has cooled below 60 C and stopped growing), X-Kiln-Log-Age (seconds from the
+ * epoch's start to the moment of the copy: a page places the log on its clock axis with it). httpd_resp_set_hdr() keeps the pointers, so the
+ * header values live in the same heap block as the copy, freed after the last chunk.
+ * The log is copied ONCE under s_exec.lock (one memcpy, at most about 16 KB, well under 1 ms) into PSRAM scratch and formatted from the copy,
+ * so a halving during the download cannot mix two intervals. Out of memory answers 500 as the ring export does. */
+typedef struct {
+    ktl_snapshot_t snap;
+    char epoch[24], interval[16], closed[4], age[16];
+    char line[HISTORY_CSV_LINE_CAP + 32u];
+} history_whole_t;
+
+static __attribute__((noinline)) esp_err_t history_csv_whole(httpd_req_t *req)
+{
+    history_whole_t *w = persist_scratch_alloc(sizeof(*w));
+    if (!w) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "out of memory");
+        return ESP_OK;
+    }
+    (void)profile_executor_kiln_log_snapshot(&w->snap);
+    snprintf(w->epoch, sizeof(w->epoch), "%llu", (unsigned long long)w->snap.epoch);
+    snprintf(w->interval, sizeof(w->interval), "%lu", (unsigned long)w->snap.interval_s);
+    snprintf(w->closed, sizeof(w->closed), "%u", w->snap.closed ? 1u : 0u);
+    snprintf(w->age, sizeof(w->age), "%lu", (unsigned long)w->snap.age_s);
+    httpd_resp_set_type(req, "text/csv");
+    httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"kiln_history_whole.csv\"");
+    httpd_resp_set_hdr(req, "X-Kiln-Log-Epoch", w->epoch);
+    httpd_resp_set_hdr(req, "X-Kiln-Log-Interval", w->interval);
+    httpd_resp_set_hdr(req, "X-Kiln-Log-Closed", w->closed);
+    httpd_resp_set_hdr(req, "X-Kiln-Log-Age", w->age);
+
+    char *line = w->line;
+    const size_t cap = sizeof(w->line);
+    size_t o = (size_t)snprintf(line, cap, "elapsed_s,desired_c");
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) o += (size_t)snprintf(line + o, cap - o, ",z%u_actual_c,z%u_duty,z%u_guard", zi, zi, zi);
+    o += (size_t)snprintf(line + o, cap - o, ",zone_mask");
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) o += (size_t)snprintf(line + o, cap - o, ",z%u_lead_c", zi);
+    o += (size_t)snprintf(line + o, cap - o, ",phase\n");
+    esp_err_t err = httpd_resp_send_chunk(req, line, (ssize_t)o);
+    uint8_t phase = 0; /* a missed slot (no sample) carries the phase before it */
+    for (uint32_t i = 0; i < w->snap.count && err == ESP_OK; i++) {
+        const ktl_row_t *r = &w->snap.row[i];
+        if (r->phase != KTL_PH_NONE) phase = r->phase;
+        o = (size_t)snprintf(line, cap, "%lu,%.2f", (unsigned long)(i * w->snap.interval_s), (double)ktl_unpack(w->snap.set_dc[i]));
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+            const float duty = (r->duty[zi] == KTL_DUTY_NONE) ? NAN : (float)r->duty[zi] / 100.0f;
+            o += (size_t)snprintf(line + o, cap - o, ",%.2f,%.3f,%u", (double)ktl_unpack(r->z_dc[zi]), (double)duty, (unsigned)r->guard[zi]);
+        }
+        o += (size_t)snprintf(line + o, cap - o, ",%u", (unsigned)r->zmask);
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) o += (size_t)snprintf(line + o, cap - o, ",%.2f", (double)NAN);
+        o += (size_t)snprintf(line + o, cap - o, ",%u\n", (unsigned)phase);
+        err = httpd_resp_send_chunk(req, line, (ssize_t)(o < cap ? o : cap - 1u));
+    }
+    if (err == ESP_OK) httpd_resp_send_chunk(req, NULL, 0);
+    free(w);
+    return ESP_OK;
+}
+
+/* ?whole=1 present (its own noinline frame: the 56 B of query buffers stay out of the handler's frame on the shared httpd stack). */
+static __attribute__((noinline)) bool history_wants_whole(httpd_req_t *req)
+{
+    char q[48], v[8];
+    return httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK && httpd_query_key_value(q, "whole", v, sizeof(v)) == ESP_OK && strcmp(v, "1") == 0;
+}
+
 esp_err_t history_csv_get_handler(httpd_req_t *req)
 {
+    if (history_wants_whole(req)) return history_csv_whole(req);
     profile_history_entry_t *batch = persist_scratch_alloc(sizeof(profile_history_entry_t) * HISTORY_CSV_BATCH);
     char *line = persist_scratch_alloc(HISTORY_CSV_LINE_CAP);
     if (!batch || !line) {

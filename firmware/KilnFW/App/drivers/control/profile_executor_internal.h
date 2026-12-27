@@ -65,6 +65,7 @@
 #include "profile_executor_stall_end.h" /* s_exec_state_t::stall_end (STALLEND) */
 #include "profile_executor_live_pickup.h" /* profile_live_pickup_result_t -- live_edit_last_refusal field below */
 #include "run_state.h"
+#include "run_kinds.h" /* s_exec_state_t::runk (COOLING M1) */
 #include "zone_coupling_solve.h"
 #include "autotune_engine.h"
 #include "on_off_trigger_decide.h"
@@ -1323,8 +1324,11 @@ typedef struct {
     /* LCDIDLE: the whole-firing kiln temperature log (kiln_temp_log.h), 2880 B, in PSRAM with the rest of s_exec. Guarded by s_exec.lock. */
     int16_t klog_temp[KTL_SLOTS];
     int16_t klog_set[KTL_SLOTS];
+    ktl_row_t klog_row[KTL_SLOTS]; /* WEBGRAPH-C: per-zone rows of the same log, 12960 B in PSRAM (s_exec is EXT_RAM_BSS_ATTR); under s_exec.lock */
+    struct { float dsum[KTL_ZONES]; uint16_t dn[KTL_ZONES]; uint8_t g[KTL_ZONES]; } klog_acc; /* duty sum/count and last nonzero guard code per zone since the last sample; executor tick, under the lock */
     ktl_t klog;
     uint8_t klog_mask;  /* KLOG_MASK_SET | zones the log averages (bit z): the run's active, non-faulted zones, kept for the cooling after it; 0 = no run yet, every configured zone */
+    uint8_t klog_rows_mask; /* WEBGRAPH-C L3: the zones the log ROWS carry (bit z): the run's active zones, faulted ones included (a heating-fault zone with a good thermocouple keeps its curve); only meaningful with KLOG_MASK_SET */
     float klog_live_c;  /* the newest kiln average (same mask), NAN = none valid; the LCD's "now" point */
     TickType_t history_last_sample_tick;
     /* WP5a review (Q1 a record): the zones whose saved peak trims profile_executor_run() dropped at THIS run's start
@@ -1342,6 +1346,8 @@ typedef struct {
 } s_exec_state_t;
 
 extern s_exec_state_t s_exec;
+/* COOLING M1: what this firing did, as a run-length list (run_kinds.h), 264 B, in PSRAM. A separate object, not a s_exec_state_t field: a field adds to the struct and its offsets cost the executor task frame stack (check_executor_task_stack_budget). Guarded by s_exec.lock; cleared at a run start, kept after the run. */
+extern runk_list_t s_runk;
 /* atrelayct: the drift mask byte is written by the executor task and the autotune engine task (different zones' bits): bit-atomic updates, no lock across the two. */
 #if defined(_MSC_VER)
 #include <intrin.h>

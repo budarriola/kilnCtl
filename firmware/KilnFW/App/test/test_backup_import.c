@@ -326,6 +326,7 @@ static void pf_reset(void)
     g_pf_ids_valid = true;
     fake_kv_reset_all();
     (void)unit_pref_start(); (void)ramp_assist_cfg_start(); (void)display_power_cfg_start();
+    cooling_cfg_reset_for_test(); (void)cooling_cfg_start();
     strcpy(g_pf_tz, "UTC0"); memset(g_pf_hidden, 0, sizeof(g_pf_hidden));
     memset(g_pf_rname, 0, sizeof(g_pf_rname)); memset(g_pf_rtype, 0, sizeof(g_pf_rtype));
 }
@@ -858,7 +859,7 @@ static void bi_mount_fresh_cfg(void)
      * earlier test would otherwise leak aux state into the next one. */
     static const char *const files[] = { KILN_CFG_STORE_FILE_PATH, UPDATE_SETTINGS_FILE_PATH,
                                          AUX_OUTPUTS_FILE_PATH, WITNESS_OFFSETS_FILE_PATH,
-                                         ENERGY_RATES_FILE_PATH };
+                                         ENERGY_RATES_FILE_PATH, COOLING_CFG_FILE_PATH };
     char path[600];
     cfg_fs_deinit();
     for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
@@ -9672,6 +9673,30 @@ static void test_prefs_import_applies_each_key(void)
                "relay 3 applied, unnamed relay 2 untouched");
 }
 
+/* COOLING (owner 2026-12-26): the safe opening temperature travels in the backup as "cooling_safe_open_dc" (tenths of a degree C). */
+static void test_prefs_cooling_safe_open_round_trip(void)
+{
+    TEST_SECTION("backup -- cooling_safe_open_dc: export carries it, import applies it, absent keeps it, out of range refuses");
+    reset_stub_state();
+    pf_reset();
+    char err[200] = "";
+    TEST_CHECK(cooling_cfg_safe_open_dc() == 933, "default 200 F");
+    TEST_CHECK(run_export() == ESP_OK && s_export_body != NULL && strstr(s_export_body, "\"cooling_safe_open_dc\":933") != NULL,
+               "export carries the default as tenths of a degree C");
+    TEST_CHECK(wp9_import_with(",\"cooling_safe_open_dc\":1000", err, sizeof(err)), "a valid value imports");
+    TEST_CHECK(cooling_cfg_safe_open_dc() == 1000, "imported value is live");
+    TEST_CHECK(run_export() == ESP_OK && strstr(s_export_body, "\"cooling_safe_open_dc\":1000") != NULL, "export now carries the changed value");
+    TEST_CHECK(wp9_import_with("", err, sizeof(err)) && cooling_cfg_safe_open_dc() == 1000, "absent key keeps the live value");
+    TEST_CHECK(wp9_import_with(",\"cooling_safe_open_dc\":378", err, sizeof(err)) && cooling_cfg_safe_open_dc() == 378, "100 F edge imports");
+    TEST_CHECK(wp9_import_with(",\"cooling_safe_open_dc\":1489", err, sizeof(err)) && cooling_cfg_safe_open_dc() == 1489, "300 F edge imports");
+    static const char *bad[] = { ",\"cooling_safe_open_dc\":377", ",\"cooling_safe_open_dc\":1490", ",\"cooling_safe_open_dc\":0",
+                                 ",\"cooling_safe_open_dc\":\"933\"", ",\"cooling_safe_open_dc\":93.3x" };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        TEST_CHECK(!wp9_import_with(bad[i], err, sizeof(err)) && err[0] != '\0', "an out of range or malformed value refuses the restore");
+        TEST_CHECK(cooling_cfg_safe_open_dc() == 1489, "a refused restore changed nothing");
+    }
+}
+
 static void test_prefs_hidden_past_eighth_builtin(void)
 {
     TEST_SECTION("backup_import_apply -- hiding the 9th and 28th builtin imports and commits those bits");
@@ -10122,6 +10147,7 @@ void run_test_backup_import(void)
     test_prefs_commit_failure_is_partial_write_profiles_untouched();
     test_prefs_hidden_catalogue_overflow_refused_before_writes();
     test_prefs_import_applies_each_key();
+    test_prefs_cooling_safe_open_round_trip();
     test_prefs_hidden_past_eighth_builtin();
     test_prefs_absent_keys_preserve();
     test_kiln_size_backup();

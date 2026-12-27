@@ -40,6 +40,8 @@ eq(w.kcDoneAround(18 * 3600 + 55 * 60, NOW), 'Fri 12:00 PM', 'noon is 12:00 PM')
 eq(w.kcDoneAround(0, at(2026, 12, 24, 0, 5)), '12:05 AM', 'just after midnight is 12:05 AM');
 eq(w.kcDoneAround(5 * 60, at(2026, 12, 24, 9, 0)), '9:05 AM', 'single-digit hour has no leading zero, minutes are padded');
 eq(w.kcDoneAround(3 * 86400, NOW), 'Sun 5:05 PM', 'three days on shows its weekday');
+eq(w.kcDoneAround(5 * 86400 + 3600, NOW), 'Tue 29 Dec 6:05 PM', 'from 6 days on the date is added (a weekday alone is ambiguous)');
+eq(w.kcDoneAround(5 * 86400, NOW), 'Tue 5:05 PM', 'under 6 days the weekday alone');
 eq(w.kcDoneAround(null, NOW) + w.kcDoneAround(undefined, NOW) + w.kcDoneAround('x', NOW) + w.kcDoneAround(-1, NOW), '', 'unknown remaining time gives no clock');
 // ---- kcLeftText
 eq(w.kcLeftText(800 * 60, NOW), '13 h 20 min left, done around Fri 6:25 AM', '800 min left, with the completion time');

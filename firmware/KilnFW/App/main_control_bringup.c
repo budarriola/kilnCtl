@@ -17,6 +17,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 
+#include "cooling_service.h" /* COOLING: the per-minute cooling estimate */
 #include "danger_mode.h"
 #include "firing_trace_glue.h" /* FD-02 */
 #include "heat_enable.h"
@@ -401,6 +402,7 @@ void main_control_bringup(main_boot_ctx_t *ctx)
     ctx->exec_err = ESP_ERR_INVALID_STATE;
     if (!ctx->recovery_mode) {
         firing_trace_glue_init(); /* FD-02: restore the durable firing-trace index before any firing can start */
+        profile_executor_set_tick_hook(cooling_service_due, cooling_service_feed);
         ctx->exec_err = profile_executor_start(ctx->io_ready ? &ctx->kio : NULL,
                                                 ctx->thermo_bus.initialized ? &ctx->thermo_bus : NULL,
                                                 safety_err == ESP_OK ? ctx->safety : NULL);
