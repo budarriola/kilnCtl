@@ -577,7 +577,9 @@ typedef struct {
     bool  ct_stretch_active;           /* szct: a CT-only off-stretch is being timed (off_window_elapsed_s) while commanded_duty > 0 */
     float off_window_elapsed_s;
     float runaway_baseline_c;
-    float g3_allow_c;                  /* G3PLANRISE: the plan's own rise since the heat-off window began (each tick capped at GUARD3_PLAN_RATE_CAP_C_PER_HR), no-model zone only */
+    float g3_allow_c;                  /* G3PLANRISE: the plan's own rise since the heat-off window began (each tick capped at GUARD3_PLAN_RATE_CAP_C_PER_HR), accumulated for every zone with neighbours; applied by the margin per its rules */
+    float g3_cond_s;                   /* G3EARLY: seconds of this heat-off window with fresh element current at or above the absolute floor ct_g4_threshold_a (after GUARD3_CT_WAIT_S); sustained GUARD3_CT_SUSTAIN_S (60 s, as the current path) it is conduction and removes the allowance */
+    float g3_nbr_duty_s;               /* G3EARLY: the other zones' commanded duty summed over this heat-off window (duty x seconds; divide by off_window_elapsed_s for the window mean) */
     float g3_sp_max_c;                 /* G3PLANRISE: highest setpoint seen since the window began (only a new maximum adds to g3_allow_c) */
     float runaway_baseline_lead_c; /* lead_c when runaway_baseline_c was taken */
     bool  runaway_rate_baseline_valid;

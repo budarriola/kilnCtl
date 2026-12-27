@@ -2872,6 +2872,125 @@ static void test_g3planrise_gap(void)
     { const int t = g3pr_gap(3, 0.0f, 300); TEST_CHECK(t == 200, "G3PLANRISE L2: a zone that has a stored model has no allowance at all"); }
 }
 
+/* G3EARLY: a healthy zone that is warmed by driven neighbours while its own heat is off must not be called welded. Two rules, each tested alone (margin path only, rate path only),
+ * 10 s ticks: (1) a zone WITH a model whose current sensor proves the relay open (live this run, fresh, below the weld threshold) gets the plan allowance the no-model zone gets;
+ * (2) a zone WITH a model and neighbours driving at a mean duty of at least 0.1 over the window may rise below half its own full-power rate without a margin verdict, and counts
+ * the neighbours as driving from that duty on the rate path. Controls: every dimension of each rule removed on its own trips the zone. */
+typedef struct {
+    float fpr; bool nb; float nbr_duty; bool ct_open; bool ct_seen; float cur_a; float sp_per_tick_c; float read_per_tick_c; int ticks; bool margin_path;
+    int restart_at; /* > 0: one heat-on tick there ends the window; the neighbours are idle afterwards */
+    int nb_off_at;  /* > 0: the neighbour input drops out at this tick (the allowance earned so far stays) */
+    int stale_from, stale_to; /* stale_to > 0: the current link is stale on the ticks from stale_from up to stale_to (exclusive) */
+    int cur_hi_ticks;         /* > 0: ct_current_a is 2.0 A on the first ticks (the relay's own off delay), cur_a afterwards */
+    int nan_sp_at;            /* > 0: the setpoint is not finite on this tick only (a gap) */
+    float sp0_c;              /* > 0: the setpoint at the start of the window (the reading always starts at 400 C) */
+    int xt_on, xt_period;     /* xt_period > 0: cur_a flows only on the first xt_on ticks of every xt_period ticks (pickup from a neighbour's pulses), 0 A otherwise */
+    float dt_s;               /* > 0: tick length, else 10 s */
+    bool keep_after_restart;  /* with restart_at: the neighbours keep driving and the sensor has no evidence after the restart (a new window with only the neighbour explanation) */
+} g3e_case_t;
+static int g3e_run(const g3e_case_t *c)
+{
+    thermal_guard_state_t s;
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.0f, .off_settle_s = 30.0f, .drift_hysteresis_c = 1000.0f,
+                               .runaway_rate_c_per_min = c->margin_path ? 1.0e9f : 1.0f, .runaway_margin_c = c->margin_path ? 20.0f : 5000.0f};
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    in.setpoint_c = c->sp0_c > 0.0f ? c->sp0_c : 400.0f;
+    in.measurement_c = 400.0f;
+    if (c->dt_s > 0.0f) in.dt_s = c->dt_s;
+    in.commanded_duty = 0.0f;
+    in.g3_neighbours = c->nb;
+    in.other_zones_duty = c->nbr_duty;
+    in.full_power_rate_c_per_min = c->fpr;
+    in.ct_evidence = c->ct_open;
+    in.ct_veto = c->ct_open && c->ct_seen;
+    in.ct_current_a = c->cur_a;
+    in.ct_weld_threshold_a = 3.8f;
+    in.ct_g4_threshold_a = 1.5f; /* the absolute floor */
+    for (int i = 0; i < c->ticks; i++) {
+        in.ct_current_a = i < c->cur_hi_ticks ? 2.0f : c->cur_a;
+        if (c->xt_period > 0 && i % c->xt_period >= c->xt_on) in.ct_current_a = 0.0f;
+        in.ct_stale = c->stale_to > 0 && i >= c->stale_from && i < c->stale_to;
+        in.setpoint_c += c->sp_per_tick_c;
+        in.measurement_c += c->read_per_tick_c;
+        if (c->nb_off_at > 0 && i == c->nb_off_at) in.g3_neighbours = false;
+        if (c->restart_at > 0) {
+            in.commanded_duty = i == c->restart_at ? 0.5f : 0.0f;
+            if (i > c->restart_at && !c->keep_after_restart) in.other_zones_duty = 0.0f;
+            if (i > c->restart_at && c->keep_after_restart) in.ct_evidence = in.ct_veto = false;
+            if (i == c->restart_at) in.measurement_c = 400.0f;
+        }
+        const float sp_keep = in.setpoint_c;
+        if (c->nan_sp_at > 0 && i == c->nan_sp_at) in.setpoint_c = NAN;
+        const bool tripped = thermal_guard_tick(&s, &cfg, &in);
+        in.setpoint_c = sp_keep;
+        if (tripped) return s.reason == THERMAL_GUARD_TRIP_RUNAWAY ? i : G3PR_OTHER_TRIP;
+    }
+    return -1;
+}
+
+static void test_g3early(void)
+{
+    TEST_SECTION("G3EARLY: guard 3 does not call a zone warmed by its driven neighbours welded (CT proves the relay open, or neighbours drive and the rise is under half the full-power rate)");
+    /* (1) CT proof, margin path: plan 60 C/h = 0.1667 C a tick, reading 0.1667 + 0.2 a tick; configured 20 C + 40 C CT extra = 60 C: without the allowance tick 163, with it never within 290 (the allowance counts from the reading at the window start, 0.2 C above the plan) */
+    g3e_case_t a = {.fpr = 0.5f, .nb = true, .nbr_duty = 0.0f, .ct_open = true, .ct_seen = true, .cur_a = 0.0f, .sp_per_tick_c = 60.0f / 360.0f, .read_per_tick_c = 60.0f / 360.0f + 0.2f, .ticks = 290, .margin_path = true};
+    TEST_CHECK(g3e_run(&a) < 0, "G3EARLY CT proof: a zone with a model, the CT live and reading 0 A, plan rising, neighbours: no margin trip in 290 ticks");
+    { g3e_case_t c = a; c.nb = false; const int t = g3e_run(&c); TEST_CHECK(t >= 160 && t <= 166, "G3EARLY CT proof: a one-zone kiln (no neighbours) keeps the 60 C margin (tick 163)"); }
+    { g3e_case_t c = a; c.ct_seen = false; const int t = g3e_run(&c); TEST_CHECK(t >= 52 && t <= 58, "G3EARLY CT proof: a CT not seen live this run gives no allowance (20 C margin, tick 55)"); }
+    { g3e_case_t c = a; c.ct_open = false; const int t = g3e_run(&c); TEST_CHECK(t >= 52 && t <= 58, "G3EARLY CT proof: no CT evidence gives no allowance (20 C margin, tick 55)"); }
+    { g3e_case_t c = a; c.sp_per_tick_c = 0.0f; const int t = g3e_run(&c); TEST_CHECK(t >= 160 && t <= 166, "G3EARLY CT proof: a frozen setpoint gives no allowance"); }
+    { g3e_case_t c = a; c.nb_off_at = 100; const int t = g3e_run(&c); TEST_CHECK(t >= 205 && t <= 213, "G3EARLY CT proof: when the neighbour input drops out the allowance earned so far stays (60 C plus 16.7 C: tick 209), it is not taken back"); }
+    { g3e_case_t c = a; c.cur_a = 5.0f; const int t = g3e_run(&c); TEST_CHECK(t >= 0 && t < 20, "G3EARLY CT proof: current at the weld threshold is a weld verdict through the current path (about tick 9), the allowance does not hide it"); }
+    /* (1b) the bound, both sides (CT proof: margin 20 + 40 CT extra + the plan's rise 0.1667 C a tick; the reading rises 0.1667 + x a tick, so it trips at tick 60 / x): just under no trip, just over trips */
+    { g3e_case_t c = a; c.read_per_tick_c = 60.0f / 360.0f + 0.15f; c.ticks = 390; TEST_CHECK(g3e_run(&c) < 0, "G3EARLY bound: CT proof, 0.15 C a tick above the plan, 390 ticks (58.5 C over the plan, under 60 C): no trip"); }
+    { g3e_case_t c = a; c.read_per_tick_c = 60.0f / 360.0f + 0.15f; c.ticks = 410; const int t = g3e_run(&c); TEST_CHECK(t >= 396 && t <= 404, "G3EARLY bound: CT proof, the same rise, 410 ticks (61.5 C over the plan): trips at tick 400"); }
+    { g3e_case_t c = a; c.read_per_tick_c = 60.0f / 360.0f + 0.25f; const int t = g3e_run(&c); TEST_CHECK(t >= 236 && t <= 244, "G3EARLY bound: CT proof, 0.25 C a tick above the plan: trips at tick 240, the allowance is not unlimited"); }
+    /* (1c) partial conduction: 2.0 A is under the weld threshold 3.8 A but over the absolute 1.5 A floor: not proof of an open relay once sustained (after the 30 s wait and GUARD3_CT_SUSTAIN_S, 60 s) */
+    { g3e_case_t c = a; c.cur_a = 2.0f; const int t = g3e_run(&c); TEST_CHECK(t >= 160 && t <= 168, "G3EARLY conduction: 2.0 A (over the 1.5 A floor, under the weld threshold) with the relay off removes the allowance: margin 60 C, tick 163"); }
+    { g3e_case_t c = a; c.cur_a = 1.4f; TEST_CHECK(g3e_run(&c) < 0, "G3EARLY conduction: 1.4 A (under the absolute floor) keeps the allowance"); }
+    { g3e_case_t c = a; c.cur_hi_ticks = 4; TEST_CHECK(g3e_run(&c) < 0, "G3EARLY conduction: current left over from the heat just cut (first 40 s, the relay's own off delay) is not judged: no trip"); }
+    { g3e_case_t c = a; c.cur_a = 2.0f; c.ct_open = false; const int t = g3e_run(&c); TEST_CHECK(t >= 52 && t <= 58, "G3EARLY conduction: no CT evidence keeps the 20 C margin (tick 55), the conduction rule adds nothing"); }
+    /* (1d) the sensor link is stale for 3000 s (more than the 10 s the proof survives) while the neighbours explain the rise (1.2 C/min under half of 5 C/min): the allowance is still earned
+     * and applied through the neighbour explanation (20 C plus the plan's rise: tick 600 at the earliest), and the proof comes back with the link. A zone that zeroed the allowance when the proof
+     * was lost trips at 20 C at tick 102. */
+    { g3e_case_t c = {.fpr = 5.0f, .nb = true, .nbr_duty = 0.2f, .ct_open = true, .ct_seen = true, .cur_a = 0.0f, .sp_per_tick_c = 60.0f / 360.0f, .read_per_tick_c = 0.2f, .ticks = 700, .margin_path = true, .stale_from = 100, .stale_to = 400};
+      TEST_CHECK(g3e_run(&c) < 0, "G3EARLY stale link: the allowance is kept through a lost link and the proof comes back with it (140 C of rise in 700 ticks): no trip");
+      c.nbr_duty = 0.0f; const int t = g3e_run(&c); TEST_CHECK(t >= 100 && t <= 106, "G3EARLY stale link: without the neighbour explanation the lost proof gives the plain 20 C margin (tick 102)"); }
+    /* (1e) conduction is a per-window fact: 2.0 A for the first 100 ticks removes the allowance (margin 60 C: no trip before the restart at tick 100), a heat-on tick ends the window, and in the new window
+     * (no sensor evidence, neighbours explain the 0.2 C a tick rise, plan 0.1667 C a tick) the allowance applies again: 15 C over the plan is reached at about tick 550 only; a conduction time kept across the
+     * restart would take it away and trip at 20 C, about 100 ticks into the new window */
+    { g3e_case_t c = {.fpr = 5.0f, .nb = true, .nbr_duty = 0.2f, .ct_open = true, .ct_seen = true, .cur_a = 2.0f, .sp_per_tick_c = 60.0f / 360.0f, .read_per_tick_c = 0.2f, .ticks = 530, .margin_path = true, .restart_at = 100, .keep_after_restart = true};
+      TEST_CHECK(g3e_run(&c) < 0, "G3EARLY conduction: the conduction time is cleared with the window (a new window with only the neighbour explanation keeps its allowance): no trip in 530 ticks"); }
+    /* (2) neighbours drive, no CT, margin path: the plan rises 0.1 C a tick, the weld rises 0.15 C a tick = 0.9 C/min (under half of the 5 C/min full-power rate: 2.5 C/min). The neighbours explain the rise,
+     * the limit is 15 C (0.75 of the margin) above the plan (a zone that starts on the plan: the same 15 C above its start): it trips at tick 300, never hidden for ever */
+    g3e_case_t b = {.fpr = 5.0f, .nb = true, .nbr_duty = 0.2f, .sp_per_tick_c = 0.1f, .read_per_tick_c = 0.15f, .ticks = 290, .margin_path = true};
+    TEST_CHECK(g3e_run(&b) < 0, "G3EARLY neighbours: model zone, neighbours at 0.2, rise 0.9 C/min (under half of 5 C/min), 290 ticks (14.5 C over the plan): no trip");
+    { g3e_case_t c = b; c.ticks = 410; const int t = g3e_run(&c); TEST_CHECK(t >= 296 && t <= 306, "G3EARLY neighbours bound: the same weld at 410 ticks trips at tick 300, 15 C over the plan"); }
+    { g3e_case_t c = b; c.sp_per_tick_c = 0.0f; c.read_per_tick_c = 0.1f; c.ticks = 400; const int t = g3e_run(&c); TEST_CHECK(t >= 196 && t <= 204, "G3EARLY neighbours bound: a frozen setpoint (no plan rise) gives the plain 20 C margin: trips at tick 200 (was never)"); }
+    { g3e_case_t c = b; c.nbr_duty = 0.05f; const int t = g3e_run(&c); TEST_CHECK(t >= 130 && t <= 138, "G3EARLY neighbours: neighbours under 0.1 mean duty: no allowance, margin trips (tick 134)"); }
+    { g3e_case_t c = b; c.nb = false; const int t = g3e_run(&c); TEST_CHECK(t >= 130 && t <= 138, "G3EARLY neighbours: no neighbour zone: margin trips (tick 134)"); }
+    { g3e_case_t c = b; c.ticks = 410; c.nan_sp_at = 150; const int t = g3e_run(&c); TEST_CHECK(t >= 294 && t <= 306, "G3EARLY neighbours: one tick without a finite setpoint does not take back the allowance earned (a zone with a model, no sensor proof): trip at tick 300, not at tick 150"); }
+    { g3e_case_t c = b; c.fpr = 0.0f; c.ticks = 410; const int t = g3e_run(&c); TEST_CHECK(t >= 396 && t <= 404, "G3EARLY neighbours: a zone with no model keeps its plan allowance (tick 400)"); }
+    { g3e_case_t c = b; c.read_per_tick_c = 0.5f; const int t = g3e_run(&c); TEST_CHECK(t >= 36 && t <= 44, "G3EARLY neighbours: a rise of 3 C/min (over half the full-power rate) trips at the margin (tick 40)"); }
+    { g3e_case_t c = b; c.fpr = 1.0f; const int t = g3e_run(&c); TEST_CHECK(t >= 130 && t <= 138, "G3EARLY neighbours: the same rise against a 1 C/min full-power rate trips (tick 134)"); }
+    { g3e_case_t c = b; c.restart_at = 190; c.ticks = 450; const int t = g3e_run(&c); TEST_CHECK(t >= 322 && t <= 332, "G3EARLY neighbours: a window restart clears the neighbour sum and the allowance (the idle-neighbour window after tick 190 trips at its own tick 134)"); }
+    /* (2a) a zone that starts its window hotter than the plan (100 C above, a hot start or a restart after a pause): the plan's rise up to the zone's own start reading is no allowance; the limit is the
+     * highest setpoint plus the margin. Plan 0.1667 C a tick (reaches 400 C at tick 600), the zone rises 0.15 C a tick: 20 C over its start at tick 134, well before the plan reaches it */
+    { g3e_case_t c = b; c.sp0_c = 300.0f; c.sp_per_tick_c = 60.0f / 360.0f; c.ticks = 900; const int t = g3e_run(&c); TEST_CHECK(t >= 130 && t <= 138, "G3EARLY hot zone: a window that starts 100 C above the plan gets no allowance for the plan's climb up to it (tick 134, not tick never)"); }
+    { g3e_case_t c = b; c.sp0_c = 400.0f; c.sp_per_tick_c = 60.0f / 360.0f; c.ticks = 900; TEST_CHECK(g3e_run(&c) < 0, "G3EARLY hot zone control: the same rise from a window that starts on the plan is explained: no trip"); }
+    { g3e_case_t c = a; c.sp0_c = 300.0f; c.sp_per_tick_c = 60.0f / 360.0f; c.read_per_tick_c = 0.2f; c.ticks = 700; const int t = g3e_run(&c); TEST_CHECK(t >= 296 && t <= 306, "G3EARLY hot zone with the sensor proof: a window that starts 100 C above the plan trips at the 60 C margin (tick 300), the head start is no allowance"); }
+    /* (2a2) pickup of a neighbour's current: 2.0 A for 20 s of every 60 s (1 s ticks) is not conduction, the healthy passive zone keeps its allowance; the same 2.0 A without a break is */
+    { g3e_case_t c = a; c.dt_s = 1.0f; c.sp_per_tick_c = 1.0f / 60.0f; c.read_per_tick_c = 1.0f / 60.0f; c.ticks = 5400; c.cur_a = 2.0f; c.fpr = 5.0f; c.xt_on = 20; c.xt_period = 60;
+      TEST_CHECK(g3e_run(&c) < 0, "G3EARLY conduction: 2.0 A in the neighbours' 20 s pulses is pickup, not conduction: the allowance stays (90 C of rise in 90 min, no trip)");
+      c.xt_period = 0; const int t = g3e_run(&c); TEST_CHECK(t >= 3590 && t <= 3615, "G3EARLY conduction: the same 2.0 A without a break removes the allowance: trips at the 60 C margin (1 h)"); }
+    /* (2b) rate path: 1.5 C/min = 0.25 C a tick; below half of 5 C/min and neighbours at 0.2 (was uncoupled under 0.3): no trip; neighbours at 0.05, no model, or 3 C/min: trip */
+    g3e_case_t r = {.fpr = 5.0f, .nb = true, .nbr_duty = 0.2f, .sp_per_tick_c = 0.0f, .read_per_tick_c = 0.25f, .ticks = 220, .margin_path = false};
+    TEST_CHECK(g3e_run(&r) < 0, "G3EARLY neighbours rate: model zone, neighbours at 0.2, rise 1.5 C/min: no rate trip");
+    { g3e_case_t c = r; c.nbr_duty = 0.05f; const int t = g3e_run(&c); TEST_CHECK(t >= 0 && t < 120, "G3EARLY neighbours rate: neighbours under 0.1: the 1.5 C/min rise trips"); }
+    { g3e_case_t c = r; c.fpr = 0.0f; const int t = g3e_run(&c); TEST_CHECK(t >= 0 && t < 120, "G3EARLY neighbours rate: no model, neighbours at 0.2 (under the 0.3 of a no-model zone): trips"); }
+    { g3e_case_t c = r; c.read_per_tick_c = 0.5f; const int t = g3e_run(&c); TEST_CHECK(t >= 0 && t < 120, "G3EARLY neighbours rate: a 3 C/min rise (over half the full-power rate) trips with the neighbours driving"); }
+}
+
 void run_test_thermal_guard(void)
 {
     TEST_SECTION("thermal_guard");
@@ -2900,6 +3019,7 @@ void run_test_thermal_guard(void)
     test_g3planrise();
     test_g3planrise_new_maxima();
     test_g3planrise_gap();
+    test_g3early();
     test_g3noise_span();
     test_tcdrop_low4_margin_baseline_not_taken_on_held_tick();
     g3gate_tests();

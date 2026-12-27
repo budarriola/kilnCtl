@@ -3,14 +3,18 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
 
 #ifdef _WIN32
 #include <direct.h>
+#include <windows.h>
+#define TCC_PID() ((unsigned long)GetCurrentProcessId())
 #define TCC_MKDIR(p) _mkdir(p)
 #define TCC_RMDIR(p) _rmdir(p)
 #else
 #include <sys/stat.h>
 #include <unistd.h>
+#define TCC_PID() ((unsigned long)getpid())
 #define TCC_MKDIR(p) mkdir((p), 0755)
 #define TCC_RMDIR(p) rmdir(p)
 #endif
@@ -25,7 +29,12 @@
 
 #include "../drivers/persist/cooling_cfg.h"
 
-static const char *TCC_BASE = "cfg_fs_test_cooling_cfg";
+static char TCC_BASE_BUF[64];
+static const char *TCC_BASE = TCC_BASE_BUF; /* "cfg_fs_test_cooling_cfg_<process id>": two runs in one folder never share it */
+static void tcc_base_init(void)
+{
+    snprintf(TCC_BASE_BUF, sizeof(TCC_BASE_BUF), "cfg_fs_test_cooling_cfg_%lu", TCC_PID());
+}
 
 static int count_files_written(void)
 {
@@ -37,19 +46,28 @@ static int count_files_written(void)
     return 1;
 }
 
+/* a missing file is fine; any other failure to remove (a held file) is a failed SETUP, reported as one, with the OS error */
+static void tcc_remove_checked(const char *path)
+{
+    if (remove(path) != 0 && errno != ENOENT) {
+        printf("  setup: remove(%s) failed, errno %d (%s)\n", path, errno, strerror(errno));
+        TEST_CHECK(false, "setup: a scratch file could not be removed");
+    }
+}
+
 static void tcc_mount(bool wipe)
 {
     char path[600];
     if (wipe) {
         snprintf(path, sizeof(path), "%s/.tmp/%s", TCC_BASE, COOLING_CFG_FILE_PATH);
-        remove(path);
+        tcc_remove_checked(path);
         snprintf(path, sizeof(path), "%s/%s", TCC_BASE, COOLING_CFG_FILE_PATH);
-        remove(path);
+        tcc_remove_checked(path);
         snprintf(path, sizeof(path), "%s/.tmp", TCC_BASE);
         TCC_RMDIR(path);
         TCC_RMDIR(TCC_BASE);
     }
-    TCC_MKDIR(TCC_BASE);
+    TEST_CHECK(TCC_MKDIR(TCC_BASE) == 0 || errno == EEXIST, "setup: the scratch dir is created");
     cfg_fs_deinit();
     pref_cfg_fs_reset_write_fn_for_test();
     fake_kv_reset_all();
@@ -59,6 +77,7 @@ static void tcc_mount(bool wipe)
 
 void run_test_cooling_cfg(void)
 {
+    tcc_base_init();
     TEST_SECTION("cooling_cfg -- default, range, save only on change, survives a restart, bad file");
     tcc_mount(true);
     TEST_CHECK(cooling_cfg_safe_open_dc() == COOLING_SAFE_OPEN_DEFAULT_DC, "before start: the default, 200 F");
@@ -115,7 +134,8 @@ void run_test_cooling_cfg(void)
         char path[600];
         snprintf(path, sizeof(path), "%s/%s", TCC_BASE, COOLING_CFG_FILE_PATH);
         FILE *f = fopen(path, "wb");
-        if (f) { fwrite("garbage-garbage-garbage", 1, 23, f); fclose(f); }
+        TEST_CHECK(f != NULL, "setup: the garbage file is created");
+        if (f) { TEST_CHECK(fwrite("garbage-garbage-garbage", 1, 23, f) == 23, "setup: the garbage file is written"); fclose(f); }
     }
     cooling_cfg_reset_for_test();
     cooling_cfg_start();
@@ -174,5 +194,13 @@ void run_test_cooling_cfg(void)
         TEST_CHECK(cooling_cfg_set_safe_open_dc(1300) == ESP_OK && cooling_cfg_set_model(&m) == ESP_OK && cooling_cfg_safe_open_dc() == 1300, "L1: and again after a second change");
         cooling_model_t got;
         TEST_CHECK(cooling_cfg_get_model(&got) && fabsf(got.a_per_h - m.a_per_h) < 1e-4f, "L1: the model getter returns what was saved");
+    }
+    cfg_fs_deinit();
+    { /* the pid-named scratch folder is this run's own: remove it */
+        char path[600];
+        snprintf(path, sizeof(path), "%s/.tmp/%s", TCC_BASE, COOLING_CFG_FILE_PATH); (void)remove(path);
+        snprintf(path, sizeof(path), "%s/%s", TCC_BASE, COOLING_CFG_FILE_PATH); (void)remove(path);
+        snprintf(path, sizeof(path), "%s/.tmp", TCC_BASE); (void)TCC_RMDIR(path);
+        (void)TCC_RMDIR(TCC_BASE);
     }
 }

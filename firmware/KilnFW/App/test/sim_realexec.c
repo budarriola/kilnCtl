@@ -386,7 +386,7 @@ static void rx_configure_zones(int nz, float kiln_max_c)
         g_stub_pid_zone_on[z] = true, g_stub_pid_zone_gains[z][0] = s_zin[z].kp, g_stub_pid_zone_gains[z][1] = s_zin[z].ki, g_stub_pid_zone_gains[z][2] = s_zin[z].kd;
         const rx_zin_t *q = &s_zin[z];
         const bool nomodel = getenv("RX_NOMODEL") && ((atoi(getenv("RX_NOMODEL")) >> z) & 1), noloss = nomodel || (getenv("RX_NOLOSS") && ((atoi(getenv("RX_NOLOSS")) >> z) & 1)); /* RX_NOMODEL / RX_NOLOSS = zone bit mask (1 bottom, 2 middle, 4 top): drop the stored FF model and loss model / only the loss model; off by default */
-        if (q->ffon && !nomodel) g_stub_model_k_dc[z] = q->k, g_stub_model_tau_s[z] = q->tau, g_stub_model_dead_s[z] = q->dead;
+        if (q->ffon && !nomodel) g_stub_model_k_dc[z] = q->k, g_stub_model_tau_s[z] = (getenv("RX_MODEL_RATE_X") && (!getenv("RX_MODEL_ZONE") || atoi(getenv("RX_MODEL_ZONE")) == z)) ? q->tau / (float)atof(getenv("RX_MODEL_RATE_X")) : q->tau, g_stub_model_dead_s[z] = q->dead; /* RX_MODEL_RATE_X=<f> [RX_MODEL_ZONE=<z>] (G3EARLY review study, default off): the stored full-power rate f times too high (tau / f) */
         if (q->fzon && !noloss) {
             g_stub_loss[z].src = (uint8_t)q->lsrc, g_stub_loss[z].alpha = q->alpha, g_stub_loss[z].beta = q->beta;
             g_stub_loss[z].t_amb = q->tamb, g_stub_loss[z].t_lo = q->tlo, g_stub_loss[z].t_hi = q->thi;
@@ -838,7 +838,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
             }
         }
         if (rx_use_ct()) for (int z = 0; z < nz; z++) g_stub_ct_a[z] = ((cmd_override && z == fault_zone) ? s_exec.zones[z].relay_commanded_on : duty[z] > 0.5f) ? fmaxf(0.0f, RX_CT_ON_A * s_elem_frac[z] + rx_ct_noise()) : 0.0f; /* RX_EST 3|4: the CT follows the executor's own command so guard 3 is not exercised on the overridden zone (study artefact) */
-        if (rx_use_ct() && s_weld_zone >= 0) g_stub_ct_a[s_weld_zone] = RX_CT_ON_A; /* a welded contact carries current whatever the command */
+        if (rx_use_ct() && s_weld_zone >= 0) g_stub_ct_a[s_weld_zone] = getenv("RX_CT_ZERO") ? 0.0f : RX_CT_ON_A * s_elem_frac[s_weld_zone]; /* a welded contact carries current whatever the command (RX_WELD_FRAC: its fraction; RX_CT_ZERO=1, G3EARLY review study: the sensor reads 0 A from the weld on) */
         if (rx_use_ct() && rx_ct_env()) for (int z = 0; z < nz; z++) { s_ct_env[z] = fmaxf(g_stub_ct_a[z], s_ct_env[z] * 0.36787944f); g_stub_ct_a[z] = s_ct_env[z]; } /* peak envelope, 1 s decay: the reading is the larger of this second's current and the last reading decayed */
         cur_duty[0] = duty[0], cur_duty[1] = duty[1], cur_duty[2] = duty[2];
         for (int z = 0; z < nz; z++) {
@@ -888,7 +888,11 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
             if (fault == RXF_DEAD_ELEMENT) { if (s_shadow) sim_kiln_inject_element_weak(&s_ps2, &s_pc2, fault_zone, 0.0f); sim_kiln_inject_element_weak(&s_ps, &s_pc, fault_zone, 0.0f); s_elem_frac[fault_zone] = 0.0f; }
             if (fault == RXF_FROZEN) sim_kiln_inject_fault(&s_ps, &s_pc, fault_zone, SIM_ZONE_FAULT_TC_FROZEN);
             if (fault == RXF_DETACHED) sim_kiln_inject_fault(&s_ps, &s_pc, fault_zone, SIM_ZONE_FAULT_TC_DETACHED);
-            if (fault == RXF_WELD) { if (s_shadow) sim_kiln_inject_fault(&s_ps2, &s_pc2, fault_zone, SIM_ZONE_FAULT_RELAY_WELDED); sim_kiln_inject_fault(&s_ps, &s_pc, fault_zone, SIM_ZONE_FAULT_RELAY_WELDED); s_weld_zone = fault_zone; }
+            if (fault == RXF_WELD) { if (s_shadow) sim_kiln_inject_fault(&s_ps2, &s_pc2, fault_zone, SIM_ZONE_FAULT_RELAY_WELDED); sim_kiln_inject_fault(&s_ps, &s_pc, fault_zone, SIM_ZONE_FAULT_RELAY_WELDED); s_weld_zone = fault_zone;
+                if (getenv("RX_WELD_FRAC")) { /* G3EARLY review study (default off): the welded contact carries only this fraction of the element power and current (an aged element, a contact that leaks) */
+                    const float wf = (float)atof(getenv("RX_WELD_FRAC"));
+                    if (wf > 0.0f && wf < 1.0f) { if (s_shadow) sim_kiln_inject_element_weak(&s_ps2, &s_pc2, fault_zone, wf); sim_kiln_inject_element_weak(&s_ps, &s_pc, fault_zone, wf); s_elem_frac[fault_zone] = wf; }
+                } }
             if (fault == RXF_K4) for (int kz = 0; kz < nz; kz++) { if (s_shadow) sim_kiln_inject_element_weak(&s_ps2, &s_pc2, kz, 0.0f); sim_kiln_inject_element_weak(&s_ps, &s_pc, kz, 0.0f); s_elem_frac[kz] = 0.0f; }
             if (fault == RXF_WEAK) { const float wf = getenv("RX_FAULT_FRAC") ? (float)atof(getenv("RX_FAULT_FRAC")) : 0.5f; if (s_shadow) sim_kiln_inject_element_weak(&s_ps2, &s_pc2, fault_zone, wf); sim_kiln_inject_element_weak(&s_ps, &s_pc, fault_zone, wf); s_elem_frac[fault_zone] = wf; }
             printf("FAULT injected at %.0f s (%.2f h): %s zone %d at true %.0f C\n", t, t / 3600.0, rx_fault_label(fault), fault_zone, (double)s_ps.zone[fault_zone].sensor_node_c);

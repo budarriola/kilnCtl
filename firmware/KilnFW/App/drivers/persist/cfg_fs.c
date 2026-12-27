@@ -58,7 +58,15 @@ static int cfg_fs_fsync(FILE *f)
 static int cfg_fs_atomic_rename(const char *from, const char *to)
 {
 #ifdef _WIN32
-    return MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING) ? 0 : -1;
+    /* Host tests only: a fresh file can be held for a few ms by a virus scanner or indexer (access denied / sharing violation); retry the replace
+     * about 10 times, 10 ms apart, on those two errors only. The target code (the #else branch) is unchanged. */
+    for (int attempt = 0; attempt < 10; attempt++) {
+        if (MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING)) return 0;
+        const DWORD err = GetLastError();
+        if (err != ERROR_ACCESS_DENIED && err != ERROR_SHARING_VIOLATION) break;
+        Sleep(10);
+    }
+    return -1;
 #else
     return rename(from, to);
 #endif

@@ -36,7 +36,9 @@
 #define GUARD3_RATE_WINDOW_S 60.0f
 #define GUARD3_DECAY_KEEP 0.8f
 #define GUARD3_NEIGHBOUR_DUTY 0.3f
+#define GUARD3_NEIGHBOUR_DUTY_MODEL 0.1f /* G3EARLY: for a zone WITH a model (its own full-power rate is known) the neighbours count as driving from this mean duty (the rate must then exceed half that rate to be a weld) */
 #define GUARD3_FULL_RATE_FRAC 0.5f
+#define GUARD3_NOPROOF_OVER_FRAC 0.75f /* G3EARLY: without the sensor's proof the plan's rise carries a zone with a model only up to this share of the margin above the plan (15 C at the default 20 C) */
 /* CT reading fall time after the relay opens. Owner observed about 10 s. Measured chain (read 2026-12-19): the front end is a
  * rectified peak envelope with a 1.0 s decay (SaftyFW current_sense.c: R77||C57, tau 1.0 s, so ~3 s to 5 %), then the
  * sampler (SAFTYFW_PERIOD_CURRENT_TASK_MS 50 ms, task_priorities.h), then the 0.5 s reporting filter (CS_FILTER_TAU_S), then the
@@ -192,26 +194,31 @@ float thermal_guard_climb_window_floor_s(float tau_s, float dead_time_s, bool mo
     return derived;
 }
 
-/* G3PLANRISE: a zone WITHOUT a stored heating model (full_power_rate 0) with a real setpoint and a neighbour that follows the same plan may rise as much as the
- * plan asked while its heat is off (a 60 C/h start with a held-off minimum on-time is 1 C/min, the rate constant itself). Only a rising setpoint counts, each tick
- * capped at GUARD3_PLAN_RATE_CAP_C_PER_HR; a falling or frozen setpoint gives none. A zone with a model, no_setpoint, or no neighbour: no allowance, byte-identical. */
+/* G3PLANRISE: a real setpoint and a neighbour that follows the same plan: the plan's own rise while the heat is off (a 60 C/h start with a held-off minimum
+ * on-time is 1 C/min, the rate constant itself) is ACCUMULATED in g3_allow_c for every zone with neighbours. Only a rising setpoint counts, each tick capped at
+ * GUARD3_PLAN_RATE_CAP_C_PER_HR; a falling or frozen setpoint gives none. no_setpoint or no neighbour: none. Whether the margin USES it is decided at the margin:
+ * always for a zone without a model (full_power_rate 0); for a zone with a model only while its sensor proves the relay open or the driven neighbours explain the
+ * rise, and never while the element current is flowing (G3EARLY review). It is accumulated always so that a lost sensor proof does not forfeit what was earned. */
 static bool guard3_plan_allowed(const thermal_guard_input_t *in)
 {
-    return !in->no_setpoint && in->g3_neighbours && !(in->full_power_rate_c_per_min > 0.0f) && isfinite(in->setpoint_c);
+    return !in->no_setpoint && in->g3_neighbours && isfinite(in->setpoint_c);
 }
 
 static void guard3_plan_start(thermal_guard_state_t *state, const thermal_guard_input_t *in)
 {
     state->g3_allow_c = 0.0f;
+    state->g3_nbr_duty_s = 0.0f;
+    state->g3_cond_s = 0.0f;
     state->g3_sp_max_c = in->setpoint_c;
 }
 
 static void guard3_plan_tick(thermal_guard_state_t *state, const thermal_guard_input_t *in)
 {
+    if (isfinite(in->other_zones_duty) && in->other_zones_duty > 0.0f) state->g3_nbr_duty_s += in->other_zones_duty * in->dt_s;
     if (!guard3_plan_allowed(in)) {
         /* A zone that must not have an allowance loses it. A momentary gap (setpoint not finite for a tick, the last neighbour dropped out) only stops
          * it from growing: the rise the plan already asked for in this window stays allowed, or a healthy zone far into its plan would trip on that tick. */
-        if (in->no_setpoint || in->full_power_rate_c_per_min > 0.0f) state->g3_allow_c = 0.0f;
+        if (in->no_setpoint) state->g3_allow_c = 0.0f;
         if (isfinite(in->setpoint_c) && !(in->setpoint_c <= state->g3_sp_max_c)) state->g3_sp_max_c = in->setpoint_c;
         return;
     }
@@ -340,6 +347,8 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state)
     state->ct_stretch_active = false;
     state->runaway_baseline_c = 0.0f;
     state->g3_allow_c = 0.0f;
+    state->g3_nbr_duty_s = 0.0f;
+    state->g3_cond_s = 0.0f;
     state->g3_sp_max_c = 0.0f;
     state->runaway_baseline_lead_c = 0.0f;
     state->runaway_rate_baseline_valid = false;
@@ -1195,6 +1204,7 @@ g1_probe_requested:
         state->off_window_active = false;
         state->ct_stretch_active = false;
         state->g3_margin_widened = false;
+        state->g3_cond_s = 0.0f;
         state->runaway_rate_baseline_valid = false;
         state->runaway_prev_rate_valid = false;
         guard3_span_reset(state);
@@ -1213,8 +1223,9 @@ g1_probe_requested:
          *    span verdict is held back when the last three 60 s windows each fall under 0.8 x the one before,
          *    later ones when the span slope falls under 0.8 x the previous span slope) and three
          *    complete windows exist;
-         * 4) coupled heat: with the other zones driven (mean duty >= 0.3) the rate must also exceed half this
-         *    zone's own full-power rate at its current temperature (unknown model = no rate trip);
+         * 4) coupled heat: with the other zones driven (mean duty >= 0.3, or >= 0.1 for a zone with a model) the rate must also exceed half this
+         *    zone's own full-power rate at its current temperature (unknown model = no rate trip). The margin path: a zone with a model that the driven neighbours explain, or whose
+         *    sensor proves the relay open, has the plan's own rise as an allowance on the margin (never an unlimited veto; G3EARLY), not byte-identical to before;
          * 5) a calibrated CT with fresh data trips on current flowing with the relay off, and, once the CT has
          *    been seen reading on-current with the relay on during this run (ct_veto), the rate path stands
          *    down. The absolute margin stays the hard backstop in every case. */
@@ -1249,6 +1260,7 @@ g1_probe_requested:
             want_s = off_settle_s + (want_s - off_settle_s) * w;
             state->runaway_rate_settle_s = want_s;
             state->off_window_active = true;
+            state->g3_cond_s = 0.0f;
             state->g3_margin_widened = false;
             state->off_window_elapsed_s = 0.0f;
             state->runaway_baseline_c = in->measurement_c;
@@ -1265,7 +1277,6 @@ g1_probe_requested:
             guard3_plan_tick(state, in);
             if (guard3_ct_step(state, in)) return true;
             float delta = in->measurement_c - state->runaway_baseline_c;
-            const float plan_allow_c = state->g3_allow_c; /* 0 unless guard3_plan_allowed() */
             float runaway_rate_cfg = effective_f(cfg->runaway_rate_c_per_min, RUNAWAY_RATE_C_PER_MIN);
             float runaway_margin_cfg = effective_f(cfg->runaway_margin_c, RUNAWAY_MARGIN_C);
             /* G3MARGIN: a CT seen working this run (ct_veto, the same latch as the rate path) that reads below the weld threshold with fresh data says the
@@ -1288,6 +1299,35 @@ g1_probe_requested:
             if (widen_now && runaway_margin_cfg < GUARD3_MARGIN_DISABLED_C) {
                 runaway_margin_cfg += THERMAL_GUARD_MARGIN_CT_EXTRA_C;
             }
+            /* G3EARLY: heat from driven neighbours explains a rise below half this zone's own full-power rate, as it does for the rate path: with a model, the neighbours driving on average
+             * over the window (mean duty >= GUARD3_NEIGHBOUR_DUTY_MODEL) and the whole window's mean rise rate under GUARD3_FULL_RATE_FRAC of the full-power rate, the margin gets the plan's own
+             * rise as an allowance (a weaker element or a model that is too fast can look the same, so it is bounded below). No model, no neighbours or a faster rise: unchanged. */
+            const bool g3_nbr_explains = in->full_power_rate_c_per_min > 0.0f && in->g3_neighbours && state->off_window_elapsed_s > 0.0f &&
+                                         state->g3_nbr_duty_s >= GUARD3_NEIGHBOUR_DUTY_MODEL * state->off_window_elapsed_s &&
+                                         delta * 60.0f < GUARD3_FULL_RATE_FRAC * in->full_power_rate_c_per_min * state->off_window_elapsed_s;
+            /* G3EARLY review: current at or above the ABSOLUTE floor (ct_g4_threshold_a, 1.5 A; never the Pico's i_present, which is derived from a stored normal current), fresh and
+             * shared by no other zone, sustained GUARD3_CT_SUSTAIN_S (as long as the current path: pickup from a neighbour's pulses falls away in every heater window) with the relay commanded off and after the same GUARD3_CT_WAIT_S the current path waits (the relay's own
+             * off delay), is conduction, even a partial one that stays under ct_weld_threshold_a: no allowance and no neighbour explanation. A stale or unproven sensor neither
+             * adds nor clears; one low reading clears it. */
+            if (in->ct_evidence && !in->ct_stale && isfinite(in->ct_current_a) && isfinite(in->ct_g4_threshold_a) && in->ct_g4_threshold_a > 0.0f) {
+                if (in->ct_current_a >= in->ct_g4_threshold_a) {
+                    if (state->off_window_elapsed_s >= GUARD3_CT_WAIT_S) state->g3_cond_s += in->dt_s;
+                } else {
+                    state->g3_cond_s = 0.0f;
+                }
+            }
+            const bool cond = state->g3_cond_s >= GUARD3_CT_SUSTAIN_S;
+            /* G3EARLY review: for a zone with a model the neighbour rule is an ALLOWANCE, never an unlimited veto: while the driven neighbours explain the rise or the sensor proves the
+             * relay open (and no conduction), the margin is the configured one plus the plan's own rise (g3_allow_c) as bounded just below (only above the window-start reading; without the sensor proof at most 15 C above the plan). The rate path keeps its own threshold and its own explanation. */
+            /* A zone with a model gets it only as far as the plan rose ABOVE the reading at the window's start: the limit is max(baseline, highest setpoint) + margin with
+             * the sensor's proof, and without it max(baseline + margin, highest setpoint + GUARD3_NOPROOF_OVER_FRAC x margin): a healthy passive zone follows the plan, a weld climbs away from it. A zone that was hotter than
+             * the plan when its heat went off (a hot start, a restart after a pause) needs no allowance until the plan has reached it, or a weld could stand that head start above the plan. */
+            float model_allow_c = isfinite(state->g3_sp_max_c) ? state->g3_sp_max_c - state->runaway_baseline_c : 0.0f;
+            if (!widen_now) model_allow_c -= (1.0f - GUARD3_NOPROOF_OVER_FRAC) * runaway_margin_cfg;
+            if (model_allow_c > state->g3_allow_c) model_allow_c = state->g3_allow_c;
+            if (model_allow_c < 0.0f || !((widen_now || g3_nbr_explains) && !cond)) model_allow_c = 0.0f;
+            const float plan_allow_c = in->full_power_rate_c_per_min > 0.0f ? model_allow_c : state->g3_allow_c;
+            const float plan_allow_rate_c = (!(in->full_power_rate_c_per_min > 0.0f) || widen_now) ? state->g3_allow_c : 0.0f; /* the rate path: the sensor proof only (its neighbour test is rate_blocked) */
             if (state->off_window_elapsed_s >= off_settle_s && delta - plan_allow_c > runaway_margin_cfg) {
                 trip(state, THERMAL_GUARD_TRIP_RUNAWAY,
                      "heat commanded off %.0fs but temperature rose %.1fC -- possible welded relay",
@@ -1317,7 +1357,7 @@ g1_probe_requested:
                                  (state->runaway_rate_elapsed_s / 60.0f);
                     /* The span covers 180 s: it counts as coupled when the neighbours drove any of its three windows (a ramp-to-hold corner must not turn
                      * 3 min of neighbour-driven rise into an uncoupled verdict). */
-                    const bool coupled_now = in->other_zones_duty >= GUARD3_NEIGHBOUR_DUTY;
+                    const bool coupled_now = in->other_zones_duty >= (in->full_power_rate_c_per_min > 0.0f ? GUARD3_NEIGHBOUR_DUTY_MODEL : GUARD3_NEIGHBOUR_DUTY);
                     bool coupled = coupled_now || (state->runaway_span_n >= 1 && state->runaway_span_coupled[0]) ||
                                    (state->runaway_span_n >= 2 && state->runaway_span_coupled[1]);
                     bool rate_blocked = in->ct_evidence && in->ct_veto;
@@ -1342,7 +1382,7 @@ g1_probe_requested:
                         span_rate = (in->measurement_c - state->runaway_span_base_c[1]) / (span_s / 60.0f);
                     }
                     const bool span_decaying = state->runaway_span_prev_valid && span_rate < GUARD3_DECAY_KEEP * state->runaway_span_prev_c_per_min;
-                    bool trip_rate = span_have && !decaying && !span_decaying && span_rate > runaway_rate_cfg + plan_allow_c / (state->off_window_elapsed_s / 60.0f) && !rate_blocked;
+                    bool trip_rate = span_have && !decaying && !span_decaying && span_rate > runaway_rate_cfg + plan_allow_rate_c / (state->off_window_elapsed_s / 60.0f) && !rate_blocked;
                     if (span_have) {
                         state->runaway_span_prev_c_per_min = span_rate;
                         state->runaway_span_prev_valid = true;
@@ -1372,6 +1412,7 @@ g1_probe_requested:
     } else {
         state->off_window_active = false;
         state->g3_margin_widened = false;
+        state->g3_cond_s = 0.0f;
         state->runaway_rate_baseline_valid = false;
         state->runaway_prev_rate_valid = false;
         guard3_span_reset(state);
