@@ -145,7 +145,7 @@ def test_loader_fails_loudly_on_a_mask_without_a_name(tmp_path):
         d.mkdir(parents=True, exist_ok=True)
         shutil.copy(os.path.join(REPO, "firmware", "KilnFW", "App", "drivers", *rel), d / rel[1])
     hdr = tmp_path / "firmware" / "KilnFW" / "App" / "drivers" / "control" / "autotune_engine.h"
-    hdr.write_text(hdr.read_text(encoding="utf-8", errors="replace") + "\n#define AUTOTUNE_AZ_FLAG_NEWTHING 0x8000000u\n", encoding="utf-8")
+    hdr.write_text(hdr.read_text(encoding="utf-8", errors="replace") + "\n#define AUTOTUNE_AZ_FLAG_NEWTHING 0x20000000u\n", encoding="utf-8")
     with pytest.raises(RuntimeError, match="NEWTHING"):
         rows.load_flag_tables(str(tmp_path))
 
@@ -174,7 +174,7 @@ def test_save_rule_mirror_is_pinned_to_the_firmware_source():
     h = _norm(open(RULE_H, encoding="utf-8", errors="replace").read())
     ok = _norm(open(RULE_OK, encoding="utf-8", errors="replace").read())
     # the three expressions the mirror reproduces, verbatim
-    assert ("return (f & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS) != 0u && (f & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS & ~AUTOTUNE_AZ_ACCEPT_REQUEST_FLAGS) == 0u && "
+    assert ("return ((f & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS) != 0u || (f & AUTOTUNE_AZ_FLAG_LOW_LEVEL) != 0u) && (f & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS & ~AUTOTUNE_AZ_ACCEPT_REQUEST_FLAGS) == 0u && "
             "(f & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0u && (f & AUTOTUNE_AZ_FLAG_NOT_SOAKED) == 0u;") in h
     assert "autotune_az_flags_accept_ok(uint32_t f) { return (f & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS) == 0u || autotune_az_flags_save_on_request(f); }" in h
     assert "if (r->kind != AUTOTUNE_AZ_RES_FULL && r->kind != AUTOTUNE_AZ_RES_QUICK && r->kind != AUTOTUNE_AZ_RES_SKIPPED) return false;" in ok
@@ -200,6 +200,14 @@ def test_storable_class_cases():
     # a RELAY_SKIPPED run is saveable on request only, never automatic
     assert sc(True, DD | F["AUTOTUNE_AZ_FLAG_RELAY_SKIPPED"], [SK, SK, SK]) == "on request"
     assert sc(True, DD | F["AUTOTUNE_AZ_FLAG_RELAY_SKIPPED"] | F["AUTOTUNE_AZ_FLAG_RELAY_TIME"] | F["AUTOTUNE_AZ_FLAG_T_TEST_BUDGET"], [SK, SK, SK]) == "on request"
+    # ATLOWLVL: the low-level flag is in neither list; alone it makes a measured, soaked run "on request", it never overrides another blocker
+    LL = F["AUTOTUNE_AZ_FLAG_LOW_LEVEL"]
+    assert sc(True, DD | LL, [SK, SK, SK]) == "on request"
+    assert sc(True, DD | LL | F["AUTOTUNE_AZ_FLAG_RELAY_SKIPPED"], [SK, SK, SK]) == "on request"
+    assert sc(True, LL, [SK, SK, SK]) == "automatic" or sc(True, LL, [SK, SK, SK]) == "no"  # no dwell: not the low-level rule (never "on request")
+    assert sc(True, LL, [SK, SK, SK]) != "on request"
+    assert sc(True, DD | LL | F["AUTOTUNE_AZ_FLAG_REACH_STOP"], [SK, SK, SK]) == "no"
+    assert sc(True, DD | LL | F["AUTOTUNE_AZ_FLAG_NOT_SOAKED"], [SK, SK, SK]) != "on request"
     # all or nothing: one REFUSED zone refuses the whole set (the nom default level: REFUSED / FULL / REFUSED stores nothing)
     assert sc(True, DD, [REF, GOOD, REF]) == "no"
     assert sc(True, DD, [GOOD, GOOD, REF]) == "no"

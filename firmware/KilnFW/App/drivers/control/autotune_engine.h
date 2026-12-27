@@ -739,6 +739,7 @@ bool autotune_az_t_test_bounds(float *default_c, float *limit_c);
 #define AUTOTUNE_AZ_FLAG_T_TEST_PLANNED 0x4000000u /* atplan (owner 2026-12-23): at the checkpoint the run estimate (scaled by the measured first leg) did not fit the stated T_test in 16 h, so the test was aimed at a lower level on purpose, with the full settle and dwell. A note, not a blocker: a proper test at a lower level, accepted like a climb-detector lowering. Never in AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS (the persisted layout fingerprint stays) */
 #define AUTOTUNE_AZ_FLAG_TC_DISCARD   0x2000000u /* tcdrop L3: a relay cycle, gain bin or fit window was discarded because a thermocouple reading was held (dropout) */
 #define AUTOTUNE_AZ_FLAG_DWELL_LAST_HOUR 0x8000000u /* ATDWELL-A: the dwell was accepted on the last 60 min alone (the second chance after 120 min); info only, in neither the blocking nor the refusal list, the persisted layout fingerprint stays */
+#define AUTOTUNE_AZ_FLAG_LOW_LEVEL    0x10000000u /* ATLOWLVL: the test temperature was below AZ_LOW_LEVEL_C and a tuned zone has no two-point loss curve, so its gain is only known at that level (a hotter firing may need an autotune at a higher level; set only when two or more zones are tuned): saveable on request only, the device never saves by itself (never offered as a plain finished result); in neither the blocking nor the request list, see autotune_az_flags_save_on_request */
 #define AUTOTUNE_AZ_FLAG_PINNED_LOW   0x1000000u /* AT-FIT (c): in the settle a zone stayed above the band with its duty at 0 for 30 min (heated by its neighbours): it cannot be identified, the run ends there flagged, no dwell (not a trip) */
 #define AUTOTUNE_AZ_FLAG_RELAY_WINDOW  0x200000u /* the relay was skipped up front: its predicted period is under 2.4 heater windows (SKIPPED, no-relay gains) */
 
@@ -824,7 +825,8 @@ az_accept_status_t autotune_az_accept_commit(const az_accept_plan_t *p, uint8_t 
 #define AUTOTUNE_AZ_ACCEPT_REQUEST_FLAGS (AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_TIME | AUTOTUNE_AZ_FLAG_T_TEST_BUDGET)
 static inline bool autotune_az_flags_save_on_request(uint32_t f)
 {
-    return (f & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS) != 0u && (f & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS & ~AUTOTUNE_AZ_ACCEPT_REQUEST_FLAGS) == 0u &&
+    /* ATLOWLVL: LOW_LEVEL is in neither list (the blocking list is part of the persisted layout fingerprint): it makes a run saveable on request by itself, and with a request flag, but never overrides another blocker */
+    return ((f & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS) != 0u || (f & AUTOTUNE_AZ_FLAG_LOW_LEVEL) != 0u) && (f & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS & ~AUTOTUNE_AZ_ACCEPT_REQUEST_FLAGS) == 0u &&
            (f & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0u && (f & AUTOTUNE_AZ_FLAG_NOT_SOAKED) == 0u;
 }
 /* The one server-side rule (Accept, the persisted copy, the status field): no blocking flag, or saveable on request. */

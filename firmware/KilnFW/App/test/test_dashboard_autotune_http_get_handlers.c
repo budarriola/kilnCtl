@@ -311,6 +311,20 @@ static void test_az_status(void)
         TEST_CHECK(strstr(s_reply, "\"dwell_last_hour\"") != NULL, "ATDWELL-A: the flag 0x8000000 is named dwell_last_hour in az_flag_names");
         f_status.az_flags = keep;
     }
+    {   /* ATLOWLVL (L5): the flag 0x10000000 is named low_level, and with a soaked dwell it alone makes the result saveable on request (the flag is in neither the blocking nor the request list) */
+        const uint32_t keep = f_status.az_flags;
+        f_status.az_flags = AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_LOW_LEVEL;
+        get(autotune_status_get_handler);
+        TEST_CHECK(strstr(s_reply, "\"low_level\"") != NULL, "ATLOWLVL: the flag 0x10000000 is named low_level in az_flag_names");
+        TEST_CHECK(strstr(s_reply, "\"az_save_on_request\":true,\"az_flag_names\"") != NULL, "ATLOWLVL: low_level with a soaked dwell: az_save_on_request is true");
+        f_status.az_flags = AUTOTUNE_AZ_FLAG_LOW_LEVEL;
+        get(autotune_status_get_handler);
+        TEST_CHECK(strstr(s_reply, "\"az_save_on_request\":false,\"az_flag_names\"") != NULL, "ATLOWLVL: low_level without a dwell: az_save_on_request is false");
+        f_status.az_flags = AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_LOW_LEVEL | AUTOTUNE_AZ_FLAG_RELAY_LIMIT;
+        get(autotune_status_get_handler);
+        TEST_CHECK(strstr(s_reply, "\"az_save_on_request\":false,\"az_flag_names\"") != NULL, "ATLOWLVL: low_level never overrides a real blocker: az_save_on_request is false");
+        f_status.az_flags = keep;
+    }
     f_status.az_t_stated_c = NAN;
     get(autotune_status_get_handler);
     TEST_CHECK(strstr(s_reply, "\"t_test_stated_c\":null") != NULL, "atpage: no stated value (NaN) reads null");

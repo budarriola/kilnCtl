@@ -13718,6 +13718,50 @@ static void test_e3p_result(void)
     if (!snap) return;
     /* the relay fit and the gains against a known plant */
     az_ws_t *c = e3p_copy(snap);
+    {   /* ATLOWLVL: below AZ_LOW_LEVEL_C a built result whose zone has no two-point loss curve flags the run LOW_LEVEL (saveable on request); a two-point curve for every zone, a hotter level or a refused run does not */
+        az_ws_t *d = e3p_copy(snap);
+        e3p_synth_relay(d, 2000.0, 6000.0, 120.0, 0.54, 0.1, 1.0);
+        d->flags &= ~AUTOTUNE_AZ_FLAG_LOW_LEVEL;
+        d->t_test_c = 586.0f; d->dw_two_pt = 0x05u;                                  /* zones 0 and 2 have a curve, zone 1 (the middle) has none */
+        az_result_build(d, true);
+        TEST_CHECK((d->flags & AUTOTUNE_AZ_FLAG_LOW_LEVEL) != 0u && autotune_az_flags_save_on_request(d->flags) && autotune_az_flags_accept_ok(d->flags),
+                   "ATLOWLVL: 586 C with the middle zone's curve missing: the run is flagged LOW_LEVEL, saveable on request");
+        TEST_CHECK(autotune_az_flags_save_on_request(AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_LOW_LEVEL) && autotune_az_flags_save_on_request(AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_LOW_LEVEL | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_TIME) &&
+                       !autotune_az_flags_save_on_request(AUTOTUNE_AZ_FLAG_DWELL_DONE) && !autotune_az_flags_save_on_request(AUTOTUNE_AZ_FLAG_LOW_LEVEL) && !autotune_az_flags_save_on_request(AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_LOW_LEVEL | AUTOTUNE_AZ_FLAG_NOT_SOAKED) &&
+                       !autotune_az_flags_save_on_request(AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_LOW_LEVEL | AUTOTUNE_AZ_FLAG_REACH_STOP) && !autotune_az_flags_accept_ok(AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_LOW_LEVEL | AUTOTUNE_AZ_FLAG_RELAY_LIMIT) &&
+                       (AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS & AUTOTUNE_AZ_FLAG_LOW_LEVEL) == 0u,
+                   "ATLOWLVL: LOW_LEVEL alone or with a request flag is saveable on request; it never overrides another blocker, a missing dwell or an unsoaked one; it is not in the blocking list (the persisted fingerprint)");
+        d->flags &= ~AUTOTUNE_AZ_FLAG_LOW_LEVEL; d->dw_two_pt = 0x07u;
+        az_result_build(d, true);
+        TEST_CHECK((d->flags & AUTOTUNE_AZ_FLAG_LOW_LEVEL) == 0u, "ATLOWLVL: every zone with a two-point curve: not flagged");
+        d->dw_two_pt = 0x05u; d->t_test_c = 900.0f;
+        az_result_build(d, true);
+        TEST_CHECK((d->flags & AUTOTUNE_AZ_FLAG_LOW_LEVEL) == 0u, "ATLOWLVL: 900 C (at or over the low level): not flagged");
+        d->t_test_c = 800.0f;
+        az_result_build(d, true);
+        TEST_CHECK((d->flags & AUTOTUNE_AZ_FLAG_LOW_LEVEL) == 0u, "ATLOWLVL: exactly 800 C is not under the low level: not flagged");
+        d->t_test_c = 799.0f;
+        az_result_build(d, true);
+        TEST_CHECK((d->flags & AUTOTUNE_AZ_FLAG_LOW_LEVEL) != 0u, "ATLOWLVL: 799 C is under the 800 C low level: flagged");
+        {   /* M2: a one-zone kiln has no neighbour that warms a zone: the same result with one tuned zone is not flagged, with two it is */
+            const uint8_t nz_keep = d->nz, tp_keep = d->dw_two_pt;
+            d->dw_two_pt = 0x00u;                                                         /* no zone has a curve: with the mutation removed, even one zone would be flagged */
+            d->flags &= ~AUTOTUNE_AZ_FLAG_LOW_LEVEL; d->nz = 1u;
+            az_result_build(d, true);
+            TEST_CHECK((d->flags & AUTOTUNE_AZ_FLAG_LOW_LEVEL) == 0u, "ATLOWLVL: one tuned zone at 799 C without a two-point curve: not flagged");
+            d->flags &= ~AUTOTUNE_AZ_FLAG_LOW_LEVEL; d->nz = 2u;
+            az_result_build(d, true);
+            d->nz = nz_keep; d->dw_two_pt = tp_keep;
+            TEST_CHECK((d->flags & AUTOTUNE_AZ_FLAG_LOW_LEVEL) != 0u, "ATLOWLVL: two tuned zones, one without the curve: flagged");
+        }
+        d->flags &= ~AUTOTUNE_AZ_FLAG_LOW_LEVEL;
+        az_result_build(d, false);
+        TEST_CHECK((d->flags & AUTOTUNE_AZ_FLAG_LOW_LEVEL) == 0u, "ATLOWLVL: a run that did not finish ok is not flagged");
+        d->abort_op = true; d->late_fault = false;                                   /* an operator Stop builds results (not refused) but the run did not finish ok */
+        az_result_build(d, false);
+        TEST_CHECK(d->rs[0].kind != AUTOTUNE_AZ_RES_REFUSED && (d->flags & AUTOTUNE_AZ_FLAG_LOW_LEVEL) == 0u, "ATLOWLVL: an operator-stopped run with built results is not flagged");
+        free(d);
+    }
     {   /* LOW-3: unequal heater windows across the zones (60 / 60 / 300 s): the common-mode boxcar correction is per zone, so the matched ultimate point stays
          * within 2 % of the exact one (the mean window, 140 s, was off by more) */
         const double K = 2000.0, tau = 6000.0, L = 300.0;
@@ -15794,6 +15838,10 @@ static void test_atdwell_a_second_chance(void)
         TEST_CHECK(!az_ws_dwell_second_chance(&w), "ATDWELL-A: a zone still creeping is refused on the last hour (trend floor)");
         TEST_CHECK(atdw_same(&w, &before) && !w.sc_active && w.sc_pending == 0u && (w.flags & AUTOTUNE_AZ_FLAG_DWELL_LAST_HOUR) == 0u, "ATDWELL-A: refused: the per-zone state is exactly as before and no run flag");
     }
+    {   /* ATDWELL-P2: the floor rises linearly from 3 % at 120 min of dwell to 12 % at 240 min (the behaviour is pinned by the creep-draw counts below) */
+        TEST_CHECK(fabs(az_dwell_second_floor(720u) - 0.03) < 1e-12 && fabs(az_dwell_second_floor(100u) - 0.03) < 1e-12, "ATDWELL-P2: the floor is 3 % up to 120 min of dwell");
+        TEST_CHECK(fabs(az_dwell_second_floor(1080u) - 0.075) < 1e-12 && fabs(az_dwell_second_floor(1440u) - 0.12) < 1e-12 && fabs(az_dwell_second_floor(2000u) - 0.12) < 1e-12, "ATDWELL-P2: the floor is 7.5 % at 180 min and 12 % at 240 min (and beyond)");
+    }
     {   /* all or nothing: zone 0 would pass on the window, zone 2 creeps: nothing is changed, not even zone 0 */
         const int kinds[3] = {1, 0, 2};
         atdw_fill(&w, 780u, kinds);
@@ -15922,7 +15970,7 @@ static void test_atdwell_a_second_chance(void)
                 today_acc_total += n_today;
                 if (al > 0u) today_acc_total_a123 += n_today;
                 if (al == 1u && ti == 0u) acc_sc_a0 = first_sc;
-                printf("  ATDWELL real replay alignment %2u s, hold tau %4.0f s: today's rule accepts at %d checks (min:%s); second chance (floor %.0f %%) first accepts at %d min\n",
+                printf("  ATDWELL real replay alignment %2u s, hold tau %4.0f s: today's rule accepts at %d checks (min:%s); second chance (floor %.0f %% at 120 min, rising to 12 %% at 240 min) first accepts at %d min\n",
                        al * 10u, (double)taus[ti], n_today, tl, AZ_DWELL_SECOND_TREND_FRAC * 100.0, first_sc < 0 ? -1 : first_sc / 6);
             }
         }
@@ -15933,8 +15981,8 @@ static void test_atdwell_a_second_chance(void)
         TEST_CHECK(hold_bad == 0, "ATDWELL-A real log (decoded hold): the checkpoint hold converges at the 306-sample check at alignments 10, 20 and 30 s, as on the device");
         TEST_CHECK(acc_sc_a0 >= 0, "ATDWELL-A real log (decoded s_d): the second chance accepts the real run at some check from 120 min");
     }
-    {   /* the 3 % floor against a creeping zone, with the noise of the real device trace. A zone that creeps as base * (1 + p exp(-t/q)) from the start of the hold is what today's rule refuses; the second chance
-         * must not accept it either, however often it is asked (every 10 min from 120 min to the last check before the 4 h end), while a zone that was disturbed early and has settled since must be accepted.
+    {   /* the floor against a creeping zone (3 % at 120 min rising to 12 % at 240 min, ATDWELL-P2), with the noise of the real device trace. A zone that creeps as base * (1 + p exp(-t/q)) from the start of the hold is what today's rule refuses; the second chance
+         * accepts it only in the counts pinned below (the rising floor lets a slow creep through late), asked every 10 min from 120 min to the last check before the 4 h end, while a zone that was disturbed early and has settled since must be accepted.
          * The noise is the real middle zone's duty of the trace (atdwell_real_duty.inc) around its own 133-sample (22 min) running mean, relative to the mean, at a random start sample per draw. The series is the DECODED engine input (s_d at 10 s ticks): its noise is sd 5.9 / 1.6 / 0.5 % of the mean on top / middle / bottom (the 40 s rows held for 4 ticks, used before the decode, carried a false 120 s ripple of 19 / 68 / 14 %). */
         static double nz_rel[3][ATDW_REAL_N];
         for (int k = 0; k < 3; k++) {
@@ -15984,19 +16032,31 @@ static void test_atdwell_a_second_chance(void)
                 printf("  ATDWELL-A creep, noise x%.2f, p=%.2f q=%.1f h: of 40 draws today's rule accepted %d (mean hold duty error %+.1f %%), the second chance wrongly accepted %d (mean error %+.1f %%)\n", ns, cr[ci].p, cr[ci].q_h, today_q[ci],
                        today_q[ci] ? 100.0 * err_today[ci] / today_q[ci] : 0.0, wrong_q[ci], wrong_q[ci] ? 100.0 * err_sc[ci] / wrong_q[ci] : 0.0);
             }
-            TEST_CHECK(wrong_q[0] == 0 && wrong_q[1] == 0 && wrong_q[2] == 0, "ATDWELL-A: a middle zone creeping by 30 % (q 3 to 6 h) is never accepted by the second chance in 40 noisy draws, checked every 10 min to the 4 h end (the two 15 min means floor accepted 26 to 40 of 40)");
+            {   /* ATDWELL-P2 (decided 2026-12-26, AT_OWNERKILN3_STUDY section 4): the floor rises to 12 % per 2 h at 240 min, so a 30 % creep with q of 3 to 6 h IS accepted late (it was never accepted with the 3 % floor), by design: the stored hold duty is then 6 to 18 % above the true one. Pinned as measured (same seeds) */
+                static const int pin_c[2][3] = {{27, 30, 25}, {28, 23, 30}};
+                bool pc = true, ec = true;
+                for (unsigned qi = 0; qi < 3u; qi++) {
+                    pc = pc && wrong_q[qi] == pin_c[nl][qi];
+                    ec = ec && wrong_q[qi] > 0 && err_sc[qi] / wrong_q[qi] > 0.05 && err_sc[qi] / wrong_q[qi] < 0.20;
+                }
+                TEST_CHECK(pc, "ATDWELL-P2: a middle zone creeping by 30 % (q 3 to 6 h) is accepted by the second chance late in the dwell in the counts measured (27/30/25 of 40 at the decoded noise, 28/23/30 at a quarter of it; the 3 % floor accepted none)");
+                TEST_CHECK(ec, "ATDWELL-P2: what the second chance stores for such a creep is 5 to 20 % above the true hold duty (residual error of the floor, 12 % x q / 2 h)");
+            }
             {   /* M4: the limit, pinned as measured (same seeds, so exact). A creep with q of 9 h or more is accepted by BOTH rules (today's rule included), and what they store is 18 to 30 % above the true hold duty */
-                static const int pin_today[2][3] = {{23, 27, 27}, {3, 2, 9}}, pin_sc[2][3] = {{4, 12, 13}, {0, 10, 31}};
+                static const int pin_today[2][3] = {{23, 27, 27}, {3, 2, 9}}, pin_sc[2][3] = {{17, 13, 13}, {33, 35, 31}};   /* ATDWELL-P2: the second chance's counts with the rising floor (were 4/12/13 and 0/10/31) */
                 bool pins = true, err_ok = true;
                 for (unsigned qi = 0; qi < 3u; qi++) {
                     pins = pins && today_q[5 + qi] == pin_today[nl][qi] && wrong_q[5 + qi] == pin_sc[nl][qi];
                     if (today_q[5 + qi] > 0) err_ok = err_ok && err_today[5 + qi] / today_q[5 + qi] > 0.18 && err_today[5 + qi] / today_q[5 + qi] < 0.30;
                     if (wrong_q[5 + qi] > 0) err_ok = err_ok && err_sc[5 + qi] / wrong_q[5 + qi] > 0.18 && err_sc[5 + qi] / wrong_q[5 + qi] < 0.30;
                 }
-                TEST_CHECK(pins, "ATDWELL-A creep limit (M4): a middle zone creeping by 30 % with q of 9, 12 and 20 h is accepted by today's rule (23/27/27 of 40 draws at the decoded noise, 3/2/9 at a quarter of it) and by the second chance in the counts measured (4/12/13 and 0/10/31): the limit of both rules");
+                TEST_CHECK(pins, "ATDWELL-A creep limit (M4): a middle zone creeping by 30 % with q of 9, 12 and 20 h is accepted by today's rule (23/27/27 of 40 draws at the decoded noise, 3/2/9 at a quarter of it) and by the second chance in the counts measured (17/13/13 and 33/35/31, ATDWELL-P2): the limit of both rules");
                 TEST_CHECK(err_ok, "ATDWELL-A creep limit (M4): the hold duty stored for such a creep is 18 to 30 % above the true one, by either rule");
             }
-            TEST_CHECK(wrong_q[3] <= 2 && wrong_q[4] <= 2, "ATDWELL-A: a creep of 20 % (q 3 and 4 h) is accepted in at most 2 of 40 draws (residual error 3 % x q / 2 h of the hold duty)");
+            {   /* ATDWELL-P2: pinned as measured (were at most 2 of 40 with the 3 % floor); the stored error is 4 to 10 % */
+                static const int pin_d[2][2] = {{15, 23}, {38, 35}};
+                TEST_CHECK(wrong_q[3] == pin_d[nl][0] && wrong_q[4] == pin_d[nl][1] && err_sc[3] / wrong_q[3] < 0.10 && err_sc[4] / wrong_q[4] < 0.10, "ATDWELL-P2: a creep of 20 % (q 3 and 4 h) is accepted late in the counts measured (15/23 of 40 at the decoded noise, 38/35 at a quarter of it), the stored hold duty under 10 % high");
+            }
             int ok_draws = 0, late_draws = 0;
             for (unsigned draw = 0; draw < 40u; draw++) {   /* settled after an early disturbance: accepted at some check, and early */
                 uint8_t zi[3] = {0, 1, 2};
@@ -16021,6 +16081,22 @@ static void test_atdwell_a_second_chance(void)
             }
             printf("  ATDWELL-A settled-after-disturbance, noise x%.2f, 40 draws: accepted %d, of them after 140 min %d\n", ns, ok_draws, late_draws);
             if (nl == 0u || ok_draws < ok_q) ok_q = ok_draws;
+        }
+        {   /* ATDWELL-P2 (L3): the last check of the dwell, at n = AZ_DWELL_N (240 min), where the floor is 12 %: the creep loops above stop at 230 min. A noise-free middle zone creeping by 30 % with q = 2.25 h is refused at every check up to 230 min
+             * and accepted at the 240 min one (by the second chance, as measured) */
+            uint8_t zi[3] = {0, 1, 2};
+            az_ws_init(&w, 3, zi, 25.0f, 25.0f, 835.0f, 1105.0f, 150.0f, 80.0f, 0.0f);
+            w.t_test_c = 1105.0f;
+            w.hold_tau_s = 600.0f;
+            for (int k = 0; k < 3; k++)
+                for (unsigned j = 0; j < AZ_DWELL_N; j++) w.dwell_u[k][j] = (float)(k == 1 ? 0.35 * (1.0 + 0.30 * exp(-(double)j * 10.0 / (2.25 * 3600.0))) : 0.60);
+            int first = -1;
+            for (unsigned b = AZ_DWELL_MIN_SAMPLES; b <= AZ_DWELL_N && first < 0; b += AZ_DWELL_CHECK_SAMPLES) {
+                w.dwell_n = (uint16_t)b;
+                atdw_fit_all(&w);
+                if (az_ws_dwell_soaked(&w) || az_ws_dwell_second_chance(&w)) first = (int)b;
+            }
+            TEST_CHECK(first == (int)AZ_DWELL_N, "ATDWELL-P2: the last check at n = 1440 (240 min, floor 12 %) accepts a 30 % creep with q 2.25 h that every check up to 230 min refused");
         }
         TEST_CHECK(ok_q >= 36, "ATDWELL-A: at the decoded series' own noise and at a quarter of it, a zone disturbed early and settled since is accepted by the 4 h end in at least 36 of 40 draws (the refusals above are not vacuous)");
     }
@@ -16067,9 +16143,7 @@ static void test_atdwell_a_second_chance(void)
             acc_tab[si][bi] = acc;
             printf("  ATDWELL-A lasting step %.0f %% starting %u min before a check at 200 min: second chance accepted %d of 40 (today's rule %d)\n", step_pct[si] * 100.0, start_before_min[bi], acc, today);
         }
-        int step_acc = 0;
-        for (unsigned si = 1; si < 5u; si++) step_acc += acc_tab[si][0] + acc_tab[si][1];
-        TEST_CHECK(step_acc == 0 && acc_tab[0][0] >= 8 && acc_tab[0][1] >= 8, "ATDWELL-A: a lasting step of 2, 3, 5 or 10 % in the last 30 or 45 min is refused by the second chance in every one of 40 noisy draws, while the same series without the step is accepted in at least 8 of 40 (11 and 18 measured at 3 %: one check, the decoded noise)");
+        TEST_CHECK(acc_tab[1][0] == 3 && acc_tab[1][1] == 24 && acc_tab[2][0] == 0 && acc_tab[2][1] == 19 && acc_tab[3][0] + acc_tab[3][1] + acc_tab[4][0] + acc_tab[4][1] == 0 && acc_tab[0][0] >= 8 && acc_tab[0][1] >= 8, "ATDWELL-P2: a lasting step of 5 or 10 % in the last 30 or 45 min is refused by the second chance in every one of 40 noisy draws (a step of 2 or 3 % is within the 9 % floor at 200 min and may pass: 3, 24, 0, 19 of 40), while the same series without the step is accepted in at least 8 of 40 (11 and 18 measured at 3 %: one check, the decoded noise)");
     }
     {   /* the engine's own step (az_dwell_fit_step, one fit per 1 Hz tick) through a second chance: start, refusal with restore, aux restart */
         const int kinds[3] = {0, 1, 0};

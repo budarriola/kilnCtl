@@ -1901,6 +1901,13 @@ flag_unconverged:
 void az_result_build(az_ws_t *w, bool ok_result)
 {
     az_result_build_core(w, ok_result);
+    /* ATLOWLVL: a result measured below AZ_LOW_LEVEL_C holds its gain only at that level where a zone has no two-point loss curve (the middle zone's checkpoint hold is never settled enough to give one): the run is flagged, saveable on request. */
+    if (ok_result && w->nz >= 2u && (w->flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) && w->t_test_c < AZ_LOW_LEVEL_C) { /* M2: a one-zone kiln has no neighbour that warms a zone, so the cause does not exist there */
+        for (uint8_t k = 0; k < w->nz; k++) {
+            const uint8_t kd = w->rs[k].kind;
+            if ((kd == AUTOTUNE_AZ_RES_FULL || kd == AUTOTUNE_AZ_RES_QUICK || kd == AUTOTUNE_AZ_RES_SKIPPED) && !(w->rs[k].flags & AUTOTUNE_AZ_RF_TWO_POINT)) w->flags |= AUTOTUNE_AZ_FLAG_LOW_LEVEL;
+        }
+    }
     for (uint8_t k = 0; k < w->nz; k++) {
         if (w->tcn_mask & (1u << w->zi[k])) w->rs[k].flags |= AUTOTUNE_AZ_RF_TC_DISTURBED;
     }

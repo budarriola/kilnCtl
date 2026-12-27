@@ -5815,6 +5815,8 @@ var rcBusy = false, rcMsg = '', rcNotice = '', rcNoticeShown = false, rcSeq = 0;
 var rcShownKind = '', rcLastAt = null, rcLastSw = null, rcFastTimer = null, rcSweepTimer = null, rcSweepFastUntil = 0;
 function rcNum(v) { return (v === null || v === undefined || v === '' || isNaN(v)) ? null : Number(v); }
 function rcAtActive(at) { return !!at && !!at.state && at.state !== 'idle' && at.state !== 'done' && at.state !== 'aborted'; }
+var RC_FALLBACK_WHAT = 'The relay test gave gains outside the safe range for at least one zone, so all zones use gains from the hold measurement only. They were not cross-checked by the relay test and can be less accurate.';
+var RC_SKIPPED_WHAT = 'The relay step did not run (most often because the run ran out of time), so these values come from the hold at the test temperature alone. They were not cross-checked by the relay step and can be less accurate, more so on a small, fast kiln.';
 var RC_FALLBACK_NOTE = 'The relay test gave gains outside the safe range for at least one zone, so all zones use gains from the hold measurement only. They were not cross-checked by the relay test and can be less accurate. Save them if you want to use them.'; // ATBOUND rule FB: every zone carries the result flag relay_fallback
 function rcUnconvNote(zs) { // ATHEADROOM P2: result flag unconverged: one sentence for one zone, a plural form for several (zs = 1-based zone numbers)
   if (zs.length === 1) return 'Zone ' + zs[0] + '\'s hold power had not clearly levelled off at the end of the hold, so its value is an estimate from the last part of the hold. Its gains can be less accurate.';
@@ -5826,17 +5828,29 @@ function rcTcDistNote(zs) { // TCNOISE (c): result flag tc_disturbed: flag only,
   return 'The numbers of zones ' + zs.slice(0, -1).join(', ') + ' and ' + zs[zs.length - 1] + ' may be wrong because their thermocouples were disturbed: the readings jumped when their heaters switched. Check the thermocouples, their tubes and wires when the kiln is cold and unplugged.';
 }
 function rcTcDistZones(at) { return (Array.isArray(at.az_result) ? at.az_result : []).filter(function (r) { return r && Array.isArray(r.flag_names) && r.flag_names.indexOf('tc_disturbed') >= 0 && rcNum(r.zone) !== null; }).map(function (r) { return Number(r.zone) + 1; }); }
-function rcSaveNote(at) { // atbudget2: a saveable budget run gets ONE note naming the stated level and the level used
-  if ((Array.isArray(at.az_result) ? at.az_result : []).some(function (r) { return r && Array.isArray(r.flag_names) && r.flag_names.indexOf('relay_fallback') >= 0; })) return RC_FALLBACK_NOTE;
+function rcSaveNote(at) { // M1: built from parts: what happened, the low-level sentence, one piece of advice that fits the cause
   var nm = Array.isArray(at.az_flag_names) ? at.az_flag_names : [];
-  if (nm.indexOf('t_test_budget') < 0 || rcNum(at.t_test_c) === null || rcNum(at.t_test_stated_c) === null || !window.kcUnit) return RC_SAVE_ON_REQUEST_NOTE;
-  var y = Math.round(window.kcUnit.toDisplay(Number(at.t_test_c), 'abs')) + ' ' + window.kcUnit.label();
-  return 'The run ran short of time and tested at ' + y + ' instead of ' + Math.round(window.kcUnit.toDisplay(Number(at.t_test_stated_c), 'abs')) + ' ' + window.kcUnit.label() + '. The relay step did not run, so these values come from the hold at ' + y + ' alone. They were not cross-checked and can be less accurate. You can save them, or discard them and run again at a lower test temperature.';
+  var fb = (Array.isArray(at.az_result) ? at.az_result : []).some(function (r) { return r && Array.isArray(r.flag_names) && r.flag_names.indexOf('relay_fallback') >= 0; });
+  var low = nm.indexOf('low_level') >= 0 && rcNum(at.t_test_c) !== null && !!window.kcUnit;
+  var budget = nm.indexOf('t_test_budget') >= 0 && rcNum(at.t_test_c) !== null && rcNum(at.t_test_stated_c) !== null && !!window.kcUnit;
+  var skipped = nm.indexOf('relay_skipped') >= 0 || nm.indexOf('relay_time') >= 0 || nm.indexOf('t_test_budget') >= 0;
+  if (!fb && !low && !skipped) return RC_SAVE_ON_REQUEST_NOTE;
+  var unit = window.kcUnit ? window.kcUnit.label() : '';
+  var y = window.kcUnit && rcNum(at.t_test_c) !== null ? Math.round(window.kcUnit.toDisplay(Number(at.t_test_c), 'abs')) + ' ' + unit : '';
+  var t = '', timeCause = false;
+  if (fb) t = RC_FALLBACK_WHAT;
+  else if (budget) { timeCause = true; t = 'The run ran short of time and tested at ' + y + ' instead of ' + Math.round(window.kcUnit.toDisplay(Number(at.t_test_stated_c), 'abs')) + ' ' + unit + '. The relay step did not run, so these values come from the hold at ' + y + ' alone. They were not cross-checked and can be less accurate.'; }
+  else if (skipped) { timeCause = true; t = RC_SKIPPED_WHAT; }
+  if (low) t += (t ? ' ' : '') + 'The autotune measured the kiln at ' + y + '. The gains are good for firings up to about that temperature. A hotter firing may need an autotune at a higher test temperature, because the kiln loses heat differently there.';
+  if (low && timeCause) return t + ' You can save them for firings up to that temperature, or discard them.';
+  if (low) return t + ' You can save them, or discard them and run again at a higher test temperature.';
+  if (fb) return t + ' Save them if you want to use them.';
+  return t + ' You can save them, or discard them and run again at a lower test temperature.';
 }
 function rcAzVerdict(at) {
   var names = Array.isArray(at.az_flag_names) ? at.az_flag_names.map(String) : [];
   var flagged = names.filter(function (n) { return RC_FLAGGED.indexOf(n) >= 0; });
-  var onReq = at.state === 'done' && at.az_save_on_request === true && flagged.length > 0 && flagged.every(function (n) { return RC_SAVE_ON_REQUEST_FLAGS.indexOf(n) >= 0; }) && names.indexOf('dwell_done') >= 0 && names.indexOf('not_soaked') < 0;
+  var onReq = at.state === 'done' && at.az_save_on_request === true && (flagged.length > 0 || names.indexOf('low_level') >= 0) && flagged.every(function (n) { return RC_SAVE_ON_REQUEST_FLAGS.indexOf(n) >= 0; }) && names.indexOf('dwell_done') >= 0 && names.indexOf('not_soaked') < 0;
   if (flagged.length && !onReq) return { ok: false, reason: 'the result is flagged: ' + flagged.map(function (n) { return RC_FLAG_TEXT[n]; }).join('; ') + (flagged.indexOf('test_stop') >= 0 && at.abort_reason ? ' (' + String(at.abort_reason) + ')' : '') }; // M1: the test stop's reason (state done) is in at.abort_reason; the card text is set through textContent
   var tz = Array.isArray(at.az_tuned_zones) ? at.az_tuned_zones : [];
   if (!tz.length) return { ok: false, reason: 'no zone has a result' };
@@ -5929,7 +5943,7 @@ function rcModel(at, sw, atSeen, swSeen) {
         m.text = (at.az_restored === true ? 'This is from before the restart. ' : '') + oc.text + ' Clearing this message also removes the graph of this run.';
         return m;
       }
-      if (v.ok) m.text = 'All-zones autotune finished and the result is ready to save. It is not saved yet.' + (v.onRequest ? ' ' + rcSaveNote(at) : '');
+      if (v.ok) m.text = (v.onRequest && Array.isArray(at.az_flag_names) && at.az_flag_names.indexOf('low_level') >= 0 ? 'All-zones autotune finished. It is not saved yet.' : 'All-zones autotune finished and the result is ready to save. It is not saved yet.') + (v.onRequest ? ' ' + rcSaveNote(at) : ''); // L1: a low-level result is never called ready to save
       else if (oc.missing.length) m.text = 'All-zones autotune finished. ' + oc.text + (v.reason.indexOf('the result is flagged') === 0 ? ' Accept is unavailable: ' + v.reason + '.' : '');
       else m.text = 'All-zones autotune finished, but the result cannot be saved. Accept is unavailable: ' + v.reason + '.';
       m.text += rcAzNotes(at);

@@ -1,0 +1,6 @@
+newly accepted cone 04: 16 firings, finished 16, with trips 0; error bottom -0.05..0.24 middle -0.03..0.23 top -0.20..0.08; hours 11.6..12.3
+newly accepted cone 6: 16 firings, finished 16, with trips 0; error bottom -6.17..-0.21 middle -6.03..0.16 top -6.57..-0.80; hours 12.1..20.6
+newly accepted cone 10: 16 firings, finished 16, with trips 0; error bottom -6.75..-0.33 middle -6.33..0.22 top -7.51..-1.29; hours 23.4..40.6
+accepted before (same levels) cone 04: 25 firings, finished 25, with trips 0; error bottom -0.04..0.32 middle -0.04..0.29 top -0.19..0.16; hours 11.6..12.4
+accepted before (same levels) cone 6: 25 firings, finished 25, with trips 0; error bottom -6.14..-0.21 middle -6.03..0.15 top -6.55..-0.81; hours 11.9..20.7
+accepted before (same levels) cone 10: 25 firings, finished 25, with trips 0; error bottom -6.80..-0.33 middle -6.46..0.22 top -7.58..-1.29; hours 23.0..40.5

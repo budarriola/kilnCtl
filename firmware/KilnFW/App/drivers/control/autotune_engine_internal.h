@@ -1241,6 +1241,9 @@ float autotune_az_ramp_rate_c_per_hr(float max_ramp_c_per_hr);
 #define AZ_DWELL_SECOND_MIN_SAMPLES 720u     /* ATDWELL-A: from 120 min of dwell a failing stop rule gets a second chance on the last window only */
 #define AZ_DWELL_SECOND_WIN_SAMPLES 360u     /* the second chance's window: the last 60 min */
 #define AZ_DWELL_SECOND_TREND_FRAC 0.03      /* refused when the window's least-squares slope, carried over 2 more hours, exceeds this fraction of the window mean */
+#define AZ_DWELL_SECOND_TREND_FRAC_MAX 0.12  /* ATDWELL-P2: the floor rises linearly from AZ_DWELL_SECOND_TREND_FRAC at AZ_DWELL_SECOND_MIN_SAMPLES (120 min) to this at AZ_DWELL_N (240 min) */
+double az_dwell_second_floor(unsigned n);    /* the floor at n dwell samples (pure, for the host tests) */
+#define AZ_LOW_LEVEL_C 800.0f                /* ATLOWLVL: a hold-only result measured below this test temperature is saveable on request (a zone without a two-point loss curve has its gain only at that level) */
 #define AZ_DWELL_SECOND_MIN_ZONES 2u         /* the second chance needs at least this many tuned zones */
 #define AZ_DWELL_CONV_TAU_FRAC 0.1           /* E3v: the lag grows with the fitted tau: max(AZ_DWELL_CONV_LAG, 0.1 tau), at most half the dwell */
 int az_dwell_conv_lag(double tau_s, int n);   /* samples; pure, for the host tests */

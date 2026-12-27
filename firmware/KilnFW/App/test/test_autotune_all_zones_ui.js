@@ -396,6 +396,33 @@ assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.te
     assert(az.sor(q) && az.accEn(q, false, false) === false && az.flagLine(q).indexOf('You can save them') < 0 && az.flagLine(q) !== NOTE, 'atrelay: a saveable run with a refused zone shows no save note and no Accept');
   }
   assert(/AZ_SAVE_ON_REQUEST_FLAGS = \['relay_skipped', 'relay_time', 't_test_budget'\]/.test(Z), 'atbudget2: the page request list is relay_skipped, relay_time and t_test_budget');
+  { // ATLOWLVL: a hold-only result measured at a low test temperature is saveable on request with ONE plain note naming the temperature, in the user's unit
+    const ml = function (names, over) { return mk(names, Object.assign({ t_test_c: 586.1, temp_unit: 'C' }, over || {})); };
+    const q = ml(['dwell_done', 'low_level']);
+    assert(az.sor(q) && az.accEn(q, false, false) === true && az.isFlagged(q) === false, 'ATLOWLVL: a low-level run is saveable on request');
+    assert(/measured the kiln at 586 \S+\./.test(az.flagLine(q)) && /hotter firing may need an autotune at a higher test temperature/.test(az.flagLine(q)) && /save them, or discard them/.test(az.flagLine(q)), 'ATLOWLVL: the note names the temperature, says a hotter firing needs a higher-level autotune, offers save or discard');
+    assert(/measured the kiln at 1087 \S+\./.test(az.flagLine(ml(['dwell_done', 'low_level'], { temp_unit: 'F' }))), 'ATLOWLVL: the note is in the user unit');
+    assert(!/low_level|low level/i.test(az.flagLine(q)), 'ATLOWLVL: no flag names in the note');
+    ['reach_stop', 'relay_limit', 'cp_stop', 'dwell_none', 'pinned_low'].forEach(function (x) {
+      const b = ml(['dwell_done', 'low_level', x]);
+      assert(!az.sor(b) && az.accEn(b, false, false) === false && az.flagLine(b).indexOf('measured the kiln at') < 0, 'ATLOWLVL: low level + ' + x + ' stays blocked, no save note');
+    });
+  }
+  { // M1: the save note is built from parts: what happened, the low-level sentence, one piece of advice that fits the cause (never "higher" for a run that ran out of time)
+    const Y = az.text(586.1, 'C'), S = az.text(1000, 'C');
+    const LOW = 'The autotune measured the kiln at ' + Y + '. The gains are good for firings up to about that temperature. A hotter firing may need an autotune at a higher test temperature, because the kiln loses heat differently there.';
+    const BUD = 'The run ran short of time and tested at ' + Y + ' instead of ' + S + '. The relay step did not run, so these values come from the hold at ' + Y + ' alone. They were not cross-checked and can be less accurate.';
+    const mm = function (names, over) { return mk(names, Object.assign({ t_test_c: 586.1, t_test_stated_c: 1000, temp_unit: 'C' }, over || {})); };
+    assert(az.flagLine(mm(['dwell_done', 't_test_budget', 'low_level', 'relay_skipped'])) === BUD + ' ' + LOW + ' You can save them for firings up to that temperature, or discard them.', 'M1 Z: budget + low_level + relay_skipped: all three parts, no advice to go higher');
+    const fbr = [0, 1, 2].map(function (z) { return { zone: z, kind: 'skipped', kp: 0.01, ti_s: 3000, flag_names: ['relay_fallback'] }; });
+    assert(az.flagLine(mm(['dwell_done', 'low_level', 'relay_skipped'], { az_result: fbr })) === az.FBNOTE.replace(' Save them if you want to use them.', '') + ' ' + LOW + ' You can save them, or discard them and run again at a higher test temperature.', 'M1 Z: relay_fallback + low_level: the fallback sentence, the low-level sentence, advice higher');
+    assert(az.flagLine(mm(['dwell_done', 'low_level'])) === LOW + ' You can save them, or discard them and run again at a higher test temperature.', 'M1 Z: low_level alone');
+    assert(az.flagLine(mm(['dwell_done', 't_test_budget', 'relay_skipped'])) === BUD + ' You can save them, or discard them and run again at a lower test temperature.', 'M1 Z: budget alone');
+    assert(az.flagLine(mm(['dwell_done', 'relay_skipped'])) === NOTE, 'M1 Z: relay_skipped alone');
+    assert(az.flagLine(mm(['dwell_done', 'relay_skipped', 'low_level'])) === NOTE.replace(' You can save them, or discard them and run again at a lower test temperature.', '') + ' ' + LOW + ' You can save them for firings up to that temperature, or discard them.', 'M1 Z: relay_skipped + low_level');
+    assert(az.flagLine(mm(['dwell_done'])) === '', 'M1 Z: no flag, no note');
+    assert(/1087 \S+\. The gains/.test(az.flagLine(mm(['dwell_done', 'low_level'], { temp_unit: 'F' }))) && /instead of 1832 \S+/.test(az.flagLine(mm(['dwell_done', 't_test_budget', 'low_level', 'relay_skipped'], { temp_unit: 'F' }))), 'M1 Z: the parts are in the user unit');
+  }
   { // atbudget2 (owner 2026-12-24): a budget run is saveable on request with ONE note naming both levels, in the user's unit
     const mb = function (names, over) { return mk(names, Object.assign({ t_test_c: 900, t_test_stated_c: 1000, temp_unit: 'C' }, over || {})); };
     const b = mb(['dwell_done', 't_test_budget', 'relay_skipped', 'relay_time']);
@@ -504,5 +531,46 @@ assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.te
   assert(az.flagLine(az.parse(Object.assign({}, st, { az_flag_names: ['dwell_done'] }))) === '', 'atcard Z: a clean result shows no flag line');
   assert(/azDiscardBtn'\)\.textContent = azDiscardAsk \? 'Discard result' : 'Clear message'/.test(Z) && /if \(!azDiscardAsk\) \{ azClearMessage\(st\); return; \}/.test(Z), 'atcard Z: with no result the button reads Clear message and goes out without a confirmation; with a result it keeps both');
   assert(/function azDoDiscard\(st\)[\s\S]{0,400}body: azDiscardAsk \? 'dismiss=1' : 'dismiss=1&nr=1'/.test(Z), 'atcard Z: the same discard route');
+}
+{ // ATLOWLVL on the dashboard (main page): the same rule and the same note, in the user's unit
+  const MAINP = fs.readFileSync(resolveDriverFile(dir, 'main_page.html'), 'utf8').replace(/\r/g, '');
+  const i0 = MAINP.indexOf('var RC_FLAGGED = '), i1 = MAINP.indexOf('function rcAzNotes');
+  assert(i0 > 0 && i1 > i0, 'ATLOWLVL main: found the verdict block');
+  const vmx = require('vm'); const ctx = vmx.createContext({ window: { kcUnit: { toDisplay: function (v) { return ctx.F ? v * 9 / 5 + 32 : v; }, label: function () { return ctx.F ? '\u00b0F' : '\u00b0C'; } } }, F: false });
+  vmx.runInContext(MAINP.slice(i0, i1).replace(/\bvar (RC_\w+|rc\w+) =/g, 'this.$1 =').replace(/^function (rc\w+)/gm, 'this.$1 = function $1'), ctx);
+  const base = { state: 'done', az_save_on_request: true, az_tuned_zones: [0, 1, 2], t_test_c: 586.1, az_result: [0, 1, 2].map(function (z) { return { zone: z, kind: 'quick', kp: 0.01, ti_s: 3000, flag_names: [] }; }) };
+  const v = ctx.rcAzVerdict(Object.assign({}, base, { az_flag_names: ['dwell_done', 'low_level'] }));
+  assert(v.ok === true && v.onRequest === true, 'ATLOWLVL main: a low-level run is ready to save on request (not a blocked result)');
+  assert(/measured the kiln at 586 \u00b0C\./.test(ctx.rcSaveNote(Object.assign({}, base, { az_flag_names: ['dwell_done', 'low_level'] }))), 'ATLOWLVL main: the note names the temperature');
+  ctx.F = true;
+  assert(/measured the kiln at 1087 \u00b0F\. .*hotter firing may need an autotune at a higher test temperature/.test(ctx.rcSaveNote(Object.assign({}, base, { az_flag_names: ['dwell_done', 'low_level'] }))), 'ATLOWLVL main: the note is in the user unit');
+  ['reach_stop', 'relay_limit', 'cp_stop'].forEach(function (x) {
+    const b = ctx.rcAzVerdict(Object.assign({}, base, { az_flag_names: ['dwell_done', 'low_level', x] }));
+    assert(b.ok === false, 'ATLOWLVL main: low level + ' + x + ' stays blocked');
+  });
+  assert(ctx.rcAzVerdict(Object.assign({}, base, { az_save_on_request: false, az_flag_names: ['dwell_done', 'low_level'] })).onRequest !== true, 'ATLOWLVL main: without the server field it is not offered on request');
+  assert(ctx.rcAzVerdict(Object.assign({}, base, { az_flag_names: ['dwell_done'] })).onRequest === false, 'ATLOWLVL main: a normal result is not on request');
+  { // M1 (main page): the save note from parts, the same texts as the zones page
+    ctx.F = false;
+    const Y = '586 \u00b0C', S = '1000 \u00b0C';
+    const LOW = 'The autotune measured the kiln at ' + Y + '. The gains are good for firings up to about that temperature. A hotter firing may need an autotune at a higher test temperature, because the kiln loses heat differently there.';
+    const BUD = 'The run ran short of time and tested at ' + Y + ' instead of ' + S + '. The relay step did not run, so these values come from the hold at ' + Y + ' alone. They were not cross-checked and can be less accurate.';
+    const SKIP = 'The relay step did not run (most often because the run ran out of time), so these values come from the hold at the test temperature alone. They were not cross-checked by the relay step and can be less accurate, more so on a small, fast kiln.';
+    const FBW = 'The relay test gave gains outside the safe range for at least one zone, so all zones use gains from the hold measurement only. They were not cross-checked by the relay test and can be less accurate.';
+    const nt = function (names, over) { return ctx.rcSaveNote(Object.assign({}, base, { t_test_stated_c: 1000, az_flag_names: names }, over || {})); };
+    assert(nt(['dwell_done', 't_test_budget', 'low_level', 'relay_skipped']) === BUD + ' ' + LOW + ' You can save them for firings up to that temperature, or discard them.', 'M1 main: budget + low_level + relay_skipped');
+    const fbr = [0, 1, 2].map(function (z) { return { zone: z, kind: 'skipped', kp: 0.01, ti_s: 3000, flag_names: ['relay_fallback'] }; });
+    assert(nt(['dwell_done', 'low_level', 'relay_skipped'], { az_result: fbr }) === FBW + ' ' + LOW + ' You can save them, or discard them and run again at a higher test temperature.', 'M1 main: relay_fallback + low_level');
+    assert(nt(['dwell_done', 'low_level']) === LOW + ' You can save them, or discard them and run again at a higher test temperature.', 'M1 main: low_level alone');
+    assert(nt(['dwell_done', 't_test_budget', 'relay_skipped']) === BUD + ' You can save them, or discard them and run again at a lower test temperature.', 'M1 main: budget alone');
+    assert(nt(['dwell_done', 'relay_skipped']) === SKIP + ' You can save them, or discard them and run again at a lower test temperature.', 'M1 main: relay_skipped alone');
+    assert(nt(['dwell_done', 'relay_skipped', 'low_level']) === SKIP + ' ' + LOW + ' You can save them for firings up to that temperature, or discard them.', 'M1 main: relay_skipped + low_level');
+    ctx.F = true;
+    assert(/instead of 1832 \u00b0F/.test(nt(['dwell_done', 't_test_budget', 'low_level', 'relay_skipped'])) && /at 1087 \u00b0F\. The gains/.test(nt(['dwell_done', 't_test_budget', 'low_level', 'relay_skipped'])), 'M1 main: user unit');
+    ctx.F = false;
+  }
+  { // L1: the dashboard card never calls a low-level result ready to save
+    const MS = MAINP; assert(/v\.onRequest && Array\.isArray\(at\.az_flag_names\) && at\.az_flag_names\.indexOf\('low_level'\) >= 0 \? 'All-zones autotune finished\. It is not saved yet\.'/.test(MS), 'L1: a low-level result leads without "ready to save"');
+  }
 }
 process.exit(failed ? 1 : 0);

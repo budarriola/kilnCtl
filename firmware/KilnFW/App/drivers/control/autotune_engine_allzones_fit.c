@@ -876,9 +876,9 @@ AZF_NOINLINE void az_ws_dwell_fit_range(az_ws_t *w, uint8_t k, uint16_t from, ui
 
 /* ATDWELL-A (candidate A of docs/sim/ATDWELL2_STUDY.md), in plain words. Today's rule runs first and is unchanged. Only when it fails and the dwell is at least 120 min old does each
  * zone it fails for get the same fit, stationarity and convergence tests on the LAST 60 min of its duties alone (a disturbance early in the dwell then no longer spoils the whole
- * history). A zone takes the window's fit only if the trend floor holds too: the least-squares slope over the whole 60 min window, carried over 2 more hours, stays under 3 % of the
- * window mean (a kiln still creeping is not called soaked; two 15 min means had a standard deviation of 3.6 to 4.9 % on a settled zone). A creep that fades as exp(-t/q) can pass with
- * the hold duty still wrong by about 3 % x q / 2 h of its value, which is the rule's residual error. All or nothing: unless every zone passes by one of the two
+ * history). A zone takes the window's fit only if the trend floor holds too: the least-squares slope over the whole 60 min window, carried over 2 more hours, stays under a floor that rises with the age of the dwell (ATDWELL-P2: 3 % up to
+ * 120 min, 7.5 % at 180 min, 12 % at 240 min; a kiln still creeping faster is not called soaked; two 15 min means had a standard deviation of 3.6 to 4.9 % on a settled zone). A creep that fades as exp(-t/q) can pass with
+ * the hold duty still wrong by about the floor x q / 2 h of its value (up to 12 % x q / 2 h late in the dwell), which is the rule's residual error. All or nothing: unless every zone passes by one of the two
  * routes, the zones' per-zone state (ok, soaked, conv, u_inf, window mean: everything az_ws_dwell_soaked, _take_unconverged and _result read) is restored exactly and the dwell goes on,
  * so the END OF THE HOLD can only come earlier than today, never later (the run as a whole can end later, because the saved time may now fit a relay test that today's rule skips, and an extra
  * relay test can also trip a guard), and a run today's rule accepts is not touched. The zones that pass today's route keep it; the others carry the window's
@@ -913,6 +913,15 @@ AZF_NOINLINE bool az_ws_sc_begin(az_ws_t *w)
     return true;
 }
 
+/* ATDWELL-P2: 3 % per 2 h up to 120 min of dwell, then rising linearly to 12 % at 240 min (the ownerkiln3 middle zone still creeps 4 to 15 % per 2 h there; AT_OWNERKILN3_STUDY section 4). */
+double az_dwell_second_floor(unsigned n)
+{
+    if (n <= AZ_DWELL_SECOND_MIN_SAMPLES) return AZ_DWELL_SECOND_TREND_FRAC;
+    if (n >= AZ_DWELL_N) return AZ_DWELL_SECOND_TREND_FRAC_MAX;
+    const double t = (double)(n - AZ_DWELL_SECOND_MIN_SAMPLES) / (double)(AZ_DWELL_N - AZ_DWELL_SECOND_MIN_SAMPLES);
+    return AZ_DWELL_SECOND_TREND_FRAC + (AZ_DWELL_SECOND_TREND_FRAC_MAX - AZ_DWELL_SECOND_TREND_FRAC) * t;
+}
+
 AZF_NOINLINE int az_ws_sc_step(az_ws_t *w)
 {
     if (!w->sc_active) return -1;
@@ -935,7 +944,7 @@ AZF_NOINLINE int az_ws_sc_step(az_ws_t *w)
         const double m2 = sy / (double)wn;
         const double var = (double)wn * ((double)wn * (double)wn - 1.0) / 12.0;  /* sum of (j - c)^2 */
         const double extrap = sty / var / (double)AAZ_GB_SAMPLE_S * 7200.0;
-        const bool floor_ok = m2 > 0.0 && fabs(extrap) <= AZ_DWELL_SECOND_TREND_FRAC * m2;
+        const bool floor_ok = m2 > 0.0 && fabs(extrap) <= az_dwell_second_floor(n) * m2;
         az_ws_dwell_fit_range(w, k, (uint16_t)(n - wn), (uint16_t)wn);
         if (!(floor_ok && w->dz_ok[k] && w->dz_soaked[k] && w->dz_conv[k])) w->sc_ok = false;
     }

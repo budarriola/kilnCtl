@@ -93,7 +93,7 @@ def load_save_rule(repo=REPO):
     if not bad:
         raise RuntimeError("autotune_az_result_ok.h: the unacceptable result flags were not found")
     return {"block": mask("AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS"), "request": mask("AUTOTUNE_AZ_ACCEPT_REQUEST_FLAGS"), "dwell_done": defs["AUTOTUNE_AZ_FLAG_DWELL_DONE"],
-            "not_soaked": defs["AUTOTUNE_AZ_FLAG_NOT_SOAKED"], "bad_rf": sum(defs[n] for n in re.findall(r"AUTOTUNE_AZ_RF_\w+", bad.group(1)))}
+            "not_soaked": defs["AUTOTUNE_AZ_FLAG_NOT_SOAKED"], "low_level": defs["AUTOTUNE_AZ_FLAG_LOW_LEVEL"], "bad_rf": sum(defs[n] for n in re.findall(r"AUTOTUNE_AZ_RF_\w+", bad.group(1)))}
 
 
 SAVE_RULE = load_save_rule()
@@ -112,7 +112,9 @@ def storable_class(done, run_flags, zones, rule=None):
         if kind not in (1, 2, 3) or (rf & r["bad_rf"]) or not (kp == kp and kp > 0 and ti == ti and ti > 0):
             return "no"
     blk = run_flags & r["block"]
-    if blk == 0:
+    if blk == 0:  # ATLOWLVL: the low-level flag is in no list, it alone makes a measured, soaked run "on request"
+        if (run_flags & r["low_level"]) and (run_flags & r["dwell_done"]) and not (run_flags & r["not_soaked"]):
+            return "on request"
         return "automatic"
     if (blk & ~r["request"]) == 0 and (run_flags & r["dwell_done"]) and not (run_flags & r["not_soaked"]):
         return "on request"

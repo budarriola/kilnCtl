@@ -3926,7 +3926,7 @@ var AZ_NOTE_TEXT = {
   cp_unconverged: 'checkpoint not converged', cp_no_curve: 'no checkpoint curve', climb_done: 'climb done',
   cp_headroom: 'checkpoint headroom', cp_estimate: 'checkpoint estimate', hr_fired: 'heaters could not hold the level', t_test_planned: 'test planned at a lower temperature',
   dwell_done: 'dwell measured', not_soaked: 'not fully soaked', mismatch: 'hold differs from the checkpoint model',
-  aux_restart: 'dwell restarted by an aux change', trace_full: 'trace full', relay_done: 'relay measured', tc_discard: 'thermocouple dropout: affected windows measured again', dwell_last_hour: 'hold accepted on its last 60 minutes'
+  aux_restart: 'dwell restarted by an aux change', trace_full: 'trace full', relay_done: 'relay measured', tc_discard: 'thermocouple dropout: affected windows measured again', dwell_last_hour: 'hold accepted on its last 60 minutes', low_level: 'tested at a low temperature'
 };
 function azNum(v) { return (v === null || v === undefined || v === '' || isNaN(v)) ? null : Number(v); }
 function azC2U(c, unit) { c = azNum(c); if (c === null) return null; return unit === 'f' ? c * 9 / 5 + 32 : c; }
@@ -3960,9 +3960,11 @@ function azParseStatus(s) {
 function azFlaggedNames(p) { return p.flagNames.filter(function (n) { return AZ_FLAGGED.indexOf(n) >= 0; }); }
 function azSaveOnRequest(p) {
   var f = azFlaggedNames(p);
-  return !!p && p.state === 'done' && p.saveOnRequest === true && f.length > 0 && f.every(function (n) { return AZ_SAVE_ON_REQUEST_FLAGS.indexOf(n) >= 0; }) && p.flagNames.indexOf('dwell_done') >= 0 && p.flagNames.indexOf('not_soaked') < 0;
+  return !!p && p.state === 'done' && p.saveOnRequest === true && (f.length > 0 || p.flagNames.indexOf('low_level') >= 0) && f.every(function (n) { return AZ_SAVE_ON_REQUEST_FLAGS.indexOf(n) >= 0; }) && p.flagNames.indexOf('dwell_done') >= 0 && p.flagNames.indexOf('not_soaked') < 0;
 }
 /* atbudget2: a saveable budget run (the climb ran out of time, the relay step was skipped for it) gets ONE note naming the stated level and the level used. */
+var AZ_FALLBACK_WHAT = 'The relay test gave gains outside the safe range for at least one zone, so all zones use gains from the hold measurement only. They were not cross-checked by the relay test and can be less accurate.';
+var AZ_SKIPPED_WHAT = 'The relay step did not run (most often because the run ran out of time), so these values come from the hold at the test temperature alone. They were not cross-checked by the relay step and can be less accurate, more so on a small, fast kiln.';
 var AZ_FALLBACK_NOTE = 'The relay test gave gains outside the safe range for at least one zone, so all zones use gains from the hold measurement only. They were not cross-checked by the relay test and can be less accurate. Save them if you want to use them.'; /* ATBOUND rule FB: every zone carries the result flag relay_fallback */
 /* ATHEADROOM P2: a zone whose dwell was stationary but whose hold power had not converged carries the result flag unconverged (its hold value is the average of the last part of the hold). */
 function azUnconvNote(zs) { // ATHEADROOM P2: one sentence for one zone, a plural form for several (zs = 1-based zone numbers)
@@ -3976,11 +3978,23 @@ function azTcDistNote(zs) { // zs = 1-based zone numbers
   return 'The numbers of zones ' + zs.slice(0, -1).join(', ') + ' and ' + zs[zs.length - 1] + ' may be wrong because their thermocouples were disturbed: the readings jumped when their heaters switched. Check the thermocouples, their tubes and wires when the kiln is cold and unplugged.';
 }
 function azTcDistZones(p) { return Object.keys(p.results || {}).filter(function (z) { return (p.results[z].flagNames || []).indexOf('tc_disturbed') >= 0; }).map(function (z) { return Number(z) + 1; }); }
-function azSaveNote(p) {
-  if (Object.keys(p.results || {}).some(function (z) { return (p.results[z].flagNames || []).indexOf('relay_fallback') >= 0; })) return AZ_FALLBACK_NOTE;
-  if (p.flagNames.indexOf('t_test_budget') < 0 || p.tStatedC === null || p.tTestC === null) return AZ_SAVE_ON_REQUEST_NOTE;
-  var y = azTempText(p.tTestC, p.unit);
-  return 'The run ran short of time and tested at ' + y + ' instead of ' + azTempText(p.tStatedC, p.unit) + '. The relay step did not run, so these values come from the hold at ' + y + ' alone. They were not cross-checked and can be less accurate. You can save them, or discard them and run again at a lower test temperature.';
+function azSaveNote(p) { /* M1: built from parts: what happened, the low-level sentence, one piece of advice that fits the cause */
+  var fn = p.flagNames;
+  var fb = Object.keys(p.results || {}).some(function (z) { return (p.results[z].flagNames || []).indexOf('relay_fallback') >= 0; });
+  var low = fn.indexOf('low_level') >= 0 && p.tTestC !== null;
+  var budget = fn.indexOf('t_test_budget') >= 0 && p.tStatedC !== null && p.tTestC !== null;
+  var skipped = fn.indexOf('relay_skipped') >= 0 || fn.indexOf('relay_time') >= 0 || fn.indexOf('t_test_budget') >= 0;
+  if (!fb && !low && !skipped) return AZ_SAVE_ON_REQUEST_NOTE;
+  var y = p.tTestC !== null ? azTempText(p.tTestC, p.unit) : '';
+  var t = '', timeCause = false;
+  if (fb) t = AZ_FALLBACK_WHAT;
+  else if (budget) { timeCause = true; t = 'The run ran short of time and tested at ' + y + ' instead of ' + azTempText(p.tStatedC, p.unit) + '. The relay step did not run, so these values come from the hold at ' + y + ' alone. They were not cross-checked and can be less accurate.'; }
+  else if (skipped) { timeCause = true; t = AZ_SKIPPED_WHAT; }
+  if (low) t += (t ? ' ' : '') + 'The autotune measured the kiln at ' + y + '. The gains are good for firings up to about that temperature. A hotter firing may need an autotune at a higher test temperature, because the kiln loses heat differently there.';
+  if (low && timeCause) return t + ' You can save them for firings up to that temperature, or discard them.';
+  if (low) return t + ' You can save them, or discard them and run again at a higher test temperature.';
+  if (fb) return t + ' Save them if you want to use them.';
+  return t + ' You can save them, or discard them and run again at a lower test temperature.';
 }
 function azIsFlagged(p) { return azFlaggedNames(p).length > 0 && !azSaveOnRequest(p); }
 /* Why the checkpoint stopped the run, from the two notes the status carries with cp_stop ('' when it carries neither). */
@@ -4004,7 +4018,7 @@ function azFlagLine(p) {
   if (oc && oc.noResult) return oc.text; /* no zone has a result: the one cause, nothing to save, settings unchanged (never the relay-skipped note) */
   var lead = oc && oc.missing.length ? oc.text + ' ' : '';
   var f = azFlaggedNames(p);
-  if (!f.length) return lead.trim();
+  if (!f.length) return azSaveOnRequest(p) && azResultsAcceptable(p) ? azSaveNote(p) : lead.trim(); /* ATLOWLVL: low_level is no blocking flag, it only makes the result saveable on request */
   if (azSaveOnRequest(p) && azResultsAcceptable(p)) return azSaveNote(p);
   return lead + 'Result flagged, not a normal success: ' + f.map(function (n) { return AZ_FLAG_TEXT[n] + (n === 'cp_stop' ? azCpWhy(p) : ''); }).join('; ') + '.';
 }
