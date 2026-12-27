@@ -1,0 +1,32 @@
+dur 30 mode 0: RESULT h10 cone 6 hours 10.174 cone_bot_mid_top -6.35 -6.16 -6.78 peakS 1097 1100 1091 trips 0 FINSHORT plateau end, guard 4 or 1 (finished short, no trip) zone 2 at 3662
+dur 30 mode 1: RESULT h10 cone 6 hours 18.430 cone_bot_mid_top -0.26 +0.18 -0.85 peakS 1184 1191 1174 trips 0 
+dur 30 mode 2: RESULT h10 cone 6 hours 18.047 cone_bot_mid_top -0.26 +0.18 -0.84 peakS 1183 1190 1173 trips 0 
+dur 30 mode 4: RESULT h10 cone 6 hours 10.520 cone_bot_mid_top -6.04 -5.86 -6.47 peakS 1097 1100 1091 trips 0 FINSHORT plateau end, guard 4 or 1 (finished short, no trip) zone 2 at 3787
+dur 30 mode 5: RESULT h10 cone 6 hours 18.430 cone_bot_mid_top -0.26 +0.18 -0.85 peakS 1184 1191 1174 trips 0 
+dur 30 mode 8: RESULT h10 cone 6 hours 10.174 cone_bot_mid_top -6.35 -6.16 -6.78 peakS 1097 1100 1091 trips 0 FINSHORT plateau end, guard 4 or 1 (finished short, no trip) zone 2 at 3662
+dur 30 mode 10: RESULT h10 cone 6 hours 18.047 cone_bot_mid_top -0.26 +0.18 -0.84 peakS 1183 1190 1173 trips 0 
+dur 30 mode 3: RESULT h10 cone 6 hours 18.056 cone_bot_mid_top -0.26 +0.18 -0.84 peakS 1183 1190 1173 trips 0 
+dur 60 mode 0: RESULT h10 cone 6 hours 9.993 cone_bot_mid_top -6.54 -6.33 -6.97 peakS 1097 1100 1091 trips 0 FINSHORT plateau end, guard 4 or 1 (finished short, no trip) zone 2 at 35975
+dur 60 mode 1: RESULT h10 cone 6 hours 18.433 cone_bot_mid_top -0.26 +0.18 -0.85 peakS 1184 1191 1174 trips 0 
+dur 60 mode 2: RESULT h10 cone 6 hours 18.045 cone_bot_mid_top -0.26 +0.18 -0.84 peakS 1183 1190 1173 trips 0 
+dur 60 mode 4: RESULT h10 cone 6 hours 10.237 cone_bot_mid_top -6.29 -6.10 -6.72 peakS 1097 1100 1091 trips 0 FINSHORT plateau end, guard 4 or 1 (finished short, no trip) zone 2 at 3685
+dur 60 mode 5: RESULT h10 cone 6 hours 18.433 cone_bot_mid_top -0.26 +0.18 -0.85 peakS 1184 1191 1174 trips 0 
+dur 60 mode 8: RESULT h10 cone 6 hours 9.993 cone_bot_mid_top -6.54 -6.33 -6.97 peakS 1097 1100 1091 trips 0 FINSHORT plateau end, guard 4 or 1 (finished short, no trip) zone 2 at 35975
+dur 60 mode 10: RESULT h10 cone 6 hours 18.045 cone_bot_mid_top -0.26 +0.18 -0.84 peakS 1183 1190 1173 trips 0 
+dur 60 mode 3: RESULT h10 cone 6 hours 18.055 cone_bot_mid_top -0.26 +0.18 -0.84 peakS 1183 1190 1173 trips 0 
+dur 120 mode 0: RESULT h10 cone 6 hours 9.907 cone_bot_mid_top -6.64 -6.43 -7.07 peakS 1097 1100 1091 trips 0 FINSHORT plateau end, guard 4 or 1 (finished short, no trip) zone 2 at 35665
+dur 120 mode 1: RESULT h10 cone 6 hours 18.554 cone_bot_mid_top -0.26 +0.18 -0.85 peakS 1184 1191 1174 trips 0 
+dur 120 mode 2: RESULT h10 cone 6 hours 18.038 cone_bot_mid_top -0.26 +0.18 -0.84 peakS 1183 1190 1173 trips 0 
+dur 120 mode 4: RESULT h10 cone 6 hours 10.374 cone_bot_mid_top -6.16 -5.98 -6.60 peakS 1097 1100 1091 trips 0 FINSHORT plateau end, guard 4 or 1 (finished short, no trip) zone 2 at 3734
+dur 120 mode 5: RESULT h10 cone 6 hours 18.428 cone_bot_mid_top -0.26 +0.18 -0.85 peakS 1184 1191 1174 trips 0 
+dur 120 mode 8: RESULT h10 cone 6 hours 9.907 cone_bot_mid_top -6.64 -6.43 -7.07 peakS 1097 1100 1091 trips 0 FINSHORT plateau end, guard 4 or 1 (finished short, no trip) zone 2 at 35665
+dur 120 mode 10: RESULT h10 cone 6 hours 18.038 cone_bot_mid_top -0.26 +0.18 -0.84 peakS 1183 1190 1173 trips 0 
+dur 120 mode 3: RESULT h10 cone 6 hours 18.055 cone_bot_mid_top -0.26 +0.18 -0.84 peakS 1183 1190 1173 trips 0 
+dur 300 mode 0: RESULT h10 cone 6 hours 9.841 cone_bot_mid_top -6.72 -6.50 -7.15 peakS 1097 1100 1091 trips 0 FINSHORT plateau end, guard 4 or 1 (finished short, no trip) zone 2 at 35427
+dur 300 mode 1: RESULT h10 cone 6 hours 9.861 cone_bot_mid_top -6.66 -6.44 -7.09 peakS 1098 1101 1092 trips 0 FINSHORT plateau end, guard 4 or 1 (finished short, no trip) zone 2 at 35498
+dur 300 mode 2: RESULT h10 cone 6 hours 18.044 cone_bot_mid_top -0.26 +0.18 -0.84 peakS 1183 1190 1173 trips 0 
+dur 300 mode 4: RESULT h10 cone 6 hours 10.406 cone_bot_mid_top -6.14 -5.96 -6.57 peakS 1097 1100 1091 trips 0 FINSHORT plateau end, guard 4 or 1 (finished short, no trip) zone 2 at 3746
+dur 300 mode 5: RESULT h10 cone 6 hours 10.311 cone_bot_mid_top -6.16 -5.97 -6.59 peakS 1098 1101 1092 trips 0 FINSHORT plateau end, guard 4 or 1 (finished short, no trip) zone 2 at 3711
+dur 300 mode 8: RESULT h10 cone 6 hours 9.841 cone_bot_mid_top -6.72 -6.50 -7.15 peakS 1097 1100 1091 trips 0 FINSHORT plateau end, guard 4 or 1 (finished short, no trip) zone 2 at 35427
+dur 300 mode 10: RESULT h10 cone 6 hours 18.044 cone_bot_mid_top -0.26 +0.18 -0.84 peakS 1183 1190 1173 trips 0 
+dur 300 mode 3: RESULT h10 cone 6 hours 18.058 cone_bot_mid_top -0.26 +0.18 -0.84 peakS 1183 1190 1173 trips 0 

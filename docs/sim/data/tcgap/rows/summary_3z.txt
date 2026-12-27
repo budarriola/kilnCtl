@@ -1,0 +1,9 @@
+three-zone plants only (ownerkiln2, ownerkiln3, large, small): rows ok/slow+worse/short/fault+unfinished
+rep 0 | today: 160/44/10/2 | B (rule 1): 175/33/7/1 | B+G (rules 1+2): 175/33/7/1 | rows 216
+rep 600 | today: 56/29/3/20 | B (rule 1): 56/30/0/22 | B+G (rules 1+2): 63/37/3/5 | rows 108
+rep all | today: 216/73/13/22 | B (rule 1): 231/63/7/23 | B+G (rules 1+2): 238/70/10/6 | rows 324
+
+without the large plant (its own noise band is 0.5 cone and 9 h): ownerkiln2, ownerkiln3, small
+rep 0 | today: 104/28/10/2 | B: 117/19/7/1 | B+G: 117/19/7/1
+rep 600 | today: 38/17/3/14 | B: 38/18/0/16 | B+G: 43/21/3/5
+rep all | today: 142/45/13/16 | B: 155/37/7/17 | B+G: 160/40/10/6

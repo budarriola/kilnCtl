@@ -1,0 +1,13 @@
+('ok2', '04') end_h 11.02..11.16 cone range 0.00 faulted 0 finished 5
+('ok2', '6') end_h 13.93..14.06 cone range 0.00 faulted 0 finished 5
+('ok2', '10') end_h 32.97..33.03 cone range 0.00 faulted 0 finished 5
+('ok3', '04') end_h 11.10..11.20 cone range 0.01 faulted 0 finished 5
+('ok3', '6') end_h 17.92..18.06 cone range 0.00 faulted 0 finished 5
+('large', '04') end_h 13.62..15.35 cone range 0.09 faulted 0 finished 5
+('large', '6') end_h 15.60..24.64 cone range 0.50 faulted 0 finished 5
+('large', '10') end_h 19.20..21.56 cone range 0.12 faulted 0 finished 5
+('small', '04') end_h 9.87..9.88 cone range 0.02 faulted 0 finished 5
+('large_1z_sep', '04') end_h 14.28..14.30 cone range 0.04 faulted 0 finished 5
+('large_1z_sep', '6') end_h 15.04..15.11 cone range 0.07 faulted 0 finished 5
+('large_1z_same', '04') end_h 14.28..14.30 cone range 0.04 faulted 0 finished 5
+('large_1z_same', '6') end_h 15.04..15.11 cone range 0.07 faulted 0 finished 5
