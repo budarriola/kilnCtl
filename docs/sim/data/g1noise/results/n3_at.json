@@ -1,0 +1,46 @@
+[
+{
+"plant": "1z",
+"noise": "c8",
+"seed": 5,
+"state": "NOT DONE",
+"hours": 8.94,
+"peak": 1023.0,
+"reason": "",
+"trips": 1,
+"first_trip": "false trip t=32175 s (8.94 h) ESP zone 0: G1 heating failed -- heating but rose only 0.39C in 5.0min (need >=2.50C) | rd 1023.0 sp 1029.9 duty 0.90; window 300 "
+},
+{
+"plant": "1z",
+"noise": "c8",
+"seed": 9,
+"state": "NOT DONE",
+"hours": 8.98,
+"peak": 1025.0,
+"reason": "",
+"trips": 1,
+"first_trip": "false trip t=32343 s (8.98 h) ESP zone 0: G1 heating failed -- heating but rose only 0.80C in 5.0min (need >=2.50C) | rd 1025.5 sp 1033.4 duty 1.00; window 300 "
+},
+{
+"plant": "1z",
+"noise": "c15",
+"seed": 5,
+"state": "NOT DONE",
+"hours": 9.55,
+"peak": 1062.0,
+"reason": "",
+"trips": 1,
+"first_trip": "false trip t=34382 s (9.55 h) ESP zone 0: G1 heating failed -- heating but rose only 0.53C in 5.0min (need >=2.50C) | rd 1059.8 sp 1075.7 duty 1.00; window 300 "
+},
+{
+"plant": "1z",
+"noise": "c15",
+"seed": 9,
+"state": "NOT DONE",
+"hours": 9.42,
+"peak": 1055.0,
+"reason": "",
+"trips": 1,
+"first_trip": "false trip t=33902 s (9.42 h) ESP zone 0: G1 heating failed -- heating but rose only -0.19C in 5.0min (need >=2.50C) | rd 1051.8 sp 1066.1 duty 0.98; window 300"
+}
+]
