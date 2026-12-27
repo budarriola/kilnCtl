@@ -52,7 +52,9 @@ const cool = (o) => Object.assign({ state: 2, rate_c_h: 58.0, eta_s: 22800, hot_
   eq(F.coolBannerText(cool({ state: 3, hot_c: 95.0, rate_c_h: null, eta_s: null }), NOW), 'The kiln reads 203 F, about your safe opening temperature of 200 F.', 'L2: state 3 held above the limit (203 F): "about", not "below"');
   eq(F.coolBannerText(cool({ state: 3, hot_c: 93.3, rate_c_h: null, eta_s: null }), NOW), 'The kiln reads 200 F, about your safe opening temperature of 200 F.', 'L2: exactly at the limit: "about"');
   eq(C.coolBannerText(cool({ state: 3, hot_c: 94.5 }), NOW), 'The kiln reads 95 C, about your safe opening temperature of 93 C.', 'L2: in C');
-  eq(C.coolBannerText(cool({ state: 3, hot_c: 93.0 }), NOW), 'The kiln reads 93 C, below your safe opening temperature of 93 C.', 'L2: just under the limit stays "below" (the text is unchanged below the limit)');
+  eq(C.coolBannerText(cool({ state: 3, hot_c: 93.0 }), NOW), 'The kiln reads 93 C, about your safe opening temperature of 93 C.', 'L2: just under the limit but the shown figures are equal (93 and 93): "about", never "93 C, below 93 C"');
+  eq(C.coolBannerText(cool({ state: 3, hot_c: 92.4 }), NOW), 'The kiln reads 92 C, below your safe opening temperature of 93 C.', 'L2: shown figures differ (92 < 93): "below"');
+  eq(F.coolBannerText(cool({ state: 3, hot_c: 93.2, rate_c_h: null, eta_s: null }), NOW), 'The kiln reads 200 F, about your safe opening temperature of 200 F.', 'L2: 93.2 C = 199.8 F shows 200, equal to the limit (200 F): "about"');
   const G = load('f').api;
   eq(G.coolBannerText(cool({ safe_c: 120 }), NOW).indexOf('below 248 F') > 0, true, 'a changed safe temperature is shown in the sentence (120 C = 248 F)');
 }

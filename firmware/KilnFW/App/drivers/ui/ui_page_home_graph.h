@@ -364,6 +364,10 @@ size_t ui_page_home_finish_short_text(bool state_done, bool finish_short, bool e
 bool ui_page_home_release_reason_is_early_end(uint8_t reason);
 /* STALLEND: the finished-short line for release reason 7 (WZR_HEATWORK_END: the ramp stalled but the cone's heat work was reached; "check elements" would be untrue). At most 55 chars, no scrolling. Returns the length. */
 size_t ui_page_home_heatwork_end_text(char *out, size_t out_cap);
+
+/* The progress block's line while the executor is FAULTED and the cooling banner does not show (the banner's lead says it otherwise): one line that
+ * fits the block, the banner's fault words plus "See web page.", e.g. "Fault: not heating. See web page."; "Stopped by a fault. See web page." for no or an unknown guard. */
+size_t ui_page_home_fault_text(unsigned guard, char *out, size_t out_cap);
 /* STALLEND: the lag line when the "relay is on but no current flows" notice names a zone: at most 8 chars of the name, then the words (at most 55 chars with a 6-letter name, the strip's safe length). Returns the length. */
 size_t ui_page_home_no_current_text(const char *zone_name, char *out, size_t out_cap);
 

@@ -5,7 +5,7 @@
  * and the service combines them per zone (and J7 when it may serve as a witness), checks whether a relay a HEATING zone owns is on
  * (kiln_io_owner) and whether a firing or an autotune is running, and feeds one sample. No new task, no new route. The estimator state (2.9 kB) is in PSRAM.
  *
- * FOR THE LCD BANNER (a later package by someone else, drivers/ui is not touched here):
+ * FOR THE LCD BANNER (built: ui/ui_page_home_cool.c, sentences in control/cooling_text.c):
  *     cooling_report_t r;
  *     cooling_service_get(&r);
  *     r.info.state        COOLING_NONE / MEASURING / COOLING / SAFE (cooling_estimate.h)

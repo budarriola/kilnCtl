@@ -53,6 +53,7 @@ void run_test_cone_table(void);
 void run_test_heatwork_estimator(void);
 void run_test_cooling_estimate(void);
 void run_test_cooling_cfg(void);
+void run_test_cooling_text(void);
 void run_test_run_kinds(void);
 void run_test_witness_cone(void);
 void run_test_weak_release(void);
@@ -233,6 +234,7 @@ int main(void)
     run_test_heatwork_estimator();
     run_test_cooling_estimate();
     run_test_cooling_cfg();
+    run_test_cooling_text();
     run_test_run_kinds();
     run_test_witness_cone();
     run_test_weak_release();

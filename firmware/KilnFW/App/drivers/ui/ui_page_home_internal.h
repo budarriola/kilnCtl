@@ -33,6 +33,7 @@
  * full "every symbol whose linkage changed, and why" accounting. */
 
 #include "ui_page_home.h"
+#include "cooling_text.h" /* cooling_text_lead_t (ui_home_cool_refresh) */
 
 #include <stdio.h>
 #include <stdint.h>
@@ -139,6 +140,14 @@ extern lv_obj_t *s_ui_home_edit_btn;
 extern lv_obj_t *s_ui_home_edit_btn_label;
 extern ui_topbar_t s_ui_home_topbar;
 extern lv_obj_t *s_ui_home_status_label;
+
+/* LCD-COOL (owner 2026-12-26): the cooling banner above the graph row (ui_page_home_cool.c). Hidden = zero height. While it shows, the progress
+ * block, the lag/finish-short notice and the rail's watts line give way; a trip strip or a standing-divergence notice hides it. */
+#define UI_PAGE_HOME_COOL_BANNER_LINES 3
+#define UI_PAGE_HOME_COOL_BANNER_PX (UI_PAGE_HOME_COOL_BANNER_LINES * 16 + 6) /* montserrat_14 line 16 px, 3 px padding top and bottom */
+extern lv_obj_t *s_ui_home_cool_banner;
+extern bool s_ui_home_cool_visible;
+void ui_home_cool_refresh(const profile_exec_status_t *st, bool trip_or_divergence_visible, cooling_text_lead_t lead);
 
 /* UI_PLAN.md 6.1 -- selected-profile name left of Start, tap opens the
  * profile picker page ("profile_picker", pick mode). Grows to absorb

@@ -89,6 +89,10 @@ void ui_home_chart_refresh_if_changed(void)
 static __attribute__((noinline)) void ui_home_progress_line(const profile_exec_status_t *st, uint32_t elapsed_s, int64_t left_s,
                                                             char *out, size_t cap)
 {
+    if (st->state == PROFILE_EXEC_FAULTED) { /* a fault is not "X elapsed, Y left" (review 2026-12-26) */
+        (void)ui_page_home_fault_text(st->fault_guard, out, cap);
+        return;
+    }
     bool have_finish = false;
     int fin_h = 0, fin_m = 0;
     uint32_t utc = time_sync_utc_or_zero();
@@ -118,6 +122,11 @@ static __attribute__((noinline)) float ui_home_live_kiln_mean(const profile_exec
     return ui_page_home_kiln_mean(live, live_mask, MAX31856_CHANNEL_COUNT);
 }
 
+
+/* LCD-COOL: which text the lag notice picked this tick (the cooling banner yields to a standing divergence only). */
+static ui_home_notice_t s_lag_pick = UI_HOME_NOTICE_LAG;
+/* LCD-COOL: why the banner opens with a lead this tick (the finish-short notice's reason, or the executor FAULTED). */
+static cooling_text_lead_t s_cool_lead = COOLING_LEAD_NONE;
 
 void ui_home_refresh_cb(lv_timer_t *timer)
 {
@@ -496,16 +505,23 @@ void ui_home_refresh_cb(lv_timer_t *timer)
         const bool pause_text = ui_page_home_pause_reason_text(st->pause_reason, pause_buf, sizeof(pause_buf)) > 0;
         /* A DONE run with the finish_short flag: an early end (drift, J7 or plateau end) or only a missed target (the whole program ran). The release record is read only then (it takes the executor lock). */
         bool fs_text = false;
+        s_cool_lead = COOLING_LEAD_NONE;
         if (st->state == PROFILE_EXEC_DONE && st->finish_short) {
             profile_exec_weak_release_t wr;
             profile_executor_get_weak_release(&wr);
-            fs_text = ui_page_home_finish_short_text(true, true, ui_page_home_release_reason_is_early_end(wr.reason), fs_buf, sizeof(fs_buf)) > 0;
-            if (fs_text && wr.reason == (uint8_t)WZR_HEATWORK_END) fs_text = ui_page_home_heatwork_end_text(fs_buf, sizeof(fs_buf)) > 0; /* STALLEND: the cone was reached, so not "check elements" */
+            const bool early_end = ui_page_home_release_reason_is_early_end(wr.reason);
+            fs_text = ui_page_home_finish_short_text(true, true, early_end, fs_buf, sizeof(fs_buf)) > 0;
+            s_cool_lead = early_end ? COOLING_LEAD_SHORT : COOLING_LEAD_TARGET;
+            if (fs_text && wr.reason == (uint8_t)WZR_HEATWORK_END) {
+                fs_text = ui_page_home_heatwork_end_text(fs_buf, sizeof(fs_buf)) > 0; /* STALLEND: the cone was reached, so not "check elements" */
+                s_cool_lead = COOLING_LEAD_CONE;
+            }
         }
         /* Every notice but the TCNOISE line uses the standard strip height; the TCNOISE line (below) uses the height of the progress block it alternates with, so the flex-grow chart keeps its size
          * when the line and the progress block take turns every few seconds (LCD: no scrolling, no resizing chart). */
         lv_obj_set_height(s_ui_home_lag_notice, UI_PAGE_HOME_STRIP_HEIGHT_PX);
         const ui_home_notice_t pick = ui_page_home_notice_pick(s_ui_home_trip_strip != NULL && !lv_obj_has_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN), standing_diverged, pause_text, fs_text);
+        s_lag_pick = pick;
         if (pick == UI_HOME_NOTICE_HIDDEN_BY_TRIP) {
             lv_obj_add_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
             s_ui_home_lag_notice_ticks = ui_page_home_lag_notice_tick(st->ramp_lock_held, s_ui_home_lag_notice_ticks);
@@ -664,6 +680,18 @@ lag_notice_done:;
     if ((s_ui_home_trip_strip != NULL && !lv_obj_has_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN)) ||
         (s_ui_home_lag_notice != NULL && !lv_obj_has_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN))) {
         lv_obj_add_flag(s_ui_home_progress_wrap, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    /* LCD-COOL (owner 2026-12-26): the cooling banner. A trip strip and the standing-divergence notice have priority and hide it; the other lag-notice
+     * texts (finish short, TC noise) and the progress block give way to it, so the column never holds more than the banner, the graph row and the
+     * action row (the _Static_assert in ui_page_home.c). A new run of any kind hides it in the same tick (run state read live). */
+    ui_home_cool_refresh(st, (s_ui_home_trip_strip != NULL && !lv_obj_has_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN)) ||
+                                 (s_ui_home_lag_notice != NULL && !lv_obj_has_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN) && s_lag_pick == UI_HOME_NOTICE_DIVERGED),
+                         st->state == PROFILE_EXEC_FAULTED ? COOLING_LEAD_FAULT : (s_lag_pick == UI_HOME_NOTICE_FINISH_SHORT ? s_cool_lead : COOLING_LEAD_NONE));
+    if (s_ui_home_cool_visible) {
+        if (s_ui_home_lag_notice != NULL) lv_obj_add_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_ui_home_progress_wrap, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_ui_home_rail_watts_label, LV_OBJ_FLAG_HIDDEN);
     }
 
     /* Compact home chart -- see this file's header comment ("DESIRED SERIES
@@ -1121,7 +1149,7 @@ void ui_home_rail_refresh(const dashboard_status_t *ds, const profile_exec_statu
 
     char watts_buf[16];
     ui_page_home_rail_format_kiln_watts(ds->power_valid, ds->power_w, watts_buf, sizeof(watts_buf));
-    if (watts_buf[0] == '\0') {
+    if (watts_buf[0] == '\0' || s_ui_home_cool_visible) { /* LCD-COOL: the watts line gives its height to the cooling banner (ui_page_home.c budget) */
         lv_obj_add_flag(s_ui_home_rail_watts_label, LV_OBJ_FLAG_HIDDEN);
     } else {
         lv_obj_remove_flag(s_ui_home_rail_watts_label, LV_OBJ_FLAG_HIDDEN);

@@ -81,7 +81,8 @@ $required = @(
         File = "ui_page_home.c"
         Asserts = @(
             "_Static_assert(UI_PAGE_HOME_RAIL_WORST_CASE_HEIGHT_PX <=",
-            "UI_PAGE_HOME_PROGRESS_WRAP_PX - (2 * UI_PAGE_HOME_CONTENT_GAP_PX))"
+            "UI_PAGE_HOME_PROGRESS_WRAP_PX - (2 * UI_PAGE_HOME_CONTENT_GAP_PX))",
+            "UI_PAGE_HOME_COOL_BANNER_PX - (2 * UI_PAGE_HOME_CONTENT_GAP_PX))"
         )
     }
 )

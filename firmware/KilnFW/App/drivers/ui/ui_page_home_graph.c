@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "profile_history_search.h"
+#include "cooling_text.h"
 
 void ui_page_home_format_mmss(uint32_t seconds, char *out, size_t out_cap)
 {
@@ -399,6 +400,15 @@ size_t ui_page_home_finish_short_text(bool state_done, bool finish_short, bool e
         return 0;
     }
     snprintf(out, out_cap, early_end ? "Finished short, heat is off. Check elements, thermocouples" : "Target not reached, see web page");
+    return strlen(out);
+}
+
+size_t ui_page_home_fault_text(unsigned guard, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    snprintf(out, out_cap, "%sSee web page.", cooling_text_fault_words(guard));
     return strlen(out);
 }
 

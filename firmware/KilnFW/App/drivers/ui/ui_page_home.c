@@ -770,6 +770,20 @@ lv_obj_t *ui_page_home_build(void)
     lv_obj_set_style_pad_all(s_ui_home_lag_notice, 3, 0);
     lv_label_set_text(s_ui_home_lag_notice, "");
 
+    /* LCD-COOL (owner 2026-12-26): the cooling banner, directly below the notices and above the graph row, so the graph (flex_grow) gives up the
+     * height while it shows. Hidden = zero height. Up to three lines of montserrat_14 (the second one wraps), text from control/cooling_text.c, driven
+     * by ui_page_home_cool.c. Card background like the lag notice (information, not an alarm). */
+    s_ui_home_cool_banner = lv_label_create(content);
+    lv_obj_add_flag(s_ui_home_cool_banner, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_width(s_ui_home_cool_banner, lv_pct(100));
+    lv_label_set_long_mode(s_ui_home_cool_banner, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_bg_color(s_ui_home_cool_banner, UI_THEME_COLOR_CARD, 0);
+    lv_obj_set_style_bg_opa(s_ui_home_cool_banner, LV_OPA_COVER, 0);
+    lv_obj_set_style_text_color(s_ui_home_cool_banner, UI_THEME_COLOR_TEXT_PRIMARY, 0);
+    lv_obj_set_style_radius(s_ui_home_cool_banner, UI_THEME_CORNER_RADIUS_PX, 0);
+    lv_obj_set_style_pad_all(s_ui_home_cool_banner, 3, 0);
+    lv_label_set_text(s_ui_home_cool_banner, "");
+
     /* UI_PLAN.md 6.5 -- graph_row replaces the chart as the flex_grow(1)
      * child of `content`: it takes the same residual vertical space the
      * chart used to take alone, and splits it 74/25 horizontally between
@@ -1186,6 +1200,13 @@ _Static_assert(UI_PAGE_HOME_RAIL_WORST_CASE_HEIGHT_PX <=
                     UI_PAGE_HOME_PROGRESS_WRAP_PX - (2 * UI_PAGE_HOME_CONTENT_GAP_PX)),
                "ui_page_home.c: dashboard rail no longer fits beside the visible progress bar -- "
                "split across more pages, don't scroll");
+/* LCD-COOL: the cooling banner (3 lines) shares the column with only the graph row and the action row: the progress block and the lag notice give
+ * way to it, a trip strip hides it, and the rail's watts line (11 px + 1 gap) is hidden while it shows. */
+_Static_assert(UI_PAGE_HOME_RAIL_WORST_CASE_HEIGHT_PX - (11 + UI_THEME_SPACE_1) <=
+                   (UI_THEME_PAGE_CONTENT_BUDGET_PX - UI_PAGE_HOME_ACTION_ROW_PX -
+                    UI_PAGE_HOME_COOL_BANNER_PX - (2 * UI_PAGE_HOME_CONTENT_GAP_PX)),
+               "ui_page_home.c: dashboard rail no longer fits beside the visible cooling banner -- "
+               "shorten the banner or the rail, don't scroll");
 #undef UI_PAGE_HOME_RAIL_WORST_CASE_HEIGHT_PX
 #undef UI_PAGE_HOME_ACTION_ROW_PX
 #undef UI_PAGE_HOME_CONTENT_GAP_PX

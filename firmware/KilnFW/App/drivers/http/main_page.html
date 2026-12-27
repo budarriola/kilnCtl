@@ -2215,8 +2215,8 @@ function coolBannerText(cool, nowMs) {
   // A statement about the READING, never "safe": a person must still check (the banner's own last line says so).
   if (st === 3) {
     var hotNow = coolTempText(cool.hot_c);
-    // L2: state 3 is held up to 2 C above the limit (release band): at or above the limit the sentence says "about", never "below".
-    var hc = coolNum(cool.hot_c), sc = coolNum(cool.safe_c), word = (hc !== null && sc !== null && hc >= sc) ? 'about' : 'below';
+    // L2: state 3 is held up to 2 C above the limit (release band): at or above the limit, or when the two shown figures are equal, the sentence says "about", never "below" ("93 C, below 93 C" is false).
+    var hc = coolNum(cool.hot_c), sc = coolNum(cool.safe_c), word = (hc !== null && sc !== null && (hc >= sc || Math.round(window.kcUnit.toDisplay(hc, 'abs')) >= Math.round(window.kcUnit.toDisplay(sc, 'abs')))) ? 'about' : 'below';
     return (hotNow ? 'The kiln reads ' + hotNow + ', ' + word : 'The kiln reads ' + word) + ' your safe opening temperature' + (safe ? ' of ' + safe : '') + '.';
   }
   if (st === 1) return 'Cooling. The time estimate appears in a few minutes.';
