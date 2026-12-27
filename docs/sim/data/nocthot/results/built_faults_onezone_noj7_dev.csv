@@ -1,0 +1,16 @@
+key,plant,cone,pwr,ct,model,seed,br,fault,state,detail,zone,trip_h,end_h,cones,peak
+ok3_1z_6_1.0_0_1_0_nom_dead600,ok3_1z,6,1.0,0,1,0,nom,dead:600,FAULT,guard 4 (G4 drift),0,4.163,4.163,-68.87/+0.00/+0.00,600/0/0
+ok3_1z_6_1.0_0_1_0_nom_dead850,ok3_1z,6,1.0,0,1,0,nom,dead:850,FAULT,guard 4 (G4 drift),0,5.819,5.819,-32.53/+0.00/+0.00,850/0/0
+ok3_1z_6_1.0_0_1_0_nom_deadhold,ok3_1z,6,1.0,0,1,0,nom,dead:hold,FAULT,guard 4 (G4 drift),0,11.326,11.326,-0.74/+0.00/+0.00,1184/0/0
+ok3_1z_6_1.0_0_1_0_nom_weld600,ok3_1z,6,1.0,0,1,0,nom,weld:600,FAULT,guard 3 (G3 runaway/weld),0,4.946,4.946,-39.87/+0.00/+0.00,796/0/0
+ok3_1z_6_1.0_0_1_0_nom_weld850,ok3_1z,6,1.0,0,1,0,nom,weld:850,FINISHED,,,,11.984,+0.40/+0.00/+0.00,1195/0/0
+ok3_1z_6_1.0_0_1_0_nom_weldhold,ok3_1z,6,1.0,0,1,0,nom,weld:hold,FAULT,guard 1 (G1 heating failed),0,12.094,12.094,+0.39/+0.00/+0.00,1195/0/0
+ok3_1z_6_1.0_0_1_0_nom_slide600,ok3_1z,6,1.0,0,1,0,nom,slide:600,FAULT,guard 1 (G1 heating failed),0,9.632,9.632,-3.31/+0.00/+0.00,1159/0/0
+ok3_1z_6_1.0_0_1_0_nom_slide850,ok3_1z,6,1.0,0,1,0,nom,slide:850,FAULT,guard 1 (G1 heating failed),0,9.882,9.882,-3.00/+0.00/+0.00,1162/0/0
+ok3_1z_6_1.0_0_1_0_nom_slidehold,ok3_1z,6,1.0,0,1,0,nom,slide:hold,FAULT,guard 1 (G1 heating failed),0,11.382,11.382,-0.50/+0.00/+0.00,1187/0/0
+ok3_1z_6_1.0_0_1_0_nom_pulled600,ok3_1z,6,1.0,0,1,0,nom,pulled:600,FAULT,guard 4 (G4 drift),0,4.078,4.078,-63.88/+0.00/+0.00,635/0/0
+ok3_1z_6_1.0_0_1_0_nom_pulled850,ok3_1z,6,1.0,0,1,0,nom,pulled:850,FAULT,guard 1 (G1 heating failed),0,5.632,5.632,-32.52/+0.00/+0.00,857/0/0
+ok3_1z_6_1.0_0_1_0_nom_pulledhold,ok3_1z,6,1.0,0,1,0,nom,pulled:hold,FAULT,guard 4 (G4 drift),0,11.316,11.316,-0.59/+0.00/+0.00,1186/0/0
+ok3_1z_6_1.0_0_1_0_nom_frozen600,ok3_1z,6,1.0,0,1,0,nom,frozen:600,FAULT,guard 8 (G8 frozen),0,4.079,4.079,-66.00/+0.00/+0.00,614/0/0
+ok3_1z_6_1.0_0_1_0_nom_frozen850,ok3_1z,6,1.0,0,1,0,nom,frozen:850,FAULT,guard 8 (G8 frozen),0,5.754,5.754,-30.85/+0.00/+0.00,865/0/0
+ok3_1z_6_1.0_0_1_0_nom_frozenhold,ok3_1z,6,1.0,0,1,0,nom,frozen:hold,FAULT,,,,11.316,-0.59/+0.00/+0.00,1186/0/0

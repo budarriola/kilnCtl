@@ -38,7 +38,7 @@ def jobs():
                 if pl == 'small_3z' and prof == 15: continue  # does not finish cone 6 in 24 h even without a pause
                 yield (pl, prof, 'none', 0, '')
                 for lv in ('600', '900', '1050', 'hold'):
-                    for d in (60, 300, 900, 3600, 10800): yield (pl, prof, lv, d, '')
+                    for d in ([int(x) for x in opt('--durs', '').split(',')] if opt('--durs', '') else (60, 300, 900, 3600, 10800)): yield (pl, prof, lv, d, '') # --durs: a reduced set (NOCTHOT second review M6)
     elif SET == 'slip':  # a thermocouple that slips by a constant offset at the pause (RX_STEP_C, permanent): 1 zone with its own independent safety thermocouple (sep) and with one that follows the zone (same), 3 zones
         for pl, kind in (('own1_model_ct', 'sep'), ('own1_model_ct', 'same'), ('own3_model_ct', 'sep')):
             for prof in (14, 15):

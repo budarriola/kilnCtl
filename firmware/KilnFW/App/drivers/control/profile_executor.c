@@ -585,7 +585,7 @@ void profile_executor_ncn_run_start(void)
     EXEC_MASK_CLEAR(g4_prevon_mask, 0xFFu);
     EXEC_MASK_CLEAR(g4_seen_mask, 0xFFu);
     EXEC_MASK_CLEAR(g4_sample_mask, 0xFFu);
-    for (uint8_t gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) { s_exec.g4_oncur_age_s[gz] = EXEC_G4_ONCUR_NONE; plateau_hist_reset(&s_exec.plateau[gz]); }
+    for (uint8_t gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) { s_exec.g4_oncur_age_s[gz] = EXEC_G4_ONCUR_NONE; s_exec.g1nc_s[gz] = 0.0f; s_exec.g1nc_od[gz] = 0.0f; plateau_hist_reset(&s_exec.plateau[gz]); }
     s_exec.ncn_estop = false;
     stallend_reset(&s_exec.stall_end); /* STALLEND: the window is per firing (a resume starts it empty) */
     g4f_win_reset(); /* g4follow rule E: the current window is per firing (a resume starts it empty) */
@@ -598,6 +598,27 @@ static GUARD3_NOINLINE void nocur_note_trip(uint8_t zi, thermal_guard_state_t *g
     const size_t n = strlen(gs->detail);
     static const char add[] = "; no element current is flowing";
     if (n + sizeof(add) <= sizeof(gs->detail)) memcpy(gs->detail + n, add, sizeof(add));
+}
+
+/* NOCTHOT (docs/sim/NOCTHOT_STUDY.md): a zone that never delivered a usable current sample this run (g4_sample_mask, set by guard3_ct_apply just before) gets guard 1's current relief without its current
+ * clause, for at most EXEC_NOCTHOT_LIMIT_S of run time spent at the rail (commanded duty >= 0.85) at or above 600 C; after that guard 1 trips as before (and plateau_trip_ok decides finish short or fault).
+ * H1 (review of 2026-12-26, docs/sim/NOCTHOT_STUDY.md 9): the relief only holds while the whole kiln is near its limit: the running mean (time constant EXEC_NOCTHOT_DUTY_TAU_S, about guard 1's window) of the
+ * commanded duty of the zone's HIGHEST peer (g1nc_od; second review 2026-12-27, M4: the mean of the peers sat on a knife edge on a healthy kiln whose hotter middle zone balances at 0.66 to 0.76) must be at least EXEC_NOCTHOT_PEER_DUTY. A thermocouple that reads low (stuck, sliding) makes its zone run at full power while the peers, at their setpoint, throttle:
+ * then thermal_guard_input_t.g1_peers_low is set and guard 1 judges as without the relief. A zone WITH a current sample is not touched (its relief cannot be told from a weak element of a kiln with a sensor). */
+static GUARD3_NOINLINE void nocthot_note(thermal_guard_input_t *gin, uint8_t zi, float dt_s, float peer_duty_max)
+{
+    gin->g1_no_ct = false;
+    gin->g1_peers_low = false;
+    if (s_exec.at_run || (s_exec.g4_sample_mask & (uint8_t)(1u << zi)) != 0u) return;
+    const bool live = s_exec.state == PROFILE_EXEC_RUNNING && isfinite(dt_s) && dt_s > 0.0f;
+    if (live) {
+        const float od = isfinite(peer_duty_max) ? peer_duty_max : 0.0f;
+        s_exec.g1nc_od[zi] += (od - s_exec.g1nc_od[zi]) * (dt_s / (dt_s + EXEC_NOCTHOT_DUTY_TAU_S));
+        if (gin->commanded_duty >= 0.85f && isfinite(gin->measurement_c) && gin->measurement_c >= 600.0f && s_exec.g1nc_s[zi] < EXEC_NOCTHOT_LIMIT_S) s_exec.g1nc_s[zi] += dt_s;
+    }
+    const bool held_off = s_exec.g1nc_s[zi] < EXEC_NOCTHOT_LIMIT_S && s_exec.g1nc_od[zi] >= EXEC_NOCTHOT_PEER_DUTY;
+    gin->g1_no_ct = held_off;
+    gin->g1_peers_low = !held_off; /* no relief (the zone judges as on dev) when the limit is used up or the peers throttle */
 }
 
 /* g3lag: fills the guard 3 context of the guard input for zone zi (its own noinline frame keeps these locals off the
@@ -613,12 +634,14 @@ static GUARD3_NOINLINE void guard3_fill_input(thermal_guard_input_t *gin, uint8_
     s_exec.guard_sp_c[zi] = gin->setpoint_c; /* g1ct G-P: peers judge each other against their own effective setpoint */
     gin->peer_setpoint_c = s_exec.guard_sp_c;
     float dsum = 0.0f;
+    float dmax = 0.0f; /* NOCTHOT M4: the highest peer's commanded duty (a faulted peer reads its own duty, 0 once it is off) */
     int dn = 0;
     int dn_plan = 0;
     for (uint8_t zj = 0; zj < MAX31856_CHANNEL_COUNT; zj++) {
         if (zj == zi || !s_exec.zones[zj].active || exempt[zj]) continue; /* L1: on/off and monitor-only zones are not coupled heat */
         float d = s_exec.zones[zj].duty;
         dsum += isfinite(d) ? d : 0.0f;
+        if (isfinite(d) && d > dmax) dmax = d;
         dn++;
         /* G3PLANRISE: a faulted zone gives no heat and is no evidence the plan is being heated; a zone at zero duty still counts (it may be driven earlier in the window) */
         if (!s_exec.zones[zj].faulted) dn_plan++;
@@ -627,6 +650,7 @@ static GUARD3_NOINLINE void guard3_fill_input(thermal_guard_input_t *gin, uint8_
     gin->g3_neighbours = dn_plan > 0 && !s_exec.at_run; /* G3PLANRISE: not in an autotune run (its ramp follows the wizard maximum) */
     /* rtct: while the forced CT window holds the relay off the heater decision is not relay-on time (the hold is decided later this tick, after this fill) */
     guard3_ct_apply(&s_g3, gin, zi, z->heater_state.relay_on && !ridethru_window_open(z), z->relay_commanded_on, dt_s);
+    nocthot_note(gin, zi, dt_s, dmax);
     nocur_tick(zi, gin, z->relay_commanded_on, dt_s);
 }
 
@@ -658,7 +682,7 @@ void profile_executor_at_g3_phase_begin(uint8_t zone_mask, bool carry)
         EXEC_MASK_CLEAR(g4_prevon_mask, zone_mask);
         EXEC_MASK_CLEAR(g4_seen_mask, zone_mask);
         EXEC_MASK_CLEAR(g4_sample_mask, zone_mask);
-        for (uint8_t gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) if (zone_mask & (1u << gz)) { s_exec.g4_oncur_age_s[gz] = EXEC_G4_ONCUR_NONE; plateau_hist_reset(&s_exec.plateau[gz]); }
+        for (uint8_t gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) if (zone_mask & (1u << gz)) { s_exec.g4_oncur_age_s[gz] = EXEC_G4_ONCUR_NONE; s_exec.g1nc_s[gz] = 0.0f; s_exec.g1nc_od[gz] = 0.0f; plateau_hist_reset(&s_exec.plateau[gz]); }
     }
 }
 void profile_executor_at_g3_refresh(void)

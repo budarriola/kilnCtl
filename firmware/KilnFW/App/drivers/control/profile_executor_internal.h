@@ -890,6 +890,12 @@ typedef struct {
 #define EXEC_J7W_MIN_WINDOW_DELTA_C (-1.0f)  /* the guard 1 window's own end-to-end change must be at least this */
 #define EXEC_J7W_MIN_LAST90_C (-0.75f)       /* J7 newest bucket minus the bucket three back */
 #define EXEC_G4_ONCUR_NONE 1.0e6f   /* g4_oncur_age_s: no on-current seen yet this run */
+#ifndef EXEC_NOCTHOT_LIMIT_H
+#define EXEC_NOCTHOT_LIMIT_H 30.0f /* NOCTHOT: hours at the rail (600 C or more) a zone without any current sample may be held off guard 1 by the relief while the whole kiln is at full power. 30 h is the smallest grid value at which a cone 10 firing of a kiln at its ceiling (it gains about 3 cones per day there) is not ended short (20 h ended the as-run cone 10 row 0.8 cone short); with the peers condition (H1) 26 of 36 healthy sensor-less rows end as the sensor kiln, the others end finished short earlier; the price is a dead zone running on to 34 h before the finish-short (docs/sim/NOCTHOT_STUDY.md 8, 8.1, 9). The value is pinned by test_nocthot_executor (20 h must fail) */
+#endif
+#define EXEC_NOCTHOT_LIMIT_S (EXEC_NOCTHOT_LIMIT_H * 3600.0f)
+#define EXEC_NOCTHOT_PEER_DUTY 0.90f /* NOCTHOT H1/M4: the relief needs the zone's HIGHEST peer's commanded duty (running mean over EXEC_NOCTHOT_DUTY_TAU_S) at or above this (the mean of the peers at 0.85 sat on a knife edge on a healthy kiln after a restart near the top): a zone behind a low-reading thermocouple runs at full power while its peers, at their setpoint, throttle */
+#define EXEC_NOCTHOT_DUTY_TAU_S 900.0f /* NOCTHOT H1: the time constant of that mean = guard 1's window */
 #define EXEC_J7W_ONCUR_MAX_AGE_S 6.0f /* the element must have carried current within this many relay-on seconds of the trip tick. 30 s (first ruling) and 10 s (second) were set on an instant sim reading; the board reads a 1 s peak envelope, so a death shows as a fall only 2 to 4 s later (the age counts relay-on seconds of reading under 1.5 A, so a death within about this limit plus 3 to 4 s of the trip still ends finished short: docs/sim/ONEZONE_STUDY.md 9.13) */
 typedef struct {
     float c;       /* the latest J7 reading while usable */
@@ -1051,6 +1057,8 @@ typedef struct {
     uint8_t ncn_mask, ncn_seen_mask, ncn_ok_mask;
     uint8_t g4_stretch_mask, g4_prevon_mask, g4_seen_mask, g4_sample_mask; /* g4ct: bit zi = the sensor read on-current in the zone's most recent relay-on stretch (MED-2) / the relay was on the previous tick / the sensor read on-current with the relay on at some time this run (HIGH-1); g4_sample_mask (G4CLIMB): the zone's sensor delivered a usable sample (any relay state, any value) at some time this run, so a fitted sensor that reads 0 A all run is not taken for 'no sensor'; 4 bytes in all, cleared at run start */
     float g4_oncur_age_s[MAX31856_CHANNEL_COUNT]; /* onezone1a: relay-on seconds since the sensor last read on-current (0 = this relay-on sample); EXEC_G4_ONCUR_NONE at run start (no evidence yet). Relay-off time does not age it. */
+    float g1nc_od[MAX31856_CHANNEL_COUNT]; /* NOCTHOT H1: per zone, running mean (time constant EXEC_NOCTHOT_DUTY_TAU_S) of the highest peer's commanded duty while the zone had no current sample; cleared with g1nc_s. PSRAM. */
+    float g1nc_s[MAX31856_CHANNEL_COUNT]; /* NOCTHOT: per zone, run seconds at the rail at or above 600 C while the zone had never delivered a usable current sample (the relief hold-off time, capped at EXEC_NOCTHOT_LIMIT_S); cleared at run start with g4_sample_mask (a power-cut resume is a new run start: the count begins again, so a limit of 30 h can be used up once more per power cut), kept over pause and resume. PSRAM (s_exec). */
     bool ncn_estop; /* L2: the E-stop flag was set when a notice bit was set */
     /* g4follow rule E (docs/sim/G4FOLLOW_STUDY.md section 11): per zone, the last 120 s of relay-on element current (12 buckets of 10 s: amp-seconds and relay-on seconds). Live data only, never the stored normal. Cleared at run start (profile_executor_ncn_run_start). PSRAM (s_exec). */
     g4f_win_t g4f_win[MAX31856_CHANNEL_COUNT];

@@ -722,8 +722,9 @@ static G1CT_NOINLINE bool g1ct_between(const thermal_guard_input_t *in)
 /* The relief rule on a window's own sums: guard 1's window (g1ct_relief) and the probe's own window (round 5) share it. */
 static G1CT_NOINLINE bool g1ct_relief_core(float duty_s, float ct_s, float sn, float st, float sy, float stt, float sty, const thermal_guard_input_t *in)
 {
+    if (in->g1_peers_low) return false; /* NOCTHOT H1: the kiln is not at its limit, only this zone lags */
     /* L1: progress_window_ct_s counts wall seconds, progress_window_duty_s is rail-normalised: a zone whose duty rail is below 2 x THERMAL_GUARD_G1CT_ON_FRAC never reaches half and gets no relief (fails safe). */
-    if (!(duty_s > 0.0f) || !(ct_s >= THERMAL_GUARD_G1CT_ON_FRAC * duty_s)) return false;
+    if (!(duty_s > 0.0f) || !(in->g1_no_ct || ct_s >= THERMAL_GUARD_G1CT_ON_FRAC * duty_s)) return false; /* NOCTHOT: a zone that never had a current sample skips only this clause */
     if (!in->peer_c || !in->peer_ok || !isfinite(in->measurement_c)) return false;
     if (!(in->measurement_c >= THERMAL_GUARD_G1CT_MIN_C)) return false; /* G-T: a thermocouple pulled out at the start never gets relief */
     if (!g1ct_slope_ok(sn, st, sy, stt, sty)) return false; /* G-F: not falling over the window */

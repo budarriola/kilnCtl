@@ -518,12 +518,16 @@ void run_test_ui_page_home_graph(void)
     TEST_SECTION("ui_page_home_graph: finish_short_text and notice choice");
     {
         char b[96];
-        TEST_CHECK(ui_page_home_finish_short_text(true, true, true, b, sizeof(b)) > 0 && strstr(b, "Finished short") != NULL && strstr(b, "heat is off") != NULL && strlen(b) <= 60, "DONE, finish_short, early end: the finished-short line, at most 60 chars");
-        TEST_CHECK(ui_page_home_finish_short_text(true, true, false, b, sizeof(b)) > 0 && strstr(b, "Target not reached") != NULL && strstr(b, "heat is off") == NULL, "DONE, finish_short, whole program ran (target missed): the target-not-reached line");
-        TEST_CHECK(ui_page_home_finish_short_text(true, false, true, b, sizeof(b)) == 0 && b[0] == '\0', "DONE without finish_short: nothing");
-        TEST_CHECK(ui_page_home_finish_short_text(false, true, true, b, sizeof(b)) == 0, "the next run started (state not DONE; the flag is cleared at run start): nothing");
-        TEST_CHECK(ui_page_home_finish_short_text(true, true, true, NULL, 0) == 0, "no buffer: nothing");
-        (void)ui_page_home_finish_short_text(true, true, true, b, sizeof(b));
+        TEST_CHECK(ui_page_home_finish_short_text(true, true, true, false, b, sizeof(b)) > 0 && strstr(b, "Finished short") != NULL && strstr(b, "heat off") != NULL && strstr(b, "thermocouples") != NULL && strlen(b) <= 58, "DONE, finish_short, early end: the finished-short line names elements and thermocouples, at most 58 chars (the strip width)");
+        TEST_CHECK(ui_page_home_finish_short_text(true, true, true, true, b, sizeof(b)) > 0 && strstr(b, "Finished short") != NULL && strstr(b, "heat off") != NULL && strstr(b, "all elements") != NULL && strstr(b, "thermocouples") != NULL && strlen(b) <= 58,
+                   "NOCTHOT M3/M1: an early end whose notice mask names several zones: 'Check all elements+thermocouples', no single zone, within the strip's width (58 chars)"); 
+        TEST_CHECK(ui_page_home_finish_short_text(true, true, true, false, b, sizeof(b)) > 0 && strstr(b, "all elements") == NULL && strstr(b, "Check elements + thermocouples") != NULL, "NOCTHOT M3: without the flag the line names the elements and the thermocouples");
+        TEST_CHECK(ui_page_home_finish_short_text(true, true, false, true, b, sizeof(b)) > 0 && strstr(b, "Target not reached") != NULL && strstr(b, "all elements") == NULL, "NOCTHOT M3: a whole program that missed its target keeps its own line whatever the flag");
+        TEST_CHECK(ui_page_home_finish_short_text(true, true, false, false, b, sizeof(b)) > 0 && strstr(b, "Target not reached") != NULL && strstr(b, "heat off") == NULL, "DONE, finish_short, whole program ran (target missed): the target-not-reached line");
+        TEST_CHECK(ui_page_home_finish_short_text(true, false, true, false, b, sizeof(b)) == 0 && b[0] == '\0', "DONE without finish_short: nothing");
+        TEST_CHECK(ui_page_home_finish_short_text(false, true, true, false, b, sizeof(b)) == 0, "the next run started (state not DONE; the flag is cleared at run start): nothing");
+        TEST_CHECK(ui_page_home_finish_short_text(true, true, true, false, NULL, 0) == 0, "no buffer: nothing");
+        (void)ui_page_home_finish_short_text(true, true, true, false, b, sizeof(b));
         TEST_CHECK(strstr(b, "autotune") == NULL, "the text carries no autotune word");
         TEST_CHECK(ui_page_home_release_reason_is_early_end(4) && ui_page_home_release_reason_is_early_end(5) && ui_page_home_release_reason_is_early_end(6) && ui_page_home_release_reason_is_early_end(7) &&
                        !ui_page_home_release_reason_is_early_end(0) && !ui_page_home_release_reason_is_early_end(1) && !ui_page_home_release_reason_is_early_end(2) && !ui_page_home_release_reason_is_early_end(3),
@@ -544,7 +548,7 @@ void run_test_ui_page_home_graph(void)
         TEST_CHECK(ui_page_home_notice_pick(false, false, false, true) == UI_HOME_NOTICE_FINISH_SHORT, "finished short shows when nothing outranks it");
         TEST_CHECK(ui_page_home_notice_pick(false, false, false, false) == UI_HOME_NOTICE_LAG, "otherwise the lag notice logic decides");
         /* next start: the text is empty once the state leaves DONE, so the pick falls back */
-        const bool at_start = ui_page_home_finish_short_text(false, true, true, b, sizeof(b)) > 0;
+        const bool at_start = ui_page_home_finish_short_text(false, true, true, false, b, sizeof(b)) > 0;
         TEST_CHECK(ui_page_home_notice_pick(false, false, false, at_start) == UI_HOME_NOTICE_LAG, "after the next start the finished-short line is gone");
     }
 

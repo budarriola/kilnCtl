@@ -1953,8 +1953,8 @@ static bool plateau_peer_climbs(uint8_t zi, float *out)
 }
 
 /* G4CLIMB: the trip-specific half. Guard 4 needs the guard's own rail judgement; where a usable current sample ever arrived this run (or is usable now) the current rule applies, only a zone that never delivered one
- * counts as sensorless and nothing is asked of the current. Guard 1 needs a live current sensor, the current rule, current on at least half of the window's rail seconds (as the one-zone J7 end asks), and a
- * window that did not fall: a dead element at the plateau cannot be told from the plateau without a current reading, so guard 1 without a sensor stays a fault (owner question open). */
+ * counts as sensorless and nothing is asked of the current. Guard 1 needs, with a sensor, a live current sensor, the current rule, current on at least half of the window's rail seconds (as the one-zone J7 end asks), and a
+ * window that did not fall: a dead element at the plateau cannot be told from the plateau without a current reading; NOCTHOT (owner ruling 2026-12-26) accepts a guard 1 trip of a zone that never delivered a usable sample when the window did not fall and the reading is 600 C or more (a stalled or weak kiln finishes short). */
 static bool plateau_trip_ok(uint8_t zi, const thermal_guard_state_t *gs, bool ct_ev)
 {
     const bool sensor_seen = (s_exec.g4_seen_mask & (uint8_t)(1u << zi)) != 0u;
@@ -1965,6 +1965,8 @@ static bool plateau_trip_ok(uint8_t zi, const thermal_guard_state_t *gs, bool ct
     const bool current_ok = plateau_current_ok(sensor_seen, ct_ev, s_exec.g4_oncur_age_s[zi]);
     if (gs->reason == THERMAL_GUARD_TRIP_DRIFT) return gs->g4f_rail_ok && (!sample_known || current_ok);
     if (gs->reason == THERMAL_GUARD_TRIP_HEATING_FAILED) {
+        /* NOCTHOT: a zone that never delivered a usable current sample (nothing to say it is a dead element) ends short when the window did not fall and it reads at least 600 C; the plateau shape, peers and one-zone testimony of the caller stay */
+        if (!sample_known) return thermal_guard_g1_window_not_falling(gs) && gs->progress_window_duty_s > 0.0f && isfinite(s_exec.zones[zi].actual_c) && s_exec.zones[zi].actual_c >= 600.0f;
         return current_ok && thermal_guard_g1_window_not_falling(gs) && gs->progress_window_duty_s > 0.0f && gs->progress_window_ct_s >= 0.5f * gs->progress_window_duty_s;
     }
     return false;
@@ -2003,6 +2005,15 @@ bool stallend_exec_tick(const bool *sensor_ok, const bool *exempt, float dt_s)
                          STALLEND_NEED_MAX_H * 3600.0f, &stall_zone, &goal_reached) && finish_short_stall_end(stall_zone, goal_reached);
 }
 
+/* NOCTHOT M3 (also the stall end, L3): a zone that never delivered a current sample is only the first to reach its limit, so the elements of every driving zone are to be checked: the notice (status mask) names them all. The tripping zone itself is end_z1. */
+static void plateau_end_widen_mask(uint8_t zi)
+{
+    if ((s_exec.g4_sample_mask & (uint8_t)(1u << zi)) != 0u) return;
+    uint8_t all = 0u;
+    for (uint8_t pi = 0; pi < (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0])); pi++) if (s_exec.zones[pi].active && !exec_zone_exempt(zone_is_on_off(pi), s_exec.zones[pi].monitor_only)) all |= (uint8_t)(1u << pi);
+    if ((all & (uint8_t)(all - 1u)) != 0u) s_exec.wzr.last_mask = (uint8_t)(all | (1u << zi)); /* more than one driving zone */
+}
+
 bool finish_short_stall_end(uint8_t zi, bool goal_reached)
 {
     if (zi >= (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0]))) return false;
@@ -2010,6 +2021,8 @@ bool finish_short_stall_end(uint8_t zi, bool goal_reached)
     s_exec.wzr.reason = goal_reached ? WZR_HEATWORK_END : WZR_PLATEAU_END; /* the plateau end's notice ("could not climb further at full power"), or, when the cone's heat work is already there, its own notice that says so */
     s_exec.wzr.released = true;
     s_exec.wzr.last_mask = (uint8_t)(1u << zi);
+    s_exec.wzr.end_z1 = (uint8_t)(zi + 1u);
+    if (!goal_reached) plateau_end_widen_mask(zi); /* a sensor-less kiln: check every zone (L3); the heat-work end says the cone was reached and names no element */
     s_exec.wzr.rel_e = s_exec.zones[zi].actual_c;
     s_exec.finish_short_run = true;
     exec_enter_terminal_state(PROFILE_EXEC_DONE);
@@ -2032,6 +2045,8 @@ bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev,
     s_exec.wzr.reason = WZR_PLATEAU_END;
     s_exec.wzr.released = true;
     s_exec.wzr.last_mask = (uint8_t)(1u << zi);
+    s_exec.wzr.end_z1 = (uint8_t)(zi + 1u); /* NOCTHOT M1: the zone that really tripped, whatever the mask below says */
+    plateau_end_widen_mask(zi);
     s_exec.wzr.rel_e = s_exec.zones[zi].actual_c; /* the dashboard notice's temperature (C) */
     s_exec.finish_short_run = true; /* status finish_short, excluded from adaptive tuning */
     exec_enter_terminal_state(PROFILE_EXEC_DONE);

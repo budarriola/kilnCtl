@@ -1,0 +1,136 @@
+--- a/profile_executor.c
++++ b/profile_executor.c
+@@ -585,7 +585,7 @@
+     EXEC_MASK_CLEAR(g4_prevon_mask, 0xFFu);
+     EXEC_MASK_CLEAR(g4_seen_mask, 0xFFu);
+     EXEC_MASK_CLEAR(g4_sample_mask, 0xFFu);
+-    for (uint8_t gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) { s_exec.g4_oncur_age_s[gz] = EXEC_G4_ONCUR_NONE; s_exec.g1nc_s[gz] = 0.0f; s_exec.g1nc_od[gz] = 0.0f; plateau_hist_reset(&s_exec.plateau[gz]); }
++    for (uint8_t gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) { s_exec.g4_oncur_age_s[gz] = EXEC_G4_ONCUR_NONE; s_exec.g1nc_s[gz] = 0.0f; s_exec.g1nc_od[gz] = 0.0f; s_exec.g1nc_own[gz] = 0.0f; s_exec.g1nc_lo_s[gz] = 0.0f; plateau_hist_reset(&s_exec.plateau[gz]); }
+     s_exec.ncn_estop = false;
+     stallend_reset(&s_exec.stall_end); /* STALLEND: the window is per firing (a resume starts it empty) */
+     g4f_win_reset(); /* g4follow rule E: the current window is per firing (a resume starts it empty) */
+@@ -602,23 +602,54 @@
+ 
+ /* NOCTHOT (docs/sim/NOCTHOT_STUDY.md): a zone that never delivered a usable current sample this run (g4_sample_mask, set by guard3_ct_apply just before) gets guard 1's current relief without its current
+  * clause, for at most EXEC_NOCTHOT_LIMIT_S of run time spent at the rail (commanded duty >= 0.85) at or above 600 C; after that guard 1 trips as before (and plateau_trip_ok decides finish short or fault).
+- * H1 (review of 2026-12-26, docs/sim/NOCTHOT_STUDY.md 9): the relief only holds while the whole kiln is near its limit: the running mean (time constant EXEC_NOCTHOT_DUTY_TAU_S, about guard 1's window) of the
+- * commanded duty of the zone's peers (g1nc_od) must be at least EXEC_NOCTHOT_PEER_DUTY. A thermocouple that reads low (stuck, sliding) makes its zone run at full power while the peers, at their setpoint, throttle:
+- * then thermal_guard_input_t.g1_peers_low is set and guard 1 judges as without the relief. A zone WITH a current sample is not touched (its relief cannot be told from a weak element of a kiln with a sensor). */
++ * H1 (review): the relief only holds while the whole kiln is near its limit, i.e. while the mean commanded duty of the zone's peers over the last EXEC_NOCTHOT_DUTY_TAU_S (a running mean of about the guard 1
++ * window, g1nc_od) is at least EXEC_NOCTHOT_PEER_DUTY. A thermocouple that reads low (stuck, sliding) makes its zone run at full power while the peers, at their setpoint, throttle: no relief, guard 1 judges. */
++#ifdef NOCTHOT_SWEEP
++static float nh_env(const char *k, float d) { const char *e = getenv(k); return e ? (float)atof(e) : d; }
++#endif
++static GUARD3_NOINLINE bool nocthot_peers_lead(const thermal_guard_input_t *gin)
++{
++    if (gin->peer_c == NULL || gin->peer_ok == NULL || gin->peer_setpoint_c == NULL) return false;
++    bool any = false;
++    for (uint8_t i = 0; i < gin->peer_count; i++) {
++        if (i == gin->peer_index_self || !gin->peer_ok[i] || !isfinite(gin->peer_c[i])) continue;
++        if (gin->peer_is_on_off && gin->peer_is_on_off[i]) continue;
++        if (!(isfinite(gin->peer_setpoint_c[i]) && gin->peer_c[i] >= gin->peer_setpoint_c[i] - EXEC_NOCTHOT_PEER_AT_SP_C)) return false;
++        any = true;
++    }
++    return any;
++}
+ static GUARD3_NOINLINE void nocthot_note(thermal_guard_input_t *gin, uint8_t zi, float dt_s)
+ {
+     gin->g1_no_ct = false;
+     gin->g1_peers_low = false;
+-    if (s_exec.at_run || (s_exec.g4_sample_mask & (uint8_t)(1u << zi)) != 0u) return;
++    if (s_exec.at_run) return;
++    const bool no_sample = (s_exec.g4_sample_mask & (uint8_t)(1u << zi)) == 0u;
++    float limit_s = EXEC_NOCTHOT_LIMIT_S, xduty = EXEC_NOCTHOT_PEER_DUTY, lo_s = EXEC_NOCTHOT_LOW_LIMIT_S;
++    float tau_s = EXEC_NOCTHOT_DUTY_TAU_S, own_y = EXEC_NOCTHOT_OWN_DUTY;
++#ifdef NOCTHOT_SWEEP
++    limit_s = nh_env("NH_LIM_H", EXEC_NOCTHOT_LIMIT_H) * 3600.0f, xduty = nh_env("NH_X", xduty), lo_s = nh_env("NH_SL_H", 0.0f) * 3600.0f, tau_s = nh_env("NH_TAU", tau_s), own_y = nh_env("NH_OWN", own_y);
++#endif
+     const bool live = s_exec.state == PROFILE_EXEC_RUNNING && isfinite(dt_s) && dt_s > 0.0f;
+     if (live) {
+         const float od = isfinite(gin->other_zones_duty) ? gin->other_zones_duty : 0.0f;
+-        s_exec.g1nc_od[zi] += (od - s_exec.g1nc_od[zi]) * (dt_s / (dt_s + EXEC_NOCTHOT_DUTY_TAU_S));
+-        if (gin->commanded_duty >= 0.85f && isfinite(gin->measurement_c) && gin->measurement_c >= 600.0f && s_exec.g1nc_s[zi] < EXEC_NOCTHOT_LIMIT_S) s_exec.g1nc_s[zi] += dt_s;
++        s_exec.g1nc_od[zi] += (od - s_exec.g1nc_od[zi]) * (dt_s / (dt_s + tau_s));
++        s_exec.g1nc_own[zi] += ((isfinite(gin->commanded_duty) ? gin->commanded_duty : 0.0f) - s_exec.g1nc_own[zi]) * (dt_s / (dt_s + tau_s));
++    }
++#ifdef NOCTHOT_SWEEP
++    if (getenv("NH_DBG") && zi == (uint8_t)atoi(getenv("NH_DBG")) && live) { static float acc; acc += dt_s; if (acc >= 600.0f) { acc = 0.0f; printf("NHDBG z%u t=%.0f meas %.0f od %.2f now %.2f duty %.2f own %.2f g1nc %.0f\n", (unsigned)zi, (double)s_exec.total_elapsed_s, (double)gin->measurement_c, (double)s_exec.g1nc_od[zi], (double)gin->other_zones_duty, (double)gin->commanded_duty, (double)s_exec.g1nc_own[zi], (double)s_exec.g1nc_s[zi]); } }
++#endif
++    const bool peers_low = s_exec.g1nc_od[zi] < xduty && s_exec.g1nc_own[zi] >= own_y; /* the peers throttle while this zone alone stays at the rail (a rotation of laggards in a weak kiln leaves its own mean duty lower) */
++    if (!no_sample) return; /* a zone with a current sample keeps today's rule: its relief cannot be told from a weak element of a kiln with a sensor (pinned rows of sim_realexec: g4follow weak element), see the safety case */
++    const bool rail = live && gin->commanded_duty >= 0.85f && isfinite(gin->measurement_c) && gin->measurement_c >= 600.0f;
++    if (rail && s_exec.g1nc_s[zi] < limit_s) s_exec.g1nc_s[zi] += dt_s;
++    bool ok = s_exec.g1nc_s[zi] < limit_s && !peers_low;
++    if (!ok && s_exec.g1nc_s[zi] < limit_s && lo_s > 0.0f && nocthot_peers_lead(gin)) { /* the peers are throttled AT their setpoint: this zone's own reading is behind (weak element or a low reading): a short allowance only */
++        if (rail && s_exec.g1nc_lo_s[zi] < lo_s) s_exec.g1nc_lo_s[zi] += dt_s;
++        ok = s_exec.g1nc_lo_s[zi] < lo_s;
+     }
+-    const bool held_off = s_exec.g1nc_s[zi] < EXEC_NOCTHOT_LIMIT_S && s_exec.g1nc_od[zi] >= EXEC_NOCTHOT_PEER_DUTY;
+-    gin->g1_no_ct = held_off;
+-    gin->g1_peers_low = !held_off; /* no relief (the zone judges as on dev) when the limit is used up or the peers throttle */
++    gin->g1_no_ct = ok;
++    gin->g1_peers_low = !ok; /* no relief while the allowance is not given (the zone judges as on dev) */
+ }
+ 
+ /* g3lag: fills the guard 3 context of the guard input for zone zi (its own noinline frame keeps these locals off the
+@@ -680,7 +711,7 @@
+         EXEC_MASK_CLEAR(g4_prevon_mask, zone_mask);
+         EXEC_MASK_CLEAR(g4_seen_mask, zone_mask);
+         EXEC_MASK_CLEAR(g4_sample_mask, zone_mask);
+-        for (uint8_t gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) if (zone_mask & (1u << gz)) { s_exec.g4_oncur_age_s[gz] = EXEC_G4_ONCUR_NONE; s_exec.g1nc_s[gz] = 0.0f; s_exec.g1nc_od[gz] = 0.0f; plateau_hist_reset(&s_exec.plateau[gz]); }
++        for (uint8_t gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) if (zone_mask & (1u << gz)) { s_exec.g4_oncur_age_s[gz] = EXEC_G4_ONCUR_NONE; s_exec.g1nc_s[gz] = 0.0f; s_exec.g1nc_od[gz] = 0.0f; s_exec.g1nc_own[gz] = 0.0f; s_exec.g1nc_lo_s[gz] = 0.0f; plateau_hist_reset(&s_exec.plateau[gz]); }
+     }
+ }
+ void profile_executor_at_g3_refresh(void)
+--- a/profile_executor_internal.h
++++ b/profile_executor_internal.h
+@@ -894,8 +894,17 @@
+ #define EXEC_NOCTHOT_LIMIT_H 30.0f /* NOCTHOT: hours at the rail (600 C or more) a zone without any current sample may be held off guard 1 by the relief while the whole kiln is at full power. 30 h is the smallest grid value at which every healthy weak kiln of the matrix ends as with a sensor (a cone 10 firing of a kiln at its ceiling gains about 3 cones per day there: 20 h ended the as-run cone 10 row 0.8 cone short); the price is a dead zone running on to 34 h before the finish-short (docs/sim/NOCTHOT_STUDY.md 8, 8.1) */
+ #endif
+ #define EXEC_NOCTHOT_LIMIT_S (EXEC_NOCTHOT_LIMIT_H * 3600.0f)
++#ifndef EXEC_NOCTHOT_PEER_DUTY
+ #define EXEC_NOCTHOT_PEER_DUTY 0.85f /* NOCTHOT H1: the relief needs the zone's peers' mean commanded duty (running mean over EXEC_NOCTHOT_DUTY_TAU_S) at or above this: a zone behind a low-reading thermocouple runs at full power while its peers, at their setpoint, throttle */
++#endif
++#ifndef EXEC_NOCTHOT_OWN_DUTY
++#define EXEC_NOCTHOT_OWN_DUTY 0.0f /* NOCTHOT H1: the peers condition only refuses the relief while the zone's own running mean duty is at least this (0 = always) */
++#endif
+ #define EXEC_NOCTHOT_DUTY_TAU_S 900.0f /* NOCTHOT H1: the time constant of that mean = guard 1's window */
++#ifndef EXEC_NOCTHOT_LOW_LIMIT_S
++#define EXEC_NOCTHOT_LOW_LIMIT_S 0.0f /* NOCTHOT H1: rail seconds of relief allowed while the peers are throttled at their setpoint (0 = none) */
++#endif
++#define EXEC_NOCTHOT_PEER_AT_SP_C 15.0f /* NOCTHOT H1: a peer within this far below its own setpoint is "at its setpoint" */
+ #define EXEC_J7W_ONCUR_MAX_AGE_S 6.0f /* the element must have carried current within this many relay-on seconds of the trip tick. 30 s (first ruling) and 10 s (second) were set on an instant sim reading; the board reads a 1 s peak envelope, so a death shows as a fall only 2 to 4 s later (the age counts relay-on seconds of reading under 1.5 A, so a death within about this limit plus 3 to 4 s of the trip still ends finished short: docs/sim/ONEZONE_STUDY.md 9.13) */
+ typedef struct {
+     float c;       /* the latest J7 reading while usable */
+@@ -1057,7 +1066,9 @@
+     uint8_t ncn_mask, ncn_seen_mask, ncn_ok_mask;
+     uint8_t g4_stretch_mask, g4_prevon_mask, g4_seen_mask, g4_sample_mask; /* g4ct: bit zi = the sensor read on-current in the zone's most recent relay-on stretch (MED-2) / the relay was on the previous tick / the sensor read on-current with the relay on at some time this run (HIGH-1); g4_sample_mask (G4CLIMB): the zone's sensor delivered a usable sample (any relay state, any value) at some time this run, so a fitted sensor that reads 0 A all run is not taken for 'no sensor'; 4 bytes in all, cleared at run start */
+     float g4_oncur_age_s[MAX31856_CHANNEL_COUNT]; /* onezone1a: relay-on seconds since the sensor last read on-current (0 = this relay-on sample); EXEC_G4_ONCUR_NONE at run start (no evidence yet). Relay-off time does not age it. */
++    float g1nc_own[MAX31856_CHANNEL_COUNT]; /* NOCTHOT H1: per zone, running mean of the zone's own commanded duty, same time constant; cleared with g1nc_od. PSRAM. */
+     float g1nc_od[MAX31856_CHANNEL_COUNT]; /* NOCTHOT H1: per zone, running mean (time constant EXEC_NOCTHOT_DUTY_TAU_S) of the peers' commanded duty while the zone had no current sample; cleared with g1nc_s. PSRAM. */
++    float g1nc_lo_s[MAX31856_CHANNEL_COUNT]; /* NOCTHOT H1: per zone, run seconds at the rail the short allowance (peers throttled at their setpoint) was given; cleared with g1nc_s. PSRAM. */
+     float g1nc_s[MAX31856_CHANNEL_COUNT]; /* NOCTHOT: per zone, run seconds at the rail at or above 600 C while the zone had never delivered a usable current sample (the relief hold-off time, capped at EXEC_NOCTHOT_LIMIT_S); cleared at run start with g4_sample_mask (a power-cut resume is a new run start: the count begins again, so a limit of 30 h can be used up once more per power cut), kept over pause and resume. PSRAM (s_exec). */
+     bool ncn_estop; /* L2: the E-stop flag was set when a notice bit was set */
+     /* g4follow rule E (docs/sim/G4FOLLOW_STUDY.md section 11): per zone, the last 120 s of relay-on element current (12 buckets of 10 s: amp-seconds and relay-on seconds). Live data only, never the stored normal. Cleared at run start (profile_executor_ncn_run_start). PSRAM (s_exec). */
+--- a/profile_executor_relay_io.c
++++ b/profile_executor_relay_io.c
+@@ -10,6 +10,9 @@
+  * one off" half of the executor, as opposed to the control-loop math or the
+  * task/lifecycle machinery that call into it. */
+ 
++#ifdef NOCTHOT_SWEEP
++#include <stdlib.h>
++#endif
+ #include "profile_executor_internal.h"
+ 
+ #include <math.h>
+@@ -1966,6 +1969,9 @@
+     if (gs->reason == THERMAL_GUARD_TRIP_DRIFT) return gs->g4f_rail_ok && (!sample_known || current_ok);
+     if (gs->reason == THERMAL_GUARD_TRIP_HEATING_FAILED) {
+         /* NOCTHOT: a zone that never delivered a usable current sample (nothing to say it is a dead element) ends short when the window did not fall and it reads at least 600 C; the plateau shape, peers and one-zone testimony of the caller stay */
++#ifdef NOCTHOT_SWEEP
++        if (!sample_known && getenv("NH_DEV")) return false;
++#endif
+         if (!sample_known) return thermal_guard_g1_window_not_falling(gs) && gs->progress_window_duty_s > 0.0f && isfinite(s_exec.zones[zi].actual_c) && s_exec.zones[zi].actual_c >= 600.0f;
+         return current_ok && thermal_guard_g1_window_not_falling(gs) && gs->progress_window_duty_s > 0.0f && gs->progress_window_ct_s >= 0.5f * gs->progress_window_duty_s;
+     }

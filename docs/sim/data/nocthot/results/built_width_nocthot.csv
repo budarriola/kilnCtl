@@ -1,0 +1,217 @@
+key,plant,cone,pwr,ct,model,seed,br,fault,state,detail,zone,trip_h,end_h,cones,peak
+ok2_04_1.0_1_1_0_nom,ok2,04,1.0,1,1,0,nom,,FINISHED,,,,11.155,-0.07/+0.02/-0.01,1053/1056/1054
+ok2_04_1.0_1_0_0_nom,ok2,04,1.0,1,0,0,nom,,FINISHED,,,,14.295,-0.30/-0.10/-0.22,1034/1038/1036
+ok2_04_1.0_0_1_0_nom,ok2,04,1.0,0,1,0,nom,,FINISHED,,,,11.155,-0.07/+0.02/-0.01,1053/1056/1054
+ok2_04_1.0_0_0_0_nom,ok2,04,1.0,0,0,0,nom,,FINISHED,,,,14.295,-0.30/-0.10/-0.22,1034/1038/1036
+ok2_04_0.9_1_1_0_nom,ok2,04,0.9,1,1,0,nom,,FINISHED,,,,12.200,-0.09/+0.04/-0.02,1049/1052/1050
+ok2_04_0.9_1_0_0_nom,ok2,04,0.9,1,0,0,nom,,FINISHED,,,,16.516,-0.25/-0.07/-0.18,1033/1037/1035
+ok2_04_0.9_0_1_0_nom,ok2,04,0.9,0,1,0,nom,,FINISHED,,,,12.200,-0.09/+0.04/-0.02,1049/1052/1050
+ok2_04_0.9_0_0_0_nom,ok2,04,0.9,0,0,0,nom,,FINISHED,,,,16.516,-0.25/-0.07/-0.18,1033/1037/1035
+ok2_04_0.8_1_1_0_nom,ok2,04,0.8,1,1,0,nom,,FINISHED,,,,15.401,-0.03/+0.12/+0.04,1041/1045/1043
+ok2_04_0.8_1_0_0_nom,ok2,04,0.8,1,0,0,nom,,FINISHED,,,,19.174,-0.10/+0.05/-0.03,1032/1036/1034
+ok2_04_0.8_0_1_0_nom,ok2,04,0.8,0,1,0,nom,,FINISHED,,,,15.401,-0.03/+0.12/+0.04,1041/1045/1043
+ok2_04_0.8_0_0_0_nom,ok2,04,0.8,0,0,0,nom,,FINISHED,,,,19.174,-0.10/+0.05/-0.03,1032/1036/1034
+ok2_04_0.7_1_1_0_nom,ok2,04,0.7,1,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,24.380,-1.54/-1.36/-1.44,985/989/987
+ok2_04_0.7_1_0_0_nom,ok2,04,0.7,1,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,26.052,-1.53/-1.36/-1.43,985/989/987
+ok2_04_0.7_0_1_0_nom,ok2,04,0.7,0,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,24.380,-1.54/-1.36/-1.44,985/989/987
+ok2_04_0.7_0_0_0_nom,ok2,04,0.7,0,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,26.052,-1.53/-1.36/-1.43,985/989/987
+ok2_6_1.0_1_1_0_nom,ok2,6,1.0,1,1,0,nom,,FINISHED,,,,13.928,-0.06/+0.11/-0.07,1183/1186/1183
+ok2_6_1.0_1_0_0_nom,ok2,6,1.0,1,0,0,nom,,FINISHED,,,,20.096,-0.14/+0.06/-0.13,1182/1184/1181
+ok2_6_1.0_0_1_0_nom,ok2,6,1.0,0,1,0,nom,,FINISHED,,,,13.928,-0.06/+0.11/-0.07,1183/1186/1183
+ok2_6_1.0_0_0_0_nom,ok2,6,1.0,0,0,0,nom,,FINISHED,,,,20.096,-0.14/+0.06/-0.13,1182/1184/1181
+ok2_6_0.9_1_1_0_nom,ok2,6,0.9,1,1,0,nom,,FINISHED,,,,28.706,+0.12/+0.32/+0.14,1135/1138/1135
+ok2_6_0.9_1_0_0_nom,ok2,6,0.9,1,0,0,nom,,FINISHED,,,,29.009,-0.06/+0.14/-0.04,1135/1138/1135
+ok2_6_0.9_0_1_0_nom,ok2,6,0.9,0,1,0,nom,,FINISHED,,,,28.706,+0.12/+0.32/+0.14,1135/1138/1135
+ok2_6_0.9_0_0_0_nom,ok2,6,0.9,0,0,0,nom,,FINISHED,,,,29.009,-0.06/+0.14/-0.04,1135/1138/1135
+ok2_6_0.8_1_1_0_nom,ok2,6,0.8,1,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,21.759,-6.34/-6.08/-6.24,1063/1066/1064
+ok2_6_0.8_1_0_0_nom,ok2,6,0.8,1,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,22.896,-6.34/-6.08/-6.24,1063/1066/1064
+ok2_6_0.8_0_1_0_nom,ok2,6,0.8,0,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,21.759,-6.34/-6.08/-6.24,1063/1066/1064
+ok2_6_0.8_0_0_0_nom,ok2,6,0.8,0,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,22.896,-6.34/-6.08/-6.24,1063/1066/1064
+ok2_6_0.7_1_1_0_nom,ok2,6,0.7,1,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,22.294,-12.83/-12.48/-12.63,985/989/987
+ok2_6_0.7_1_0_0_nom,ok2,6,0.7,1,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,23.715,-12.82/-12.47/-12.62,985/989/987
+ok2_6_0.7_0_1_0_nom,ok2,6,0.7,0,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,22.294,-12.83/-12.48/-12.63,985/989/987
+ok2_6_0.7_0_0_0_nom,ok2,6,0.7,0,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,23.715,-12.82/-12.47/-12.62,985/989/987
+ok2_10_1.0_1_1_0_nom,ok2,10,1.0,1,1,0,nom,,FINISHED,,,,32.972,-0.02/+0.19/-0.07,1202/1204/1201
+ok2_10_1.0_1_0_0_nom,ok2,10,1.0,1,0,0,nom,,FINISHED,,,,44.669,+0.00/+0.22/-0.03,1200/1203/1200
+ok2_10_1.0_0_1_0_nom,ok2,10,1.0,0,1,0,nom,,FINISHED,,,,32.972,-0.02/+0.19/-0.07,1202/1204/1201
+ok2_10_1.0_0_0_0_nom,ok2,10,1.0,0,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,44.138,-0.06/+0.16/-0.10,1200/1203/1200
+ok2_10_0.9_1_1_0_nom,ok2,10,0.9,1,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,27.812,-6.99/-6.71/-6.96,1135/1138/1135
+ok2_10_0.9_1_0_0_nom,ok2,10,0.9,1,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,28.268,-7.24/-6.96/-7.21,1135/1138/1135
+ok2_10_0.9_0_1_0_nom,ok2,10,0.9,0,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,27.812,-6.99/-6.71/-6.96,1135/1138/1135
+ok2_10_0.9_0_0_0_nom,ok2,10,0.9,0,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,28.268,-7.24/-6.96/-7.21,1135/1138/1135
+ok2_10_0.8_1_1_0_nom,ok2,10,0.8,1,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,26.881,-14.52/-14.17/-14.40,1063/1066/1064
+ok2_10_0.8_1_0_0_nom,ok2,10,0.8,1,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,26.305,-14.86/-14.50/-14.73,1063/1066/1064
+ok2_10_0.8_0_1_0_nom,ok2,10,0.8,0,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,26.881,-14.52/-14.17/-14.40,1063/1066/1064
+ok2_10_0.8_0_0_0_nom,ok2,10,0.8,0,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,26.305,-14.86/-14.50/-14.73,1063/1066/1064
+ok2_10_0.7_1_1_0_nom,ok2,10,0.7,1,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,25.860,-23.71/-23.24/-23.45,985/989/987
+ok2_10_0.7_1_0_0_nom,ok2,10,0.7,1,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,26.343,-23.76/-23.29/-23.49,985/989/987
+ok2_10_0.7_0_1_0_nom,ok2,10,0.7,0,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,25.860,-23.71/-23.24/-23.45,985/989/987
+ok2_10_0.7_0_0_0_nom,ok2,10,0.7,0,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,26.343,-23.76/-23.29/-23.49,985/989/987
+ok3_04_1.0_1_1_0_nom,ok3,04,1.0,1,1,0,nom,,FINISHED,,,,11.103,+0.04/+0.12/-0.12,1054/1056/1050
+ok3_04_1.0_1_0_0_nom,ok3,04,1.0,1,0,0,nom,,FINISHED,,,,21.616,-0.17/+0.13/-0.11,1033/1040/1034
+ok3_04_1.0_0_1_0_nom,ok3,04,1.0,0,1,0,nom,,FAULT,guard 3 (G3 runaway/weld),1,0.419,0.419,-inf/-inf/-inf,58/61/59
+ok3_04_1.0_0_0_0_nom,ok3,04,1.0,0,0,0,nom,,FINISHED,,,,21.616,-0.17/+0.13/-0.11,1033/1040/1034
+ok3_04_0.9_1_1_0_nom,ok3,04,0.9,1,1,0,nom,,FINISHED,,,,14.066,+0.05/+0.24/-0.06,1043/1049/1039
+ok3_04_0.9_1_0_0_nom,ok3,04,0.9,1,0,0,nom,,FINISHED,,,,24.050,-0.16/+0.15/-0.13,1033/1041/1033
+ok3_04_0.9_0_1_0_nom,ok3,04,0.9,0,1,0,nom,,FAULT,guard 3 (G3 runaway/weld),1,0.436,0.436,-inf/-inf/-inf,57/60/59
+ok3_04_0.9_0_0_0_nom,ok3,04,0.9,0,0,0,nom,,FINISHED,,,,24.050,-0.16/+0.15/-0.13,1033/1041/1033
+ok3_04_0.8_1_1_0_nom,ok3,04,0.8,1,1,0,nom,,FINISHED,,,,18.169,-0.77/-0.35/-0.81,1022/1032/1021
+ok3_04_0.8_1_0_0_nom,ok3,04,0.8,1,0,0,nom,,FINISHED,,,,18.099,-0.81/-0.38/-0.86,1021/1032/1020
+ok3_04_0.8_0_1_0_nom,ok3,04,0.8,0,1,0,nom,,FINISHED,,,,18.169,-0.77/-0.35/-0.81,1022/1032/1021
+ok3_04_0.8_0_0_0_nom,ok3,04,0.8,0,0,0,nom,,FINISHED,,,,18.099,-0.81/-0.38/-0.86,1021/1032/1020
+ok3_04_0.7_1_1_0_nom,ok3,04,0.7,1,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,25.524,-1.73/-1.14/-1.66,981/994/982
+ok3_04_0.7_1_0_0_nom,ok3,04,0.7,1,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,32.546,-1.73/-1.14/-1.66,981/994/982
+ok3_04_0.7_0_1_0_nom,ok3,04,0.7,0,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,25.524,-1.73/-1.14/-1.66,981/994/982
+ok3_04_0.7_0_0_0_nom,ok3,04,0.7,0,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,32.546,-1.73/-1.14/-1.66,981/994/982
+ok3_6_1.0_1_1_0_nom,ok3,6,1.0,1,1,0,nom,,FINISHED,,,,18.058,-0.26/+0.18/-0.84,1183/1190/1173
+ok3_6_1.0_1_0_0_nom,ok3,6,1.0,1,0,0,nom,,FINSHORT,"guard 4 drift end (finished short, no trip)",2,,28.078,-0.88/-0.29/-1.15,1169/1177/1160
+ok3_6_1.0_0_1_0_nom,ok3,6,1.0,0,1,0,nom,,FAULT,guard 3 (G3 runaway/weld),2,0.382,0.382,-inf/-inf/-inf,108/120/113
+ok3_6_1.0_0_0_0_nom,ok3,6,1.0,0,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,28.078,-0.88/-0.29/-1.15,1169/1177/1160
+ok3_6_0.9_1_1_0_nom,ok3,6,0.9,1,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,12.461,-6.30/-5.74/-6.66,1092/1100/1087
+ok3_6_0.9_1_0_0_nom,ok3,6,0.9,1,0,0,nom,,FINSHORT,"guard 4 drift end (finished short, no trip)",2,,16.022,-7.25/-6.47/-7.48,1096/1105/1091
+ok3_6_0.9_0_1_0_nom,ok3,6,0.9,0,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,12.461,-6.30/-5.74/-6.66,1092/1100/1087
+ok3_6_0.9_0_0_0_nom,ok3,6,0.9,0,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,16.022,-7.25/-6.47/-7.48,1096/1105/1091
+ok3_6_0.8_1_1_0_nom,ok3,6,0.8,1,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,21.542,-6.45/-5.61/-6.68,1063/1073/1060
+ok3_6_0.8_1_0_0_nom,ok3,6,0.8,1,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,22.499,-6.46/-5.61/-6.69,1063/1073/1060
+ok3_6_0.8_0_1_0_nom,ok3,6,0.8,0,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,21.542,-6.45/-5.61/-6.68,1063/1073/1060
+ok3_6_0.8_0_0_0_nom,ok3,6,0.8,0,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,22.499,-6.46/-5.61/-6.69,1063/1073/1060
+ok3_6_0.7_1_1_0_nom,ok3,6,0.7,1,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,23.301,-13.25/-12.09/-13.10,981/994/982
+ok3_6_0.7_1_0_0_nom,ok3,6,0.7,1,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,26.031,-13.25/-12.08/-13.10,981/994/982
+ok3_6_0.7_0_1_0_nom,ok3,6,0.7,0,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,23.301,-13.25/-12.09/-13.10,981/994/982
+ok3_6_0.7_0_0_0_nom,ok3,6,0.7,0,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,26.031,-13.25/-12.08/-13.10,981/994/982
+ok3_10_1.0_1_1_0_nom,ok3,10,1.0,1,1,0,nom,,FAULT,guard 4 (G4 drift),2,17.478,17.478,-7.93/-7.43/-8.70,1159/1165/1150
+ok3_10_1.0_1_0_0_nom,ok3,10,1.0,1,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,31.178,-5.58/-4.66/-6.05,1184/1191/1174
+ok3_10_1.0_0_1_0_nom,ok3,10,1.0,0,1,0,nom,,FAULT,guard 4 (G4 drift),2,17.478,17.478,-7.93/-7.43/-8.70,1159/1165/1150
+ok3_10_1.0_0_0_0_nom,ok3,10,1.0,0,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,31.178,-5.58/-4.66/-6.05,1184/1191/1174
+ok3_10_0.9_1_1_0_nom,ok3,10,0.9,1,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,27.991,-6.83/-5.99/-7.49,1138/1146/1131
+ok3_10_0.9_1_0_0_nom,ok3,10,0.9,1,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,33.809,-7.17/-6.25/-7.72,1137/1146/1130
+ok3_10_0.9_0_1_0_nom,ok3,10,0.9,0,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,27.991,-6.83/-5.99/-7.49,1138/1146/1131
+ok3_10_0.9_0_0_0_nom,ok3,10,0.9,0,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,33.809,-7.17/-6.25/-7.72,1137/1146/1130
+ok3_10_0.8_1_1_0_nom,ok3,10,0.8,1,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,26.315,-14.75/-13.59/-15.07,1063/1074/1060
+ok3_10_0.8_1_0_0_nom,ok3,10,0.8,1,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,37.848,-14.99/-13.82/-15.30,1063/1073/1060
+ok3_10_0.8_0_1_0_nom,ok3,10,0.8,0,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,26.315,-14.75/-13.59/-15.07,1063/1074/1060
+ok3_10_0.8_0_0_0_nom,ok3,10,0.8,0,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,37.848,-14.99/-13.82/-15.30,1063/1073/1060
+ok3_10_0.7_1_1_0_nom,ok3,10,0.7,1,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,26.935,-24.32/-22.73/-24.13,981/994/982
+ok3_10_0.7_1_0_0_nom,ok3,10,0.7,1,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,29.602,-24.37/-22.77/-24.17,981/994/982
+ok3_10_0.7_0_1_0_nom,ok3,10,0.7,0,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,,26.935,-24.32/-22.73/-24.13,981/994/982
+ok3_10_0.7_0_0_0_nom,ok3,10,0.7,0,0,0,nom,,FAULT,guard 3 (G3 runaway/weld),1,1.440,1.440,-inf/-inf/-inf,125/126/128
+ok3_1z_04_1.0_1_1_0_nom,ok3_1z,04,1.0,1,1,0,nom,,FINISHED,,,,10.700,-0.22/+0.00/+0.00,1047/0/0
+ok3_1z_04_1.0_1_0_0_nom,ok3_1z,04,1.0,1,0,0,nom,,FINISHED,,,,18.212,-0.31/+0.00/+0.00,1033/0/0
+ok3_1z_04_1.0_0_1_0_nom,ok3_1z,04,1.0,0,1,0,nom,,FINISHED,,,,10.700,-0.22/+0.00/+0.00,1047/0/0
+ok3_1z_04_1.0_0_0_0_nom,ok3_1z,04,1.0,0,0,0,nom,,FINISHED,,,,18.212,-0.31/+0.00/+0.00,1033/0/0
+ok3_1z_04_0.9_1_1_0_nom,ok3_1z,04,0.9,1,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,12.326,-0.86/+0.00/+0.00,1032/0/0
+ok3_1z_04_0.9_1_0_0_nom,ok3_1z,04,0.9,1,0,0,nom,,FINISHED,,,,19.337,-0.38/+0.00/+0.00,1032/0/0
+ok3_1z_04_0.9_0_1_0_nom,ok3_1z,04,0.9,0,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,12.326,-0.86/+0.00/+0.00,1032/0/0
+ok3_1z_04_0.9_0_0_0_nom,ok3_1z,04,0.9,0,0,0,nom,,FINISHED,,,,19.337,-0.38/+0.00/+0.00,1032/0/0
+ok3_1z_04_0.8_1_1_0_nom,ok3_1z,04,0.8,1,1,0,nom,,FAULT,guard 1 (G1 heating failed),0,13.298,13.298,-0.69/+0.00/+0.00,1031/0/0
+ok3_1z_04_0.8_1_0_0_nom,ok3_1z,04,0.8,1,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,21.206,+0.16/+0.00/+0.00,1031/0/0
+ok3_1z_04_0.8_0_1_0_nom,ok3_1z,04,0.8,0,1,0,nom,,FAULT,guard 1 (G1 heating failed),0,13.298,13.298,-0.69/+0.00/+0.00,1031/0/0
+ok3_1z_04_0.8_0_0_0_nom,ok3_1z,04,0.8,0,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,21.206,+0.16/+0.00/+0.00,1031/0/0
+ok3_1z_04_0.7_1_1_0_nom,ok3_1z,04,0.7,1,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,15.451,-3.16/+0.00/+0.00,971/0/0
+ok3_1z_04_0.7_1_0_0_nom,ok3_1z,04,0.7,1,0,0,nom,,UNFINISHED,,,,60.000,-3.03/+0.00/+0.00,931/0/0
+ok3_1z_04_0.7_0_1_0_nom,ok3_1z,04,0.7,0,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,15.451,-3.16/+0.00/+0.00,971/0/0
+ok3_1z_04_0.7_0_0_0_nom,ok3_1z,04,0.7,0,0,0,nom,,UNFINISHED,,,,60.000,-3.03/+0.00/+0.00,931/0/0
+ok3_1z_6_1.0_1_1_0_nom,ok3_1z,6,1.0,1,1,0,nom,,FAULT,guard 1 (G1 heating failed),0,11.632,11.632,-0.19/+0.00/+0.00,1187/0/0
+ok3_1z_6_1.0_1_0_0_nom,ok3_1z,6,1.0,1,0,0,nom,,FAULT,guard 1 (G1 heating failed),0,16.806,16.806,-2.78/+0.00/+0.00,1149/0/0
+ok3_1z_6_1.0_0_1_0_nom,ok3_1z,6,1.0,0,1,0,nom,,FAULT,guard 1 (G1 heating failed),0,11.632,11.632,-0.19/+0.00/+0.00,1187/0/0
+ok3_1z_6_1.0_0_0_0_nom,ok3_1z,6,1.0,0,0,0,nom,,FAULT,guard 1 (G1 heating failed),0,16.806,16.806,-2.78/+0.00/+0.00,1149/0/0
+ok3_1z_6_0.9_1_1_0_nom,ok3_1z,6,0.9,1,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,12.525,-3.79/+0.00/+0.00,1130/0/0
+ok3_1z_6_0.9_1_0_0_nom,ok3_1z,6,0.9,1,0,0,nom,,UNFINISHED,,,,60.000,-1.57/+0.00/+0.00,1088/0/0
+ok3_1z_6_0.9_0_1_0_nom,ok3_1z,6,0.9,0,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,12.525,-3.79/+0.00/+0.00,1130/0/0
+ok3_1z_6_0.9_0_0_0_nom,ok3_1z,6,0.9,0,0,0,nom,,UNFINISHED,,,,60.000,-1.57/+0.00/+0.00,1088/0/0
+ok3_1z_6_0.8_1_1_0_nom,ok3_1z,6,0.8,1,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,13.262,-9.58/+0.00/+0.00,1055/0/0
+ok3_1z_6_0.8_1_0_0_nom,ok3_1z,6,0.8,1,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,15.754,-9.98/+0.00/+0.00,1052/0/0
+ok3_1z_6_0.8_0_1_0_nom,ok3_1z,6,0.8,0,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,13.262,-9.58/+0.00/+0.00,1055/0/0
+ok3_1z_6_0.8_0_0_0_nom,ok3_1z,6,0.8,0,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,15.754,-9.98/+0.00/+0.00,1052/0/0
+ok3_1z_6_0.7_1_1_0_nom,ok3_1z,6,0.7,1,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,13.499,-16.74/+0.00/+0.00,972/0/0
+ok3_1z_6_0.7_1_0_0_nom,ok3_1z,6,0.7,1,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,14.394,-17.07/+0.00/+0.00,969/0/0
+ok3_1z_6_0.7_0_1_0_nom,ok3_1z,6,0.7,0,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,13.499,-16.74/+0.00/+0.00,972/0/0
+ok3_1z_6_0.7_0_0_0_nom,ok3_1z,6,0.7,0,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,14.394,-17.07/+0.00/+0.00,969/0/0
+ok3_1z_10_1.0_1_1_0_nom,ok3_1z,10,1.0,1,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,17.448,-4.49/+0.00/+0.00,1199/0/0
+ok3_1z_10_1.0_1_0_0_nom,ok3_1z,10,1.0,1,0,0,nom,,UNFINISHED,,,,60.000,-2.58/+0.00/+0.00,1151/0/0
+ok3_1z_10_1.0_0_1_0_nom,ok3_1z,10,1.0,0,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,17.448,-4.49/+0.00/+0.00,1199/0/0
+ok3_1z_10_1.0_0_0_0_nom,ok3_1z,10,1.0,0,0,0,nom,,UNFINISHED,,,,60.000,-2.58/+0.00/+0.00,1151/0/0
+ok3_1z_10_0.9_1_1_0_nom,ok3_1z,10,0.9,1,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,16.241,-11.86/+0.00/+0.00,1125/0/0
+ok3_1z_10_0.9_1_0_0_nom,ok3_1z,10,0.9,1,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,17.334,-11.13/+0.00/+0.00,1129/0/0
+ok3_1z_10_0.9_0_1_0_nom,ok3_1z,10,0.9,0,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,16.241,-11.86/+0.00/+0.00,1125/0/0
+ok3_1z_10_0.9_0_0_0_nom,ok3_1z,10,0.9,0,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,17.334,-11.13/+0.00/+0.00,1129/0/0
+ok3_1z_10_0.8_1_1_0_nom,ok3_1z,10,0.8,1,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,16.051,-19.39/+0.00/+0.00,1052/0/0
+ok3_1z_10_0.8_1_0_0_nom,ok3_1z,10,0.8,1,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,23.298,-19.43/+0.00/+0.00,1052/0/0
+ok3_1z_10_0.8_0_1_0_nom,ok3_1z,10,0.8,0,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,16.051,-19.39/+0.00/+0.00,1052/0/0
+ok3_1z_10_0.8_0_0_0_nom,ok3_1z,10,0.8,0,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,23.298,-19.43/+0.00/+0.00,1052/0/0
+ok3_1z_10_0.7_1_1_0_nom,ok3_1z,10,0.7,1,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,16.527,-28.39/+0.00/+0.00,973/0/0
+ok3_1z_10_0.7_1_0_0_nom,ok3_1z,10,0.7,1,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,22.515,-28.64/+0.00/+0.00,972/0/0
+ok3_1z_10_0.7_0_1_0_nom,ok3_1z,10,0.7,0,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,16.527,-28.39/+0.00/+0.00,973/0/0
+ok3_1z_10_0.7_0_0_0_nom,ok3_1z,10,0.7,0,0,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,22.515,-28.64/+0.00/+0.00,972/0/0
+large_3z_04_1.0_1_1_0_nom,large_3z,04,1.0,1,1,0,nom,,FINISHED,,,,9.930,+0.21/+0.02/+0.03,1065/1064/1063
+large_3z_04_1.0_0_1_0_nom,large_3z,04,1.0,0,1,0,nom,,FINISHED,,,,9.930,+0.21/+0.02/+0.03,1065/1064/1063
+large_3z_04_0.9_1_1_0_nom,large_3z,04,0.9,1,1,0,nom,,FINISHED,,,,9.964,+0.20/+0.02/+0.05,1065/1063/1063
+large_3z_04_0.9_0_1_0_nom,large_3z,04,0.9,0,1,0,nom,,FINISHED,,,,9.964,+0.20/+0.02/+0.05,1065/1063/1063
+large_3z_04_0.8_1_1_0_nom,large_3z,04,0.8,1,1,0,nom,,FINISHED,,,,12.392,-0.44/+0.26/+0.24,1035/1062/1061
+large_3z_04_0.8_0_1_0_nom,large_3z,04,0.8,0,1,0,nom,,FINISHED,,,,12.392,-0.44/+0.26/+0.24,1035/1062/1061
+large_3z_04_0.7_1_1_0_nom,large_3z,04,0.7,1,1,0,nom,,FINISHED,,,,14.688,-0.21/+0.19/+0.20,1035/1048/1047
+large_3z_04_0.7_0_1_0_nom,large_3z,04,0.7,0,1,0,nom,,FINISHED,,,,14.688,-0.21/+0.19/+0.20,1035/1048/1047
+large_3z_6_1.0_1_1_0_nom,large_3z,6,1.0,1,1,0,nom,,FINISHED,,,,9.240,+0.26/+0.01/+0.06,1219/1218/1218
+large_3z_6_1.0_0_1_0_nom,large_3z,6,1.0,0,1,0,nom,,FINISHED,,,,9.240,+0.26/+0.01/+0.06,1219/1218/1218
+large_3z_6_0.9_1_1_0_nom,large_3z,6,0.9,1,1,0,nom,,FINISHED,,,,12.575,-0.34/+0.24/+0.20,1193/1204/1204
+large_3z_6_0.9_0_1_0_nom,large_3z,6,0.9,0,1,0,nom,,FINISHED,,,,12.575,-0.34/+0.24/+0.20,1193/1204/1204
+large_3z_6_0.8_1_1_0_nom,large_3z,6,0.8,1,1,0,nom,,FINISHED,,,,14.874,-0.28/+0.24/+0.16,1193/1203/1201
+large_3z_6_0.8_0_1_0_nom,large_3z,6,0.8,0,1,0,nom,,FINISHED,,,,14.874,-0.28/+0.24/+0.16,1193/1203/1201
+large_3z_6_0.7_1_1_0_nom,large_3z,6,0.7,1,1,0,nom,,FINISHED,,,,17.059,-0.30/+0.24/-0.07,1181/1188/1181
+large_3z_6_0.7_0_1_0_nom,large_3z,6,0.7,0,1,0,nom,,FINISHED,,,,17.059,-0.30/+0.24/-0.07,1181/1188/1181
+large_3z_10_1.0_1_1_0_nom,large_3z,10,1.0,1,1,0,nom,,FINISHED,,,,14.761,+0.05/-0.09/-0.09,1281/1281/1280
+large_3z_10_1.0_0_1_0_nom,large_3z,10,1.0,0,1,0,nom,,FINISHED,,,,14.761,+0.05/-0.09/-0.09,1281/1281/1280
+large_3z_10_0.9_1_1_0_nom,large_3z,10,0.9,1,1,0,nom,,FINISHED,,,,14.725,-0.18/-0.29/-0.30,1279/1279/1277
+large_3z_10_0.9_0_1_0_nom,large_3z,10,0.9,0,1,0,nom,,FINISHED,,,,14.725,-0.18/-0.29/-0.30,1279/1279/1277
+large_3z_10_0.8_1_1_0_nom,large_3z,10,0.8,1,1,0,nom,,FINISHED,,,,18.041,-0.39/+0.25/+0.06,1254/1264/1259
+large_3z_10_0.8_0_1_0_nom,large_3z,10,0.8,0,1,0,nom,,FINISHED,,,,18.041,-0.39/+0.25/+0.06,1254/1264/1259
+large_3z_10_0.7_1_1_0_nom,large_3z,10,0.7,1,1,0,nom,,FAULT,guard 1 (G1 heating failed),2,18.538,18.538,-4.45/-3.57/-4.19,1196/1205/1196
+large_3z_10_0.7_0_1_0_nom,large_3z,10,0.7,0,1,0,nom,,FAULT,guard 1 (G1 heating failed),2,18.538,18.538,-4.45/-3.57/-4.19,1196/1205/1196
+large_1z_04_1.0_1_1_0_nom,large_1z,04,1.0,1,1,0,nom,,FINISHED,,,,9.763,-0.10/+0.00/+0.00,1062/0/0
+large_1z_04_1.0_0_1_0_nom,large_1z,04,1.0,0,1,0,nom,,FINISHED,,,,9.763,-0.10/+0.00/+0.00,1062/0/0
+large_1z_04_0.9_1_1_0_nom,large_1z,04,0.9,1,1,0,nom,,FINISHED,,,,9.772,-0.13/+0.00/+0.00,1061/0/0
+large_1z_04_0.9_0_1_0_nom,large_1z,04,0.9,0,1,0,nom,,FINISHED,,,,9.772,-0.13/+0.00/+0.00,1061/0/0
+large_1z_04_0.8_1_1_0_nom,large_1z,04,0.8,1,1,0,nom,,FINISHED,,,,9.779,-0.11/+0.00/+0.00,1061/0/0
+large_1z_04_0.8_0_1_0_nom,large_1z,04,0.8,0,1,0,nom,,FINISHED,,,,9.779,-0.11/+0.00/+0.00,1061/0/0
+large_1z_04_0.7_1_1_0_nom,large_1z,04,0.7,1,1,0,nom,,FAULT,guard 1 (G1 heating failed),0,12.088,12.088,-0.51/+0.00/+0.00,1042/0/0
+large_1z_04_0.7_0_1_0_nom,large_1z,04,0.7,0,1,0,nom,,FAULT,guard 1 (G1 heating failed),0,12.088,12.088,-0.51/+0.00/+0.00,1042/0/0
+large_1z_6_1.0_1_1_0_nom,large_1z,6,1.0,1,1,0,nom,,FINISHED,,,,9.082,-0.24/+0.00/+0.00,1217/0/0
+large_1z_6_1.0_0_1_0_nom,large_1z,6,1.0,0,1,0,nom,,FINISHED,,,,9.082,-0.24/+0.00/+0.00,1217/0/0
+large_1z_6_0.9_1_1_0_nom,large_1z,6,0.9,1,1,0,nom,,FINISHED,,,,9.080,-0.29/+0.00/+0.00,1216/0/0
+large_1z_6_0.9_0_1_0_nom,large_1z,6,0.9,0,1,0,nom,,FINISHED,,,,9.080,-0.29/+0.00/+0.00,1216/0/0
+large_1z_6_0.8_1_1_0_nom,large_1z,6,0.8,1,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,7.589,-9.83/+0.00/+0.00,1088/0/0
+large_1z_6_0.8_0_1_0_nom,large_1z,6,0.8,0,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,7.589,-9.83/+0.00/+0.00,1088/0/0
+large_1z_6_0.7_1_1_0_nom,large_1z,6,0.7,1,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,7.537,-18.08/+0.00/+0.00,986/0/0
+large_1z_6_0.7_0_1_0_nom,large_1z,6,0.7,0,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,7.537,-18.08/+0.00/+0.00,986/0/0
+large_1z_10_1.0_1_1_0_nom,large_1z,10,1.0,1,1,0,nom,,FINISHED,,,,14.622,-0.37/+0.00/+0.00,1279/0/0
+large_1z_10_1.0_0_1_0_nom,large_1z,10,1.0,0,1,0,nom,,FINISHED,,,,14.622,-0.37/+0.00/+0.00,1279/0/0
+large_1z_10_0.9_1_1_0_nom,large_1z,10,0.9,1,1,0,nom,,FINISHED,,,,14.632,-0.47/+0.00/+0.00,1278/0/0
+large_1z_10_0.9_0_1_0_nom,large_1z,10,0.9,0,1,0,nom,,FINISHED,,,,14.632,-0.47/+0.00/+0.00,1278/0/0
+large_1z_10_0.8_1_1_0_nom,large_1z,10,0.8,1,1,0,nom,,FINISHED,,,,14.804,-0.27/+0.00/+0.00,1276/0/0
+large_1z_10_0.8_0_1_0_nom,large_1z,10,0.8,0,1,0,nom,,FINISHED,,,,14.804,-0.27/+0.00/+0.00,1276/0/0
+large_1z_10_0.7_1_1_0_nom,large_1z,10,0.7,1,1,0,nom,,FAULT,guard 1 (G1 heating failed),0,12.324,12.324,-18.31/+0.00/+0.00,1090/0/0
+large_1z_10_0.7_0_1_0_nom,large_1z,10,0.7,0,1,0,nom,,FAULT,guard 1 (G1 heating failed),0,12.324,12.324,-18.31/+0.00/+0.00,1090/0/0
+small_3z_04_1.0_1_1_0_nom,small_3z,04,1.0,1,1,0,nom,,UNFINISHED,,,,24.000,-0.14/-0.04/-0.29,1041/1047/1047
+small_3z_04_1.0_0_1_0_nom,small_3z,04,1.0,0,1,0,nom,,UNFINISHED,,,,24.000,-0.14/-0.04/-0.29,1041/1047/1047
+small_3z_04_0.9_1_1_0_nom,small_3z,04,0.9,1,1,0,nom,,FINISHED,,,,18.189,-0.19/+0.18/+0.19,1040/1049/1049
+small_3z_04_0.9_0_1_0_nom,small_3z,04,0.9,0,1,0,nom,,FINISHED,,,,18.189,-0.19/+0.18/+0.19,1040/1049/1049
+small_3z_04_0.8_1_1_0_nom,small_3z,04,0.8,1,1,0,nom,,UNFINISHED,,,,24.000,-0.29/-0.11/-0.24,1035/1040/1037
+small_3z_04_0.8_0_1_0_nom,small_3z,04,0.8,0,1,0,nom,,UNFINISHED,,,,24.000,-0.29/-0.11/-0.24,1035/1040/1037
+small_3z_04_0.7_1_1_0_nom,small_3z,04,0.7,1,1,0,nom,,FINISHED,,,,22.580,-0.67/+0.15/+0.03,1036/1063/1060
+small_3z_04_0.7_0_1_0_nom,small_3z,04,0.7,0,1,0,nom,,FINISHED,,,,22.580,-0.67/+0.15/+0.03,1036/1063/1060
+small_3z_6_1.0_1_1_0_nom,small_3z,6,1.0,1,1,0,nom,,UNFINISHED,,,,24.000,-2.70/-2.56/-2.79,1158/1165/1156
+small_3z_6_1.0_0_1_0_nom,small_3z,6,1.0,0,1,0,nom,,UNFINISHED,,,,24.000,-2.70/-2.56/-2.79,1158/1165/1156
+small_3z_6_0.9_1_1_0_nom,small_3z,6,0.9,1,1,0,nom,,FINISHED,,,,23.313,+0.04/-0.02/-0.35,1193/1198/1191
+small_3z_6_0.9_0_1_0_nom,small_3z,6,0.9,0,1,0,nom,,FINISHED,,,,23.313,+0.04/-0.02/-0.35,1193/1198/1191
+small_3z_6_0.8_1_1_0_nom,small_3z,6,0.8,1,1,0,nom,,UNFINISHED,,,,24.000,-11.85/-11.89/-12.55,1040/1045/1037
+small_3z_6_0.8_0_1_0_nom,small_3z,6,0.8,0,1,0,nom,,UNFINISHED,,,,24.000,-11.85/-11.89/-12.55,1040/1045/1037
+small_3z_6_0.7_1_1_0_nom,small_3z,6,0.7,1,1,0,nom,,UNFINISHED,,,,24.000,-25.41/-24.93/-25.94,901/911/899
+small_3z_6_0.7_0_1_0_nom,small_3z,6,0.7,0,1,0,nom,,UNFINISHED,,,,24.000,-25.41/-24.93/-25.94,901/911/899
+small_3z_10_1.0_1_1_0_nom,small_3z,10,1.0,1,1,0,nom,,FINISHED,,,,15.396,+0.02/-0.21/-0.19,1282/1283/1281
+small_3z_10_1.0_0_1_0_nom,small_3z,10,1.0,0,1,0,nom,,FINISHED,,,,15.396,+0.02/-0.21/-0.19,1282/1283/1281
+small_3z_10_0.9_1_1_0_nom,small_3z,10,0.9,1,1,0,nom,,FINISHED,,,,15.613,-0.07/-0.32/-0.29,1280/1281/1278
+small_3z_10_0.9_0_1_0_nom,small_3z,10,0.9,0,1,0,nom,,FINISHED,,,,15.613,-0.07/-0.32/-0.29,1280/1281/1278
+small_3z_10_0.8_1_1_0_nom,small_3z,10,0.8,1,1,0,nom,,UNFINISHED,,,,24.000,-14.27/-11.72/-11.78,1116/1141/1139
+small_3z_10_0.8_0_1_0_nom,small_3z,10,0.8,0,1,0,nom,,UNFINISHED,,,,24.000,-14.27/-11.72/-11.78,1116/1141/1139
+small_3z_10_0.7_1_1_0_nom,small_3z,10,0.7,1,1,0,nom,,UNFINISHED,,,,24.000,-25.06/-22.17/-22.26,1018/1043/1041
+small_3z_10_0.7_0_1_0_nom,small_3z,10,0.7,0,1,0,nom,,UNFINISHED,,,,24.000,-25.06/-22.17/-22.26,1018/1043/1041

@@ -439,6 +439,10 @@ typedef struct {
     /* EA-14: executor sets this while the arrival hold's stall window is still filling (bounded 300 s):
      * a guard 1 rise shortfall is not tripped, the window just slides. Default false. */
     bool g1_defer;
+    /* NOCTHOT (docs/sim/NOCTHOT_STUDY.md): this zone never delivered a usable current sample this run and its hold-off time (EXEC_NOCTHOT_LIMIT_S) is not used up: guard 1's current relief then skips only its current clause (g1ct_relief_core). Default false = today's rule; the autotune evidence builder leaves it false. The below-rail probe's window is built from the SAME input (g1ct_relief_core serves both windows), so the probe window gets the relief too. */
+    bool g1_no_ct;
+    /* NOCTHOT H1: the peers of this zone are throttling (their running mean commanded duty is under EXEC_NOCTHOT_PEER_DUTY): the whole kiln is not at its limit, so a zone that lags is behind alone (a low-reading thermocouple, a weak element) and guard 1's current relief is refused, with or without a current clause. Default false = today's rule; the autotune evidence builder leaves it false. Only a zone without any current sample gets it (a zone with a sensor keeps today's rule: see the safety case, NOCTHOT H1). */
+    bool g1_peers_low;
     /* E3z-G2b (owner 2026-12-17, narrowed to ramps by the coordinator): true while the schedule is RAMPING (the
      * setpoint is moving; not dwelling/holding). Then guard 2's second window is exempt while the zone is more
      * than progress_band_c below setpoint (guard 1 owns it). Default false = guard 2 unchanged (dwell behaviour). */

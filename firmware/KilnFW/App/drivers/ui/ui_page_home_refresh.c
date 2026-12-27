@@ -510,7 +510,7 @@ void ui_home_refresh_cb(lv_timer_t *timer)
             profile_exec_weak_release_t wr;
             profile_executor_get_weak_release(&wr);
             const bool early_end = ui_page_home_release_reason_is_early_end(wr.reason);
-            fs_text = ui_page_home_finish_short_text(true, true, early_end, fs_buf, sizeof(fs_buf)) > 0;
+            fs_text = ui_page_home_finish_short_text(true, true, early_end, wr.reason == (uint8_t)WZR_PLATEAU_END && (wr.mask & (uint8_t)(wr.mask - 1u)) != 0u, fs_buf, sizeof(fs_buf)) > 0;
             s_cool_lead = early_end ? COOLING_LEAD_SHORT : COOLING_LEAD_TARGET;
             if (fs_text && wr.reason == (uint8_t)WZR_HEATWORK_END) {
                 fs_text = ui_page_home_heatwork_end_text(fs_buf, sizeof(fs_buf)) > 0; /* STALLEND: the cone was reached, so not "check elements" */

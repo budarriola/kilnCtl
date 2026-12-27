@@ -2808,8 +2808,16 @@ static void g4c_setup(thermal_guard_state_t *gs, int zones, bool sensor, thermal
     snprintf(gs->detail, sizeof(gs->detail), "plateau");
     j7w_fill_window(gs, 0.0f, 900.0f, 900.0f); /* guard 1's window: flat, current on every rail second */
 }
+/* NOCTHOT M3: the notice mask of a plateau end. A zone with a current sample: its own bit. A zone that never delivered one: every active driving zone's bit (on/off and monitor-only zones are not elements to check), or its own bit alone when it is the only driving zone. */
+static uint8_t g4c_expect_mask(void)
+{
+    uint8_t all = 0u;
+    for (uint8_t zi = 0; zi < 3u; zi++) if (s_exec.zones[zi].active && !g_stub_zone_is_on_off[zi] && !s_exec.zones[zi].monitor_only) all |= (uint8_t)(1u << zi);
+    if ((s_exec.g4_sample_mask & 0x01u) != 0u || (all & (uint8_t)(all - 1u)) == 0u) return 0x01u;
+    return (uint8_t)(all | 0x01u);
+}
 #define G4C_ENDS(ct, msg) TEST_CHECK(finish_short_plateau_end(0, &gs, (ct), 1020.0f) && s_exec.state == PROFILE_EXEC_DONE && !s_exec.zones[0].faulted && s_exec.fault_reason[0] == '\0' && s_exec.fault_guard == THERMAL_GUARD_TRIP_NONE && \
-                                     s_exec.wzr.reason == WZR_PLATEAU_END && s_exec.wzr.last_mask == 0x01u && s_exec.wzr.rel_e == 1020.0f && s_exec.finish_short_run && !gs.is_tripped && g_relay_release_calls == 1, msg)
+                                     s_exec.wzr.reason == WZR_PLATEAU_END && s_exec.wzr.last_mask == g4c_expect_mask() && s_exec.wzr.rel_e == 1020.0f && s_exec.finish_short_run && !gs.is_tripped && g_relay_release_calls == 1, msg)
 #define G4C_FAULT(ct, msg) TEST_CHECK(!finish_short_plateau_end(0, &gs, (ct), 1020.0f) && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped && !s_exec.finish_short_run && s_exec.wzr.reason == WZR_NONE && g_relay_release_calls == 0, msg)
 /* STALLEND: finish_short_stall_end() ends the run DONE through the plateau end's own record (same dashboard and LCD text), not a fault. */
 /* STALLEND wiring: stallend_exec_tick() builds the driving / valid zone sets from the executor state and ends the run through finish_short_stall_end(). One call = one second. */
@@ -3012,10 +3020,62 @@ static void test_g4climb_executor(void)
     G4C_ENDS(true, "guard 1, one zone, a current sensor showing current in the latest window: finished short");
     g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED);
     G4C_ENDS(true, "guard 1, three zones, a current sensor showing current: finished short");
+    /* NOCTHOT: guard 1 of a zone that never delivered a current sample ends short when the window did not fall and the zone reads 600 C or more (the shape, peers and one-zone testimony tests stay) */
     g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_HEATING_FAILED);
-    G4C_FAULT(false, "guard 1 on a kiln without a current sensor stays a fault (one zone)");
+    G4C_ENDS(false, "guard 1 on a kiln without a current sensor, one zone, flat window at 1020 C: finished short");
     g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_HEATING_FAILED);
-    G4C_FAULT(false, "guard 1 on a kiln without a current sensor stays a fault (three zones)");
+    G4C_ENDS(false, "guard 1 on a kiln without a current sensor, three zones, flat window: finished short");
+    TEST_CHECK(s_exec.wzr.last_mask == 0x07u, "NOCTHOT M3: guard 1 on a three-zone kiln without a current sensor: the notice mask names every driving zone (check the elements of every zone)");
+    {
+        profile_exec_weak_release_t wq;
+        profile_executor_get_weak_release(&wq);
+        TEST_CHECK(wq.reason == (uint8_t)WZR_PLATEAU_END && wq.zone == 0 && wq.mask == 0x07u, "NOCTHOT M3: the status release record carries the plateau end's notice mask (zone 0 first, mask 7)");
+    }
+    for (uint8_t tz = 0; tz < 3u; tz++) { /* NOCTHOT M1: the zone that really tripped is the zone named, with its own reading, whatever the (widened) mask says */
+        profile_exec_weak_release_t wq;
+        g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_HEATING_FAILED);
+        s_exec.zones[tz].actual_c = s_exec.zones[tz].actual_cal_c = 1030.0f + 10.0f * (float)tz;
+        TEST_CHECK(finish_short_plateau_end(tz, &gs, false, 1030.0f + 10.0f * (float)tz) && s_exec.state == PROFILE_EXEC_DONE, "NOCTHOT M1: a plateau end tripped by this zone, no current sensor: finished short");
+        profile_executor_get_weak_release(&wq);
+        TEST_CHECK(wq.reason == (uint8_t)WZR_PLATEAU_END && wq.zone == (int8_t)tz && wq.e == 1030.0f + 10.0f * (float)tz && wq.mask == 0x07u,
+                   "NOCTHOT M1: the status record names the tripping zone (0, 1 and 2) with its own temperature; the mask still lists every zone to check");
+    }
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_HEATING_FAILED); g_stub_zone_is_on_off[2] = true;
+    G4C_ENDS(false, "guard 1, three zones, zone 2 an on/off zone, no current sensor: finished short");
+    TEST_CHECK(s_exec.wzr.last_mask == 0x03u, "NOCTHOT M3: an on/off zone is not an element to check: mask 3");
+    g_stub_zone_is_on_off[2] = false;
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_HEATING_FAILED); g_stub_zone_is_on_off[1] = true; g_stub_zone_is_on_off[2] = true;
+    G4C_ENDS(false, "guard 1, one driving zone and two on/off zones, no current sensor: finished short");
+    TEST_CHECK(s_exec.wzr.last_mask == 0x01u, "NOCTHOT M3: a single driving zone names only itself (mask 1)");
+    g_stub_zone_is_on_off[1] = false; g_stub_zone_is_on_off[2] = false;
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED);
+    G4C_ENDS(true, "guard 1, three zones, current sensors: finished short");
+    TEST_CHECK(s_exec.wzr.last_mask == 0x01u, "NOCTHOT M3: with current sensors the notice names the tripping zone only (mask 1)");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_HEATING_FAILED); j7w_fill_window(&gs, 0.0f, 0.0f, 900.0f);
+    G4C_ENDS(false, "guard 1 without a sensor: no current seconds in the window are asked");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_HEATING_FAILED); s_exec.zones[0].actual_c = 600.0f;
+    TEST_CHECK(plateau_trip_ok(0, &gs, false), "guard 1 without a sensor: exactly 600 C is accepted by the trip test");
+    s_exec.zones[0].actual_c = 599.9f;
+    TEST_CHECK(!plateau_trip_ok(0, &gs, false), "guard 1 without a sensor: 599.9 C is not");
+    s_exec.zones[0].actual_c = NAN;
+    TEST_CHECK(!plateau_trip_ok(0, &gs, false), "guard 1 without a sensor: no valid reading is not");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_HEATING_FAILED); j7w_fill_window(&gs, -2.0f, 0.0f, 900.0f);
+    G4C_FAULT(false, "guard 1 without a sensor and a falling window: a fault");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_HEATING_FAILED); gs.progress_window_duty_s = 0.0f;
+    G4C_FAULT(false, "guard 1 without a sensor and no duty seconds in the window: a fault");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_HEATING_FAILED); s_exec.zones[1].actual_c = 850.0f;
+    G4C_FAULT(false, "guard 1 without a sensor and a valid peer 170 C below: a fault");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_HEATING_FAILED); s_exec.zones[2].rt_active = true;
+    G4C_FAULT(false, "guard 1 without a sensor and a peer in thermocouple ride-through: a fault");
+    g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_HEATING_FAILED); g4c_fill(0, g4c_frozen);
+    G4C_FAULT(false, "guard 1 without a sensor and a reading that stopped abruptly: a fault");
+    g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_HEATING_FAILED); j7w_feed(1198.0f, 0.0f, 300);
+    G4C_FAULT(false, "guard 1 without a sensor, one zone, a usable J7 at the target (the zone thermocouple slid low): a fault");
+    memset(g_stub_thermo_mask, 0, sizeof(g_stub_thermo_mask));
+    g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_HEATING_FAILED); s_exec.g4_sample_mask = 0x01u;
+    G4C_FAULT(false, "guard 1 with a sensor that delivered samples and is silent on the trip tick (a dead element, or a sensor gone silent): a fault");
+    g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_HEATING_FAILED); s_exec.g4_sample_mask = 0x01u;
+    G4C_FAULT(true, "guard 1 with a sensor that delivered samples but never showed current on a usable tick: a fault");
     g4c_setup(&gs, 1, true, THERMAL_GUARD_TRIP_HEATING_FAILED); s_exec.g4_oncur_age_s[0] = 8.0f;
     G4C_FAULT(true, "guard 1 with a dead element (current gone 8 relay-on seconds before the trip, one zone): a fault");
     g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); s_exec.g4_oncur_age_s[0] = 8.0f;
@@ -12867,6 +12927,151 @@ static void test_g4climb_duty_cycle_age(void)
     TEST_CHECK(s_exec.g4_sample_mask == 0x02u, "a fresh at_g3 phase clears the phase zone's sample bit and only that one");
     g3_wiring_done();
 }
+/* NOCTHOT: the executor side. guard3_fill_input() sets thermal_guard_input_t.g1_no_ct for a zone that never delivered a usable current sample this run, and counts the hold-off seconds (at the rail, at or above 600 C,
+ * RUNNING); the count is capped at EXEC_NOCTHOT_LIMIT_S and cleared with the other per-run state. */
+static float nh_tick(float meas_c, float duty, float dt_s, bool *no_ct)
+{
+    bool exempt[MAX31856_CHANNEL_COUNT] = { false };
+    thermal_guard_input_t gin;
+    memset(&gin, 0, sizeof(gin));
+    gin.commanded_duty = duty;
+    gin.measurement_c = meas_c;
+    guard3_ct_refresh();
+    guard3_fill_input(&gin, 0, meas_c, dt_s, exempt);
+    *no_ct = gin.g1_no_ct;
+    return s_exec.g1nc_s[0];
+}
+static void test_nocthot_executor(void)
+{
+    TEST_SECTION("NOCTHOT: the never-sampled latch, the hold-off count and its limit (through guard3_fill_input and the real run calls)");
+    TEST_CHECK(EXEC_NOCTHOT_LIMIT_H == 30.0f && EXEC_NOCTHOT_LIMIT_S == 108000.0f && EXEC_NOCTHOT_PEER_DUTY == 0.90f && EXEC_NOCTHOT_DUTY_TAU_S == 900.0f,
+               "NOCTHOT L1/M4: the owner-ruled constants: a 30 h hold-off limit (20 h ended healthy cone 10 firings short), highest peer at 0.90, mean over 900 s");
+    bool nc = false;
+    ctn_setup(7.6f, 14.0f);
+    profile_executor_ncn_run_start();
+    g3_link(true, 60000u, 14.0f, 0.0f, 0.0f); /* a link that never delivers a usable sample */
+    s_exec.state = PROFILE_EXEC_RUNNING; s_exec.at_run = false;
+    s_exec.zones[1].active = true; s_exec.zones[1].duty = 1.0f; s_exec.g1nc_od[0] = 1.0f; /* H1: a peer at full power, the running mean of its duty already at 1 (a whole kiln at its limit) */
+    s_exec.zones[0].heater_state.relay_on = true;
+    float c = 0.0f;
+    for (int i = 0; i < 100; i++) c = nh_tick(900.0f, 1.0f, 1.0f, &nc);
+    TEST_CHECK(nc && (s_exec.g4_sample_mask & 1u) == 0u && c == 100.0f, "a zone with no usable sample at the rail and 900 C: g1_no_ct set, 100 hold-off seconds counted");
+    c = nh_tick(599.0f, 1.0f, 1.0f, &nc);
+    TEST_CHECK(nc && c == 100.0f, "below 600 C the flag stays set but no second is counted");
+    c = nh_tick(900.0f, 0.84f, 1.0f, &nc);
+    TEST_CHECK(nc && c == 100.0f, "duty 0.84 (not at the rail): no second counted");
+    c = nh_tick(900.0f, 0.85f, 1.0f, &nc);
+    TEST_CHECK(nc && c == 101.0f, "duty 0.85: counted");
+    s_exec.state = PROFILE_EXEC_PAUSED;
+    c = nh_tick(900.0f, 1.0f, 1.0f, &nc);
+    TEST_CHECK(nc && c == 101.0f, "paused: nothing counted");
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    /* the limit edges */
+    s_exec.g1nc_s[0] = EXEC_NOCTHOT_LIMIT_S - 1.5f;
+    c = nh_tick(900.0f, 1.0f, 1.0f, &nc);
+    TEST_CHECK(nc && c == EXEC_NOCTHOT_LIMIT_S - 0.5f, "0.5 s before the limit after this tick: still held off");
+    c = nh_tick(900.0f, 1.0f, 1.0f, &nc);
+    TEST_CHECK(!nc && c == EXEC_NOCTHOT_LIMIT_S + 0.5f, "the tick that crosses the limit: the relief is over (guard 1 judges as before)");
+    c = nh_tick(900.0f, 1.0f, 1.0f, &nc);
+    TEST_CHECK(!nc && c == EXEC_NOCTHOT_LIMIT_S + 0.5f, "past the limit: the count stops, the flag stays clear");
+    s_exec.g1nc_s[0] = EXEC_NOCTHOT_LIMIT_S;
+    c = nh_tick(900.0f, 1.0f, 1.0f, &nc);
+    TEST_CHECK(!nc, "exactly at the limit: no relief");
+    /* NOCTHOT H1: the relief needs the zone's peers near full power, judged on their running mean (time constant EXEC_NOCTHOT_DUTY_TAU_S), not on one tick */
+    {
+        thermal_guard_input_t gq;
+        bool ex2[MAX31856_CHANNEL_COUNT] = { false };
+        s_exec.g1nc_s[0] = 0.0f; s_exec.g1nc_od[0] = 1.0f; s_exec.zones[1].duty = 0.0f;
+        c = nh_tick(900.0f, 1.0f, 1.0f, &nc);
+        TEST_CHECK(nc, "H1: ONE tick with the peer at zero duty does not drop the relief (a mean, not a tick)");
+        s_exec.g1nc_od[0] = 1.0f; s_exec.zones[1].duty = 0.5f;
+        int t_drop = -1;
+        for (int i = 1; i <= 3000 && t_drop < 0; i++) { nc = false; c = nh_tick(900.0f, 1.0f, 1.0f, &nc); if (!nc) t_drop = i; }
+        TEST_CHECK(t_drop > 150 && t_drop < 600, "H1: peers throttled at half duty: the relief drops after the running mean passed under the limit (about 3 to 10 min), not at once");
+        TEST_CHECK(s_exec.g1nc_od[0] < EXEC_NOCTHOT_PEER_DUTY && s_exec.g1nc_od[0] > 0.5f, "H1: the mean at the drop is just under the limit");
+        s_exec.g1nc_od[0] = EXEC_NOCTHOT_PEER_DUTY; s_exec.zones[1].duty = EXEC_NOCTHOT_PEER_DUTY;
+        c = nh_tick(900.0f, 1.0f, 1.0f, &nc);
+        TEST_CHECK(nc, "H1: a mean exactly at the limit is relieved (>=)");
+        s_exec.g1nc_od[0] = EXEC_NOCTHOT_PEER_DUTY - 0.02f; s_exec.zones[1].duty = EXEC_NOCTHOT_PEER_DUTY - 0.02f;
+        c = nh_tick(900.0f, 1.0f, 1.0f, &nc);
+        TEST_CHECK(!nc, "H1: a mean under the limit is not relieved");
+        /* NOCTHOT M4: the gate reads the HIGHEST peer, not the mean of the peers (a healthy outer zone beside a middle zone that balances at 0.7) */
+        s_exec.zones[2].active = true; s_exec.g1nc_s[0] = 0.0f;
+        s_exec.zones[1].duty = 0.95f; s_exec.zones[2].duty = 0.50f; s_exec.g1nc_od[0] = 0.95f;
+        c = nh_tick(900.0f, 1.0f, 1.0f, &nc);
+        TEST_CHECK(nc, "M4: peers at 0.95 and 0.50 (mean 0.725): the highest peer is at the limit, relieved");
+        s_exec.zones[1].duty = 0.85f; s_exec.zones[2].duty = 0.85f; s_exec.g1nc_od[0] = 0.85f;
+        c = nh_tick(900.0f, 1.0f, 1.0f, &nc);
+        TEST_CHECK(!nc, "M4: both peers at 0.85 (the old limit): not relieved, the highest peer is under 0.90");
+        s_exec.g1nc_od[0] = 0.0f; s_exec.zones[1].duty = 1.0f; s_exec.zones[2].duty = 0.0f;
+        for (int i = 0; i < 4000; i++) c = nh_tick(900.0f, 1.0f, 1.0f, &nc);
+        TEST_CHECK(nc && s_exec.g1nc_od[0] > 0.98f, "M4: one peer at full power and one off: the running mean of the highest peer converges to 1 (a mean per zone, from 0 at the start)");
+        s_exec.zones[2].active = false; s_exec.zones[2].duty = 0.0f; s_exec.g1nc_s[0] = 0.0f;
+        /* a zone WITH a usable sample keeps today's rule: no peers condition, no skipped clause */
+        s_exec.g4_sample_mask = 1u; s_exec.zones[1].duty = 0.4f; s_exec.g1nc_od[0] = 0.4f;
+        memset(&gq, 0, sizeof(gq)); gq.commanded_duty = 1.0f; gq.measurement_c = 900.0f; guard3_ct_refresh(); guard3_fill_input(&gq, 0, 900.0f, 1.0f, ex2);
+        TEST_CHECK(!gq.g1_peers_low && !gq.g1_no_ct, "H1: a zone with a current sample and throttling peers keeps today's rule (the relief of a weak element with a sensor is not gated)");
+        s_exec.at_run = true;
+        memset(&gq, 0, sizeof(gq)); gq.commanded_duty = 1.0f; gq.measurement_c = 900.0f; guard3_ct_refresh(); guard3_fill_input(&gq, 0, 900.0f, 1.0f, ex2);
+        TEST_CHECK(!gq.g1_peers_low && !gq.g1_no_ct, "H1: an autotune run never gets the gate");
+        /* the guard input flags of a never-sampled zone: peers at full power = held off, throttling peers or a used-up limit = g1_peers_low */
+        s_exec.at_run = false; s_exec.g4_sample_mask = 0u; s_exec.zones[1].duty = 1.0f; s_exec.g1nc_od[0] = 1.0f; s_exec.g1nc_s[0] = 0.0f;
+        memset(&gq, 0, sizeof(gq)); gq.commanded_duty = 1.0f; gq.measurement_c = 900.0f; guard3_ct_refresh(); guard3_fill_input(&gq, 0, 900.0f, 1.0f, ex2);
+        TEST_CHECK(gq.g1_no_ct && !gq.g1_peers_low, "H1: never-sampled zone, peers at full power: the relief is held off (g1_no_ct), g1_peers_low clear");
+        s_exec.zones[1].duty = 0.4f; s_exec.g1nc_od[0] = 0.4f;
+        memset(&gq, 0, sizeof(gq)); gq.commanded_duty = 1.0f; gq.measurement_c = 900.0f; guard3_ct_refresh(); guard3_fill_input(&gq, 0, 900.0f, 1.0f, ex2);
+        TEST_CHECK(!gq.g1_no_ct && gq.g1_peers_low, "H1: never-sampled zone, throttling peers: no relief, g1_peers_low set (guard 1 judges as on dev)");
+        s_exec.zones[1].duty = 1.0f; s_exec.g1nc_od[0] = 1.0f; s_exec.g1nc_s[0] = EXEC_NOCTHOT_LIMIT_S;
+        memset(&gq, 0, sizeof(gq)); gq.commanded_duty = 1.0f; gq.measurement_c = 900.0f; guard3_ct_refresh(); guard3_fill_input(&gq, 0, 900.0f, 1.0f, ex2);
+        TEST_CHECK(!gq.g1_no_ct && gq.g1_peers_low, "H1: never-sampled zone with the limit used up: no relief, g1_peers_low set");
+        s_exec.at_run = false; s_exec.g4_sample_mask = 0u; s_exec.zones[1].duty = 1.0f; s_exec.g1nc_od[0] = 1.0f; s_exec.g1nc_s[0] = EXEC_NOCTHOT_LIMIT_S;
+    }
+    /* pause and resume through the real calls keep the count and the latch */
+    {
+        thermal_guard_state_t pgs;
+        g3_wiring_done(); /* the link stubs back to their defaults: resume needs a positively up safety link */
+        se_exec_setup(&pgs); /* a RUNNING ramp as the STALLEND pause test builds it */
+        s_exec.lock = xSemaphoreCreateMutex();
+        s_exec.g4_sample_mask = 0u; s_exec.g1nc_s[0] = 1234.0f;
+        const bool pz = profile_executor_pause(); TEST_CHECK(pz && s_exec.state == PROFILE_EXEC_PAUSED, "nocthot: pause from RUNNING");
+        const bool rz = profile_executor_resume(); TEST_CHECK(rz && s_exec.state == PROFILE_EXEC_RUNNING, "nocthot: resume from PAUSED");
+        TEST_CHECK(s_exec.g1nc_s[0] == 1234.0f && s_exec.g4_sample_mask == 0u, "pause and resume keep the hold-off count and the latch");
+        s_exec.g1nc_s[0] = 0.0f;
+    }
+    /* a second firing: run start clears the count and the sample latch */
+    s_exec.g4_sample_mask = 0x07u;
+    s_exec.g1nc_s[0] = s_exec.g1nc_s[1] = s_exec.g1nc_s[2] = 7777.0f; /* a first firing's counts: the run start must clear every zone */
+    s_exec.g1nc_od[0] = s_exec.g1nc_od[1] = s_exec.g1nc_od[2] = 0.7f; /* and its peers' means */
+    profile_executor_ncn_run_start();
+    TEST_CHECK(s_exec.g1nc_s[0] == 0.0f && s_exec.g1nc_s[1] == 0.0f && s_exec.g1nc_s[2] == 0.0f && s_exec.g4_sample_mask == 0u, "run start clears the count and the latch for every zone (a second firing starts fresh)");
+    TEST_CHECK(s_exec.g1nc_od[0] == 0.0f && s_exec.g1nc_od[1] == 0.0f && s_exec.g1nc_od[2] == 0.0f, "run start clears the peers' mean of every zone");
+    s_exec.g1nc_s[0] = s_exec.g1nc_s[1] = 55.0f; s_exec.g1nc_od[0] = 0.9f;
+    profile_executor_at_g3_phase_begin(0x01, true);
+    TEST_CHECK(s_exec.g1nc_s[0] == 55.0f, "a carry hand-over keeps the count");
+    profile_executor_at_g3_phase_begin(0x01, false);
+    TEST_CHECK(s_exec.g1nc_s[0] == 0.0f && s_exec.g1nc_s[1] == 55.0f && s_exec.g1nc_od[0] == 0.0f, "a fresh at_g3 phase clears the phase zone's count and mean and only that zone's");
+    /* an autotune run never gets the relief */
+    s_exec.at_run = true;
+    c = nh_tick(900.0f, 1.0f, 1.0f, &nc);
+    TEST_CHECK(!nc && c == 0.0f, "an autotune run (at_run): no relief, nothing counted");
+    s_exec.at_run = false;
+    /* a sensor that delivers a sample is never 'never', also after it goes silent */
+    ctn_setup(7.6f, 14.0f);
+    profile_executor_ncn_run_start();
+    s_exec.zones[0].heater_state.relay_on = true;
+    g3_link(true, 500u, 14.0f, 0.0f, 0.0f);
+    c = nh_tick(900.0f, 1.0f, 1.0f, &nc);
+    TEST_CHECK(!nc && c == 0.0f && (s_exec.g4_sample_mask & 1u) != 0u, "a zone whose sensor delivered a sample: no relief, nothing counted");
+    g3_link(true, 60000u, 14.0f, 0.0f, 0.0f); /* the sensor goes silent */
+    for (int i = 0; i < 50; i++) c = nh_tick(900.0f, 1.0f, 1.0f, &nc);
+    TEST_CHECK(!nc && c == 0.0f && (s_exec.g4_sample_mask & 1u) != 0u, "a sensor that delivered samples and then went silent is not 'never': no relief");
+    ctn_setup(7.6f, 0.0f);
+    profile_executor_ncn_run_start();
+    s_exec.zones[0].heater_state.relay_on = true;
+    for (int i = 0; i < 20; i++) c = nh_tick(900.0f, 1.0f, 1.0f, &nc);
+    TEST_CHECK(!nc && (s_exec.g4_sample_mask & 1u) != 0u, "a fresh sensor that reads 0 A (a dead element): samples delivered, no relief");
+    g3_wiring_done();
+}
 static void test_ct_norm_drift_notice(void)
 {
     TEST_SECTION("ctnormdrift: stored normal_current_a vs the zone's own CT, notice after 60 s of on-time, advice only");
@@ -16389,6 +16594,8 @@ static void test_stallend_goal_reached_wiring(void)
         const bool ended = se_exec_run(12000.0f, ok);
         TEST_CHECK(ended && s_exec.state == PROFILE_EXEC_DONE && s_exec.finish_short_run && !s_exec.zones[0].faulted && s_exec.fault_reason[0] == '\0', "the firing ended finished short, not a fault, within the first window and a half");
         TEST_CHECK(s_exec.wzr.reason == (pass == 0 ? WZR_HEATWORK_END : WZR_PLATEAU_END), pass == 0 ? "at the goal: reason heatwork_end (the cone was reached)" : "short of the goal: reason plateau_end");
+        TEST_CHECK(s_exec.wzr.end_z1 >= 1u && (s_exec.wzr.last_mask & (uint8_t)(1u << (s_exec.wzr.end_z1 - 1u))) != 0u && s_exec.wzr.last_mask == (pass == 1 ? 0x07u : (uint8_t)(1u << (s_exec.wzr.end_z1 - 1u))),
+                   "NOCTHOT L3: a stall end names the zone that stalled; a stall short of the goal on a kiln without a current sample (the stub link delivers none) has every driving zone in the notice mask (check every zone); at the goal that zone alone");
     }
 }
 
@@ -25151,6 +25358,7 @@ void run_test_profile_executor_prestart(void)
     test_g3planrise_neighbours_wiring();
     test_g4_oncur_age_counter();
     test_g4climb_duty_cycle_age();
+    test_nocthot_executor();
     test_g4ct_mask_clears();
     test_tcdrop_delta_sources();
     test_d71_review_fixes();

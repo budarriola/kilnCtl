@@ -97,6 +97,7 @@ typedef struct {
     float rel_held_s;
     uint8_t rel_mask;     // every zone released so far (one-way for the run)
     uint8_t last_mask;    // zones of the LATEST release (reason, E, S and held time describe this one)
+    uint8_t end_z1;       // NOCTHOT M1: zone + 1 of the zone that really tripped a plateau or stall end (0 = none); rel_e is that zone's reading. last_mask may name more zones (the elements to check)
     uint8_t n_rel;        // number of release events (a later weak zone is evaluated on its own)
     int16_t short_c[WZR_MAX_ZONES]; // WZNOTE (display only, nothing in control reads it): each released zone's shortfall at its release = commanded setpoint minus the reading the dashboard shows (actual_c less the lag lead), whole C, clamped >= 0; valid where rel_mask has the bit
     uint16_t held_min_z[WZR_MAX_ZONES]; // WZNOTE (display only): how long the firing had been waiting (the shared hold-back clock since the last release) when it released the zone, whole minutes (saturating)

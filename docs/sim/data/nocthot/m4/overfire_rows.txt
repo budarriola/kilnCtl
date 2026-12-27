@@ -1,0 +1,7 @@
+Traceback (most recent call last):
+  File "C:\wt\nocthot_m4_scratch\of.py", line 5, in <module>
+    base=c.load('res_base_%s.csv'%s); bef=c.load('res_before_%s.csv'%s); aft=c.load('res_after_%s.csv'%s)
+  File "C:\wt/nocthot_zg7eus/docs/sim/data/nocthot/scripts\m4_cmp.py", line 5, in load
+    def load(p): return {r['key'].rstrip('_'): r for r in csv.DictReader(open(p))}
+                                                                         ~~~~^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'res_base_slide120.csv'

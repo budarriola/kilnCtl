@@ -2553,6 +2553,8 @@ typedef struct {
     bool have_sp;          /* hand the peers' setpoints to the guard */
     float peer1_sp, peer2_sp;
     float thr_g4, thr_weld;
+    bool peers_low;        /* NOCTHOT H1: the executor says the peers are throttling (thermal_guard_input_t.g1_peers_low) */
+    bool no_ct;            /* NOCTHOT: the executor says this zone never delivered a usable current sample (thermal_guard_input_t.g1_no_ct) */
 } g1ct_opt_t;
 
 static g1ct_opt_t g1ct_base(void)
@@ -2587,6 +2589,8 @@ static int g1ct_go(const g1ct_opt_t *o, int nticks)
         peers[0] = in.measurement_c;
         in.commanded_duty = (o->duty_off_from > 0 && i >= o->duty_off_from && i <= o->duty_off_to) ? 0.0f : o->duty;
         in.ct_evidence = o->ct_evidence;
+        in.g1_no_ct = o->no_ct;
+        in.g1_peers_low = o->peers_low;
         in.ct_current_a = (i <= o->ct_ticks && i >= o->ct_from) ? o->cur_a : 0.0f;
         if (thermal_guard_tick(&s, &cfg, &in)) return s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED ? i : -2;
     }
@@ -2703,6 +2707,34 @@ static void test_g1ct(void)
         const int t = g1ct_go(&o, 200);
         TEST_CHECK(t > 0 && t <= 75, "g1ct MED-3: a window restarted after a duty gap starts with zero CT seconds (trips in the first new window)");
     }
+    /* NOCTHOT (docs/sim/NOCTHOT_STUDY.md): a zone that never delivered a current sample skips only the current clause; every other clause (600 C, not falling, peers, G-P, the window at the rail) stays. */
+    o = base; o.ct_evidence = false; o.cur_a = 0.0f; o.no_ct = true;
+    TEST_CHECK(g1ct_go(&o, 200) == -1, "NOCTHOT: a never-sampled zone at the rail with a peer within 35 C is relieved without a current reading");
+    o.no_ct = false;
+    TEST_CHECK(g1ct_go(&o, 200) > 0, "NOCTHOT control: the same zone without the flag trips (today's rule)");
+    o = base; o.ct_evidence = true; o.cur_a = 0.0f; o.no_ct = false;
+    TEST_CHECK(g1ct_go(&o, 200) > 0, "NOCTHOT: a zone whose sensor delivered samples (0 A, a dead element) keeps the fault");
+    o = base; o.ct_evidence = false; o.no_ct = true; o.meas_c = 599.0f; o.peer1_c = 610.0f; o.peer1_sp = 620.0f; o.peer2_c = 650.0f; o.peer2_sp = 650.0f;
+    TEST_CHECK(g1ct_go(&o, 200) > 0, "NOCTHOT: the 600 C floor stays (599 C trips)");
+    o.meas_c = 600.0f;
+    TEST_CHECK(g1ct_go(&o, 200) == -1, "NOCTHOT: exactly 600 C is relieved");
+    o = base; o.ct_evidence = false; o.no_ct = true; o.fall_per_tick = -0.01f;
+    TEST_CHECK(g1ct_go(&o, 200) > 0, "NOCTHOT: a falling window (-0.6 C/min) stays a fault");
+    o = base; o.ct_evidence = false; o.no_ct = true; o.npeer = 1;
+    TEST_CHECK(g1ct_go(&o, 200) > 0, "NOCTHOT: no peer (a one-zone kiln) is not corroborated here, the plateau end decides");
+    o = base; o.ct_evidence = false; o.no_ct = true; o.peer1_c = 735.1f;
+    TEST_CHECK(g1ct_go(&o, 200) > 0, "NOCTHOT: peers more than 35 C away (and 50 C from the nearer): no relief");
+    o = base; o.ct_evidence = false; o.no_ct = true; o.peer1_c = 720.0f; o.peer1_sp = 712.0f;
+    TEST_CHECK(g1ct_go(&o, 200) > 0, "NOCTHOT: a peer 8 C over its own setpoint denies the relief (G-P)");
+    /* NOCTHOT H1: the relief only holds while the kiln is near its limit: peers throttling (g1_peers_low) refuse it, with or without the current clause */
+    o = base; o.ct_evidence = false; o.cur_a = 0.0f; o.no_ct = true; o.peers_low = true;
+    TEST_CHECK(g1ct_go(&o, 200) > 0, "NOCTHOT H1: a never-sampled zone with throttling peers is not relieved (a low-reading thermocouple makes its zone run alone)");
+    o.peers_low = false;
+    TEST_CHECK(g1ct_go(&o, 200) == -1, "NOCTHOT H1 control: the same zone with the peers at full power is relieved (a whole weak kiln)");
+    o = base; o.peers_low = true;
+    TEST_CHECK(g1ct_go(&o, 200) > 0, "NOCTHOT H1: a zone WITH a current sensor reading on-current and throttling peers is not relieved either (the same hole on dev)");
+    o.peers_low = false;
+    TEST_CHECK(g1ct_go(&o, 200) == -1, "NOCTHOT H1 control: a zone with a current sensor and peers at full power is relieved as before");
 }
 
 /* G3PLANRISE: a zone without a stored model (full_power_rate 0), a real setpoint and a neighbour that follows the plan may rise as much as the plan asked while its heat is

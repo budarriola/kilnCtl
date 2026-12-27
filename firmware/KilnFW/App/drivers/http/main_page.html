@@ -3776,6 +3776,8 @@ function plateauEndNoticeHtml(st) {
   var w = st && st.weak_release;
   if (!w || w.reason !== 'plateau_end' || st.state !== 'done' || typeof w.zone !== 'number' || w.zone < 0) return '';
   var at = (typeof w.e === 'number' && w.e >= 0) ? ' at ' + window.kcUnit.fmt(w.e, 0, 'abs') : '';
+  var all = typeof w.mask === 'number' && (w.mask & (w.mask - 1)) !== 0; // NOCTHOT M3: no current sensor tells which element is at fault: the elements of every zone are to be checked
+  if (all) return '<div class="row kc-live-value">' + zoneName(w.zone) + ' was the first zone to stop climbing' + at + ' at full power, so the firing ended early as finished short instead of a fault. Heat is off. Without a current sensor the zone cannot be told apart: check the elements of every zone first. A thermocouple that reads low gives the same picture, and then the ware can be over-fired, so also check the thermocouples and the ware or witness cones before firing again.</div>';
   return '<div class="row kc-live-value">' + zoneName(w.zone) + ' could not climb further' + at + ' at full power, so the firing ended early as finished short instead of a fault. Heat is off. Check the elements first. A thermocouple that reads low gives the same picture, and then the ware can be over-fired, so also check the thermocouples and the ware or witness cones before firing again.</div>';
 }
 // STALLEND (docs/sim/STALLEND_STUDY.md): the ramp stopped climbing at full power under the ramp lock, but every driving zone already had the heat work of the firing cone (98 percent of the plan's heat work to the end of the hold): the cone was reached, the peak temperature was not.

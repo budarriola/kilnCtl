@@ -1,0 +1,5 @@
+set ct: rows base 48 before 48 after 48
+  base                   DONE 20 FAULT 8 SHORT 19 UNFIN 1 | over-fire rows (above +0.35 cone and hotter than base): 0 (worst +0.00 ); any row above +0.35: 12
+  before (mean 0.85)     DONE 20 FAULT 8 SHORT 19 UNFIN 1 | over-fire rows (above +0.35 cone and hotter than base): 0 (worst +0.00 ); any row above +0.35: 12
+  after (highest 0.90)   DONE 20 FAULT 8 SHORT 19 UNFIN 1 | over-fire rows (above +0.35 cone and hotter than base): 0 (worst +0.00 ); any row above +0.35: 12
+  rows that differ after vs before: 0

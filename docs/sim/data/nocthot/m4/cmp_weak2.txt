@@ -1,0 +1,5 @@
+set weak2: rows base 24 before 24 after 24
+  base                   DONE 14 FAULT 10 | over-fire rows (above +0.35 cone and hotter than base): 0 (worst +0.00 ); any row above +0.35: 0
+  before (mean 0.85)     DONE 14 FAULT 6 SHORT 4 | over-fire rows (above +0.35 cone and hotter than base): 0 (worst +0.00 ); any row above +0.35: 0
+  after (highest 0.90)   DONE 14 FAULT 6 SHORT 4 | over-fire rows (above +0.35 cone and hotter than base): 0 (worst +0.00 ); any row above +0.35: 0
+  rows that differ after vs before: 0

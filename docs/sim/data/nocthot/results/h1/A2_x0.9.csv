@@ -1,0 +1,19 @@
+key,plant,cone,ct,pwr,weak,fault,at,zone,state,detail,tripzone,end_h,cone_bmt,peakS
+s6h_04_0___nstuck_700_0,s6h,04,0,,,nstuck,700,0,FAULT,guard 1 (G1 heating failed),0,6.848,-17.10/-17.99/-18.00,749/729/729
+s6h_04_0___slide0.1_700_0,s6h,04,0,,,slide0.1,700,0,DONE,,,14.836,+1.77/+0.02/+0.03,1096/1049/1051
+s6h_04_0___slide0.3_700_0,s6h,04,0,,,slide0.3,700,0,FAULT,guard 1 (G1 heating failed),0,8.182,-10.09/-10.05/-10.05,859/857/857
+s6h_04_0___nstuck_850_0,s6h,04,0,,,nstuck,850,0,FAULT,guard 1 (G1 heating failed),0,8.216,-9.67/-9.99/-10.02,870/860/860
+s6h_04_0___slide0.1_850_0,s6h,04,0,,,slide0.1,850,0,DONE,,,14.810,+1.48/-0.01/-0.02,1088/1051/1050
+s6h_04_0___slide0.3_850_0,s6h,04,0,,,slide0.3,850,0,DONE,,,17.033,+5.31/+0.14/-0.01,1197/1052/1046
+s6h_04_0___nstuck_1000_0,s6h,04,0,,,nstuck,1000,0,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,12.242,-1.93/-2.47/-2.34,1024/1003/1006
+s6h_04_0___slide0.1_1000_0,s6h,04,0,,,slide0.1,1000,0,DONE,,,14.894,+0.52/+0.03/+0.07,1066/1051/1051
+s6h_04_0___slide0.3_1000_0,s6h,04,0,,,slide0.3,1000,0,DONE,,,15.472,+1.97/+0.03/-0.02,1106/1048/1046
+s6h_6_0___nstuck_700_0,s6h,6,0,,,nstuck,700,0,FAULT,guard 1 (G1 heating failed),0,4.915,-46.70/-47.63/-47.63,741/728/727
+s6h_6_0___slide0.1_700_0,s6h,6,0,,,slide0.1,700,0,FAULT,guard 1 (G1 heating failed),0,8.862,-13.69/-13.46/-13.47,1038/1039/1039
+s6h_6_0___slide0.3_700_0,s6h,6,0,,,slide0.3,700,0,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,7.415,-21.52/-23.18/-23.19,953/933/933
+s6h_6_0___nstuck_850_0,s6h,6,0,,,nstuck,850,0,FAULT,guard 1 (G1 heating failed),0,6.651,-31.08/-31.63/-31.47,866/852/856
+s6h_6_0___slide0.1_850_0,s6h,6,0,,,slide0.1,850,0,FAULT,guard 1 (G1 heating failed),0,20.746,+2.52/-2.52/-2.61,1235/1154/1157
+s6h_6_0___slide0.3_850_0,s6h,6,0,,,slide0.3,850,0,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,13.779,-3.43/-10.37/-11.60,1159/1052/1046
+s6h_6_0___nstuck_1000_0,s6h,6,0,,,nstuck,1000,0,FAULT,guard 1 (G1 heating failed),0,11.837,-14.53/-15.29/-15.31,1030/1005/1004
+s6h_6_0___slide0.1_1000_0,s6h,6,0,,,slide0.1,1000,0,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,20.997,+0.62/-2.70/-2.56,1210/1158/1159
+s6h_6_0___slide0.3_1000_0,s6h,6,0,,,slide0.3,1000,0,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,20.611,+6.47/-2.66/-2.70,1312/1161/1158

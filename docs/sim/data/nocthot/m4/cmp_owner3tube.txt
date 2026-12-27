@@ -1,0 +1,5 @@
+set owner3tube: rows base 60 before 60 after 60
+  base                   DONE 24 FAULT 36 | over-fire rows (above +0.35 cone and hotter than base): 0 (worst +0.00 ); any row above +0.35: 24
+  before (mean 0.85)     DONE 24 FAULT 36 | over-fire rows (above +0.35 cone and hotter than base): 0 (worst +0.00 ); any row above +0.35: 24
+  after (highest 0.90)   DONE 24 FAULT 36 | over-fire rows (above +0.35 cone and hotter than base): 0 (worst +0.00 ); any row above +0.35: 24
+  rows that differ after vs before: 0

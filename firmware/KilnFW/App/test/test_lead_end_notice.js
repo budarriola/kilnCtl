@@ -68,6 +68,13 @@ check(pe(pw('done', 'plateau_end', 1, -1)).indexOf('could not climb further at f
 check(pe(pw('faulted', 'plateau_end', 1, 1052)) === '' && pe(pw('running', 'plateau_end', 1, 1052)) === '' && pe(pw('done', 'drift_end', 1, 1052)) === '' && pe(pw('done', 'plateau_end', -1, 1052)) === '' && pe({ state: 'done' }) === '',
       'G4CLIMB: only a done firing with reason plateau_end and a zone');
 check(d(pw('done', 'plateau_end', 1, 1052)) === '' && j(pw('done', 'plateau_end', 1, 1052)) === '' && f(pw('done', 'plateau_end', 1, 1052)) === '', 'G4CLIMB: the other end notices do not claim a plateau_end');
+// NOCTHOT M3: no current sensor tells which element is at fault (the release mask names several zones): no single zone is blamed, the elements of every zone are to be checked.
+const pm = (mask) => ({ state: 'done', weak_release: { zone: 0, mask: mask, reason: 'plateau_end', held_min: 0, e: 1052.4, s: -1 } });
+h = pe(pm(7));
+check(h.indexOf('check the elements of every zone') >= 0 && h.indexOf('could not climb further') < 0 && h.indexOf('Heat is off.') >= 0 && h.indexOf('finished short instead of a fault') >= 0 && h.indexOf('1052 C abs') >= 0 && h.indexOf('check the thermocouples and the ware or witness cones') >= 0,
+      'NOCTHOT M3: a plateau end whose mask names several zones says to check the elements of every zone, names no single zone as the one that could not climb');
+check(pe(pm(1)).indexOf('could not climb further') >= 0 && pe(pm(1)).indexOf('every zone') < 0 && pe(pm(2)).indexOf('every zone') < 0 && pe(pm(0)).indexOf('every zone') < 0, 'NOCTHOT M3: one zone or no mask: the notice names the zone as before');
+check(pe(pm(5)).indexOf('check the elements of every zone') >= 0, 'NOCTHOT M3: any mask with more than one bit counts (5 = zones 1 and 3)');
 const a6 = SRC.indexOf('function heatworkEndNoticeHtml(st) {');
 if (a6 < 0) throw new Error('heatworkEndNoticeHtml not found');
 vm.runInContext(SRC.slice(a6, SRC.indexOf('\n}\n', a6) + 2), ctx);

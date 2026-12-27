@@ -1,0 +1,13 @@
+set owner3b: rows base 30 before 30 after 30
+  base                   FAULT 30 | over-fire rows (above +0.35 cone and hotter than base): 0 (worst +0.00 ); any row above +0.35: 0
+  before (mean 0.85)     FAULT 19 SHORT 11 | over-fire rows (above +0.35 cone and hotter than base): 0 (worst +0.00 ); any row above +0.35: 0
+  after (highest 0.90)   FAULT 20 SHORT 10 | over-fire rows (above +0.35 cone and hotter than base): 0 (worst +0.00 ); any row above +0.35: 0
+  rows that differ after vs before: 8
+    ok3_6_0_0.9__slide0.05_700_0: before SHORT 11.129 h -10.43/-9.94/-10.65 -> after SHORT 13.675 h -8.16/-7.75/-8.43 (base FAULT 10.629 h -11.21/-10.70/-11.42)
+    ok3_6_0_0.9__slide0.1_700_0: before SHORT 9.629 h -15.92/-15.64/-15.94 -> after SHORT 10.661 h -14.53/-14.36/-14.65 (base FAULT 9.629 h -15.92/-15.64/-15.94)
+    ok3_6_0_0.9__slide0.3_850_0: before SHORT 7.879 h -21.01/-20.72/-21.02 -> after FAULT 8.129 h -20.32/-20.13/-20.46 (base FAULT 7.879 h -21.01/-20.72/-21.02)
+    ok3_6_0_0.9__slide0.2_700_1: before FAULT 9.028 h -12.24/-11.07/-12.23 -> after SHORT 8.778 h -12.74/-11.63/-12.76 (base FAULT 8.778 h -12.74/-11.63/-12.76)
+    ok3_6_0_0.9__slide0.05_700_2: before SHORT 10.510 h -11.73/-11.29/-11.91 -> after SHORT 12.841 h -9.52/-9.17/-9.74 (base FAULT 10.510 h -11.73/-11.29/-11.91)
+    ok3_6_0_0.9__slide0.1_700_2: before SHORT 9.010 h -16.84/-16.46/-16.78 -> after SHORT 10.123 h -15.24/-14.88/-15.07 (base FAULT 9.010 h -16.84/-16.46/-16.78)
+    ok3_6_0_0.9__nstuck_700_2: before FAULT 5.010 h -48.69/-47.91/-46.65 -> after FAULT 5.260 h -47.15/-46.27/-44.37 (base FAULT 5.010 h -48.69/-47.91/-46.65)
+    ok3_6_0_0.9__slide0.3_850_2: before SHORT 7.760 h -21.40/-20.91/-21.03 -> after FAULT 8.010 h -20.80/-20.30/-20.33 (base FAULT 7.760 h -21.40/-20.91/-21.03)

@@ -1,0 +1,11 @@
+set slide120: rows base 120 before 120 after 120
+  base                   DONE 58 FAULT 62 | over-fire rows (above +0.35 cone and hotter than base): 0 (worst +0.00 ); any row above +0.35: 70
+  before (mean 0.85)     DONE 66 FAULT 25 SHORT 29 | over-fire rows (above +0.35 cone and hotter than base): 8 (worst +3.51 s6h_04_0___slide0.2_750_0); any row above +0.35: 78
+  after (highest 0.90)   DONE 62 FAULT 29 SHORT 29 | over-fire rows (above +0.35 cone and hotter than base): 4 (worst +3.51 s6h_04_0___slide0.2_750_0); any row above +0.35: 73
+  rows that differ after vs before: 6
+    s6h_6_0___slide0.05_600_1: before DONE 14.148 h +0.20/+1.55/+0.24 -> after FAULT 9.370 h -10.41/-11.24/-10.40 (base FAULT 9.370 h -10.41/-11.24/-10.40)
+    s6h_6_0___slide0.05_600_2: before DONE 17.801 h +0.00/+0.05/+2.38 -> after FAULT 9.365 h -10.69/-10.69/-11.53 (base FAULT 9.365 h -10.69/-10.69/-11.53)
+    s6h_6_0___slide0.05_700_1: before DONE 15.793 h +0.05/+1.88/+0.05 -> after SHORT 9.155 h -10.99/-12.04/-10.99 (base FAULT 9.155 h -10.99/-12.04/-10.99)
+    s6h_6_0___slide0.05_750_1: before DONE 17.047 h +0.08/+2.04/-0.01 -> after FAULT 9.354 h -9.74/-10.82/-9.74 (base FAULT 9.354 h -9.74/-10.82/-9.74)
+    s6h_6_0___slide0.05_750_2: before DONE 17.378 h +0.03/+0.13/+2.15 -> after FAULT 9.216 h -10.71/-10.71/-11.84 (base FAULT 9.216 h -10.71/-10.71/-11.84)
+    s6h_6_0___slide0.05_850_1: before SHORT 23.956 h -1.20/+1.99/-1.10 -> after DONE 25.229 h +0.13/+3.51/+0.24 (base FAULT 23.956 h -1.20/+1.99/-1.10)

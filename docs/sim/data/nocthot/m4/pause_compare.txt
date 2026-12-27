@@ -1,0 +1,62 @@
+healthy rows after 36 dev 36 Counter({'FIN': 36}) Counter({'FIN': 36}) differ 0
+faults rows after 108 dev 108 Counter({'FLT': 69, 'FIN': 39}) Counter({'FLT': 75, 'FIN': 33}) differ 9
+   (('own3_model_noct', '14', '900', '120', 'dead'), 'FLT', '30029', '-7.69/-7.53/-7.49', 'FIN', '75659', '-2.89/-2.91/-2.79')
+   (('own3_model_noct', '14', '900', '300', 'dead'), 'FLT', '30165', '-7.81/-7.62/-7.61', 'FIN', '76836', '-2.89/-2.91/-2.79')
+   (('own3_model_noct', '14', '900', '900', 'dead'), 'FLT', '30805', '-7.92/-7.68/-7.70', 'FIN', '80445', '-2.89/-2.91/-2.79')
+   (('own3_model_noct', '14', '1050', '120', 'dead'), 'FLT', '41117', '-0.21/-0.13/-0.15', 'FLT', '41358', '-0.20/-0.12/-0.14')
+   (('own3_model_noct', '14', '1050', '300', 'dead'), 'FLT', '41297', '-0.32/-0.22/-0.26', 'FLT', '41800', '-0.31/-0.22/-0.25')
+   (('own3_model_noct', '14', '1050', '900', 'dead'), 'FLT', '44561', '-0.35/-0.25/-0.29', 'FIN', '45199', '-0.35/-0.25/-0.29')
+   (('own3_model_noct', '14', 'hold', '120', 'dead'), 'FLT', '40315', '-0.67/-0.58/-0.60', 'FLT', '40663', '-0.66/-0.57/-0.59')
+   (('own3_model_noct', '14', 'hold', '300', 'dead'), 'FLT', '40546', '-0.72/-0.61/-0.65', 'FIN', '41070', '-0.71/-0.61/-0.64')
+   (('own3_model_noct', '14', 'hold', '900', 'dead'), 'FLT', '45511', '-0.76/-0.65/-0.69', 'FIN', '45929', '-0.76/-0.65/-0.69')
+--- no current sensor, main set (cone 04 = prof 14, cone 6 = prof 15), pause 300 s and 3600 s at 200..1150 C and in the hold: after vs dev
+main14
+  own3_model_noct    none  0     after FIN  11.16h -0.07/+0.02/-0.01    | dev FIN  11.16h -0.07/+0.02/-0.01   
+  own3_model_noct    200   300   after FIN  11.22h -0.07/+0.02/-0.01    | dev FIN  11.22h -0.07/+0.02/-0.01   
+  own3_model_noct    200   3600  after FIN  12.12h -0.07/+0.03/-0.01    | dev FIN  12.12h -0.07/+0.03/-0.01   
+  own3_model_noct    600   300   after FIN  11.23h -0.07/+0.02/-0.01    | dev FIN  11.23h -0.07/+0.02/-0.01   
+  own3_model_noct    600   3600  after FIN  12.78h -0.07/+0.02/-0.01    | dev FIN  12.78h -0.07/+0.02/-0.01   
+  own3_model_noct    900   300   after FIN  11.71h -0.07/+0.02/-0.01    | dev FIN  11.71h -0.07/+0.02/-0.01   
+  own3_model_noct    900   3600  after FIN  13.66h -0.07/+0.02/-0.01    | dev FIN  13.66h -0.07/+0.02/-0.01   
+  own3_model_noct    1000  300   after FIN  12.08h -0.06/+0.02/-0.00    | dev FIN  12.08h -0.06/+0.02/-0.00   
+  own3_model_noct    1000  3600  after FIN  15.48h -0.07/+0.02/-0.01    | dev FIN  15.48h -0.07/+0.02/-0.01   
+  own3_model_noct    hold  300   after FIN  12.08h -0.07/+0.02/-0.00    | dev FIN  12.08h -0.07/+0.02/-0.00   
+  own3_model_noct    hold  3600  after FIN  15.69h -0.07/+0.03/-0.01    | dev FIN  15.69h -0.07/+0.03/-0.01   
+  own1_model_noct    none  0     after FIN  11.25h -0.62/+0.00/+0.00    | dev FIN  11.25h -0.62/+0.00/+0.00   
+  own1_model_noct    200   300   after FIN  11.36h -0.63/+0.00/+0.00    | dev FIN  11.36h -0.63/+0.00/+0.00   
+  own1_model_noct    200   3600  after FIN  12.31h -0.54/+0.00/+0.00    | dev FIN  12.31h -0.54/+0.00/+0.00   
+  own1_model_noct    600   300   after FIN  11.47h -0.52/+0.00/+0.00    | dev FIN  11.47h -0.52/+0.00/+0.00   
+  own1_model_noct    600   3600  after FIN  13.14h -0.60/+0.00/+0.00    | dev FIN  13.14h -0.60/+0.00/+0.00   
+  own1_model_noct    900   300   after FIN  11.64h -0.52/+0.00/+0.00    | dev FIN  11.64h -0.52/+0.00/+0.00   
+  own1_model_noct    900   3600  after FIN  13.70h -0.48/+0.00/+0.00    | dev FIN  13.70h -0.48/+0.00/+0.00   
+  own1_model_noct    1000  300   after FIN  12.19h -0.51/+0.00/+0.00    | dev FIN  12.19h -0.51/+0.00/+0.00   
+  own1_model_noct    1000  3600  after FIN  16.87h -0.52/+0.00/+0.00    | dev FIN  16.87h -0.52/+0.00/+0.00   
+  own1_model_noct    hold  300   after FIN  11.91h -0.45/+0.00/+0.00    | dev FIN  11.91h -0.45/+0.00/+0.00   
+  own1_model_noct    hold  3600  after FIN  17.50h -0.35/+0.00/+0.00    | dev FIN  17.50h -0.35/+0.00/+0.00   
+main15
+  own3_model_noct    none  0     after FIN  13.93h -0.06/+0.11/-0.07    | dev FLT  13.49h -0.50/-0.32/-0.50   
+  own3_model_noct    200   300   after FIN  14.01h -0.06/+0.11/-0.07    | dev FLT  13.67h -0.40/-0.22/-0.40   
+  own3_model_noct    200   3600  after FIN  15.27h -0.06/+0.11/-0.07    | dev FLT  14.93h -0.39/-0.21/-0.40   
+  own3_model_noct    600   300   after FIN  14.07h -0.06/+0.11/-0.07    | dev FLT  13.69h -0.44/-0.26/-0.44   
+  own3_model_noct    600   3600  after FIN  15.65h -0.06/+0.11/-0.07    | dev FLT  11.67h -6.22/-6.04/-6.16   
+  own3_model_noct    900   300   after FIN  14.66h -0.06/+0.11/-0.07    | dev FLT  14.44h -0.27/-0.09/-0.28   
+  own3_model_noct    900   3600  after FIN  16.53h -0.06/+0.11/-0.07    | dev FLT  16.12h -0.47/-0.29/-0.47   
+  own3_model_noct    1050  300   after FIN  15.38h -0.06/+0.11/-0.07    | dev FLT  15.07h -0.36/-0.18/-0.36   
+  own3_model_noct    1050  3600  after FIN  17.58h -0.06/+0.11/-0.07    | dev FLT  17.25h -0.38/-0.20/-0.39   
+  own3_model_noct    1150  300   after FIN  17.42h -0.12/+0.06/-0.11    | dev FLT  11.83h -3.45/-3.25/-3.42   
+  own3_model_noct    1150  3600  after FIN  20.08h -0.06/+0.12/-0.06    | dev FLT  19.73h -0.38/-0.20/-0.38   
+  own3_model_noct    hold  300   after FIN  13.93h -0.06/+0.11/-0.07    | dev FLT  13.49h -0.50/-0.32/-0.50   
+  own3_model_noct    hold  3600  after FIN  13.93h -0.06/+0.11/-0.07    | dev FLT  13.49h -0.50/-0.32/-0.50   
+  own1_model_noct    none  0     after FIN  12.91h -0.08/+0.00/+0.00    | dev FLT  12.91h -0.08/+0.00/+0.00   
+  own1_model_noct    200   300   after FIN  13.02h -0.09/+0.00/+0.00    | dev FLT  13.02h -0.09/+0.00/+0.00   
+  own1_model_noct    200   3600  after FIN  14.01h -0.17/+0.00/+0.00    | dev FLT  14.01h -0.17/+0.00/+0.00   
+  own1_model_noct    600   300   after FIN  13.03h -0.14/+0.00/+0.00    | dev FLT  13.03h -0.14/+0.00/+0.00   
+  own1_model_noct    600   3600  after FIN  14.81h +0.05/+0.00/+0.00    | dev FLT  14.81h +0.05/+0.00/+0.00   
+  own1_model_noct    900   300   after FIN  13.15h -0.22/+0.00/+0.00    | dev FLT  13.15h -0.22/+0.00/+0.00   
+  own1_model_noct    900   3600  after FIN  15.05h -0.34/+0.00/+0.00    | dev FLT  15.05h -0.34/+0.00/+0.00   
+  own1_model_noct    1050  300   after FIN  13.39h -0.07/+0.00/+0.00    | dev FLT  13.39h -0.07/+0.00/+0.00   
+  own1_model_noct    1050  3600  after FIN  15.81h -0.37/+0.00/+0.00    | dev FLT  15.81h -0.37/+0.00/+0.00   
+  own1_model_noct    1150  300   after FIN  14.26h +0.00/+0.00/+0.00    | dev FLT  14.26h +0.00/+0.00/+0.00   
+  own1_model_noct    1150  3600  after FIN  19.79h -0.01/+0.00/+0.00    | dev FLT  19.79h -0.01/+0.00/+0.00   
+  own1_model_noct    hold  300   after FIN  13.16h -0.04/+0.00/+0.00    | dev FIN  13.16h -0.04/+0.00/+0.00   
+  own1_model_noct    hold  3600  after FIN  14.04h -0.08/+0.00/+0.00    | dev FIN  14.04h -0.08/+0.00/+0.00   

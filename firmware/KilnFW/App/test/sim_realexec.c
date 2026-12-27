@@ -884,7 +884,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         }
         (void)prev_target;
         if ((fault != RXF_NONE && !injected) && (getenv("RX_FAULT_PAUSE") ? (g_pg_tp >= 0.0 && t - g_pg_tp >= atof(getenv("RX_FAULT_PAUSE"))) : getenv("RX_FAULT_RESUME") ? (g_pg_tr >= 0.0 && t - g_pg_tr >= atof(getenv("RX_FAULT_RESUME"))) : getenv("RX_FAULT_T") ? (t >= atof(getenv("RX_FAULT_T"))) : (getenv("RX_FAULT_HOLD") ? (s_exec.state == PROFILE_EXEC_RUNNING && (int)s_exec.segment_index == peak_seg && s_exec.dwelling && (hold_t0 < 0.0 ? (hold_t0 = t, 0.0) : t - hold_t0) >= fault_delay_s) : (s_ps.zone[fault_zone].sensor_node_c >= fault_at_c)))) {
-            injected = true, inj_t = t, g_rx_inj_t = t, stuck_c = s_exec.target_c - (getenv("RX_STUCK_BELOW_C") ? (float)atof(getenv("RX_STUCK_BELOW_C")) : 10.0f);
+            injected = true, inj_t = t, g_rx_inj_t = t, stuck_c = s_exec.target_c - (getenv("RX_STUCK_BELOW_C") ? (float)atof(getenv("RX_STUCK_BELOW_C")) : 10.0f); if (getenv("RX_STUCK_AT_INJ")) stuck_c = sim_max31856_quantize_tc(sim_kiln_reading_c(&s_ps, &s_pc, fault_zone)); /* NOCTHOT H1 study (default off): RX_FAULT=nstuck sticks (with noise) at the zone's own reading at the injection, not at the setpoint minus RX_STUCK_BELOW_C */
             if (fault == RXF_DEAD_ELEMENT) { if (s_shadow) sim_kiln_inject_element_weak(&s_ps2, &s_pc2, fault_zone, 0.0f); sim_kiln_inject_element_weak(&s_ps, &s_pc, fault_zone, 0.0f); s_elem_frac[fault_zone] = 0.0f; }
             if (fault == RXF_FROZEN) sim_kiln_inject_fault(&s_ps, &s_pc, fault_zone, SIM_ZONE_FAULT_TC_FROZEN);
             if (fault == RXF_DETACHED) sim_kiln_inject_fault(&s_ps, &s_pc, fault_zone, SIM_ZONE_FAULT_TC_DETACHED);
@@ -1695,6 +1695,42 @@ static int rx_selfcheck(void)
         }
         remove(fp);
         _putenv("RX_KILN_MAX="); _putenv("RX_MAX_H="); _putenv("RX_FAULT_T="); _putenv("RX_PWR_X=");
+    }
+    /* NOCTHOT second review L2: a healthy weak kiln WITHOUT current sensors (RX_NOCT) through the real executor, ownerkiln2 plant, nominal bracket, the same gains as the stallend row, cone 04 profile.
+     * Without sensors base faults on guard 1 at 15.154 h (80 % power, cone -0.15 / 0.00 / -0.08) and at 13.333 h (70 %, -4.8 cone). Now the 80 % kiln ends finished short (release reason 1, equal miss: the relief keeps
+     * guard 1 quiet to the end of the heating, -0.10 / +0.05 / -0.03 cone) and the 70 % kiln ends finished short with the plateau end (reason 6, -1.5 cone). Measured on this build: 15.185 h and 24.495 h, about 7 s and 11 s. */
+    {
+        const char *fp = "rx_selfcheck_noct.tmp";
+        static const struct { const char *tag; const char *pwr; int want_reason; double end_h; double cone[3]; } nc[2] = {
+            {"80 % power", "0.8", 1, 15.185, {-0.10, 0.05, -0.03}}, {"70 % power", "0.7", 6, 24.495, {-1.53, -1.35, -1.43}}};
+        for (int k = 0; k < 2; k++) {
+            FILE *ff = fopen(fp, "w");
+            if (ff) {
+                fputs("RXPLANT variant 4 ctot 22000 ct 1 maxramp 300\n"
+                      "RXZ 0 kp 0.0188502053 ki 5.47402466e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1111.6612 tau 11478.5778 dead 217.5 fzon 1 fit_t 948.5 fit_a 23.8 lsrc 2 alpha 0.000888713397 beta 4.51660163e-15 tamb 23.8 tlo 717.2 thi 948.5\n"
+                      "RXZ 1 kp 0.0092487523 ki 1.07020511e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 2724.5625 tau 28806.7905 dead 223.75 fzon 1 fit_t 948.5 fit_a 23.8 lsrc 2 alpha 0.000247938674 beta 4.96155344e-14 tamb 23.8 tlo 717.2 thi 948.5\n"
+                      "RXZ 2 kp 0.0187659103 ki 4.60982458e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1182.75581 tau 13569.5042 dead 210 fzon 1 fit_t 948.5 fit_a 23.8 lsrc 2 alpha 0.000698473275 beta 6.12461301e-14 tamb 23.8 tlo 717.2 thi 948.5\n"
+                      "RXPROF 14 cone 19 xc 19 lpc 1.82530647 planf 0.999968349 n 3 | 60 90 3600 150 956.798828 0 60 1056.79883 600 | h10 cone 04\n", ff);
+                fclose(ff);
+            }
+            rx_row_t row;
+            rx_out_t o;
+            memset(s_zin, 0, sizeof(s_zin));
+            s_plant_seen = false;
+            s_ntrip = 0, s_refused = false, s_maxramp = 400.0f;
+            char pw[40];
+            snprintf(pw, sizeof(pw), "RX_PWR_X=%s", nc[k].pwr);
+            _putenv("RX_KILN_MAX=1355"); _putenv("RX_MAX_H=60"); _putenv("RX_NOCT=1"); _putenv(pw);
+            const bool started = ff != NULL && rx_load_file(fp, 14, &row) && rx_fire(&row, RXF_NONE, 0, 0.0f, &o);
+            _putenv("RX_NOCT="); _putenv("RX_PWR_X="); _putenv("RX_KILN_MAX="); _putenv("RX_MAX_H=");
+            printf("selfcheck no current sensor (%s): end %.0f s = %.3f h finished %d faulted %d finish_short %d wzr reason %d cone %+.2f %+.2f %+.2f trips %d\n", nc[k].tag, o.t_end_s, o.t_end_s / 3600.0, (int)o.finished, (int)o.faulted, (int)s_exec.finish_short_run, (int)s_exec.wzr.reason,
+                   (double)o.off_end[0], (double)o.off_end[1], (double)o.off_end[2], s_ntrip);
+            rx_sc_true("noct: a healthy weak kiln without current sensors does not fault: both ends are finished short, heat off, no trip, no fault (80 % power: release reason 1 equal miss; 70 % power: reason 6 plateau end)",
+                       started && o.finished && !o.faulted && s_ntrip == 0 && s_exec.state == PROFILE_EXEC_DONE && s_exec.fault_reason[0] == '\0' && s_exec.finish_short_run && (int)s_exec.wzr.reason == nc[k].want_reason);
+            rx_sc_check("noct: the end hour", o.t_end_s / 3600.0, nc[k].end_h, 0.1);
+            for (int z = 0; z < NZ; z++) rx_sc_check("noct: cone error at the end (bot/mid/top)", (double)o.off_end[z], nc[k].cone[z], 0.15);
+        }
+        remove(fp);
     }
     printf("sim_realexec selfcheck: %s (%d failed)\n", s_sc_fail ? "FAILED" : "all passed", s_sc_fail);
     return s_sc_fail ? 1 : 0;

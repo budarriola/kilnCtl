@@ -355,10 +355,11 @@ bool ui_page_home_lag_notice_active(bool have_rich_zone_data, bool any_zone_sust
 size_t ui_page_home_pause_reason_text(const char *reason, char *out, size_t out_cap);
 
 /* G4CLIMB fix round: the home page notice strip's line for a DONE run with the status finish_short flag (cleared at the next run start, so the line goes with it). Two meanings:
- *  - early_end true (the run ended early: the release reason is a drift end, a J7 end or a plateau end): "Finished short, heat is off. Check elements, thermocouples".
+ *  - early_end true (the run ended early: the release reason is a drift end, a J7 end or a plateau end): "Finished short, heat off. Check elements + thermocouples".
+ *    all_zones true (NOCTHOT M3: a plateau end of a kiln without current sensors, the release mask names more than one zone): "Finished short, heat off. Check all elements+thermocouples" (no zone is singled out; 58 chars, the strip width).
  *  - early_end false (the whole program ran but a zone missed its target by more than its band, arrival gate shortfall): "Target not reached, see web page".
  * Writes into out and returns the length; 0 (out empty) when state_done or finish_short is false. At most ~58 chars, no scrolling. Same words as the web notices. */
-size_t ui_page_home_finish_short_text(bool state_done, bool finish_short, bool early_end, char *out, size_t out_cap);
+size_t ui_page_home_finish_short_text(bool state_done, bool finish_short, bool early_end, bool all_zones, char *out, size_t out_cap);
 
 /* The release reasons (profile_executor_weak_release.h) that end a run early: WZR_DRIFT_END 4, WZR_J7_END 5, WZR_PLATEAU_END 6, WZR_HEATWORK_END 7. */
 bool ui_page_home_release_reason_is_early_end(uint8_t reason);
