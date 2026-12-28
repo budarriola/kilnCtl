@@ -551,7 +551,7 @@ void run_test_pid(void)
          * floor-clamp code path in pid_update_terms(). */
         s.integral = -2000000.0f;
         pid_update_terms(&s, &cfg, setpoint, setpoint + 1.0f, 1.0f, ff_hold, ff_hold, NULL);
-        TEST_CHECK(fabsf(s.integral) < 100000.0f + 1.0f,
+        TEST_CHECK(fabsf(cfg.ki * s.integral) <= 1.0f + 1e-4f,
                    "ki-blowup guard: a tiny ki with a moderate ff_hold must not push raw state->integral past the guard's bound");
     }
     {
@@ -570,7 +570,7 @@ void run_test_pid(void)
         pid_update_terms(&s, &cfg, setpoint, setpoint, 1.0f, 0.0f, 0.0f, NULL);
         s.integral = 2000000.0f;
         pid_update_terms(&s, &cfg, setpoint, setpoint - 1.0f, 1.0f, 0.0f, 0.0f, NULL);
-        TEST_CHECK(fabsf(s.integral) < 100000.0f + 1.0f,
+        TEST_CHECK(fabsf(cfg.ki * s.integral) <= 1.0f + 1e-4f,
                    "ki-blowup guard (positive side): a tiny ki must not push raw state->integral past the guard's bound on the i_term>1.0f branch either");
     }
 
@@ -722,7 +722,7 @@ void run_test_pid(void)
         pid_state_t s;
         pid_reset(&s);
         pid_seed_bumpless(&s, &cfg, setpoint, measurement, /*u_desired=*/0.0f, ff_u, ff_hold);
-        TEST_CHECK(fabsf(s.integral) < 100000.0f + 1.0f,
+        TEST_CHECK(fabsf(cfg.ki * s.integral) <= 1.0f + 1e-4f,
                    "ki-blowup guard (seed path, negative side): pid_seed_bumpless() must not seed a raw integral past the guard's bound");
     }
     {
@@ -736,7 +736,7 @@ void run_test_pid(void)
         pid_state_t s;
         pid_reset(&s);
         pid_seed_bumpless(&s, &cfg, setpoint, measurement, /*u_desired=*/2.0f, /*ff_u=*/0.0f, /*ff_hold=*/0.0f);
-        TEST_CHECK(fabsf(s.integral) < 100000.0f + 1.0f,
+        TEST_CHECK(fabsf(cfg.ki * s.integral) <= 1.0f + 1e-4f,
                    "ki-blowup guard (seed path, positive side): pid_seed_bumpless() must not seed a raw integral past the guard's bound on the positive side either");
     }
 
@@ -750,7 +750,7 @@ void run_test_pid(void)
         pid_reset(&s);
         s.integral = 90000.0f; /* already near the bound, but legally so */
         pid_rescale_integral_for_new_ki(&s, /*old_ki=*/1e-3f, /*new_ki=*/1e-6f); /* 1000x rescale */
-        TEST_CHECK(fabsf(s.integral) < 100000.0f + 1.0f,
+        TEST_CHECK(fabsf(1e-6f * s.integral) <= 1.0f + 1e-4f,
                    "ki-blowup guard (rescale path, positive side): pid_rescale_integral_for_new_ki() must clamp a compounding rescale to the guard's bound");
     }
     {
@@ -758,8 +758,62 @@ void run_test_pid(void)
         pid_reset(&s);
         s.integral = -90000.0f;
         pid_rescale_integral_for_new_ki(&s, /*old_ki=*/1e-3f, /*new_ki=*/1e-6f);
-        TEST_CHECK(fabsf(s.integral) < 100000.0f + 1.0f,
+        TEST_CHECK(fabsf(1e-6f * s.integral) <= 1.0f + 1e-4f,
                    "ki-blowup guard (rescale path, negative side): pid_rescale_integral_for_new_ki() must clamp a compounding rescale to the guard's bound on the negative side too");
+    }
+    /* TCGAP (2026-12-27): the bound is on ki*integral (the output range), not on the raw integral: a slow zone
+     * (ki 1.07e-6) re-seeded at u_desired 0.354 keeps its I term; a raw 1e5 cap cut it to 0.107. */
+    {
+        pid_cfg_t cfg = {.kp = 0.0f, .ki = 1.07e-6f, .kd = 0.0f, .d_filter_tau_s = 1.0f, .b = 1.0f, .pid_range_c = 1000.0f};
+        pid_state_t s;
+        pid_reset(&s);
+        pid_seed_bumpless(&s, &cfg, 60.0f, 60.0f, /*u_desired=*/0.354f, 0.0f, 0.0f);
+        TEST_CHECK_NEAR(cfg.ki * s.integral, 0.354f, 1e-4f, "slow zone: the seed keeps ki*integral = 0.354 (a raw 1e5 clip gave 0.107)");
+        pid_seed_bumpless(&s, &cfg, 60.0f, 60.0f, /*u_desired=*/3.0f, 0.0f, 0.0f);
+        TEST_CHECK_NEAR(cfg.ki * s.integral, 1.0f, 1e-4f, "a seed above the output range is limited to ki*integral = 1");
+        pid_seed_bumpless(&s, &cfg, 60.0f, 60.0f, /*u_desired=*/-3.0f, 0.0f, 0.0f);
+        TEST_CHECK(cfg.ki * s.integral >= -1.0f - 1e-4f && cfg.ki * s.integral <= 1e-6f, "a negative seed is limited too, and never positive");
+        pid_cfg_t zero = cfg; zero.ki = 0.0f;
+        pid_seed_bumpless(&s, &zero, 60.0f, 60.0f, 0.5f, 0.0f, 0.0f);
+        TEST_CHECK(s.integral == 0.0f, "ki = 0: the seed leaves the integral at 0");
+        pid_cfg_t tiny = cfg; tiny.ki = 1e-20f;
+        pid_seed_bumpless(&s, &tiny, 60.0f, 60.0f, 0.5f, 0.0f, 0.0f);
+        TEST_CHECK(isfinite(s.integral) && fabsf(s.integral) <= 1.0e12f + 1.0f, "a practically zero ki: finite, held by the float-range backstop");
+        pid_reset(&s);
+        s.integral = 330000.0f; /* ki 1.07e-6: I = 0.353 */
+        pid_rescale_integral_for_new_ki(&s, 1.07e-6f, 2.14e-6f);
+        TEST_CHECK_NEAR(s.integral, 165000.0f, 1.0f, "rescale keeps ki*integral: ki doubles, integral halves");
+        pid_rescale_integral_for_new_ki(&s, 2.14e-6f, 1.07e-7f);
+        TEST_CHECK_NEAR(1.07e-7f * s.integral, 0.353f, 1e-3f, "rescale to a ten times smaller ki: the raw integral grows past 1e6 and I is kept");
+        float before = s.integral;
+        pid_rescale_integral_for_new_ki(&s, 1.07e-7f, 0.0f);
+        TEST_CHECK(s.integral == before, "rescale onto ki = 0: unchanged");
+        pid_rescale_integral_for_new_ki(&s, 0.0f, 1e-6f);
+        TEST_CHECK(s.integral == before, "rescale from ki = 0: unchanged");
+    }
+    /* TCGAP-BF H2: the NEGATIVE side keeps the old raw 1e5 limit (it is also the -hold floor, and a resume seeds at duty 0: a floor of -hold/ki took a slow zone hours to integrate away; measured: a 60 s
+     * pause at 1000 C ended a firing 6 cones short). The positive side keeps the duty-space bound (1/ki, above 1e5 for ki under 1e-5). */
+    {
+        pid_cfg_t cfg = {.kp = 0.0f, .ki = 1.0e-6f, .kd = 0.0f, .d_filter_tau_s = 1.0f, .b = 1.0f, .pid_range_c = 1000.0f};
+        pid_state_t s;
+        pid_reset(&s);
+        pid_seed_bumpless(&s, &cfg, 60.0f, 60.0f, /*u_desired=*/0.0f, /*ff_u=*/0.8f, /*ff_hold=*/0.5f); /* needed -0.8 / 1e-6, floored at -0.5 / 1e-6 = -500000 */
+        TEST_CHECK_NEAR(s.integral, -100000.0f, 1.0f, "negative seed: the -hold floor is cut at the raw 1e5, not at the duty-space -hold / ki");
+        pid_seed_bumpless(&s, &cfg, 60.0f, 60.0f, /*u_desired=*/0.9f, 0.0f, 0.0f);
+        TEST_CHECK_NEAR(s.integral, 900000.0f, 1.0f, "positive seed: 0.9 / ki = 900000 is kept (above 1e5)");
+        pid_reset(&s);
+        s.integral = -90000.0f;
+        pid_rescale_integral_for_new_ki(&s, 1.0e-3f, 1.0e-6f);
+        TEST_CHECK_NEAR(s.integral, -100000.0f, 1.0f, "negative rescale: limited to the raw 1e5");
+        pid_reset(&s);
+        s.integral = 900.0f;
+        pid_rescale_integral_for_new_ki(&s, 1.0e-3f, 1.0e-6f);
+        TEST_CHECK_NEAR(s.integral, 900000.0f, 1.0f, "positive rescale: 900000 is kept (ki x integral 0.9)");
+        pid_reset(&s);
+        pid_update_terms(&s, &cfg, 60.0f, 60.0f, 1.0f, 0.5f, 0.5f, NULL); /* initialises the state */
+        s.integral = -2000000.0f;
+        pid_update_terms(&s, &cfg, 60.0f, 61.0f, 1.0f, 0.5f, 0.5f, NULL); /* the update's floor path, ff_hold 0.5 */
+        TEST_CHECK(s.integral >= -100000.0f - 1.0f && s.integral <= -100000.0f + 2.0f, "update: the integral floor never goes below the raw 1e5");
     }
     /* AUDIT_CONTROL_EXECUTOR MED-3: a NEGATIVE feedforward hold (coupling
      * correction larger than the zone's own hold) must never become a

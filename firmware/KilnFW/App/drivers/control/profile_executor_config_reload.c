@@ -66,6 +66,7 @@ bool reload_zone_config(uint8_t zi)
         force_zone_relay_off(zi);
         z->control_mode = mode;
         pid_reset(&z->pid_state);
+        ridethru_gap_forget(z); /* TCGAP rule B */
         z->fuzzy_prev_effective_ki = 0.0f; /* no bump-transfer history to carry into a cold start */
         /* cooling_limited is a PID/PID_FUZZY-only diagnostic (see its field
          * comment, and profile_executor_internal.h's legal-state rule 2) --
@@ -121,6 +122,7 @@ bool reload_zone_config(uint8_t zi)
                  * after the sensor recovers. A cold restart costs one
                  * transient; a poisoned integral costs the rest of the run. */
                 pid_reset(&z->pid_state);
+                ridethru_gap_forget(z); /* TCGAP rule B */
                 z->fuzzy_prev_effective_ki = 0.0f;
             }
         }
@@ -153,6 +155,7 @@ bool reload_zone_config(uint8_t zi)
                 z->fuzzy_prev_effective_ki = z->pid_cfg.ki; /* see the gain-reload path above */
             } else {
                 pid_reset(&z->pid_state); /* same reasoning as the gain path above */
+                ridethru_gap_forget(z); /* TCGAP rule B */
                 z->fuzzy_prev_effective_ki = 0.0f;
             }
         }

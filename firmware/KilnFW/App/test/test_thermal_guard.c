@@ -5585,4 +5585,64 @@ void run_test_thermal_guard(void)
             TEST_CHECK(!tripped || s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED, "G1 relief: trip is HEATING_FAILED");
         }
     }
+
+    /* TCGAP-BF H1: thermal_guard_reset_keep_drift() = a fresh state except guard 4's drift clock. Filled with a pattern: every kept field keeps its value, windows of the other guards and the trip are cleared. */
+    {
+        thermal_guard_state_t s;
+        memset(&s, 0x5A, sizeof s);
+        s.is_tripped = true;
+        s.progress_window_elapsed_s = 123.0f;
+        s.progress_window_active = true;
+        s.off_window_active = true;
+        s.g2_armed = true;
+        s.idle_elapsed_s = 321.0f;
+        s.at_setpoint_window_active = true;
+        s.at_setpoint_elapsed_s = 456.0f;
+        s.drift_in_band = true;
+        s.g4b_since = 7u;
+        s.g4b_judged = true;
+        s.g4f_rail_s = 88.0f;
+        s.g4f_nocur_s = 99.0f;
+        s.g4f_start_c = 777.0f;
+        s.g4f_start_valid = true;
+        thermal_guard_reset_keep_drift(&s);
+        TEST_CHECK(s.idle_elapsed_s == 321.0f && s.at_setpoint_window_active && s.at_setpoint_elapsed_s == 456.0f && s.drift_in_band, "keep-drift reset: guard 4's idle and at-setpoint clocks and its in-band answer are kept");
+        TEST_CHECK(s.g4b_since == 7u && s.g4b_judged && s.g4f_rail_s == 88.0f && s.g4f_nocur_s == 99.0f && s.g4f_start_c == 777.0f && s.g4f_start_valid, "keep-drift reset: guard 4's below-band and fall-tail trackers are kept");
+        TEST_CHECK(!s.is_tripped && s.progress_window_elapsed_s == 0.0f && !s.progress_window_active && !s.off_window_active && !s.g2_armed, "keep-drift reset: the trip and guard 1, 2 and 3 windows are cleared");
+        {   /* tcgap_review3: every field the comment block of thermal_guard_reset_keep_drift() names as kept, by its bytes (the pattern is 0x5A; a field that is not copied reads 0 or NAN) */
+            unsigned char pat[sizeof(float) * 2]; memset(pat, 0x5A, sizeof pat);
+#define KEPT(f) TEST_CHECK(memcmp(&s.f, pat, sizeof s.f) == 0, "keep-drift reset keeps " #f)
+            KEPT(g4b_prev_rail); KEPT(g4b_relief_ok); KEPT(g4b_cur); KEPT(g4f_cur);
+            KEPT(cool_active); KEPT(cool_elapsed_s); KEPT(cool_start_c); KEPT(cool_need_c); KEPT(cool_exempt_windows); KEPT(cool_exempt_now); KEPT(cool_rise_prev_c); KEPT(cool_rise_c);
+            KEPT(cool_s0_sum); KEPT(cool_s1_sum); KEPT(cool_s0_n); KEPT(cool_s1_n); KEPT(cool_tail); KEPT(cool_tail_live);
+            KEPT(g4c_proof); KEPT(g4c_cur); KEPT(g4c_grace);
+            KEPT(frozen_window_active); KEPT(frozen_last_c); KEPT(frozen_elapsed_s);
+#undef KEPT
+        }
+        thermal_guard_state_t f;
+        memset(&f, 0x5A, sizeof f);
+        thermal_guard_reset(&f);
+        TEST_CHECK(f.idle_elapsed_s == 0.0f && f.g4f_rail_s == 0.0f && !f.at_setpoint_window_active, "the plain reset still clears everything, drift clock included");
+    }
+    /* tcgap_review2 H1/H2: one rule F hold in the middle of a guard 4 heat-off window of a kiln that cools slower than programmed (2 C/min, 60 C above the setpoint) is no fault; a zone that rises there still trips.
+     * A reading that comes back at the same value after every hold is still found by the frozen-reading guard. */
+    for (int rises = 0; rises < 2; rises++) {
+        thermal_guard_state_t s; thermal_guard_cfg_t cfg; thermal_guard_input_t in; memset(&cfg, 0, sizeof cfg); memset(&in, 0, sizeof in);
+        thermal_guard_reset(&s); s.at_setpoint_window_active = true;
+        in.sensor_ok = true; in.dt_s = 1.0f; in.relay_held_off = true; in.setpoint_c = 700.0f; in.natural_cool_rate_c_per_min = 2.0f;
+        bool tripped = false;
+        for (int t = 0; t < 1500 && !tripped; t++) {
+            in.measurement_c = 800.0f + (rises ? 0.005f : -2.0f / 60.0f) * (float)t;
+            if (t == 300) thermal_guard_reset_keep_drift(&s);
+            tripped = thermal_guard_tick(&s, &cfg, &in);
+        }
+        TEST_CHECK(tripped == (rises != 0), "one hold inside guard 4's heat-off window: a falling zone does not trip, a rising one does");
+    }
+    {
+        thermal_guard_state_t s; thermal_guard_cfg_t cfg; thermal_guard_input_t in; memset(&cfg, 0, sizeof cfg); memset(&in, 0, sizeof in);
+        thermal_guard_reset(&s); in.sensor_ok = true; in.dt_s = 1.0f; in.setpoint_c = 700.0f; in.measurement_c = 700.0f; in.commanded_duty = 0.3f;
+        bool tripped = false; int t = 0;
+        for (; t < 2000 && !tripped; t++) { if (t % 200 == 199) thermal_guard_reset_keep_drift(&s); tripped = thermal_guard_tick(&s, &cfg, &in); }
+        TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_FROZEN && t < 700, "a frozen reading behind a flickering contact is still found");
+    }
 }

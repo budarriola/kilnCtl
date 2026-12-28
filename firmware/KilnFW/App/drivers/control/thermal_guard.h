@@ -694,6 +694,7 @@ bool thermal_guard_g4_tail(float natural_cool_rate_c_per_min, float period_s);
 #define GUARD3_CT_SUSTAIN_S 60.0f /* current must then stay above threshold this long */
 
 void thermal_guard_reset(thermal_guard_state_t *state);
+void thermal_guard_reset_keep_drift(thermal_guard_state_t *state); /* TCGAP rule F: as above, but guard 4's drift clock, the windows that excuse it and the frozen-reading window are kept (field list in thermal_guard.c) */
 
 /* AUDIT_CONTROL_EXECUTOR MED-1: re-baselines the rolling windows after a pause. While paused the guard
  * is not ticked, so the kiln may have cooled; a window carried across would read that cooling as

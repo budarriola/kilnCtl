@@ -1,0 +1,29 @@
+key,exe,plant,cone,kind,dur,per,when,dead,zone,state,trip,trip_dt,end_h,cones,peak,inj_t
+large_3z_c300_none_0_0_none_0_z0,dev,large_3z,c300,none,0,0,none,0,0,FINISHED,,,20.676,-0.36/-0.44/-0.45,1205/1205/1205,
+large_3z_c300_none_0_0_none_0_z0,fixed,large_3z,c300,none,0,0,none,0,0,FINISHED,,,20.676,-0.36/-0.44/-0.45,1205/1205/1205,
+large_3z_c300_flick_30_200_peak_0_z0,dev,large_3z,c300,flick,30,200,peak,0,0,FINISHED,,,20.141,-1.54/-0.44/-0.77,1197/1214/1206,49101
+large_3z_c300_flick_30_200_peak_0_z0,fixed,large_3z,c300,flick,30,200,peak,0,0,FINISHED,,,20.141,-1.54/-0.44/-0.77,1197/1214/1206,49101
+large_3z_c300_flick_60_600_peak_0_z0,dev,large_3z,c300,flick,60,600,peak,0,0,FINISHED,,,20.296,-1.27/-0.67/-0.41,1197/1206/1211,49101
+large_3z_c300_flick_60_600_peak_0_z0,fixed,large_3z,c300,flick,60,600,peak,0,0,FINISHED,,,20.489,-1.30/-0.40/-0.48,1197/1211/1205,49101
+large_3z_c300_flick_30_200_peak_0_z1,dev,large_3z,c300,flick,30,200,peak,0,1,FINISHED,,,20.291,-0.33/-1.33/-0.62,1213/1197/1206,50605
+large_3z_c300_flick_30_200_peak_0_z1,fixed,large_3z,c300,flick,30,200,peak,0,1,FINISHED,,,20.291,-0.33/-1.33/-0.62,1213/1197/1206,50605
+large_3z_c300_flick_60_600_peak_0_z1,dev,large_3z,c300,flick,60,600,peak,0,1,FINISHED,,,20.421,-0.43/-0.94/-0.52,1206/1201/1211,50605
+large_3z_c300_flick_60_600_peak_0_z1,fixed,large_3z,c300,flick,60,600,peak,0,1,FINISHED,,,20.421,-0.43/-0.94/-0.52,1206/1201/1212,50605
+large_3z_c300_flick_30_200_peak_0_z2,dev,large_3z,c300,flick,30,200,peak,0,2,FINISHED,,,20.253,-0.58/-0.36/-1.97,1206/1213/1193,48692
+large_3z_c300_flick_30_200_peak_0_z2,fixed,large_3z,c300,flick,30,200,peak,0,2,FINISHED,,,20.253,-0.58/-0.36/-1.97,1206/1213/1193,48692
+large_3z_c300_flick_60_600_peak_0_z2,dev,large_3z,c300,flick,60,600,peak,0,2,FINISHED,,,20.428,-0.35/-0.53/-1.58,1216/1206/1193,48692
+large_3z_c300_flick_60_600_peak_0_z2,fixed,large_3z,c300,flick,60,600,peak,0,2,FINISHED,,,20.428,-0.35/-0.53/-1.57,1216/1206/1193,48692
+ok3_3z_c300_none_0_0_none_0_z0,dev,ok3_3z,c300,none,0,0,none,0,0,FINISHED,,,21.983,-0.68/-0.28/-1.23,1176/1184/1167,
+ok3_3z_c300_none_0_0_none_0_z0,fixed,ok3_3z,c300,none,0,0,none,0,0,FINISHED,,,21.983,-0.68/-0.28/-1.23,1176/1184/1167,
+ok3_3z_c300_flick_30_200_peak_0_z0,dev,ok3_3z,c300,flick,30,200,peak,0,0,FAULT,guard 4 (G4 drift),2137,18.690,-1.47/-1.13/-1.98,1163/1170/1154,65147
+ok3_3z_c300_flick_30_200_peak_0_z0,fixed,ok3_3z,c300,flick,30,200,peak,0,0,FAULT,guard 4 (G4 drift),2963,18.919,-1.21/-0.85/-1.74,1168/1176/1159,65147
+ok3_3z_c300_flick_60_600_peak_0_z0,dev,ok3_3z,c300,flick,60,600,peak,0,0,FAULT,guard 4 (G4 drift),3663,19.114,-1.15/-0.80/-1.67,1166/1174/1157,65147
+ok3_3z_c300_flick_60_600_peak_0_z0,fixed,ok3_3z,c300,flick,60,600,peak,0,0,FAULT,guard 4 (G4 drift),3210,18.988,-1.15/-0.78/-1.68,1169/1177/1160,65147
+ok3_3z_c300_flick_30_200_peak_0_z1,dev,ok3_3z,c300,flick,30,200,peak,0,1,FAULT,guard 4 (G4 drift),1625,18.276,-1.91/-1.68/-2.40,1144/1152/1136,64167
+ok3_3z_c300_flick_30_200_peak_0_z1,fixed,ok3_3z,c300,flick,30,200,peak,0,1,FAULT,guard 4 (G4 drift),1758,18.312,-1.86/-1.63/-2.36,1147/1154/1139,64167
+ok3_3z_c300_flick_60_600_peak_0_z1,dev,ok3_3z,c300,flick,60,600,peak,0,1,FAULT,guard 4 (G4 drift),2833,18.611,-1.73/-1.50/-2.23,1144/1151/1136,64167
+ok3_3z_c300_flick_60_600_peak_0_z1,fixed,ok3_3z,c300,flick,60,600,peak,0,1,FAULT,guard 4 (G4 drift),2922,18.636,-1.60/-1.33/-2.10,1154/1161/1145,64167
+ok3_3z_c300_flick_30_200_peak_0_z2,dev,ok3_3z,c300,flick,30,200,peak,0,2,FINISHED,,,22.521,-0.54/-0.22/-1.09,1162/1168/1154,66514
+ok3_3z_c300_flick_30_200_peak_0_z2,fixed,ok3_3z,c300,flick,30,200,peak,0,2,FAULT,guard 4 (G4 drift),2939,19.293,-0.92/-0.58/-1.46,1166/1173/1157,66514
+ok3_3z_c300_flick_60_600_peak_0_z2,dev,ok3_3z,c300,flick,60,600,peak,0,2,FINISHED,,,22.460,-0.55/-0.22/-1.10,1164/1170/1155,66514
+ok3_3z_c300_flick_60_600_peak_0_z2,fixed,ok3_3z,c300,flick,60,600,peak,0,2,FINISHED,,,22.021,-0.66/-0.27/-1.21,1175/1182/1165,66514

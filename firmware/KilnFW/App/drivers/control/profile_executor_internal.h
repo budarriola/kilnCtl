@@ -474,6 +474,7 @@ typedef struct {
     bool  ff_climb_infeasible;
     uint8_t ff_climb_reason;
     bool  duty_probe_forced; /* G1QUICK-M4: the last PID tick forced duty to the probe rail; a reseed on the tick after the probe ended must still read pid_duty */
+    uint16_t ff_membership_diff; /* the membership signature bits that changed on the tick ff_membership_changed was set (hold term | climb term) */
     bool  ff_membership_changed; /* true = the set of zones in zi's coupled system (or whether zi
                                   * qualifies at all) differs from the immediately preceding call --
                                   * pid_family_zone_tick() re-seeds the PID integral on this edge
@@ -822,6 +823,18 @@ typedef struct {
     float    rt_ratio_sp_c;   /* the setpoint rt_ratio was computed at (NaN = never) */
     int8_t   rt_ratio_nb;     /* the neighbour it was computed for */
     ridethru_win_t rt_win;    /* rtct: forced CT sampling window + payback (ridethru_window.h); lives in PSRAM with s_exec */
+    /* TCGAP rule B (owner 2026-12-27): a zone that returns from a gap of at most RT_GAP_KEEP_MAX_S keeps its PID state (nothing runs the PID during a gap, so the state is the one it had when the gap began; only the derivative is re-based). */
+    float    rt_gap_s;        /* age of the frozen PID state: grows while in ride-through, repaid 1 s per s of normal running (floor 0), so repeated gaps add up unless the zone ran normally in between */
+    bool     rt_gap_forget;   /* something re-based or reset this zone's PID during the gap (a pause, a gain/model/mode reload): the return re-seeds as before */
+    float    rt_ref_c;        /* last live calibrated reading while the zone ran normally: the plausibility reference of a return with no working neighbour */
+    /* TCGAP rule F: a zone with no other working thermocouple holds its own mean PID duty for a limited time before the guard 6/7 fault. */
+    float    rt_duty_ema;     /* mean of the zone's PID duty over the last few minutes (RT_DUTY_EMA_TAU_S), updated only while it runs normally */
+    bool     rt_solo;         /* in the own-duty hold */
+    bool     rt_solo_done;    /* the hold of this gap is used up: the next guard 6 trip faults as before; cleared when the zone returns */
+    float    rt_solo_s;       /* time in the hold */
+    float    rt_solo_limit_s; /* RT_SOLO_HOLD_S, or RT_SOLO_HOLD_J7_S when the zone reads the safety board's thermocouple */
+    float    rt_solo_sp_c;    /* commanded setpoint when the hold began: a lower one ends the heat */
+    float    rt_solo_duty;    /* the duty held (0 when the zone was above its setpoint) */
     /* tcstep (owner 2026-12-22): persisting reading-step NOTICE, profile_executor_ridethru.c tcstep_tick(). Never a fault, never gates anything. A reading that moves >= 25 C between two
      * 10 s samples and stays there for 60 s (against the pre-jump trend) latches ts_step_c (the signed size, C; 0 = none) for the rest of the firing; kept after the run ends until the next start. */
     float    ts_prev_c, ts_slope_c, ts_base_c, ts_d1_c, ts_move_c, ts_dmv_c; /* ts_dmv_c: the move of THIS tick's sample (0 on a tick that did not sample), read by the other zones' lid-versus-step test; the last sample (NaN none), the last sample-to-sample move (clamped, the trend), the pre-jump level, the offset at the jump sample, the last move unclamped */
@@ -2324,6 +2337,17 @@ bool exec_handle_mode_state_violation(uint32_t mode_violations, const char *firs
 #define RT_MAX_FAULTS 3u            /* more than this many entries in one firing latches ride-through */
 #define RT_RATIO_MIN 0.5f
 #define RT_RATIO_MAX 1.5f
+#define RT_GAP_KEEP_MAX_S 3600.0f  /* TCGAP rule B: a return after a gap this long or shorter keeps the PID state; a longer gap re-seeds at the copied duty */
+#define RT_SOLO_HOLD_S 100.0f       /* TCGAP rule F: own-duty hold of a zone with no other working thermocouple */
+#define RT_SOLO_HOLD_J7_S 30.0f     /* the same when the zone reads the safety board's own thermocouple (its processor trips S5 after 60 s blind) */
+#define RT_DUTY_EMA_TAU_S 180.0f    /* the held duty is the mean of the last few minutes */
+/* TCGAP: true while a ride-through gap that rule B covers is on, or for 3 ticks after its kept return: a coupled-model membership change caused by it must not re-seed the neighbours' PIDs. */
+bool ridethru_membership_shielded(void);
+/* L7: shielded for ONE zone's edge: true only if every bit of the membership-signature change `diff` (bit j = zone j qualifies as its neighbour, bit 8 = its own qualification, zone_coupling_solve.c) is caused by a zone the shield covers; an unrelated change (another zone's interlock) is not swallowed. diff 0 (unknown) counts as covered. */
+bool ridethru_membership_shielded_for(uint8_t zi, uint16_t diff);
+bool ridethru_solo_enter(uint8_t zi); /* TCGAP rule F: true = the zone holds its own duty (run continues); false = the guard 6/7 fault runs as before */
+/* TCGAP rule B: something other than the ride-through return (a pause, a gain/model/mode reload) re-based this zone's PID: its return must not overwrite that. */
+static inline void ridethru_gap_forget(zone_runtime_t *z) { if (z->rt_active) z->rt_gap_forget = true; }
 void ridethru_zone_reset(zone_runtime_t *z);
 /* tcdrop: once per tick after the readings. Pushes the fall thresholds to the reading hold and turns a latched "dropped" reading of a non-J7 zone with a working neighbour into a ride-through entry (reason: thermocouple reading dropped). */
 void ridethru_tc_hold_tick(void);

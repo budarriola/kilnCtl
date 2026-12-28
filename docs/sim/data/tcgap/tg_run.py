@@ -20,7 +20,8 @@ PL = {
  'ok2': (dict(OK, RX_VARIANT='4'), 'L.txt'), 'ok3': (dict(OK, RX_VARIANT='5'), 'L.txt'),
  'large': (dict(RX_PRESET='size_6h_3z', RX_MAX_H='40'), 'preset_large.txt'), 'small': (dict(RX_PRESET='size_90min_3z', RX_MAX_H='24'), 'preset_small.txt'),
  'large_1z_sep': (dict(RX_PRESET='size_6h_3z', RX_MAX_H='40', RX_ONEZONE='1', RX_PWR_X='2'), 'preset_large.txt'),
- 'large_1z_same': (dict(RX_PRESET='size_6h_3z', RX_MAX_H='40', RX_ONEZONE='1', RX_J7_SAME='1', RX_PWR_X='2'), 'preset_large.txt'),}
+ 'large_1z_same': (dict(RX_PRESET='size_6h_3z', RX_MAX_H='40', RX_ONEZONE='1', RX_J7_SAME='1', RX_PWR_X='2'), 'preset_large.txt'),
+ 'ok3_1z_sep': (dict(OK, RX_VARIANT='5', RX_ONEZONE='1', RX_PWR_X='2'), 'L.txt'), 'ok3_1z_same': (dict(OK, RX_VARIANT='5', RX_ONEZONE='1', RX_J7_SAME='1', RX_PWR_X='2'), 'L.txt'),}   # TCGAP built: ownerkiln3 as a one-zone kiln (custom set only)
 BASE = {}
 bf = opt('--base', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rows', 'grid_today.csv'))
 if os.path.exists(bf):
@@ -28,6 +29,7 @@ if os.path.exists(bf):
         if r['phase'] == 'none': BASE[(r['plant'], r['cone'])] = float(r['end_h']) * 3600.0
 SUBSET = {('ok2', '6'), ('ok3', '6'), ('large', '6'), ('large', '04'), ('small', '04'), ('large_1z_sep', '04'), ('large_1z_sep', '6')}   # faults / long / pause sets: a representative subset
 def plant_cones(pl):
+    if SET == 'custom': return CONES
     if SET in ('faults', 'long', 'pause', 'pauseonly'): return [c for c in CONES if (pl, c) in SUBSET and (not PLS or pl in PLS)]
     if PLS and pl not in PLS: return []
     if pl == 'small': return [c for c in CONES if c == '04']
@@ -35,7 +37,13 @@ def plant_cones(pl):
     if pl == 'ok3': return [c for c in CONES if c != '10']   # ok3 cone 10 finishes 8 cones short without any dropout
     return CONES
 def jobs():
+    if SET == 'custom':   # --jobfile: one job per line 'plant,cone,phase,dur,rep,zone[,open_zones_mask]' (phase none = the no-dropout baseline); TCGAP built: gaps 300-900 s, several zones at once, large one-zone cone 10
+        for ln in open(opt('--jobfile', 'jobs.txt')):
+            f = ln.strip().split(',')
+            if len(f) >= 6 and not ln.startswith('#'): yield dict(plant=f[0], cone=f[1], phase=f[2], dur=int(f[3]) if f[3].isdigit() else f[3], rep=int(f[4]), zone=int(f[5]), oz=int(f[6]) if len(f) > 6 else 0)
+        return
     for pl in PL:
+        if pl.startswith('ok3_1z'): continue   # custom set only
         nz = 1 if pl.endswith('1z') or '_1z' in pl else 3
         for cone in plant_cones(pl):
             yield dict(plant=pl, cone=cone, phase='none', dur=0, rep=0, zone=0)
@@ -59,7 +67,7 @@ def jobs():
             elif SET == 'long':   # long gaps: ride-through must still work as today
                 for z in zs:
                     for d in (300, 900, 3600, 100000): yield dict(plant=pl, cone=cone, phase='last100', dur=d, rep=0, zone=z)
-def keyof(j): return '_'.join(str(j[k]) for k in ('plant', 'cone', 'phase', 'dur', 'rep', 'zone'))
+def keyof(j): return '_'.join(str(j[k]) for k in ('plant', 'cone', 'phase', 'dur', 'rep', 'zone')) + ('_oz%d' % j['oz'] if j.get('oz') else '')
 def run(j):
     env, fm = PL[j['plant']]
     e = dict(os.environ, RX_QUIET='1', RX_PROF=str(CONE[j['cone']]))
@@ -90,6 +98,7 @@ def run(j):
         else: e.update(RX_FAULT_HOLD='1', RX_FAULT_DELAY_S='600')
     if e.get('RX_FAULT_HOLD') and j['plant'] in ('ok2', 'ok3') and (j['plant'], j['cone']) in BASE:   # these plants never start a dwell (they end at the plateau): the 'hold' rows inject 30 minutes before the no-dropout run's end
         e.pop('RX_FAULT_HOLD'); e.pop('RX_FAULT_DELAY_S', None); e['RX_FAULT_T'] = str(int(BASE[(j['plant'], j['cone'])] - 1800))
+    if j.get('oz'): e['RX_OPEN_ZONES'] = str(j['oz'])
     e.update(EXTRA)
     cwd = tempfile.mkdtemp(prefix='tg_')
     try: p = subprocess.run([exe], env=e, cwd=cwd, capture_output=True, text=True, errors='replace', timeout=3000); t = p.stdout

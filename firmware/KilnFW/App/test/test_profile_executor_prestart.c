@@ -6581,8 +6581,10 @@ static void test_d71_ridethru_enter_follow_and_last_tc_lost(void)
     rt_setup_three_zones();
     s_exec.zones[0].actual_valid = false;
     s_exec.zones[2].actual_valid = false;
+    s_exec.zones[1].rt_duty_ema = 0.0f; /* TCGAP rule F: the hold is pinned in test_tcgap_rule_f_solo_hold; used up here so the unchanged fault path is what is checked */
+    s_exec.zones[1].rt_solo_done = true;
     faulted = escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid");
-    TEST_CHECK(faulted && s_exec.state == PROFILE_EXEC_FAULTED, "no zone TC left: FAULTED");
+    TEST_CHECK(faulted && s_exec.state == PROFILE_EXEC_FAULTED, "no zone TC left (and no hold left): FAULTED");
     TEST_CHECK((s_exec.global_fault_source & SAFETY_FAULT_SRC_THERMO) != 0, "and the safety-link fault source is recorded for the run end, as before");
     // an executor autotune run keeps aborting
     rt_setup_three_zones();
@@ -6595,6 +6597,448 @@ static void test_d71_ridethru_enter_follow_and_last_tc_lost(void)
     s_exec.zones[2].actual_valid = false;
     TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid") && s_exec.zones[1].rt_active, "a J7 zone with a reading is a working TC");
     g_stub_thermo_mask[0] = 0;
+}
+
+// ---------------------------------------------------------------------------
+// TCGAP (owner 2026-12-27, docs/sim/TCGAP_STUDY.md): rule B (a return from a gap of at most 3600 s keeps the PID state, only the derivative is re-based) and rule F (a
+// zone with no other working thermocouple holds its own mean PID duty for 100 s, 30 s on the safety board's thermocouple, before the fault). Driven through the real
+// escalate_guard_trip / ridethru_pass1 / ridethru_recovery_tick / pid_family_zone_tick / seed_bumpless_with_ff.
+static void tcg_zones(void)
+{
+    rt_setup_three_zones();
+    for (uint8_t zi = 0; zi < 3; zi++) {
+        zone_runtime_t *z = &s_exec.zones[zi];
+        z->actual_c = 590.0f;
+        z->actual_cal_c = 590.0f;
+        z->ff_enabled = false;
+        z->pid_cfg = (pid_cfg_t){.kp = 0.005f, .ki = 0.0001f, .kd = 0.002f, .d_filter_tau_s = 1.0f, .b = 1.0f, .pid_range_c = 1000.0f};
+        pid_reset(&z->pid_state);
+        z->pid_state.integral = 3000.0f;
+        z->rt_ref_c = 590.0f;
+    }
+    s_exec.zones[1].actual_valid = false;
+    s_exec.zones[1].actual_c = NAN;
+    s_exec.zones[1].actual_cal_c = NAN;
+}
+// A gap of `secs` seconds on zone 1 (entered through guard 6's escalation) and the return at reading `back_c`: the recovery ticks run until the zone leaves ride-through (at most 40 s).
+static bool tcg_gap_and_return(unsigned secs, float back_c)
+{
+    bool ok[MAX31856_CHANNEL_COUNT] = {true, false, true};
+    zone_runtime_t *z = &s_exec.zones[1];
+    if (escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid")) return false;
+    for (unsigned i = 0; i < secs; i++) ridethru_recovery_tick(ok, 1.0f);
+    ok[1] = true;
+    z->actual_valid = true;
+    z->actual_c = back_c;
+    z->actual_cal_c = back_c;
+    for (unsigned i = 0; i < 40u && z->rt_active; i++) ridethru_recovery_tick(ok, 1.0f);
+    return !z->rt_active;
+}
+static void tcg_drop(zone_runtime_t *z) { z->actual_valid = false; z->actual_c = NAN; z->actual_cal_c = NAN; }
+
+static void test_tcgap_rule_b_keeps_pid_state(void)
+{
+    TEST_SECTION("tcgap rule B -- a return from a gap of at most 3600 s keeps the PID state as it was when the gap began, only the derivative is re-based");
+    bool want_on = false;
+    zone_runtime_t *z;
+    for (unsigned k = 0; k < 4u; k++) { /* 30, 60, 300, 3600 s: kept */
+        static const unsigned gaps[4] = {30u, 60u, 300u, 3570u}; /* 3570 s + the 30 s debounce = 3600 s */
+        char msg[160];
+        tcg_zones();
+        z = &s_exec.zones[1];
+        TEST_CHECK(tcg_gap_and_return(gaps[k], 590.0f), "returned");
+        snprintf(msg, sizeof msg, "gap %us: the integral is exactly the one before the gap (no re-seed)", gaps[k]);
+        TEST_CHECK(z->pid_state.integral == 3000.0f, msg);
+        snprintf(msg, sizeof msg, "gap %us: the derivative is re-based on the first live reading", gaps[k]);
+        TEST_CHECK(z->pid_sensor_outage, msg);
+    }
+    // more than 3600 s: re-seeded at the copied duty, as before
+    tcg_zones();
+    z = &s_exec.zones[1];
+    TEST_CHECK(tcg_gap_and_return(3700u, 590.0f), "returned");
+    TEST_CHECK(z->pid_state.integral != 3000.0f && !z->pid_sensor_outage, "a 3700 s gap re-seeds (integral replaced, derivative re-based in place)");
+    tcg_zones();
+    z = &s_exec.zones[1];
+    TEST_CHECK(tcg_gap_and_return(3571u, 590.0f), "returned");
+    TEST_CHECK(z->pid_state.integral != 3000.0f, "3571 s gap + 30 s debounce = 3601 s: re-seeds");
+
+    // the first PID tick after a kept return: the real error acts on the P term, the derivative does not kick, the integral is unchanged by the gap
+    tcg_zones();
+    z = &s_exec.zones[1];
+    z->actual_valid = true; z->actual_c = z->actual_cal_c = 590.0f;
+    s_exec.dwelling = true;
+    (void)pid_family_zone_tick(z, 1, &z->pid_cfg, true, 1.0f, 1000u, &want_on);
+    const float i_before = z->pid_state.integral;
+    tcg_drop(z);
+    TEST_CHECK(tcg_gap_and_return(120u, 560.0f), "returned (the kiln cooled 30 C in the gap)");
+    TEST_CHECK(z->pid_state.integral == i_before, "the gap did not move the integral");
+    const float sp = zone_commanded_setpoint_c(z, 1);
+    const float duty = pid_family_zone_tick(z, 1, &z->pid_cfg, true, 1.0f, 1000u, &want_on);
+    TEST_CHECK_NEAR(z->last_pid_terms.d, 0.0, 1e-6, "no derivative kick on the first live reading");
+    TEST_CHECK(sp > 560.0f && z->last_pid_terms.p > 0.0f, "the P term acts on the real error of the live reading");
+    TEST_CHECK(duty >= 0.0f && duty <= 1.0f && !z->pid_sensor_outage, "the duty is the PID's own output; the re-base flag is used up");
+    s_exec.dwelling = false;
+
+    // several gaps in a row: the frozen state is the state before the latest gap; the age adds up unless the zone ran normally in between
+    tcg_zones();
+    z = &s_exec.zones[1];
+    TEST_CHECK(tcg_gap_and_return(2000u, 590.0f) && z->pid_state.integral == 3000.0f, "gap 1 of 2000 s (+30 s): kept");
+    bool ok[MAX31856_CHANNEL_COUNT] = {true, true, true};
+    for (int i = 0; i < 10; i++) ridethru_recovery_tick(ok, 1.0f); /* 10 s of normal running repay 10 s */
+    tcg_drop(z);
+    TEST_CHECK(tcg_gap_and_return(2000u, 590.0f) && z->pid_state.integral != 3000.0f, "gap 2 right after it: 2020 + 2030 s over 3600 s: re-seeds");
+    tcg_zones();
+    z = &s_exec.zones[1];
+    TEST_CHECK(tcg_gap_and_return(2000u, 590.0f), "gap 1 returned");
+    for (int i = 0; i < 2300; i++) ridethru_recovery_tick(ok, 1.0f); /* the zone ran normally for 700 s: the debt is repaid */
+    tcg_drop(z);
+    TEST_CHECK(z->rt_gap_s == 0.0f, "2300 s of normal running repay the age");
+    TEST_CHECK(tcg_gap_and_return(2000u, 590.0f) && z->pid_state.integral == 3000.0f, "gap 2 after a long normal run: kept again");
+
+    // a reading that comes back at a wrong value (more than the 75 C recovery band from the working neighbours): re-seeded as before, bumpless at the copied duty
+    tcg_zones();
+    z = &s_exec.zones[1];
+    TEST_CHECK(!tcg_gap_and_return(60u, 700.0f) || z->pid_state.integral != 3000.0f, "a wrong value 110 C above the neighbours is not kept");
+    tcg_zones();
+    z = &s_exec.zones[1];
+    TEST_CHECK(tcg_gap_and_return(60u, 480.0f) && z->pid_state.integral != 3000.0f, "a wrong value 110 C below the neighbours is not kept");
+
+    // something else re-based the PID during the gap: a pause, a gain or model reload, a mode change (each reaches seed_bumpless_with_ff / pid_reset through ridethru_gap_forget)
+    tcg_zones();
+    z = &s_exec.zones[1];
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid") && !z->rt_gap_forget, "entered, nothing forgotten");
+    z->actual_valid = true; z->actual_c = z->actual_cal_c = 590.0f;
+    seed_bumpless_with_ff(z, 1, 0.3f); /* what a gain / model reload or a resume does */
+    TEST_CHECK(z->rt_gap_forget, "a reseed during the gap is remembered");
+    {
+        const float seeded = z->pid_state.integral;
+        bool ok2[MAX31856_CHANNEL_COUNT] = {true, true, true};
+        for (int i = 0; i < 40 && z->rt_active; i++) ridethru_recovery_tick(ok2, 1.0f);
+        TEST_CHECK(!z->rt_active && !z->rt_gap_forget && z->pid_state.integral != seeded, "the return then re-seeds as before (the pause / reload stands for its own reasons)");
+    }
+}
+
+static void test_tcgap_neighbour_shield(void)
+{
+    TEST_SECTION("tcgap -- a gap rule B covers does not re-seed the neighbours (membership shield): on during the gap and 3 ticks after the return, off after a forget or a gap past the limit");
+    bool ok[MAX31856_CHANNEL_COUNT] = {true, false, true};
+    tcg_zones();
+    zone_runtime_t *z = &s_exec.zones[1];
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid") && z->rt_active, "entered ride-through");
+    for (unsigned i = 0; i < 60u; i++) ridethru_recovery_tick(ok, 1.0f);
+    TEST_CHECK(ridethru_membership_shielded(), "inside a gap rule B covers: shielded");
+    ridethru_gap_forget(z);
+    TEST_CHECK(!ridethru_membership_shielded(), "after a forget (setpoint or gain change): not shielded");
+    tcg_zones();
+    z = &s_exec.zones[1];
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid") && z->rt_active, "entered again");
+    z->rt_gap_s = RT_GAP_KEEP_MAX_S + 10.0f;
+    TEST_CHECK(!ridethru_membership_shielded(), "a gap past the limit: not shielded (re-seed as before)");
+}
+
+static void test_tcgap_rule_b_source_pins(void)
+{
+    TEST_SECTION("tcgap rule B -- the pause and the reloads reach ridethru_gap_forget (source pins)");
+    static const char *const files[4] = {"profile_executor_status.c", "profile_executor_config_reload.c", "profile_executor_feedforward.c", "profile_executor_pid_tick.c"};
+    static const char *const pin[4] = {"ridethru_gap_forget(z);", "ridethru_gap_forget(z); /* TCGAP rule B */", "ridethru_gap_forget(z);", "ff_membership_changed && !ridethru_membership_shielded_for(zi, z->ff_membership_diff)"};
+    static const int need[4] = {1, 3, 1, 1}; /* the pause loop; mode change + gain/model reload without a reading (pid_reset sites); the seed itself; the neighbours' membership re-seed is shielded */
+    for (unsigned i = 0; i < 4u; i++) {
+        char rel[128], c1[160], c2[160], c3[160];
+        snprintf(rel, sizeof rel, "../drivers/control/%s", files[i]);
+        snprintf(c1, sizeof c1, "../drivers/control/%s", files[i]);
+        snprintf(c2, sizeof c2, "App/drivers/control/%s", files[i]);
+        snprintf(c3, sizeof c3, "firmware/KilnFW/App/drivers/control/%s", files[i]);
+        const char *cand[3] = {c1, c2, c3};
+        char *t = test_read_source_anchored(__FILE__, rel, cand, 3);
+        TEST_CHECK(t != NULL, "source readable");
+        if (!t) continue;
+        int n = 0;
+        for (const char *q = strstr(t, pin[i]); q; q = strstr(q + 1, pin[i])) n++;
+        free(t);
+        TEST_CHECK(n >= need[i], files[i]);
+    }
+}
+
+static void tcg_one_zone(void)
+{
+    tcg_zones();
+    s_exec.zones[0].active = false;
+    s_exec.zones[2].active = false;
+    s_exec.zones[1].rt_duty_ema = 0.62f;
+    s_exec.zones[1].rt_ref_c = 590.0f; /* below its 600 C setpoint */
+    s_exec.zones[1].effective_target_c = 600.0f;
+    s_exec.target_c = 600.0f;
+}
+
+static void test_tcgap_rule_f_solo_hold(void)
+{
+    TEST_SECTION("tcgap rule F -- a zone with no other working thermocouple holds its own mean duty for up to 100 s (30 s on the safety board's), then faults as before");
+    zone_runtime_t *z;
+    bool want[MAX31856_CHANNEL_COUNT] = {0};
+    tcg_one_zone();
+    z = &s_exec.zones[1];
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid") && s_exec.state == PROFILE_EXEC_RUNNING && z->rt_solo && z->rt_active, "the last thermocouple lost: no fault, the zone holds");
+    TEST_CHECK(s_exec.global_fault_source == 0 && !z->faulted, "no safety-link fault asserted during the hold");
+    unsigned t = 0;
+    bool all_ok = true;
+    for (; t < 99u; t++) { ridethru_pass1(want, 1000u); all_ok = all_ok && fabsf(z->duty - 0.62f) < 1e-6f && z->rt_active; }
+    TEST_CHECK(all_ok, "99 s: the held duty is the mean of the last minutes (0.62), the zone stays in the hold");
+    ridethru_pass1(want, 1000u); /* 100 s: still held */
+    TEST_CHECK(z->rt_active && z->duty > 0.0f, "100 s: still held");
+    ridethru_pass1(want, 1000u); /* 101 s: used up */
+    TEST_CHECK(!z->rt_active && !z->rt_solo && z->rt_solo_done && z->duty == 0.0f && !want[1], "101 s: the hold is used up, heat off");
+    TEST_CHECK(escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid") && s_exec.state == PROFILE_EXEC_FAULTED && (s_exec.global_fault_source & SAFETY_FAULT_SRC_THERMO) != 0, "then the guard 6 trip faults exactly as before");
+
+    // a reading that returns inside the hold: the normal recovery (30 s debounce) and rule B
+    tcg_one_zone();
+    z = &s_exec.zones[1];
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid"), "entered");
+    bool ok[MAX31856_CHANNEL_COUNT] = {false, true, false};
+    z->actual_valid = true; z->actual_c = z->actual_cal_c = 592.0f;
+    for (int i = 0; i < 29; i++) { ridethru_pass1(want, 1000u); ridethru_recovery_tick(ok, 1.0f); }
+    TEST_CHECK(z->rt_active && z->duty > 0.6f, "29 s of valid readings: still holding");
+    ridethru_pass1(want, 1000u); ridethru_recovery_tick(ok, 1.0f);
+    TEST_CHECK(!z->rt_active && !z->rt_solo && !z->rt_solo_done && z->pid_state.integral == 3000.0f && s_exec.state == PROFILE_EXEC_RUNNING, "30 s: back on the own PID with the state it had (rule B), nothing faulted");
+
+    // zero when the zone was above its setpoint
+    tcg_one_zone();
+    z = &s_exec.zones[1];
+    z->rt_ref_c = 604.0f;
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid"), "entered above the setpoint");
+    ridethru_pass1(want, 1000u);
+    TEST_CHECK(z->duty == 0.0f && !want[1], "above its setpoint: duty 0");
+
+    // zero when the commanded setpoint falls during the hold
+    tcg_one_zone();
+    z = &s_exec.zones[1];
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid"), "entered");
+    ridethru_pass1(want, 1000u);
+    TEST_CHECK(z->duty > 0.6f, "held while the setpoint stands");
+    s_exec.target_c = 550.0f; z->effective_target_c = 550.0f;
+    ridethru_pass1(want, 1000u);
+    TEST_CHECK(z->duty == 0.0f, "the setpoint fell 50 C: no heat from a stale duty");
+    s_exec.target_c = 600.0f; z->effective_target_c = 600.0f;
+    ridethru_pass1(want, 1000u);
+    TEST_CHECK(z->duty == 0.0f, "and it stays off for this gap");
+
+    // where the hold does not apply: an autotune run, a paused run, a monitor-only zone, a zone in OFF mode keep today's behaviour
+    tcg_one_zone(); s_exec.at_run = true;
+    TEST_CHECK(escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid") && s_exec.state == PROFILE_EXEC_FAULTED, "an autotune run still aborts at once");
+    tcg_one_zone(); s_exec.state = PROFILE_EXEC_PAUSED;
+    TEST_CHECK(escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid") && s_exec.state == PROFILE_EXEC_FAULTED, "a paused run faults at once");
+    tcg_one_zone(); s_exec.zones[1].control_mode = ZONE_CONTROL_MODE_OFF;
+    TEST_CHECK(escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid") && s_exec.state == PROFILE_EXEC_FAULTED, "a zone in OFF mode faults at once");
+
+    // the last working zone of a three-zone kiln holds too (the two others are in ride-through): the same rule
+    tcg_zones();
+    s_exec.zones[0].actual_valid = false; s_exec.zones[2].actual_valid = false;
+    s_exec.zones[1].rt_duty_ema = 0.5f; s_exec.zones[1].rt_ref_c = 590.0f;
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid") && s_exec.zones[1].rt_solo, "no zone has a working thermocouple: the zone holds");
+    reset_relay_claim_test_state();
+}
+
+static void test_tcgap_rule_f_mean_duty_and_clear(void)
+{
+    TEST_SECTION("tcgap rule F -- the held duty is a mean of the last minutes, never above what the zone used; a used-up hold clears only after 30 s of valid readings");
+    tcg_zones();
+    zone_runtime_t *z = &s_exec.zones[1];
+    z->actual_valid = true;
+    z->actual_c = z->actual_cal_c = 590.0f;
+    bool ok[MAX31856_CHANNEL_COUNT] = {true, true, true};
+    float hi = 0.0f;
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    for (int i = 0; i < 1200; i++) { z->pid_duty = (i / 30) % 2 ? 1.0f : 0.0f; if (z->pid_duty > hi) hi = z->pid_duty; ridethru_recovery_tick(ok, 1.0f); }
+    TEST_CHECK(z->rt_duty_ema > 0.35f && z->rt_duty_ema < 0.65f, "a duty switching between 0 and 1 every 30 s averages to about 0.5, not an extreme");
+    for (int i = 0; i < 1200; i++) { z->pid_duty = 0.3f + (float)(i % 7) * 0.05f; if (z->pid_duty > hi) hi = z->pid_duty; ridethru_recovery_tick(ok, 1.0f); }
+    TEST_CHECK(z->rt_duty_ema <= 0.6f + 1e-4f && z->rt_duty_ema >= 0.3f, "the mean never exceeds the largest duty of the period");
+    // a step from 0.2 to 0.8: the mean lags below the new value (conservative), never above it
+    for (int i = 0; i < 600; i++) { z->pid_duty = 0.2f; ridethru_recovery_tick(ok, 1.0f); }
+    for (int i = 0; i < 60; i++) { z->pid_duty = 0.8f; ridethru_recovery_tick(ok, 1.0f); }
+    TEST_CHECK(z->rt_duty_ema > 0.2f && z->rt_duty_ema < 0.8f, "60 s after a step to 0.8 the mean is between the old and the new duty");
+    // a dropped reading freezes the mean
+    const float frozen = z->rt_duty_ema;
+    ok[1] = false;
+    for (int i = 0; i < 100; i++) { z->pid_duty = 1.0f; ridethru_recovery_tick(ok, 1.0f); }
+    TEST_CHECK(z->rt_duty_ema == frozen, "no sample while the reading is invalid");
+    // used-up hold: the done flag clears after 30 s continuous valid readings only
+    z->rt_solo_done = true;
+    ok[1] = true;
+    for (int i = 0; i < 29; i++) ridethru_recovery_tick(ok, 1.0f);
+    TEST_CHECK(z->rt_solo_done, "29 s valid: a flapping contact does not earn a new hold");
+    ok[1] = false; ridethru_recovery_tick(ok, 1.0f); ok[1] = true;
+    for (int i = 0; i < 29; i++) ridethru_recovery_tick(ok, 1.0f);
+    TEST_CHECK(z->rt_solo_done, "a bad read restarts the 30 s");
+    ridethru_recovery_tick(ok, 1.0f);
+    TEST_CHECK(!z->rt_solo_done, "30 s continuous: a new gap gets a new hold");
+}
+
+// TCGAP-BF review fixes (2026-12-27): H1 (a rule F hold keeps guard 4's drift clock), the surviving mutations of the review (the 3-tick shield, the shield before entry, rule F's 75 C check), a segment change during a gap,
+// the membership edge inside a gap (no re-seed, no replay), and the web text of a hold with no other thermocouple.
+static bool tcg_solo_return(float back_c, float *integral_out)
+{
+    bool want[MAX31856_CHANNEL_COUNT] = {0};
+    bool ok[MAX31856_CHANNEL_COUNT] = {false, true, false};
+    tcg_one_zone();
+    zone_runtime_t *z = &s_exec.zones[1];
+    if (escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid") || !z->rt_solo) return false;
+    z->actual_valid = true; z->actual_c = z->actual_cal_c = back_c;
+    for (int i = 0; i < 40 && z->rt_active; i++) { ridethru_pass1(want, 1000u); ridethru_recovery_tick(ok, 1.0f); }
+    *integral_out = z->pid_state.integral;
+    return !z->rt_active && s_exec.state == PROFILE_EXEC_RUNNING;
+}
+
+static void tcg_drain_shield(void) /* the 3-tick shield of an earlier kept return is a static counter in ridethru.c */
+{
+    bool okd[MAX31856_CHANNEL_COUNT] = {true, true, true};
+    for (int di = 0; di < 5; di++) ridethru_recovery_tick(okd, 1.0f);
+}
+
+static void test_tcgap_bf_review_fixes(void)
+{
+    TEST_SECTION("tcgap-bf -- guard 4's clock after a hold, rule F's 75 C check, the 3-tick shield, a segment change in a gap, the membership edge in a gap, the web text");
+    zone_runtime_t *z;
+    float integral = 0.0f;
+    bool want[MAX31856_CHANNEL_COUNT] = {0};
+    bool want_on = false;
+
+    // H1: a return from a rule F hold (and the used-up hold) keeps guard 4's drift clock, the other windows start fresh; an ordinary ride-through return resets everything as before
+    tcg_one_zone();
+    z = &s_exec.zones[1];
+    z->guard_state.idle_elapsed_s = 321.0f; z->guard_state.at_setpoint_elapsed_s = 456.0f; z->guard_state.progress_window_elapsed_s = 123.0f;
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid") && z->rt_solo, "entered the hold");
+    {
+        bool ok[MAX31856_CHANNEL_COUNT] = {false, true, false};
+        z->actual_valid = true; z->actual_c = z->actual_cal_c = 592.0f;
+        for (int i = 0; i < 40 && z->rt_active; i++) { ridethru_pass1(want, 1000u); ridethru_recovery_tick(ok, 1.0f); }
+    }
+    TEST_CHECK(!z->rt_active && z->guard_state.idle_elapsed_s == 321.0f && z->guard_state.at_setpoint_elapsed_s == 456.0f, "a return from the hold: guard 4's clocks go on where they stopped");
+    TEST_CHECK(z->guard_state.progress_window_elapsed_s == 0.0f, "a return from the hold: guard 1's window starts fresh");
+    tcg_one_zone();
+    z = &s_exec.zones[1];
+    z->guard_state.idle_elapsed_s = 321.0f; z->guard_state.progress_window_elapsed_s = 123.0f;
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid"), "entered the hold again");
+    for (int i = 0; i < 102 && z->rt_active; i++) ridethru_pass1(want, 1000u);
+    TEST_CHECK(!z->rt_active && z->rt_solo_done && z->guard_state.idle_elapsed_s == 321.0f && z->guard_state.progress_window_elapsed_s == 0.0f, "a used-up hold: the same");
+    tcg_zones();
+    z = &s_exec.zones[1];
+    z->guard_state.idle_elapsed_s = 321.0f;
+    TEST_CHECK(tcg_gap_and_return(60u, 590.0f) && z->guard_state.idle_elapsed_s == 0.0f, "an ordinary ride-through return (other zones work): everything resets as before");
+
+    // rule F's check of the returning reading (no working neighbour): within 75 C of the last live reading it is kept, farther it re-seeds, both sides
+    TEST_CHECK(tcg_solo_return(660.0f, &integral) && integral == 3000.0f, "hold return 70 C above the last reading: the PID state is kept");
+    TEST_CHECK(tcg_solo_return(670.0f, &integral) && integral != 3000.0f, "hold return 80 C above the last reading: re-seeded");
+    TEST_CHECK(tcg_solo_return(520.0f, &integral) && integral == 3000.0f, "hold return 70 C below the last reading: the PID state is kept");
+    TEST_CHECK(tcg_solo_return(510.0f, &integral) && integral != 3000.0f, "hold return 80 C below the last reading: re-seeded");
+
+    // the shield: before the ride-through entry (the invalid reading of a running PID zone), and exactly 3 ticks after a kept return
+    tcg_zones();
+    tcg_drain_shield();
+    z = &s_exec.zones[1];
+    TEST_CHECK(ridethru_membership_shielded(), "a running PID zone with an invalid reading, before the entry: shielded");
+    s_exec.state = PROFILE_EXEC_PAUSED;
+    TEST_CHECK(!ridethru_membership_shielded(), "paused: not shielded");
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    s_exec.at_run = true;
+    TEST_CHECK(!ridethru_membership_shielded(), "an autotune run: not shielded");
+    s_exec.at_run = false;
+    z->control_mode = ZONE_CONTROL_MODE_OFF;
+    TEST_CHECK(!ridethru_membership_shielded(), "a zone in OFF mode: not shielded");
+    z->control_mode = ZONE_CONTROL_MODE_PID;
+    {
+        bool ok3[MAX31856_CHANNEL_COUNT] = {true, true, true};
+        TEST_CHECK(tcg_gap_and_return(60u, 590.0f) && z->pid_state.integral == 3000.0f, "a kept return");
+        TEST_CHECK(ridethru_membership_shielded(), "right after the kept return: shielded");
+        ridethru_recovery_tick(ok3, 1.0f); ridethru_recovery_tick(ok3, 1.0f);
+        TEST_CHECK(ridethru_membership_shielded(), "2 ticks after the return: still shielded");
+        ridethru_recovery_tick(ok3, 1.0f);
+        TEST_CHECK(!ridethru_membership_shielded(), "3 ticks after the return: the shield is over");
+    }
+
+    // a segment or setpoint change during the gap does not matter: the return keeps the state and the PID acts on the real error against the new setpoint
+    tcg_zones();
+    z = &s_exec.zones[1];
+    z->actual_valid = false;
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid"), "entered");
+    {
+        bool ok[MAX31856_CHANNEL_COUNT] = {true, false, true};
+        for (unsigned i = 0; i < 30u; i++) ridethru_recovery_tick(ok, 1.0f);
+        s_exec.segment_index++;
+        s_exec.target_c = 650.0f;
+        for (uint8_t zi = 0; zi < 3; zi++) s_exec.zones[zi].effective_target_c = 650.0f;
+        for (unsigned i = 0; i < 30u; i++) ridethru_recovery_tick(ok, 1.0f);
+        ok[1] = true;
+        z->actual_valid = true; z->actual_c = z->actual_cal_c = 590.0f;
+        for (unsigned i = 0; i < 40u && z->rt_active; i++) ridethru_recovery_tick(ok, 1.0f);
+    }
+    TEST_CHECK(!z->rt_active && z->pid_state.integral == 3000.0f && z->pid_sensor_outage, "a segment change in the gap: the state is kept, the derivative is re-based");
+    s_exec.dwelling = true;
+    (void)pid_family_zone_tick(z, 1, &z->pid_cfg, true, 1.0f, 1000u, &want_on);
+    TEST_CHECK(zone_commanded_setpoint_c(z, 1) == 650.0f && z->last_pid_terms.p > 0.0f && !z->pid_sensor_outage, "the first tick acts on the error to the new setpoint (650 C against 590 C), the derivative is re-based");
+    s_exec.dwelling = false;
+
+    // a membership change edge inside a gap re-seeds no neighbour, and is NOT replayed later (replaying it was measured: no gain on long gaps, up to 0.47 cone lost on repeated short ones).
+    // The marker of a re-seed is fuzzy_prev_effective_ki, which only the re-seed sets in plain PID mode (set to -1 before every tick).
+    tcg_zones();
+    tcg_drain_shield();
+    z = &s_exec.zones[1];
+    zone_runtime_t *n0 = &s_exec.zones[0];
+    s_exec.dwelling = true;
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid"), "entered");
+    n0->ff_membership_changed = true; n0->fuzzy_prev_effective_ki = -1.0f;
+    (void)pid_family_zone_tick(n0, 0, &n0->pid_cfg, true, 1.0f, 1000u, &want_on);
+    TEST_CHECK(n0->fuzzy_prev_effective_ki < 0.0f, "the edge inside the gap: the neighbour is not re-seeded");
+    /* L7 (tcgap_review2): the shield covers only the change the gap caused. The gap is zone 1: its signature bit is covered, another zone's (zone 2, e.g. its interlock) is a real change and re-seeds. */
+    n0->ff_membership_changed = true; n0->ff_membership_diff = (uint16_t)(1u << 1); n0->fuzzy_prev_effective_ki = -1.0f;
+    (void)pid_family_zone_tick(n0, 0, &n0->pid_cfg, true, 1.0f, 1000u, &want_on);
+    TEST_CHECK(n0->fuzzy_prev_effective_ki < 0.0f, "an edge caused by the gap zone only: still swallowed");
+    TEST_CHECK(ridethru_membership_shielded_for(0, (uint16_t)(1u << 1)) && !ridethru_membership_shielded_for(0, (uint16_t)(1u << 2)) && !ridethru_membership_shielded_for(0, (uint16_t)((1u << 1) | (1u << 2))) && !ridethru_membership_shielded_for(0, 0x0100u) && ridethru_membership_shielded_for(1, 0x0100u), "shield per bit: the gap zone's bit and its own qualification are covered; another zone's bit, or a covered neighbour's own qualification mixed with another zone's bit, are not");
+    n0->ff_membership_changed = true; n0->ff_membership_diff = (uint16_t)(1u << 2); n0->fuzzy_prev_effective_ki = -1.0f;
+    (void)pid_family_zone_tick(n0, 0, &n0->pid_cfg, true, 1.0f, 1000u, &want_on);
+    TEST_CHECK(n0->fuzzy_prev_effective_ki == n0->pid_cfg.ki, "an edge caused by another zone (its interlock) inside the gap: re-seeded as always");
+    n0->ff_membership_diff = 0;
+    n0->ff_membership_changed = false;
+    z->rt_gap_s = RT_GAP_KEEP_MAX_S + 10.0f; /* the shield is over: the gap passed the limit */
+    n0->fuzzy_prev_effective_ki = -1.0f;
+    (void)pid_family_zone_tick(n0, 0, &n0->pid_cfg, true, 1.0f, 1000u, &want_on);
+    TEST_CHECK(n0->fuzzy_prev_effective_ki < 0.0f, "the swallowed edge is not replayed when the gap passes the limit");
+    n0->ff_membership_changed = true; n0->fuzzy_prev_effective_ki = -1.0f;
+    (void)pid_family_zone_tick(n0, 0, &n0->pid_cfg, true, 1.0f, 1000u, &want_on);
+    TEST_CHECK(n0->fuzzy_prev_effective_ki == n0->pid_cfg.ki, "a new edge past the limit re-seeds as before (the shield is off)");
+    s_exec.dwelling = false;
+
+    // two zones that drop together and return on the same tick (one cable), or one tick apart: the neighbour that never dropped sees both signature bits change and is not re-seeded (tcgap_review3)
+    for (unsigned lag = 0; lag < 2u; lag++) {
+        tcg_zones(); tcg_drain_shield(); tcg_zones();
+        s_exec.zones[2].actual_valid = false; s_exec.zones[2].actual_c = s_exec.zones[2].actual_cal_c = NAN;
+        TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid") && !escalate_guard_trip(2, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid"), "both zones entered");
+        bool ok[MAX31856_CHANNEL_COUNT] = {true, false, false};
+        for (unsigned i = 0; i < 30u; i++) ridethru_recovery_tick(ok, 1.0f);
+        for (unsigned i = 0; i < 40u && (s_exec.zones[1].rt_active || s_exec.zones[2].rt_active); i++) {
+            for (uint8_t zi = 1; zi < 3; zi++) if (zi == 1 || i >= lag) { ok[zi] = true; s_exec.zones[zi].actual_valid = true; s_exec.zones[zi].actual_c = s_exec.zones[zi].actual_cal_c = 590.0f; }
+            ridethru_recovery_tick(ok, 1.0f);
+        }
+        TEST_CHECK(!s_exec.zones[1].rt_active && !s_exec.zones[2].rt_active, "both returned");
+        TEST_CHECK(ridethru_membership_shielded_for(0, (uint16_t)((1u << 1) | (1u << 2))), "zones that return together: every returning zone's bit is covered for the neighbour");
+        tcg_drain_shield();
+        s_exec.zones[1].actual_valid = true; s_exec.zones[2].actual_valid = true;
+        TEST_CHECK(!ridethru_membership_shielded_for(0, (uint16_t)(1u << 1)), "the shield is over: nothing is covered");
+    }
+
+    // the web text of a hold with no other thermocouple is its own (not the J7 text, which says the firing goes on on the other thermocouples)
+    {
+        static const char *const cand[3] = {"../drivers/http/main_page.html", "App/drivers/http/main_page.html", "firmware/KilnFW/App/drivers/http/main_page.html"};
+        char *t = test_read_source_anchored(__FILE__, "../drivers/http/main_page.html", cand, 3);
+        TEST_CHECK(t != NULL, "main_page.html readable");
+        if (t) {
+            const char *own = strstr(t, "Temperature reading lost or just back. This zone keeps its recent heating level (which may be none) for a short time, and stops heating if the reading does not come back.");
+            const char *j7 = strstr(t, "the safety board's thermocouple (J7) is lost; the firing continues on the other thermocouples");
+            const char *sel = strstr(t, "var txt = (z.rt === 3)");
+            TEST_CHECK(own != NULL && j7 != NULL && sel != NULL && sel < own && own < j7, "web text: the rule F hold is tested first (a J7 zone in a hold must not say the others carry on) and has its own text");
+            TEST_CHECK(strstr(t, "holding its own heat for a short time") == NULL, "web text: the old wording is gone");
+            free(t);
+        }
+    }
+    reset_relay_claim_test_state();
 }
 
 // rtct (owner 2026-12-20): forced CT sampling window of a ride-through zone, through the real ridethru_pass1 + ridethru_window_apply (the executor's one
@@ -7212,6 +7656,7 @@ static void test_d71_ridethru_lock_recovery_flap(void)
     ok[1] = true;
     for (int i = 0; i < 29; i++) ridethru_recovery_tick(ok, 1.0f);
     TEST_CHECK(z->rt_active, "a bad read restarts the debounce");
+    z->rt_gap_s = RT_GAP_KEEP_MAX_S + 100.0f; /* TCGAP rule B: a gap over 3600 s re-seeds bumplessly, as before (the kept path is pinned in test_tcgap_rule_b_keeps_pid_state) */
     ridethru_recovery_tick(ok, 1.0f);
     TEST_CHECK(!z->rt_active, "30 s continuous: back on the zone's own PID");
     bool want_on = false;
@@ -7228,6 +7673,15 @@ static void test_d71_ridethru_lock_recovery_flap(void)
     TEST_CHECK(s_exec.zones[1].rt_latched, "the fourth fault latches");
     for (int i = 0; i < 200; i++) ridethru_recovery_tick(ok, 1.0f);
     TEST_CHECK(s_exec.zones[1].rt_active, "a latched zone never returns");
+    /* tcgap_review2 M1: a latched zone with no other thermocouple (rt_solo) has nothing to follow, so after the fourth gap it still returns to its own reading after the 30 s debounce; a zone with peers stays. */
+    s_exec.zones[1].rt_solo = true;
+    s_exec.zones[1].rt_recover_s = 0.0f;
+    s_exec.zones[1].rt_gap_s = 0.0f;
+    for (int i = 0; i < 29; i++) ridethru_recovery_tick(ok, 1.0f);
+    TEST_CHECK(s_exec.zones[1].rt_active, "a latched solo zone: 29 s of valid readings, still holding");
+    ridethru_recovery_tick(ok, 1.0f);
+    ridethru_recovery_tick(ok, 1.0f);
+    TEST_CHECK(!s_exec.zones[1].rt_active, "after the 4th gap a solo zone returns to its own reading after 30 s of valid readings (no blind heat beside a valid reading)");
     reset_relay_claim_test_state();
 }
 
@@ -11406,6 +11860,31 @@ static void test_hold_excluded_faulted_zone_reduces_system(void)
     TEST_CHECK(hold1 == legacy1, "and that fallback must be the exact legacy formula");
 }
 
+static void test_ff_membership_diff_written_by_zone_feedforward(void)
+{
+    TEST_SECTION("zone_feedforward() writes ff_membership_diff: the neighbour whose qualification changed (tcgap_review3 M2)");
+    reset_coupling_test_state();
+    const float diag[3] = {31.9609f, 23.4805f, 21.7422f};
+    s_exec.ambient_c = 20.0f;
+    g_stub_coupling[0][1] = 12.0586f; g_stub_coupling[0][2] = 6.0039f;
+    g_stub_coupling[1][0] = 5.7656f;  g_stub_coupling[1][2] = 6.7734f;
+    g_stub_coupling[2][0] = 2.4062f;  g_stub_coupling[2][1] = 4.1094f;
+    for (uint8_t i = 0; i < 3; i++) {
+        s_exec.zones[i].active = true; s_exec.zones[i].actual_valid = true; s_exec.zones[i].actual_c = 35.0f;
+        s_exec.zones[i].ff_enabled = true; s_exec.zones[i].ff_k_dc = diag[i]; s_exec.zones[i].control_mode = ZONE_CONTROL_MODE_PID;
+    }
+    (void)zone_feedforward(&s_exec.zones[0], 0, 35.0f, 0.0f, NULL);
+    (void)zone_feedforward(&s_exec.zones[0], 0, 35.0f, 0.0f, NULL);
+    TEST_CHECK(!s_exec.zones[0].ff_membership_changed && s_exec.zones[0].ff_membership_diff == 0, "no change: no edge, diff 0");
+    s_exec.zones[2].faulted = true;
+    (void)zone_feedforward(&s_exec.zones[0], 0, 35.0f, 0.0f, NULL);
+    TEST_CHECK(s_exec.zones[0].ff_membership_changed, "a neighbour stops qualifying: an edge");
+    TEST_CHECK(s_exec.zones[0].ff_membership_diff != 0 && (s_exec.zones[0].ff_membership_diff & (1u << 2)), "the diff names the neighbour (bit of zone 2)");
+    (void)zone_feedforward(&s_exec.zones[0], 0, 35.0f, 0.0f, NULL);
+    TEST_CHECK(s_exec.zones[0].ff_membership_diff == 0, "the next tick: the diff is back to 0");
+    s_exec.zones[2].faulted = false;
+}
+
 static void test_hold_infeasible_setpoint_clamps_and_reports(void)
 {
     TEST_SECTION("solve_hold_for_zone() -- a setpoint combination the coupled system cannot "
@@ -14954,7 +15433,7 @@ static void test_j7drop_never_faults_a_firing(void)
             TEST_CHECK(drops[k] <= 14u || s_exec.zones[1].rt_active, msg);
             j7d_run(&d, 3, true);
             snprintf(msg, sizeof msg, "j7drop %s %us: after the debounce the zone is back on its own PID, run still RUNNING, never faulted", h ? "hold" : "ramp", drops[k]);
-            TEST_CHECK(!s_exec.zones[1].rt_active && !s_exec.zones[1].pid_sensor_outage && !d.fault_seen && s_exec.state == PROFILE_EXEC_RUNNING, msg);
+            TEST_CHECK(!s_exec.zones[1].rt_active && (drops[k] <= 14u || s_exec.zones[1].pid_sensor_outage == (drops[k] + 30u <= 3600u)) /* TCGAP rule B: a gap of at most 3600 s keeps the PID state (derivative re-base pending), a longer one re-seeds */ && !d.fault_seen && s_exec.state == PROFILE_EXEC_RUNNING, msg);
             j7d_cleanup();
         }
     }
@@ -22505,7 +22984,9 @@ static void test_rtnocap_cascade_and_pause(void)
     TEST_CHECK_NEAR(s_exec.zones[1].rt_ratio, 1.25, 1e-4, "zone 2 ratio against zone 3 is the model ratio 1.25");
     s_exec.zones[2].actual_valid = false;
     s_exec.zones[2].actual_c = NAN;
-    TEST_CHECK(escalate_guard_trip(2, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.state == PROFILE_EXEC_FAULTED, "last thermocouple lost: FAULTED");
+    TEST_CHECK(!escalate_guard_trip(2, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.zones[2].rt_solo && s_exec.state == PROFILE_EXEC_RUNNING, "last thermocouple lost: TCGAP rule F holds the zone's own duty first");
+    for (int i = 0; i < 102; i++) ridethru_pass1(want, 1000u);
+    TEST_CHECK(escalate_guard_trip(2, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.state == PROFILE_EXEC_FAULTED, "last thermocouple lost and the hold used up: FAULTED");
     reset_relay_claim_test_state();
 }
 
@@ -22549,9 +23030,11 @@ static void test_d71_review_fixes(void)
     rt_setup_three_zones();
     s_exec.zones[0].control_mode = ZONE_CONTROL_MODE_OFF;
     s_exec.zones[2].control_mode = ZONE_CONTROL_MODE_OFF;
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.zones[1].rt_solo, "only OFF-mode zones left with a TC: TCGAP rule F holds first");
+    for (int i = 0; i < 102; i++) ridethru_pass1(want, 1000u);
     TEST_CHECK(escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.state == PROFILE_EXEC_FAULTED &&
                    (s_exec.global_fault_source & SAFETY_FAULT_SRC_THERMO) != 0,
-               "only OFF-mode zones left with a TC: GLOBAL FAULTED with the THERMO source");
+               "only OFF-mode zones left with a TC: GLOBAL FAULTED with the THERMO source once the hold is used up");
     rt_setup_three_zones();
     s_exec.zones[1].control_mode = ZONE_CONTROL_MODE_OFF;
     TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.zones[1].rt_active, "a dead TC on an OFF zone: no abort");
@@ -22636,8 +23119,14 @@ static void test_d71_review_fixes(void)
     g_stub_peer_protocol = 20u;
     s_exec.zones[0].actual_valid = false;
     s_exec.zones[2].actual_valid = false;
-    TEST_CHECK(escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.state == PROFILE_EXEC_FAULTED,
-               "j7ride: J7 zone dead and no other thermocouple works: FAULTED (unchanged)");
+    {
+        bool w7[MAX31856_CHANNEL_COUNT] = {0};
+        TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.zones[1].rt_solo && s_exec.zones[1].rt_solo_limit_s == 30.0f,
+                   "j7ride + TCGAP rule F: J7 zone dead and no other thermocouple works: holds its own duty for 30 s (the safety board's thermocouple)");
+        for (int i = 0; i < 31; i++) ridethru_pass1(w7, 1000u);
+        TEST_CHECK(escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.state == PROFILE_EXEC_FAULTED,
+                   "j7ride: J7 zone dead, no other thermocouple works and the 30 s hold used up: FAULTED (unchanged)");
+    }
     /* an autotune run never rides through, even with a protocol 20 Pico. */
     rt_setup_three_zones();
     g_stub_thermo_mask[1] = 1u << THERMO_J7_CHANNEL;
@@ -25892,6 +26381,13 @@ void run_test_profile_executor_prestart(void)
     test_d70_uninitialized_bus_fails_closed();
     test_d71_pid_required_to_start();
     test_d71_ridethru_enter_follow_and_last_tc_lost();
+    test_tcgap_rule_b_keeps_pid_state();
+    test_tcgap_neighbour_shield();
+    test_tcgap_rule_b_source_pins();
+    test_tcgap_rule_f_solo_hold();
+    test_tcgap_rule_f_mean_duty_and_clear();
+    test_tcgap_bf_review_fixes();
+    test_ff_membership_diff_written_by_zone_feedforward();
     test_d71_ridethru_lock_recovery_flap();
     test_rtct_window_interval_and_refusals();
     test_rtct_weld_caught_and_healthy_silent();

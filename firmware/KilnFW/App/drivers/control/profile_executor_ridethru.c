@@ -58,6 +58,13 @@ void ridethru_zone_reset(zone_runtime_t *z)
     z->rt_no_model = false;
     z->rt_recover_s = 0.0f;
     z->rt_last_duty = 0.0f;
+    z->rt_gap_s = 0.0f;
+    z->rt_gap_forget = false;
+    z->rt_ref_c = NAN;
+    z->rt_duty_ema = 0.0f;
+    z->rt_solo = z->rt_solo_done = false;
+    z->rt_solo_s = z->rt_solo_sp_c = z->rt_solo_duty = 0.0f;
+    z->rt_solo_limit_s = RT_SOLO_HOLD_S;
     z->rt_ratio = 1.0f;
     z->rt_ratio_sp_c = NAN;
     z->rt_ratio_nb = -1;
@@ -114,6 +121,44 @@ bool ridethru_j7_pico_ready(void)
     return profile_executor_j7_ride_ready(s_exec.safety, s_exec.thermo_bus);
 }
 
+/* TCGAP rule F (owner 2026-12-27): a heating zone whose thermocouple is lost while no OTHER heating zone has a working one (a one-zone kiln, or the last working zone) used to fault at once (guard 6 / 7).
+ * It now keeps heating at the MEAN of its own PID duty over the last few minutes (rt_duty_ema, never above what the zone used in that time) for RT_SOLO_HOLD_S, or RT_SOLO_HOLD_J7_S when the zone
+ * reads the safety board's own thermocouple; zero when the zone was above its setpoint or the commanded setpoint falls. When the hold is used up the zone leaves ride-through and the next guard 6
+ * trip faults exactly as before. A reading that returns inside the hold goes through the normal recovery (rule B). The Pico's guards are untouched. */
+bool ridethru_solo_enter(uint8_t zi)
+{
+    if (zi >= MAX31856_CHANNEL_COUNT || zi >= 8u || s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING) return false;
+    zone_runtime_t *z = &s_exec.zones[zi];
+    if (!z->active || z->rt_active || z->rt_solo_done || z->faulted || !profile_executor_zone_drives_run(zi)) return false; /* drives_run is false for a monitor-only zone (z->monitor_only is set from the same rule at the run start) */
+    if (z->control_mode != ZONE_CONTROL_MODE_PID && z->control_mode != ZONE_CONTROL_MODE_PID_FUZZY) return false;
+    const bool j7_zone = ridethru_zone_uses_j7(zi);
+    if (j7_zone && !ridethru_j7_pico_ready()) return false; /* a pre-20 Pico kills a firing ~60 s after its own J7 dies: nothing to hold for */
+    const float sp = zone_commanded_setpoint_c(z, zi);
+    ridethru_win_reset(&z->rt_win);
+    z->rt_active = true;
+    z->rt_by_fall = false;
+    z->rt_faults++;
+    if (z->rt_faults > RT_MAX_FAULTS) z->rt_latched = true; /* a flapping contact ends the hold at its limit and then faults as before */
+    z->rt_recover_s = 0.0f;
+    z->rt_gap_forget = false;
+    z->rt_follow = -1;
+    z->rt_no_model = true;
+    z->rt_ratio_sp_c = NAN;
+    z->rt_ratio_nb = -1;
+    z->pid_sensor_outage = true;
+    z->rt_solo = true;
+    z->rt_solo_s = 0.0f;
+    z->rt_solo_limit_s = j7_zone ? RT_SOLO_HOLD_J7_S : RT_SOLO_HOLD_S;
+    z->rt_solo_sp_c = sp;
+    const bool above = isfinite(z->rt_ref_c) && isfinite(sp) && z->rt_ref_c > sp;
+    float d = isfinite(z->rt_duty_ema) ? z->rt_duty_ema : 0.0f;
+    d = d < 0.0f ? 0.0f : (d > 1.0f ? 1.0f : d);
+    z->rt_solo_duty = above ? 0.0f : d;
+    z->rt_last_duty = z->rt_solo_duty;
+    ESP_LOGW(PE_TAG, "zone %u thermocouple lost and no other thermocouple works; holding its own heat for up to %.0f s", (unsigned)zi + 1u, (double)z->rt_solo_limit_s);
+    return true;
+}
+
 bool ridethru_try_enter(uint8_t zi)
 {
     if (zi >= MAX31856_CHANNEL_COUNT || s_exec.at_run) return false; /* an executor autotune run aborts on a TC fault, as before */
@@ -132,6 +177,7 @@ bool ridethru_try_enter(uint8_t zi)
     z->rt_faults++;
     if (z->rt_faults > RT_MAX_FAULTS) z->rt_latched = true;
     z->rt_recover_s = 0.0f;
+    z->rt_gap_forget = false; /* TCGAP rule B: the PID state is the one the zone has now; nothing runs the PID until the return */
     z->rt_follow = -1;
     z->rt_no_model = !heater || z->control_mode == ZONE_CONTROL_MODE_OFF;
     z->rt_ratio_sp_c = NAN;
@@ -215,6 +261,30 @@ void ridethru_pass1(bool *want_relay_on, uint32_t dt_ms)
             continue;
         }
 #endif
+        if (z->rt_solo) { /* TCGAP rule F: the zone's own mean duty, for a limited time */
+            z->rt_solo_s += (float)dt_ms / 1000.0f;
+            if (z->rt_solo_s > z->rt_solo_limit_s) { /* used up: no heat, and the next guard 6 trip (three invalid reads) faults as before */
+                z->rt_active = false;
+                z->rt_solo = false;
+                z->rt_solo_done = true;
+                z->duty = 0.0f;
+                z->rt_last_duty = 0.0f;
+                z->duty_breakdown.final_commanded = 0.0f;
+                want_relay_on[zi] = false;
+                ridethru_win_reset(&z->rt_win);
+                thermal_guard_reset_keep_drift(&z->guard_state);
+                continue;
+            }
+            const float sp_now = zone_commanded_setpoint_c(z, zi);
+            if (isfinite(sp_now) && sp_now < z->rt_solo_sp_c - 0.5f) z->rt_solo_duty = 0.0f; /* the setpoint fell (a cooling segment): no heat from a stale duty */
+            const float ds = z->rt_solo_duty;
+            z->rt_follow = -1;
+            z->duty = ds;
+            z->rt_last_duty = ds;
+            z->duty_breakdown.final_commanded = ds;
+            want_relay_on[zi] = heater_output_duty(&z->heater_state, &z->heater_cfg, ridethru_win_render_duty(&z->rt_win, ds), dt_ms);
+            continue;
+        }
         const int nb = ridethru_pick_neighbor(zi, working, MAX31856_CHANNEL_COUNT);
         const float sp = zone_commanded_setpoint_c(z, zi);
         bool changed = (nb != z->rt_follow);
@@ -492,31 +562,112 @@ uint8_t tcnoise_latched_mask(void)
     return m;
 }
 
+/* TCGAP rule B: may the zone resume with the PID state it had when its gap began? Yes when the gap (repeated gaps add up, see rt_gap_s) lasted at most RT_GAP_KEEP_MAX_S, nothing re-based the PID during it (a
+ * pause, a gain/model/mode reload: rt_gap_forget), the zone is a PID zone, and the reading that came back is plausible: within TC_HOLD_RECOVER_BAND_C of the working neighbours' median, or with none of them
+ * of the zone's own reading before the gap. A reading outside that (a wrong value) re-seeds as before, bumpless at the duty the zone ran. Setpoint, segment and plan edits during the gap do not matter: the PID
+ * resumes against the real error of the live reading, which is what it would see without a gap (the integral is anti-windup limited as always, the derivative is re-based). */
+static bool rt_keep_pid_state(uint8_t zi, const zone_runtime_t *z)
+{
+    if (z->rt_gap_forget || !(z->rt_gap_s <= RT_GAP_KEEP_MAX_S)) return false;
+    if (z->monitor_only || !profile_executor_zone_drives_run(zi)) return false;
+    if (z->control_mode != ZONE_CONTROL_MODE_PID && z->control_mode != ZONE_CONTROL_MODE_PID_FUZZY) return false;
+    if (!isfinite(z->actual_cal_c)) return false;
+    if ((rt_working_mask() & (uint8_t)~(1u << zi) & 0xFFu) != 0u) return rt_near_neighbours(zi);
+    return isfinite(z->rt_ref_c) && fabsf(z->actual_cal_c - z->rt_ref_c) <= TC_HOLD_RECOVER_BAND_C;
+}
+
+static uint8_t s_rt_leave_shield; /* ticks left after a kept return (TCGAP: the neighbours' membership change at the return) */
+
+/* The zones whose gap the shield covers (bit = zone): the invalid reading before the entry, a gap rule B covers, and (for 3 ticks) a zone that just returned. */
+static uint8_t s_rt_leave_mask;
+
+static uint8_t rt_shield_mask(void)
+{
+    uint8_t m = (s_rt_leave_shield > 0u) ? s_rt_leave_mask : 0u;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < 8u; zi++) {
+        const zone_runtime_t *z = &s_exec.zones[zi];
+        if (z->active && !z->faulted && !z->rt_active && !z->actual_valid && !z->monitor_only && z->control_mode != ZONE_CONTROL_MODE_OFF && profile_executor_zone_drives_run(zi) && s_exec.state == PROFILE_EXEC_RUNNING && !s_exec.at_run) m |= (uint8_t)(1u << zi); /* the invalid reading before the ride-through entry (guard 6 counts three reads) */
+        if (z->active && z->rt_active && !z->rt_g4 && !z->rt_solo && !z->rt_latched && !z->rt_gap_forget && z->rt_gap_s <= RT_GAP_KEEP_MAX_S) m |= (uint8_t)(1u << zi);
+    }
+    return m;
+}
+
+bool ridethru_membership_shielded(void)
+{
+    return s_rt_leave_shield > 0u || rt_shield_mask() != 0u;
+}
+
+bool ridethru_membership_shielded_for(uint8_t zi, uint16_t diff)
+{
+    const uint8_t m = rt_shield_mask();
+    if (m == 0u) return false;
+    if (diff == 0u) return true; /* cause unknown: covered, as before */
+    uint16_t allowed = m; /* a covered zone's own bit among the neighbours' signature */
+    if (zi < 8u && (m & (1u << zi)) != 0u) allowed |= 0x0100u; /* and its own qualification (COUPLING_MEMBERSHIP_QUALIFIES_BIT) */
+    return (diff & (uint16_t)~allowed) == 0u; /* any other bit (e.g. another zone's interlock) is a real change: re-seed */
+}
+
+/* A zone that is not in ride-through: repays the gap age, remembers its last live reading (rule B's reference), keeps the mean of its PID duty (rule F) and clears a used-up hold after a 30 s valid reading. */
+static void rt_normal_tick(zone_runtime_t *z, bool sensor_ok, float dt_s)
+{
+    if (z->rt_gap_s > 0.0f) {
+        z->rt_gap_s -= dt_s;
+        if (z->rt_gap_s < 0.0f) z->rt_gap_s = 0.0f;
+    }
+    if (z->rt_solo_done) {
+        z->rt_recover_s = sensor_ok ? z->rt_recover_s + dt_s : 0.0f;
+        if (z->rt_recover_s >= RT_RECOVER_DEBOUNCE_S) { z->rt_solo_done = false; z->rt_recover_s = 0.0f; }
+    }
+    if (sensor_ok && s_exec.state == PROFILE_EXEC_RUNNING && !s_exec.at_run && isfinite(z->actual_cal_c)) {
+        z->rt_ref_c = z->actual_cal_c;
+        if (isfinite(z->pid_duty) && dt_s > 0.0f) z->rt_duty_ema += (z->pid_duty - z->rt_duty_ema) * (dt_s / (RT_DUTY_EMA_TAU_S + dt_s));
+    }
+}
+
 void ridethru_recovery_tick(const bool *sensor_ok, float dt_s)
 {
+    if (s_rt_leave_shield > 0u) s_rt_leave_shield--;
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < 8u; zi++) {
         zone_runtime_t *z = &s_exec.zones[zi];
-        if (!z->active || !z->rt_active || z->rt_latched) continue;
+        if (z->active && !z->rt_active) rt_normal_tick(z, sensor_ok[zi], dt_s);
+        if (!z->active || !z->rt_active) continue;
+        z->rt_gap_s += dt_s;
+        if (z->rt_latched && !z->rt_solo) continue; /* a zone with no other thermocouple has nothing to follow: a flapping contact still returns to its own reading after the 30 s debounce (else each gap holds an open-loop duty for the full 100 s beside a valid reading) */
         if (!sensor_ok[zi] || (z->rt_by_fall && !rt_near_neighbours(zi))) {
             z->rt_recover_s = 0.0f;
             continue;
         }
         z->rt_recover_s += dt_s;
         if (z->rt_recover_s < RT_RECOVER_DEBOUNCE_S) continue;
-        /* Bumpless return to the zone's own PID at the duty it was running, derivative re-based on the live reading. */
-        if (!z->monitor_only && profile_executor_zone_drives_run(zi) && z->control_mode != ZONE_CONTROL_MODE_OFF) {
-            seed_bumpless_with_ff(z, zi, z->rt_last_duty);
-            pid_reseed_derivative(&z->pid_state, z->actual_c);
+        const bool keep = rt_keep_pid_state(zi, z);
+        if (keep) {
+            /* TCGAP rule B: the PID state is the one it had when the gap began (nothing ran it); only its derivative is re-based, on the first live reading. */
+            z->pid_sensor_outage = true;
+            s_rt_leave_mask = (uint8_t)((s_rt_leave_shield > 0u ? s_rt_leave_mask : 0u) | (1u << zi)); /* zones that return together (one cable) are all covered */
+            s_rt_leave_shield = 3u;
+        } else {
+            /* Bumpless return to the zone's own PID at the duty it was running, derivative re-based on the live reading. */
+            if (!z->monitor_only && profile_executor_zone_drives_run(zi) && z->control_mode != ZONE_CONTROL_MODE_OFF) {
+                seed_bumpless_with_ff(z, zi, z->rt_last_duty);
+                pid_reseed_derivative(&z->pid_state, z->actual_c);
+            }
+            z->pid_sensor_outage = false;
+            z->fuzzy_prev_effective_ki = z->pid_cfg.ki;
+            z->rt_gap_s = 0.0f; /* the PID state is new */
         }
-        z->pid_sensor_outage = false;
-        z->fuzzy_prev_effective_ki = z->pid_cfg.ki;
-        thermal_guard_reset(&z->guard_state); /* fresh windows: the dead period must not count against guards 1-4, 7 */
+        z->rt_gap_forget = false;
+        const bool solo = z->rt_solo;
+        z->rt_solo = false;
+        z->rt_solo_done = false;
+        if (solo) thermal_guard_reset_keep_drift(&z->guard_state); /* rule F may repeat without a limit: guard 4's clock goes on */
+        else thermal_guard_reset(&z->guard_state); /* fresh windows: the dead period must not count against guards 1-4, 7 */
         ridethru_win_reset(&z->rt_win); /* rtct: ride-through ends: drop the window state */
         z->rt_active = false;
         z->rt_by_fall = false;
         z->rt_recover_s = 0.0f;
         z->rt_follow = -1;
-        ESP_LOGW(PE_TAG, "zone %u thermocouple recovered; own PID resumed at duty %.2f", (unsigned)zi + 1u, (double)z->rt_last_duty);
+        if (keep) ESP_LOGW(PE_TAG, "zone %u thermocouple recovered; own PID resumed with the state it had before the gap", (unsigned)zi + 1u);
+        else ESP_LOGW(PE_TAG, "zone %u thermocouple recovered; own PID resumed at duty %.2f", (unsigned)zi + 1u, (double)z->rt_last_duty);
     }
 }
 

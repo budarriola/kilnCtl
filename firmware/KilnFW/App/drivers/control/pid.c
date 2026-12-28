@@ -3,23 +3,32 @@
 #include <math.h>
 #include <string.h>
 
-/* ki-blowup guard (separate concern from the hold/climb floor change this
- * file also carries -- see both call sites' comments): the floor division
- * (-ff_hold / ki, formerly -ff_u / ki) is guarded against ki == 0 but was
- * NOT guarded against a small POSITIVE ki. Note the failure mode is NOT
- * primarily that ki*integral (the duty-space i_term) comes out too large --
- * i_term == -ff_hold by construction right after the floor applies, which is
- * an entirely ordinary duty-scale number regardless of ki. The failure mode
- * is that the RAW state->integral = -ff_hold/ki itself becomes enormous for
- * a small ki (e.g. ff_hold=0.5, ki=1e-6 -> integral=-500000), which then
- * feeds pid_rescale_integral_for_new_ki() (state->integral *= old_ki/new_ki)
- * -- a further ki change can blow that raw value up again, and float32
- * precision on an accumulator that size is already poor long before that.
- * So this bounds the RAW integral magnitude directly, not a duty-space
- * quantity -- no legitimate accumulation (a realistic ki together with a
- * duty-scale floor) should ever need |integral| anywhere near this bound;
- * anything reaching it is the small-ki blowup, not a real control need. */
-#define PID_INTEGRAL_RAW_ABS_BOUND 100000.0f
+/* Limits on the integral (ki-blowup guard).  The hold/climb floor divides by ki (-ff_hold / ki); that division is guarded against ki == 0, but for a small positive ki the raw
+ * integral itself becomes enormous (ff_hold 0.5, ki 1e-6 -> -500000), and pid_rescale_integral_for_new_ki() (integral *= old_ki / new_ki) can blow it up again on a later ki change.
+ *
+ * POSITIVE side (pid_integral_abs_bound): the bound is on the duty-space term ki * integral, the output range (|ki * integral| <= 1), not on the raw integral (TCGAP, 2026-12-27):
+ * a raw bound of 1e5 cut the I term of a slow zone (ki 1.07e-6) to 0.107 where 0.354 was needed, and its duty sat at 0.77 instead of 1.00 for hours after a re-seed. A rescale
+ * keeps ki * integral, so nothing compounds in duty space. PID_INTEGRAL_RAW_ABS_BACKSTOP only guards float range for a ki that is practically zero.
+ *
+ * NEGATIVE side (pid_integral_neg_bound): min(1 / ki, 1e5). So for ki up to 1e-5 the limit is the old raw 1e5; for ki ABOVE 1e-5 it is 1 / ki, tighter than the old limit (owner and
+ * preset ki are 1.07e-6 to 5.5e-6, so they keep 1e5). The raw 1e5 is kept there because it is also the -hold floor, which a resume seeds at duty 0, and a floor of the full
+ * -hold / ki took a slow zone hours to integrate away (measured: a 60 s pause at 1000 C ended a firing 6 cones short). */
+#define PID_INTEGRAL_RAW_ABS_BACKSTOP 1.0e12f
+
+static float pid_integral_abs_bound(float ki)
+{
+    if (!(ki > 0.0f)) {
+        return 0.0f;
+    }
+    float bound = 1.0f / ki;
+    return (bound > PID_INTEGRAL_RAW_ABS_BACKSTOP) ? PID_INTEGRAL_RAW_ABS_BACKSTOP : bound;
+}
+
+/* See the block above: min(1 / ki, 1e5). */
+static float pid_integral_neg_bound(float ki)
+{
+    return fminf(pid_integral_abs_bound(ki), 1.0e5f);
+}
 
 void pid_reset(pid_state_t *state)
 {
@@ -63,15 +72,16 @@ void pid_seed_bumpless(pid_state_t *state, const pid_cfg_t *cfg, float setpoint,
         integral_needed = integral_floor;
     }
     /* ki-blowup guard (separate from the hold/climb change above) -- see
-     * PID_INTEGRAL_RAW_ABS_BOUND's doc comment at the top of this file: a
+     * duty-space bound (pid_integral_abs_bound)'s doc comment at the top of this file: a
      * small (positive or negative-approaching) ki makes integral_needed a
      * huge RAW integral even for a modest u_desired/ff_hold. Bound the raw
-     * magnitude directly, both directions -- the hazard (compounding via
-     * pid_rescale_integral_for_new_ki()) is symmetric. */
-    if (integral_needed < -PID_INTEGRAL_RAW_ABS_BOUND) {
-        integral_needed = -PID_INTEGRAL_RAW_ABS_BOUND;
-    } else if (integral_needed > PID_INTEGRAL_RAW_ABS_BOUND) {
-        integral_needed = PID_INTEGRAL_RAW_ABS_BOUND;
+     * magnitude directly: positive side by the duty-space bound, negative side
+     * by the same bound but never beyond the old raw 1e5 (pid_integral_neg_bound). */
+    const float integral_bound = pid_integral_abs_bound(cfg->ki);
+    if (integral_needed < -pid_integral_neg_bound(cfg->ki)) {
+        integral_needed = -pid_integral_neg_bound(cfg->ki);
+    } else if (integral_needed > integral_bound) {
+        integral_needed = integral_bound;
     }
     state->integral = integral_needed;
     state->initialized = true;
@@ -83,15 +93,16 @@ void pid_rescale_integral_for_new_ki(pid_state_t *state, float old_ki, float new
         return; /* nothing sensible to rescale against/onto, or nothing changed */
     }
     double rescaled = state->integral * (double)old_ki / (double)new_ki;
-    /* ki-blowup guard -- see PID_INTEGRAL_RAW_ABS_BOUND's doc comment at the
+    /* ki-blowup guard -- see duty-space bound (pid_integral_abs_bound)'s doc comment at the
      * top of this file. This function is the compounding path the guard's
      * doc comment names explicitly: a ki drop rescales an already-large raw
      * integral even larger, and a further ki drop compounds it again. Bound
      * the result the same way the other two call sites do. */
-    if (rescaled > (double)PID_INTEGRAL_RAW_ABS_BOUND) {
-        rescaled = (double)PID_INTEGRAL_RAW_ABS_BOUND;
-    } else if (rescaled < -(double)PID_INTEGRAL_RAW_ABS_BOUND) {
-        rescaled = -(double)PID_INTEGRAL_RAW_ABS_BOUND;
+    const double rescale_bound = (double)pid_integral_abs_bound(new_ki);
+    if (rescaled > rescale_bound) {
+        rescaled = rescale_bound;
+    } else if (rescaled < -(double)pid_integral_neg_bound(new_ki)) {
+        rescaled = -(double)pid_integral_neg_bound(new_ki);
     }
     state->integral = (float)rescaled;
 }
@@ -231,7 +242,7 @@ float pid_update_terms_ex(pid_state_t *state, const pid_cfg_t *cfg, float setpoi
     if (i_term < i_floor) {
         i_term = i_floor;
         state->integral = (cfg->ki > 0.0f) ? i_floor / cfg->ki : 0.0f;
-        /* ki-blowup guard -- see PID_INTEGRAL_RAW_ABS_BOUND's doc comment at
+        /* ki-blowup guard -- see duty-space bound (pid_integral_abs_bound)'s doc comment at
          * the top of this file. Same bound as pid_seed_bumpless(), kept
          * separate because this path recomputes state->integral from i_floor
          * every bound tick rather than once at a seed. Recomputing i_term
@@ -240,21 +251,19 @@ float pid_update_terms_ex(pid_state_t *state, const pid_cfg_t *cfg, float setpoi
          * what the clamped integral actually contributes -- it stops
          * matching -ff_hold exactly once this guard has engaged, which is
          * the intended, visible cost of protecting against the ki blowup. */
-        if (state->integral < -PID_INTEGRAL_RAW_ABS_BOUND) {
-            state->integral = -PID_INTEGRAL_RAW_ABS_BOUND;
+        if (state->integral < -pid_integral_neg_bound(cfg->ki)) {
+            state->integral = -pid_integral_neg_bound(cfg->ki);
             i_term = cfg->ki * state->integral;
         }
     } else if (i_term > 1.0f) {
         i_term = 1.0f;
         state->integral = (cfg->ki > 0.0f) ? 1.0f / cfg->ki : 0.0f;
-        /* ki-blowup guard, positive side -- see PID_INTEGRAL_RAW_ABS_BOUND's
-         * doc comment at the top of this file. The macro name claims a
-         * two-sided absolute bound; a tiny positive ki makes 1.0f/ki just as
-         * enormous on this branch as -ff_hold/ki is on the negative one, so
-         * this side needs the same clamp for the guard to actually be what
-         * it says it is. */
-        if (state->integral > PID_INTEGRAL_RAW_ABS_BOUND) {
-            state->integral = PID_INTEGRAL_RAW_ABS_BOUND;
+        /* ki-blowup guard, positive side -- see duty-space bound (pid_integral_abs_bound)'s
+         * doc comment at the top of this file. A tiny positive ki makes
+         * 1.0f/ki just as enormous on this branch as -ff_hold/ki is on the
+         * negative one, so this side needs its own clamp too. */
+        if (state->integral > pid_integral_abs_bound(cfg->ki)) {
+            state->integral = pid_integral_abs_bound(cfg->ki);
             i_term = cfg->ki * state->integral;
         }
     }

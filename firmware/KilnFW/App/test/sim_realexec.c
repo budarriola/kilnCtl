@@ -372,6 +372,8 @@ static void rx_configure_zones(int nz, float kiln_max_c)
         g_stub_coupling_present[z] = false; /* an autotune accept stores no coupling row */
     }
     g_stub_peek_max_c = kiln_max_c;
+    { const char *rc = getenv("RX_COUPLING"); /* tcgap_review3 M4 (default off): a stored coupling matrix; RX_COUPLING = ratio x K_dc of the heating zone (coupling_coeff is C per unit duty, the unit of model_k_dc); RX_COUPLING_ROW=1 takes the receiving zone's K_dc. Before rev 3 the value was used raw (0.15 C per duty, a ratio of about 0.0001, i.e. no coupling) */
+      if (rc) for (int z = 0; z < nz; z++) { g_stub_coupling_present[z] = true; for (int j = 0; j < MAX31856_CHANNEL_COUNT; j++) g_stub_coupling[z][j] = (j == z || j >= nz) ? 0.0f : (float)atof(rc) * s_zin[getenv("RX_COUPLING_ROW") ? z : j].k; } }
     g_stub_ramp_assist_enabled = getenv("RX_NORAMP") == NULL; /* RX_NORAMP=1 (study switch, default off): ramp assist OFF (no stretch, dwell credit, arrival gate, weak-zone release), to attribute time and cone to it. */
     (void)0; /* the firmware default (ramp_assist_cfg_enabled() true): stretch, dwell credit, arrival gate. The prestart stub defaults it OFF. */
     g_stub_stretch_max_pct = getenv("RX_STRETCH_PCT") ? (uint16_t)atoi(getenv("RX_STRETCH_PCT")) : 100; /* RX_STRETCH_PCT=<pct> (study switch, default 100 = production default): the ramp assist stretch limit (setting stretch_max_pct) */
@@ -907,6 +909,9 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
                 } }
             if (fault == RXF_K4) for (int kz = 0; kz < nz; kz++) { if (s_shadow) sim_kiln_inject_element_weak(&s_ps2, &s_pc2, kz, 0.0f); sim_kiln_inject_element_weak(&s_ps, &s_pc, kz, 0.0f); s_elem_frac[kz] = 0.0f; }
             if (fault == RXF_WEAK) { const float wf = getenv("RX_FAULT_FRAC") ? (float)atof(getenv("RX_FAULT_FRAC")) : 0.5f; if (s_shadow) sim_kiln_inject_element_weak(&s_ps2, &s_pc2, fault_zone, wf); sim_kiln_inject_element_weak(&s_ps, &s_pc, fault_zone, wf); s_elem_frac[fault_zone] = wf; }
+            /* TCGAP study (default off): a second fault at the same moment on the same zone, RX_ALSO=dead (element 0) | weld (relay welded on) */
+            if (getenv("RX_ALSO") && strcmp(getenv("RX_ALSO"), "dead") == 0) { sim_kiln_inject_element_weak(&s_ps, &s_pc, fault_zone, 0.0f); s_elem_frac[fault_zone] = 0.0f; }
+            if (getenv("RX_ALSO") && strcmp(getenv("RX_ALSO"), "weld") == 0) { sim_kiln_inject_fault(&s_ps, &s_pc, fault_zone, SIM_ZONE_FAULT_RELAY_WELDED); s_weld_zone = fault_zone; }
             printf("FAULT injected at %.0f s (%.2f h): %s zone %d at true %.0f C\n", t, t / 3600.0, rx_fault_label(fault), fault_zone, (double)s_ps.zone[fault_zone].sensor_node_c);
         }
         float meas_pico[NZ];
@@ -931,11 +936,17 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
                 meas[z] += off;
             }
             if (fault == RXF_TC_OPEN && injected && z == fault_zone && t - inj_t < s_flt_dur_s) meas[z] = NAN;
-            if (getenv("RX_DROP_PERIOD_S") && z == (getenv("RX_DROP_ZONE") ? atoi(getenv("RX_DROP_ZONE")) : 0) && t >= (getenv("RX_DROP_FROM_S") ? atof(getenv("RX_DROP_FROM_S")) : 600.0) && fmod(t - (getenv("RX_DROP_FROM_S") ? atof(getenv("RX_DROP_FROM_S")) : 600.0), atof(getenv("RX_DROP_PERIOD_S"))) < (getenv("RX_DROP_LEN_S") ? atof(getenv("RX_DROP_LEN_S")) : 2.0)) meas[z] = NAN; /* LEADBACK second review (default off): a thermocouple that drops for RX_DROP_LEN_S seconds every RX_DROP_PERIOD_S seconds on zone RX_DROP_ZONE, from RX_DROP_FROM_S */
+            /* TCGAP study (default off): RX_OPEN_PERIOD_S=<s> repeats the RX_FAULT_DUR open every period (a flickering contact); RX_OPEN_ZONES=<mask> opens those zones together */
+            if (fault == RXF_TC_OPEN && injected && getenv("RX_OPEN_ZONES") && ((atoi(getenv("RX_OPEN_ZONES")) >> z) & 1) && t - inj_t < s_flt_dur_s) meas[z] = NAN; /* the zones in the mask open together for RX_FAULT_DUR (the cable to the thermocouple board) */
+            if (fault == RXF_TC_OPEN && injected && getenv("RX_OPEN_PERIOD_S") && z == fault_zone && t - inj_t >= 0.0 && fmod(t - inj_t, atof(getenv("RX_OPEN_PERIOD_S"))) < s_flt_dur_s) meas[z] = NAN;
+            const double drop_from = getenv("RX_DROP_AT_INJ") ? (injected ? inj_t : 1e18) : (getenv("RX_DROP_FROM_S") ? atof(getenv("RX_DROP_FROM_S")) : 600.0); /* tcgap_review2 (default off): RX_DROP_AT_INJ=1 starts the periodic drop (RX_DROP_PERIOD_S / RX_DROP_LEN_S / RX_DROP_ZONE) when the fault is injected: a frozen, sliding or detached reading behind a flickering contact */
+            if (getenv("RX_DROP_PERIOD_S") && z == (getenv("RX_DROP_ZONE") ? atoi(getenv("RX_DROP_ZONE")) : 0) && t >= drop_from && fmod(t - drop_from, atof(getenv("RX_DROP_PERIOD_S"))) < (getenv("RX_DROP_LEN_S") ? atof(getenv("RX_DROP_LEN_S")) : 2.0)) meas[z] = NAN; /* LEADBACK second review (default off): a thermocouple that drops for RX_DROP_LEN_S seconds every RX_DROP_PERIOD_S seconds on zone RX_DROP_ZONE, from RX_DROP_FROM_S */
             if (injected && z == fault_zone && (fault == RXF_NSTUCK || fault == RXF_PULLED || fault == RXF_SLIDE)) {
+                const bool was_open = !isfinite(meas[z]); /* a contact that is open this second stays open behind the stuck reading (RX_DROP_*) */
                 rng = rng * 1664525u + 1013904223u;
                 const float nz3 = ((float)((rng >> 8) & 0xFFFF) / 65535.0f - 0.5f) * 0.6f;
                 meas[z] = fault == RXF_NSTUCK ? sim_max31856_quantize_tc(stuck_c + nz3) : (fault == RXF_PULLED ? sim_max31856_quantize_tc(p.ambient_c + nz3) : meas[z] - slide_cpm * (float)((t - inj_t) / 60.0));
+                if (was_open) meas[z] = NAN;
             }
         }
         { /* PAUSEFIX r3 (default off): RX_SPIKE_C=<C> RX_SPIKE_AT_S=<s after the fault> RX_SPIKE_LEN_S=<s> [RX_SPIKE_PERIOD_S=<s>: repeats every period] adds a spike to the faulted zone's reading (a loose contact); RX_HSTEP_C=<C>: while paused every reading is that much lower (the heater switching off) */
@@ -1084,6 +1095,11 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
                        (int)s_exec.arrival_gate_waited, (int)s_exec.ramp_lock_held, (double)s_exec.zones[0].actual_c, (double)s_exec.zones[1].actual_c, (double)s_exec.zones[2].actual_c, (double)s_ps.zone[0].sensor_node_c, (double)s_ps.zone[1].sensor_node_c,
                        (double)s_ps.zone[2].sensor_node_c, (double)s_exec.zones[0].dwell_credit_s, (double)s_exec.zones[1].dwell_credit_s, (double)s_exec.zones[2].dwell_credit_s, (double)s_exec.dwell_credit_applied_s,
                        (double)s_exec.zones[0].lead_backoff_c, (double)s_exec.zones[1].lead_backoff_c, (double)s_exec.zones[2].lead_backoff_c, (double)zone_commanded_setpoint_c(&s_exec.zones[0], 0), (double)zone_commanded_setpoint_c(&s_exec.zones[1], 1), (double)zone_commanded_setpoint_c(&s_exec.zones[2], 2));
+        }
+        if (getenv("TG_TR")) { /* TCGAP study (default off): TG_TR=<t0>,<t1> one TGTR line per zone per second: duty, PID duty, integral term, ride-through, back-off, commanded setpoint, reading */
+            static double q0 = -1, q1 = -1; if (q0 < 0) sscanf(getenv("TG_TR"), "%lf,%lf", &q0, &q1);
+            if (t >= q0 && t <= q1) for (int z = 0; z < nz; z++) { const zone_runtime_t *zr = &s_exec.zones[z];
+                printf("TGTR t=%.0f z%d rt %d duty %.3f pid %.3f int %.3f bo %.1f cmd %.1f act %.1f S %.1f on %d lock %d\n", t, z, (int)zr->rt_active, (double)zr->duty, (double)zr->pid_duty, (double)zr->pid_state.integral, (double)zr->lead_backoff_c, (double)zone_commanded_setpoint_c(zr, (uint8_t)z), (double)zr->actual_c, (double)s_ps.zone[z].sensor_node_c, (int)zr->relay_commanded_on, (int)s_exec.ramp_lock_held); }
         }
         tl_n += 1.0;
         if (tl_s > 0.0 && injected && fmod(t - inj_t, tl_s) < 0.5)

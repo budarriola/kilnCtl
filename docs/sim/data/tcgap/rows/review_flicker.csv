@@ -1,0 +1,823 @@
+key,exe,plant,cone,kind,dur,per,when,dead,state,trip,trip_dt,end_h,cones,peak,inj_t
+large_1z_sep_6_flick_15_200_none_0,dev,large_1z_sep,6,flick,15,200,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_sep_6_flick_15_200_start_1,dev,large_1z_sep,6,flick,15,200,start,1,FAULT,guard 1 (G1 heating failed),1075,0.299,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_6_flick_15_200_c300_1,dev,large_1z_sep,6,flick,15,200,c300,1,FAULT,guard 3 (G3 runaway/weld),155,2.205,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_sep_6_flick_15_200_c700_1,dev,large_1z_sep,6,flick,15,200,c700,1,FAULT,guard 1 (G1 heating failed),838,6.567,-53.16/+0.00/+0.00,702/0/0,22804
+large_1z_sep_6_flick_15_200_last100_1,dev,large_1z_sep,6,flick,15,200,last100,1,FAULT,guard 1 (G1 heating failed),787,11.897,-8.52/+0.00/+0.00,1114/0/0,42041
+large_1z_sep_6_flick_15_200_c700_0,dev,large_1z_sep,6,flick,15,200,c700,0,FINISHED,,,15.095,+0.02/+0.00/+0.00,1221/0/0,22804
+large_1z_sep_6_flick_15_200_last100_0,dev,large_1z_sep,6,flick,15,200,last100,0,FINISHED,,,15.077,+0.02/+0.00/+0.00,1222/0/0,42041
+large_1z_sep_6_flick_15_600_none_0,dev,large_1z_sep,6,flick,15,600,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_sep_6_flick_15_600_start_1,dev,large_1z_sep,6,flick,15,600,start,1,FAULT,guard 1 (G1 heating failed),1071,0.298,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_6_flick_15_600_c300_1,dev,large_1z_sep,6,flick,15,600,c300,1,FAULT,guard 3 (G3 runaway/weld),155,2.205,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_sep_6_flick_15_600_c700_1,dev,large_1z_sep,6,flick,15,600,c700,1,FAULT,guard 1 (G1 heating failed),815,6.561,-53.16/+0.00/+0.00,702/0/0,22804
+large_1z_sep_6_flick_15_600_last100_1,dev,large_1z_sep,6,flick,15,600,last100,1,FAULT,guard 1 (G1 heating failed),785,11.896,-8.52/+0.00/+0.00,1114/0/0,42041
+large_1z_sep_6_flick_15_600_c700_0,dev,large_1z_sep,6,flick,15,600,c700,0,FINISHED,,,15.139,+0.06/+0.00/+0.00,1221/0/0,22804
+large_1z_sep_6_flick_15_600_last100_0,dev,large_1z_sep,6,flick,15,600,last100,0,FINISHED,,,15.062,+0.06/+0.00/+0.00,1222/0/0,42041
+large_1z_sep_6_flick_15_900_none_0,dev,large_1z_sep,6,flick,15,900,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_sep_6_flick_15_900_start_1,dev,large_1z_sep,6,flick,15,900,start,1,FAULT,guard 1 (G1 heating failed),1071,0.298,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_6_flick_15_900_c300_1,dev,large_1z_sep,6,flick,15,900,c300,1,FAULT,guard 3 (G3 runaway/weld),155,2.205,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_sep_6_flick_15_900_c700_1,dev,large_1z_sep,6,flick,15,900,c700,1,FAULT,guard 1 (G1 heating failed),814,6.561,-53.16/+0.00/+0.00,702/0/0,22804
+large_1z_sep_6_flick_15_900_last100_1,dev,large_1z_sep,6,flick,15,900,last100,1,FAULT,guard 1 (G1 heating failed),784,11.896,-8.52/+0.00/+0.00,1114/0/0,42041
+large_1z_sep_6_flick_15_900_c700_0,dev,large_1z_sep,6,flick,15,900,c700,0,FINISHED,,,15.118,+0.06/+0.00/+0.00,1221/0/0,22804
+large_1z_sep_6_flick_15_900_last100_0,dev,large_1z_sep,6,flick,15,900,last100,0,FINISHED,,,15.071,+0.02/+0.00/+0.00,1221/0/0,42041
+large_1z_sep_6_flick_60_200_none_0,dev,large_1z_sep,6,flick,60,200,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_sep_6_flick_60_200_start_1,dev,large_1z_sep,6,flick,60,200,start,1,FAULT,guard 7 (G7 sensor invalid),17,0.005,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_6_flick_60_200_c300_1,dev,large_1z_sep,6,flick,60,200,c300,1,FAULT,guard 7 (G7 sensor invalid),17,2.167,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_sep_6_flick_60_200_c700_1,dev,large_1z_sep,6,flick,60,200,c700,1,FAULT,guard 7 (G7 sensor invalid),17,6.339,-53.81/+0.00/+0.00,702/0/0,22804
+large_1z_sep_6_flick_60_200_last100_1,dev,large_1z_sep,6,flick,60,200,last100,1,FAULT,guard 7 (G7 sensor invalid),17,11.683,-8.76/+0.00/+0.00,1114/0/0,42041
+large_1z_sep_6_flick_60_200_c700_0,dev,large_1z_sep,6,flick,60,200,c700,0,FAULT,guard 7 (G7 sensor invalid),17,6.339,-53.79/+0.00/+0.00,704/0/0,22804
+large_1z_sep_6_flick_60_200_last100_0,dev,large_1z_sep,6,flick,60,200,last100,0,FAULT,guard 7 (G7 sensor invalid),17,11.683,-8.76/+0.00/+0.00,1115/0/0,42041
+large_1z_sep_6_flick_60_600_none_0,dev,large_1z_sep,6,flick,60,600,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_sep_6_flick_60_600_start_1,dev,large_1z_sep,6,flick,60,600,start,1,FAULT,guard 7 (G7 sensor invalid),17,0.005,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_6_flick_60_600_c300_1,dev,large_1z_sep,6,flick,60,600,c300,1,FAULT,guard 7 (G7 sensor invalid),17,2.167,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_sep_6_flick_60_600_c700_1,dev,large_1z_sep,6,flick,60,600,c700,1,FAULT,guard 7 (G7 sensor invalid),17,6.339,-53.81/+0.00/+0.00,702/0/0,22804
+large_1z_sep_6_flick_60_600_last100_1,dev,large_1z_sep,6,flick,60,600,last100,1,FAULT,guard 7 (G7 sensor invalid),17,11.683,-8.76/+0.00/+0.00,1114/0/0,42041
+large_1z_sep_6_flick_60_600_c700_0,dev,large_1z_sep,6,flick,60,600,c700,0,FAULT,guard 7 (G7 sensor invalid),17,6.339,-53.79/+0.00/+0.00,704/0/0,22804
+large_1z_sep_6_flick_60_600_last100_0,dev,large_1z_sep,6,flick,60,600,last100,0,FAULT,guard 7 (G7 sensor invalid),17,11.683,-8.76/+0.00/+0.00,1115/0/0,42041
+large_1z_sep_6_flick_60_900_none_0,dev,large_1z_sep,6,flick,60,900,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_sep_6_flick_60_900_start_1,dev,large_1z_sep,6,flick,60,900,start,1,FAULT,guard 7 (G7 sensor invalid),17,0.005,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_6_flick_60_900_c300_1,dev,large_1z_sep,6,flick,60,900,c300,1,FAULT,guard 7 (G7 sensor invalid),17,2.167,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_sep_6_flick_60_900_c700_1,dev,large_1z_sep,6,flick,60,900,c700,1,FAULT,guard 7 (G7 sensor invalid),17,6.339,-53.81/+0.00/+0.00,702/0/0,22804
+large_1z_sep_6_flick_60_900_last100_1,dev,large_1z_sep,6,flick,60,900,last100,1,FAULT,guard 7 (G7 sensor invalid),17,11.683,-8.76/+0.00/+0.00,1114/0/0,42041
+large_1z_sep_6_flick_60_900_c700_0,dev,large_1z_sep,6,flick,60,900,c700,0,FAULT,guard 7 (G7 sensor invalid),17,6.339,-53.79/+0.00/+0.00,704/0/0,22804
+large_1z_sep_6_flick_60_900_last100_0,dev,large_1z_sep,6,flick,60,900,last100,0,FAULT,guard 7 (G7 sensor invalid),17,11.683,-8.76/+0.00/+0.00,1115/0/0,42041
+large_1z_sep_6_flick_95_200_none_0,dev,large_1z_sep,6,flick,95,200,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_sep_6_flick_95_200_start_1,dev,large_1z_sep,6,flick,95,200,start,1,FAULT,guard 7 (G7 sensor invalid),17,0.005,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_6_flick_95_200_c300_1,dev,large_1z_sep,6,flick,95,200,c300,1,FAULT,guard 7 (G7 sensor invalid),17,2.167,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_sep_6_flick_95_200_c700_1,dev,large_1z_sep,6,flick,95,200,c700,1,FAULT,guard 7 (G7 sensor invalid),17,6.339,-53.81/+0.00/+0.00,702/0/0,22804
+large_1z_sep_6_flick_95_200_last100_1,dev,large_1z_sep,6,flick,95,200,last100,1,FAULT,guard 7 (G7 sensor invalid),17,11.683,-8.76/+0.00/+0.00,1114/0/0,42041
+large_1z_sep_6_flick_95_200_c700_0,dev,large_1z_sep,6,flick,95,200,c700,0,FAULT,guard 7 (G7 sensor invalid),17,6.339,-53.79/+0.00/+0.00,704/0/0,22804
+large_1z_sep_6_flick_95_200_last100_0,dev,large_1z_sep,6,flick,95,200,last100,0,FAULT,guard 7 (G7 sensor invalid),17,11.683,-8.76/+0.00/+0.00,1115/0/0,42041
+large_1z_sep_6_flick_95_600_none_0,dev,large_1z_sep,6,flick,95,600,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_sep_6_flick_95_600_start_1,dev,large_1z_sep,6,flick,95,600,start,1,FAULT,guard 7 (G7 sensor invalid),17,0.005,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_6_flick_95_600_c300_1,dev,large_1z_sep,6,flick,95,600,c300,1,FAULT,guard 7 (G7 sensor invalid),17,2.167,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_sep_6_flick_95_600_c700_1,dev,large_1z_sep,6,flick,95,600,c700,1,FAULT,guard 7 (G7 sensor invalid),17,6.339,-53.81/+0.00/+0.00,702/0/0,22804
+large_1z_sep_6_flick_95_600_last100_1,dev,large_1z_sep,6,flick,95,600,last100,1,FAULT,guard 7 (G7 sensor invalid),17,11.683,-8.76/+0.00/+0.00,1114/0/0,42041
+large_1z_sep_6_flick_95_600_c700_0,dev,large_1z_sep,6,flick,95,600,c700,0,FAULT,guard 7 (G7 sensor invalid),17,6.339,-53.79/+0.00/+0.00,704/0/0,22804
+large_1z_sep_6_flick_95_600_last100_0,dev,large_1z_sep,6,flick,95,600,last100,0,FAULT,guard 7 (G7 sensor invalid),17,11.683,-8.76/+0.00/+0.00,1115/0/0,42041
+large_1z_sep_6_flick_95_900_none_0,dev,large_1z_sep,6,flick,95,900,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_sep_6_flick_95_900_start_1,dev,large_1z_sep,6,flick,95,900,start,1,FAULT,guard 7 (G7 sensor invalid),17,0.005,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_6_flick_95_900_c300_1,dev,large_1z_sep,6,flick,95,900,c300,1,FAULT,guard 7 (G7 sensor invalid),17,2.167,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_sep_6_flick_95_900_c700_1,dev,large_1z_sep,6,flick,95,900,c700,1,FAULT,guard 7 (G7 sensor invalid),17,6.339,-53.81/+0.00/+0.00,702/0/0,22804
+large_1z_sep_6_flick_95_900_last100_1,dev,large_1z_sep,6,flick,95,900,last100,1,FAULT,guard 7 (G7 sensor invalid),17,11.683,-8.76/+0.00/+0.00,1114/0/0,42041
+large_1z_sep_6_flick_95_900_c700_0,dev,large_1z_sep,6,flick,95,900,c700,0,FAULT,guard 7 (G7 sensor invalid),17,6.339,-53.79/+0.00/+0.00,704/0/0,22804
+large_1z_sep_6_flick_95_900_last100_0,dev,large_1z_sep,6,flick,95,900,last100,0,FAULT,guard 7 (G7 sensor invalid),17,11.683,-8.76/+0.00/+0.00,1115/0/0,42041
+large_1z_same_6_flick_15_200_none_0,dev,large_1z_same,6,flick,15,200,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_same_6_flick_15_200_start_1,dev,large_1z_same,6,flick,15,200,start,1,FAULT,guard 1 (G1 heating failed),1075,0.299,-inf/+0.00/+0.00,20/0/0,1
+large_1z_same_6_flick_15_200_c300_1,dev,large_1z_same,6,flick,15,200,c300,1,FAULT,guard 3 (G3 runaway/weld),155,2.205,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_same_6_flick_15_200_c700_1,dev,large_1z_same,6,flick,15,200,c700,1,FAULT,guard 1 (G1 heating failed),838,6.567,-53.16/+0.00/+0.00,702/0/0,22804
+large_1z_same_6_flick_15_200_last100_1,dev,large_1z_same,6,flick,15,200,last100,1,FAULT,guard 1 (G1 heating failed),787,11.897,-8.52/+0.00/+0.00,1114/0/0,42041
+large_1z_same_6_flick_15_200_c700_0,dev,large_1z_same,6,flick,15,200,c700,0,FINISHED,,,15.095,+0.02/+0.00/+0.00,1221/0/0,22804
+large_1z_same_6_flick_15_200_last100_0,dev,large_1z_same,6,flick,15,200,last100,0,FINISHED,,,15.077,+0.02/+0.00/+0.00,1222/0/0,42041
+large_1z_same_6_flick_15_600_none_0,dev,large_1z_same,6,flick,15,600,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_same_6_flick_15_600_start_1,dev,large_1z_same,6,flick,15,600,start,1,FAULT,guard 1 (G1 heating failed),1071,0.298,-inf/+0.00/+0.00,20/0/0,1
+large_1z_same_6_flick_15_600_c300_1,dev,large_1z_same,6,flick,15,600,c300,1,FAULT,guard 3 (G3 runaway/weld),155,2.205,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_same_6_flick_15_600_c700_1,dev,large_1z_same,6,flick,15,600,c700,1,FAULT,guard 1 (G1 heating failed),815,6.561,-53.16/+0.00/+0.00,702/0/0,22804
+large_1z_same_6_flick_15_600_last100_1,dev,large_1z_same,6,flick,15,600,last100,1,FAULT,guard 1 (G1 heating failed),785,11.896,-8.52/+0.00/+0.00,1114/0/0,42041
+large_1z_same_6_flick_15_600_c700_0,dev,large_1z_same,6,flick,15,600,c700,0,FINISHED,,,15.139,+0.06/+0.00/+0.00,1221/0/0,22804
+large_1z_same_6_flick_15_600_last100_0,dev,large_1z_same,6,flick,15,600,last100,0,FINISHED,,,15.062,+0.06/+0.00/+0.00,1222/0/0,42041
+large_1z_same_6_flick_15_900_none_0,dev,large_1z_same,6,flick,15,900,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_same_6_flick_15_900_start_1,dev,large_1z_same,6,flick,15,900,start,1,FAULT,guard 1 (G1 heating failed),1071,0.298,-inf/+0.00/+0.00,20/0/0,1
+large_1z_same_6_flick_15_900_c300_1,dev,large_1z_same,6,flick,15,900,c300,1,FAULT,guard 3 (G3 runaway/weld),155,2.205,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_same_6_flick_15_900_c700_1,dev,large_1z_same,6,flick,15,900,c700,1,FAULT,guard 1 (G1 heating failed),814,6.561,-53.16/+0.00/+0.00,702/0/0,22804
+large_1z_same_6_flick_15_900_last100_1,dev,large_1z_same,6,flick,15,900,last100,1,FAULT,guard 1 (G1 heating failed),784,11.896,-8.52/+0.00/+0.00,1114/0/0,42041
+large_1z_same_6_flick_15_900_c700_0,dev,large_1z_same,6,flick,15,900,c700,0,FINISHED,,,15.118,+0.06/+0.00/+0.00,1221/0/0,22804
+large_1z_same_6_flick_15_900_last100_0,dev,large_1z_same,6,flick,15,900,last100,0,FINISHED,,,15.071,+0.02/+0.00/+0.00,1221/0/0,42041
+large_1z_same_6_flick_60_200_none_0,dev,large_1z_same,6,flick,60,200,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_same_6_flick_60_200_start_1,dev,large_1z_same,6,flick,60,200,start,1,FAULT,guard 7 (G7 sensor invalid),17,0.005,-inf/+0.00/+0.00,20/0/0,1
+large_1z_same_6_flick_60_200_c300_1,dev,large_1z_same,6,flick,60,200,c300,1,FAULT,guard 7 (G7 sensor invalid),17,2.167,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_same_6_flick_60_200_c700_1,dev,large_1z_same,6,flick,60,200,c700,1,FAULT,guard 7 (G7 sensor invalid),17,6.339,-53.81/+0.00/+0.00,702/0/0,22804
+large_1z_same_6_flick_60_200_last100_1,dev,large_1z_same,6,flick,60,200,last100,1,FAULT,guard 7 (G7 sensor invalid),17,11.683,-8.76/+0.00/+0.00,1114/0/0,42041
+large_1z_same_6_flick_60_200_c700_0,dev,large_1z_same,6,flick,60,200,c700,0,FAULT,guard 7 (G7 sensor invalid),17,6.339,-53.79/+0.00/+0.00,704/0/0,22804
+large_1z_same_6_flick_60_200_last100_0,dev,large_1z_same,6,flick,60,200,last100,0,FAULT,guard 7 (G7 sensor invalid),17,11.683,-8.76/+0.00/+0.00,1115/0/0,42041
+large_1z_same_6_flick_60_600_none_0,dev,large_1z_same,6,flick,60,600,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_same_6_flick_60_600_start_1,dev,large_1z_same,6,flick,60,600,start,1,FAULT,guard 7 (G7 sensor invalid),17,0.005,-inf/+0.00/+0.00,20/0/0,1
+large_1z_same_6_flick_60_600_c300_1,dev,large_1z_same,6,flick,60,600,c300,1,FAULT,guard 7 (G7 sensor invalid),17,2.167,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_same_6_flick_60_600_c700_1,dev,large_1z_same,6,flick,60,600,c700,1,FAULT,guard 7 (G7 sensor invalid),17,6.339,-53.81/+0.00/+0.00,702/0/0,22804
+large_1z_same_6_flick_60_600_last100_1,dev,large_1z_same,6,flick,60,600,last100,1,FAULT,guard 7 (G7 sensor invalid),17,11.683,-8.76/+0.00/+0.00,1114/0/0,42041
+large_1z_same_6_flick_60_600_c700_0,dev,large_1z_same,6,flick,60,600,c700,0,FAULT,guard 7 (G7 sensor invalid),17,6.339,-53.79/+0.00/+0.00,704/0/0,22804
+large_1z_same_6_flick_60_600_last100_0,dev,large_1z_same,6,flick,60,600,last100,0,FAULT,guard 7 (G7 sensor invalid),17,11.683,-8.76/+0.00/+0.00,1115/0/0,42041
+large_1z_same_6_flick_60_900_none_0,dev,large_1z_same,6,flick,60,900,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_same_6_flick_60_900_start_1,dev,large_1z_same,6,flick,60,900,start,1,FAULT,guard 7 (G7 sensor invalid),17,0.005,-inf/+0.00/+0.00,20/0/0,1
+large_1z_same_6_flick_60_900_c300_1,dev,large_1z_same,6,flick,60,900,c300,1,FAULT,guard 7 (G7 sensor invalid),17,2.167,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_same_6_flick_60_900_c700_1,dev,large_1z_same,6,flick,60,900,c700,1,FAULT,guard 7 (G7 sensor invalid),17,6.339,-53.81/+0.00/+0.00,702/0/0,22804
+large_1z_same_6_flick_60_900_last100_1,dev,large_1z_same,6,flick,60,900,last100,1,FAULT,guard 7 (G7 sensor invalid),17,11.683,-8.76/+0.00/+0.00,1114/0/0,42041
+large_1z_same_6_flick_60_900_c700_0,dev,large_1z_same,6,flick,60,900,c700,0,FAULT,guard 7 (G7 sensor invalid),17,6.339,-53.79/+0.00/+0.00,704/0/0,22804
+large_1z_same_6_flick_60_900_last100_0,dev,large_1z_same,6,flick,60,900,last100,0,FAULT,guard 7 (G7 sensor invalid),17,11.683,-8.76/+0.00/+0.00,1115/0/0,42041
+large_1z_same_6_flick_95_200_none_0,dev,large_1z_same,6,flick,95,200,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_same_6_flick_95_200_start_1,dev,large_1z_same,6,flick,95,200,start,1,FAULT,guard 7 (G7 sensor invalid),17,0.005,-inf/+0.00/+0.00,20/0/0,1
+large_1z_same_6_flick_95_200_c300_1,dev,large_1z_same,6,flick,95,200,c300,1,FAULT,guard 7 (G7 sensor invalid),17,2.167,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_same_6_flick_95_200_c700_1,dev,large_1z_same,6,flick,95,200,c700,1,FAULT,guard 7 (G7 sensor invalid),17,6.339,-53.81/+0.00/+0.00,702/0/0,22804
+large_1z_same_6_flick_95_200_last100_1,dev,large_1z_same,6,flick,95,200,last100,1,FAULT,guard 7 (G7 sensor invalid),17,11.683,-8.76/+0.00/+0.00,1114/0/0,42041
+large_1z_same_6_flick_95_200_c700_0,dev,large_1z_same,6,flick,95,200,c700,0,FAULT,guard 7 (G7 sensor invalid),17,6.339,-53.79/+0.00/+0.00,704/0/0,22804
+large_1z_same_6_flick_95_200_last100_0,dev,large_1z_same,6,flick,95,200,last100,0,FAULT,guard 7 (G7 sensor invalid),17,11.683,-8.76/+0.00/+0.00,1115/0/0,42041
+large_1z_same_6_flick_95_600_none_0,dev,large_1z_same,6,flick,95,600,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_same_6_flick_95_600_start_1,dev,large_1z_same,6,flick,95,600,start,1,FAULT,guard 7 (G7 sensor invalid),17,0.005,-inf/+0.00/+0.00,20/0/0,1
+large_1z_same_6_flick_95_600_c300_1,dev,large_1z_same,6,flick,95,600,c300,1,FAULT,guard 7 (G7 sensor invalid),17,2.167,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_same_6_flick_95_600_c700_1,dev,large_1z_same,6,flick,95,600,c700,1,FAULT,guard 7 (G7 sensor invalid),17,6.339,-53.81/+0.00/+0.00,702/0/0,22804
+large_1z_same_6_flick_95_600_last100_1,dev,large_1z_same,6,flick,95,600,last100,1,FAULT,guard 7 (G7 sensor invalid),17,11.683,-8.76/+0.00/+0.00,1114/0/0,42041
+large_1z_same_6_flick_95_600_c700_0,dev,large_1z_same,6,flick,95,600,c700,0,FAULT,guard 7 (G7 sensor invalid),17,6.339,-53.79/+0.00/+0.00,704/0/0,22804
+large_1z_same_6_flick_95_600_last100_0,dev,large_1z_same,6,flick,95,600,last100,0,FAULT,guard 7 (G7 sensor invalid),17,11.683,-8.76/+0.00/+0.00,1115/0/0,42041
+large_1z_same_6_flick_95_900_none_0,dev,large_1z_same,6,flick,95,900,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_same_6_flick_95_900_start_1,dev,large_1z_same,6,flick,95,900,start,1,FAULT,guard 7 (G7 sensor invalid),17,0.005,-inf/+0.00/+0.00,20/0/0,1
+large_1z_same_6_flick_95_900_c300_1,dev,large_1z_same,6,flick,95,900,c300,1,FAULT,guard 7 (G7 sensor invalid),17,2.167,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_same_6_flick_95_900_c700_1,dev,large_1z_same,6,flick,95,900,c700,1,FAULT,guard 7 (G7 sensor invalid),17,6.339,-53.81/+0.00/+0.00,702/0/0,22804
+large_1z_same_6_flick_95_900_last100_1,dev,large_1z_same,6,flick,95,900,last100,1,FAULT,guard 7 (G7 sensor invalid),17,11.683,-8.76/+0.00/+0.00,1114/0/0,42041
+large_1z_same_6_flick_95_900_c700_0,dev,large_1z_same,6,flick,95,900,c700,0,FAULT,guard 7 (G7 sensor invalid),17,6.339,-53.79/+0.00/+0.00,704/0/0,22804
+large_1z_same_6_flick_95_900_last100_0,dev,large_1z_same,6,flick,95,900,last100,0,FAULT,guard 7 (G7 sensor invalid),17,11.683,-8.76/+0.00/+0.00,1115/0/0,42041
+ok3_1z_sep_6_flick_15_200_none_0,dev,ok3_1z_sep,6,flick,15,200,none,0,FINISHED,,,9.030,-0.24/+0.00/+0.00,1217/0/0,
+ok3_1z_sep_6_flick_15_200_start_1,dev,ok3_1z_sep,6,flick,15,200,start,1,FAULT,guard 1 (G1 heating failed),2171,0.603,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_6_flick_15_200_c300_1,dev,ok3_1z_sep,6,flick,15,200,c300,1,FAULT,guard 1 (G1 heating failed),1200,2.055,-inf/+0.00/+0.00,300/0/0,6198
+ok3_1z_sep_6_flick_15_200_c700_1,dev,ok3_1z_sep,6,flick,15,200,c700,1,FAULT,guard 1 (G1 heating failed),976,4.744,-52.22/+0.00/+0.00,700/0/0,16103
+ok3_1z_sep_6_flick_15_200_last100_1,dev,ok3_1z_sep,6,flick,15,200,last100,1,FAULT,guard 1 (G1 heating failed),862,7.516,-8.55/+0.00/+0.00,1113/0/0,26194
+ok3_1z_sep_6_flick_15_200_c700_0,dev,ok3_1z_sep,6,flick,15,200,c700,0,FINISHED,,,9.053,-0.23/+0.00/+0.00,1216/0/0,16103
+ok3_1z_sep_6_flick_15_200_last100_0,dev,ok3_1z_sep,6,flick,15,200,last100,0,FINISHED,,,9.038,-0.24/+0.00/+0.00,1216/0/0,26194
+ok3_1z_sep_6_flick_15_600_none_0,dev,ok3_1z_sep,6,flick,15,600,none,0,FINISHED,,,9.030,-0.24/+0.00/+0.00,1217/0/0,
+ok3_1z_sep_6_flick_15_600_start_1,dev,ok3_1z_sep,6,flick,15,600,start,1,FAULT,guard 1 (G1 heating failed),2161,0.601,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_6_flick_15_600_c300_1,dev,ok3_1z_sep,6,flick,15,600,c300,1,FAULT,guard 1 (G1 heating failed),1197,2.054,-inf/+0.00/+0.00,300/0/0,6198
+ok3_1z_sep_6_flick_15_600_c700_1,dev,ok3_1z_sep,6,flick,15,600,c700,1,FAULT,guard 1 (G1 heating failed),973,4.743,-52.22/+0.00/+0.00,700/0/0,16103
+ok3_1z_sep_6_flick_15_600_last100_1,dev,ok3_1z_sep,6,flick,15,600,last100,1,FAULT,guard 1 (G1 heating failed),859,7.515,-8.55/+0.00/+0.00,1113/0/0,26194
+ok3_1z_sep_6_flick_15_600_c700_0,dev,ok3_1z_sep,6,flick,15,600,c700,0,FINISHED,,,9.038,-0.22/+0.00/+0.00,1217/0/0,16103
+ok3_1z_sep_6_flick_15_600_last100_0,dev,ok3_1z_sep,6,flick,15,600,last100,0,FINISHED,,,9.035,-0.23/+0.00/+0.00,1217/0/0,26194
+ok3_1z_sep_6_flick_15_900_none_0,dev,ok3_1z_sep,6,flick,15,900,none,0,FINISHED,,,9.030,-0.24/+0.00/+0.00,1217/0/0,
+ok3_1z_sep_6_flick_15_900_start_1,dev,ok3_1z_sep,6,flick,15,900,start,1,FAULT,guard 1 (G1 heating failed),2160,0.600,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_6_flick_15_900_c300_1,dev,ok3_1z_sep,6,flick,15,900,c300,1,FAULT,guard 1 (G1 heating failed),1197,2.054,-inf/+0.00/+0.00,300/0/0,6198
+ok3_1z_sep_6_flick_15_900_c700_1,dev,ok3_1z_sep,6,flick,15,900,c700,1,FAULT,guard 1 (G1 heating failed),973,4.743,-52.22/+0.00/+0.00,700/0/0,16103
+ok3_1z_sep_6_flick_15_900_last100_1,dev,ok3_1z_sep,6,flick,15,900,last100,1,FAULT,guard 1 (G1 heating failed),858,7.514,-8.55/+0.00/+0.00,1113/0/0,26194
+ok3_1z_sep_6_flick_15_900_c700_0,dev,ok3_1z_sep,6,flick,15,900,c700,0,FINISHED,,,9.035,-0.23/+0.00/+0.00,1217/0/0,16103
+ok3_1z_sep_6_flick_15_900_last100_0,dev,ok3_1z_sep,6,flick,15,900,last100,0,FINISHED,,,9.034,-0.23/+0.00/+0.00,1217/0/0,26194
+ok3_1z_sep_6_flick_60_200_none_0,dev,ok3_1z_sep,6,flick,60,200,none,0,FINISHED,,,9.030,-0.24/+0.00/+0.00,1217/0/0,
+ok3_1z_sep_6_flick_60_200_start_1,dev,ok3_1z_sep,6,flick,60,200,start,1,FAULT,guard 7 (G7 sensor invalid),17,0.005,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_6_flick_60_200_c300_1,dev,ok3_1z_sep,6,flick,60,200,c300,1,FAULT,guard 7 (G7 sensor invalid),17,1.726,-inf/+0.00/+0.00,300/0/0,6198
+ok3_1z_sep_6_flick_60_200_c700_1,dev,ok3_1z_sep,6,flick,60,200,c700,1,FAULT,guard 7 (G7 sensor invalid),17,4.478,-52.99/+0.00/+0.00,700/0/0,16103
+ok3_1z_sep_6_flick_60_200_last100_1,dev,ok3_1z_sep,6,flick,60,200,last100,1,FAULT,guard 7 (G7 sensor invalid),17,7.281,-9.11/+0.00/+0.00,1113/0/0,26194
+ok3_1z_sep_6_flick_60_200_c700_0,dev,ok3_1z_sep,6,flick,60,200,c700,0,FAULT,guard 7 (G7 sensor invalid),17,4.478,-52.97/+0.00/+0.00,701/0/0,16103
+ok3_1z_sep_6_flick_60_200_last100_0,dev,ok3_1z_sep,6,flick,60,200,last100,0,FAULT,guard 7 (G7 sensor invalid),17,7.281,-9.11/+0.00/+0.00,1113/0/0,26194
+ok3_1z_sep_6_flick_60_600_none_0,dev,ok3_1z_sep,6,flick,60,600,none,0,FINISHED,,,9.030,-0.24/+0.00/+0.00,1217/0/0,
+ok3_1z_sep_6_flick_60_600_start_1,dev,ok3_1z_sep,6,flick,60,600,start,1,FAULT,guard 7 (G7 sensor invalid),17,0.005,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_6_flick_60_600_c300_1,dev,ok3_1z_sep,6,flick,60,600,c300,1,FAULT,guard 7 (G7 sensor invalid),17,1.726,-inf/+0.00/+0.00,300/0/0,6198
+ok3_1z_sep_6_flick_60_600_c700_1,dev,ok3_1z_sep,6,flick,60,600,c700,1,FAULT,guard 7 (G7 sensor invalid),17,4.478,-52.99/+0.00/+0.00,700/0/0,16103
+ok3_1z_sep_6_flick_60_600_last100_1,dev,ok3_1z_sep,6,flick,60,600,last100,1,FAULT,guard 7 (G7 sensor invalid),17,7.281,-9.11/+0.00/+0.00,1113/0/0,26194
+ok3_1z_sep_6_flick_60_600_c700_0,dev,ok3_1z_sep,6,flick,60,600,c700,0,FAULT,guard 7 (G7 sensor invalid),17,4.478,-52.97/+0.00/+0.00,701/0/0,16103
+ok3_1z_sep_6_flick_60_600_last100_0,dev,ok3_1z_sep,6,flick,60,600,last100,0,FAULT,guard 7 (G7 sensor invalid),17,7.281,-9.11/+0.00/+0.00,1113/0/0,26194
+ok3_1z_sep_6_flick_60_900_none_0,dev,ok3_1z_sep,6,flick,60,900,none,0,FINISHED,,,9.030,-0.24/+0.00/+0.00,1217/0/0,
+ok3_1z_sep_6_flick_60_900_start_1,dev,ok3_1z_sep,6,flick,60,900,start,1,FAULT,guard 7 (G7 sensor invalid),17,0.005,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_6_flick_60_900_c300_1,dev,ok3_1z_sep,6,flick,60,900,c300,1,FAULT,guard 7 (G7 sensor invalid),17,1.726,-inf/+0.00/+0.00,300/0/0,6198
+ok3_1z_sep_6_flick_60_900_c700_1,dev,ok3_1z_sep,6,flick,60,900,c700,1,FAULT,guard 7 (G7 sensor invalid),17,4.478,-52.99/+0.00/+0.00,700/0/0,16103
+ok3_1z_sep_6_flick_60_900_last100_1,dev,ok3_1z_sep,6,flick,60,900,last100,1,FAULT,guard 7 (G7 sensor invalid),17,7.281,-9.11/+0.00/+0.00,1113/0/0,26194
+ok3_1z_sep_6_flick_60_900_c700_0,dev,ok3_1z_sep,6,flick,60,900,c700,0,FAULT,guard 7 (G7 sensor invalid),17,4.478,-52.97/+0.00/+0.00,701/0/0,16103
+ok3_1z_sep_6_flick_60_900_last100_0,dev,ok3_1z_sep,6,flick,60,900,last100,0,FAULT,guard 7 (G7 sensor invalid),17,7.281,-9.11/+0.00/+0.00,1113/0/0,26194
+ok3_1z_sep_6_flick_95_200_none_0,dev,ok3_1z_sep,6,flick,95,200,none,0,FINISHED,,,9.030,-0.24/+0.00/+0.00,1217/0/0,
+ok3_1z_sep_6_flick_95_200_start_1,dev,ok3_1z_sep,6,flick,95,200,start,1,FAULT,guard 7 (G7 sensor invalid),17,0.005,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_6_flick_95_200_c300_1,dev,ok3_1z_sep,6,flick,95,200,c300,1,FAULT,guard 7 (G7 sensor invalid),17,1.726,-inf/+0.00/+0.00,300/0/0,6198
+ok3_1z_sep_6_flick_95_200_c700_1,dev,ok3_1z_sep,6,flick,95,200,c700,1,FAULT,guard 7 (G7 sensor invalid),17,4.478,-52.99/+0.00/+0.00,700/0/0,16103
+ok3_1z_sep_6_flick_95_200_last100_1,dev,ok3_1z_sep,6,flick,95,200,last100,1,FAULT,guard 7 (G7 sensor invalid),17,7.281,-9.11/+0.00/+0.00,1113/0/0,26194
+ok3_1z_sep_6_flick_95_200_c700_0,dev,ok3_1z_sep,6,flick,95,200,c700,0,FAULT,guard 7 (G7 sensor invalid),17,4.478,-52.97/+0.00/+0.00,701/0/0,16103
+ok3_1z_sep_6_flick_95_200_last100_0,dev,ok3_1z_sep,6,flick,95,200,last100,0,FAULT,guard 7 (G7 sensor invalid),17,7.281,-9.11/+0.00/+0.00,1113/0/0,26194
+ok3_1z_sep_6_flick_95_600_none_0,dev,ok3_1z_sep,6,flick,95,600,none,0,FINISHED,,,9.030,-0.24/+0.00/+0.00,1217/0/0,
+ok3_1z_sep_6_flick_95_600_start_1,dev,ok3_1z_sep,6,flick,95,600,start,1,FAULT,guard 7 (G7 sensor invalid),17,0.005,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_6_flick_95_600_c300_1,dev,ok3_1z_sep,6,flick,95,600,c300,1,FAULT,guard 7 (G7 sensor invalid),17,1.726,-inf/+0.00/+0.00,300/0/0,6198
+ok3_1z_sep_6_flick_95_600_c700_1,dev,ok3_1z_sep,6,flick,95,600,c700,1,FAULT,guard 7 (G7 sensor invalid),17,4.478,-52.99/+0.00/+0.00,700/0/0,16103
+ok3_1z_sep_6_flick_95_600_last100_1,dev,ok3_1z_sep,6,flick,95,600,last100,1,FAULT,guard 7 (G7 sensor invalid),17,7.281,-9.11/+0.00/+0.00,1113/0/0,26194
+ok3_1z_sep_6_flick_95_600_c700_0,dev,ok3_1z_sep,6,flick,95,600,c700,0,FAULT,guard 7 (G7 sensor invalid),17,4.478,-52.97/+0.00/+0.00,701/0/0,16103
+ok3_1z_sep_6_flick_95_600_last100_0,dev,ok3_1z_sep,6,flick,95,600,last100,0,FAULT,guard 7 (G7 sensor invalid),17,7.281,-9.11/+0.00/+0.00,1113/0/0,26194
+ok3_1z_sep_6_flick_95_900_none_0,dev,ok3_1z_sep,6,flick,95,900,none,0,FINISHED,,,9.030,-0.24/+0.00/+0.00,1217/0/0,
+ok3_1z_sep_6_flick_95_900_start_1,dev,ok3_1z_sep,6,flick,95,900,start,1,FAULT,guard 7 (G7 sensor invalid),17,0.005,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_6_flick_95_900_c300_1,dev,ok3_1z_sep,6,flick,95,900,c300,1,FAULT,guard 7 (G7 sensor invalid),17,1.726,-inf/+0.00/+0.00,300/0/0,6198
+ok3_1z_sep_6_flick_95_900_c700_1,dev,ok3_1z_sep,6,flick,95,900,c700,1,FAULT,guard 7 (G7 sensor invalid),17,4.478,-52.99/+0.00/+0.00,700/0/0,16103
+ok3_1z_sep_6_flick_95_900_last100_1,dev,ok3_1z_sep,6,flick,95,900,last100,1,FAULT,guard 7 (G7 sensor invalid),17,7.281,-9.11/+0.00/+0.00,1113/0/0,26194
+ok3_1z_sep_6_flick_95_900_c700_0,dev,ok3_1z_sep,6,flick,95,900,c700,0,FAULT,guard 7 (G7 sensor invalid),17,4.478,-52.97/+0.00/+0.00,701/0/0,16103
+ok3_1z_sep_6_flick_95_900_last100_0,dev,ok3_1z_sep,6,flick,95,900,last100,0,FAULT,guard 7 (G7 sensor invalid),17,7.281,-9.11/+0.00/+0.00,1113/0/0,26194
+large_1z_sep_6_flick_15_200_none_0,fixed,large_1z_sep,6,flick,15,200,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_sep_6_flick_15_200_start_1,fixed,large_1z_sep,6,flick,15,200,start,1,FAULT,guard 1 (G1 heating failed),1075,0.299,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_6_flick_15_200_c300_1,fixed,large_1z_sep,6,flick,15,200,c300,1,FAULT,guard 3 (G3 runaway/weld),155,2.205,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_sep_6_flick_15_200_c700_1,fixed,large_1z_sep,6,flick,15,200,c700,1,FAULT,guard 1 (G1 heating failed),838,6.567,-53.16/+0.00/+0.00,702/0/0,22804
+large_1z_sep_6_flick_15_200_last100_1,fixed,large_1z_sep,6,flick,15,200,last100,1,FAULT,guard 1 (G1 heating failed),787,11.897,-8.52/+0.00/+0.00,1114/0/0,42041
+large_1z_sep_6_flick_15_200_c700_0,fixed,large_1z_sep,6,flick,15,200,c700,0,FINISHED,,,15.095,+0.02/+0.00/+0.00,1221/0/0,22804
+large_1z_sep_6_flick_15_200_last100_0,fixed,large_1z_sep,6,flick,15,200,last100,0,FINISHED,,,15.077,+0.02/+0.00/+0.00,1222/0/0,42041
+large_1z_sep_6_flick_15_600_none_0,fixed,large_1z_sep,6,flick,15,600,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_sep_6_flick_15_600_start_1,fixed,large_1z_sep,6,flick,15,600,start,1,FAULT,guard 1 (G1 heating failed),1071,0.298,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_6_flick_15_600_c300_1,fixed,large_1z_sep,6,flick,15,600,c300,1,FAULT,guard 3 (G3 runaway/weld),155,2.205,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_sep_6_flick_15_600_c700_1,fixed,large_1z_sep,6,flick,15,600,c700,1,FAULT,guard 1 (G1 heating failed),815,6.561,-53.16/+0.00/+0.00,702/0/0,22804
+large_1z_sep_6_flick_15_600_last100_1,fixed,large_1z_sep,6,flick,15,600,last100,1,FAULT,guard 1 (G1 heating failed),785,11.896,-8.52/+0.00/+0.00,1114/0/0,42041
+large_1z_sep_6_flick_15_600_c700_0,fixed,large_1z_sep,6,flick,15,600,c700,0,FINISHED,,,15.139,+0.06/+0.00/+0.00,1221/0/0,22804
+large_1z_sep_6_flick_15_600_last100_0,fixed,large_1z_sep,6,flick,15,600,last100,0,FINISHED,,,15.062,+0.06/+0.00/+0.00,1222/0/0,42041
+large_1z_sep_6_flick_15_900_none_0,fixed,large_1z_sep,6,flick,15,900,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_sep_6_flick_15_900_start_1,fixed,large_1z_sep,6,flick,15,900,start,1,FAULT,guard 1 (G1 heating failed),1071,0.298,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_6_flick_15_900_c300_1,fixed,large_1z_sep,6,flick,15,900,c300,1,FAULT,guard 3 (G3 runaway/weld),155,2.205,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_sep_6_flick_15_900_c700_1,fixed,large_1z_sep,6,flick,15,900,c700,1,FAULT,guard 1 (G1 heating failed),814,6.561,-53.16/+0.00/+0.00,702/0/0,22804
+large_1z_sep_6_flick_15_900_last100_1,fixed,large_1z_sep,6,flick,15,900,last100,1,FAULT,guard 1 (G1 heating failed),784,11.896,-8.52/+0.00/+0.00,1114/0/0,42041
+large_1z_sep_6_flick_15_900_c700_0,fixed,large_1z_sep,6,flick,15,900,c700,0,FINISHED,,,15.118,+0.06/+0.00/+0.00,1221/0/0,22804
+large_1z_sep_6_flick_15_900_last100_0,fixed,large_1z_sep,6,flick,15,900,last100,0,FINISHED,,,15.071,+0.02/+0.00/+0.00,1221/0/0,42041
+large_1z_sep_6_flick_60_200_none_0,fixed,large_1z_sep,6,flick,60,200,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_sep_6_flick_60_200_start_1,fixed,large_1z_sep,6,flick,60,200,start,1,FAULT,guard 4 (G4 drift),2135,0.593,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_6_flick_60_200_c300_1,fixed,large_1z_sep,6,flick,60,200,c300,1,FAULT,guard 4 (G4 drift),1604,2.608,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_sep_6_flick_60_200_c700_1,fixed,large_1z_sep,6,flick,60,200,c700,1,FAULT,guard 4 (G4 drift),1376,6.717,-53.15/+0.00/+0.00,702/0/0,22804
+large_1z_sep_6_flick_60_200_last100_1,fixed,large_1z_sep,6,flick,60,200,last100,1,FAULT,guard 4 (G4 drift),1376,12.060,-8.51/+0.00/+0.00,1114/0/0,42041
+large_1z_sep_6_flick_60_200_c700_0,fixed,large_1z_sep,6,flick,60,200,c700,0,FINISHED,,,12.124,-0.71/+0.00/+0.00,1212/0/0,22804
+large_1z_sep_6_flick_60_200_last100_0,fixed,large_1z_sep,6,flick,60,200,last100,0,FINISHED,,,13.909,-0.65/+0.00/+0.00,1212/0/0,42041
+large_1z_sep_6_flick_60_600_none_0,fixed,large_1z_sep,6,flick,60,600,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_sep_6_flick_60_600_start_1,fixed,large_1z_sep,6,flick,60,600,start,1,FAULT,guard 4 (G4 drift),1992,0.554,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_6_flick_60_600_c300_1,fixed,large_1z_sep,6,flick,60,600,c300,1,FAULT,guard 4 (G4 drift),1115,2.472,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_sep_6_flick_60_600_c700_1,fixed,large_1z_sep,6,flick,60,600,c700,1,FAULT,guard 4 (G4 drift),973,6.605,-53.16/+0.00/+0.00,702/0/0,22804
+large_1z_sep_6_flick_60_600_last100_1,fixed,large_1z_sep,6,flick,60,600,last100,1,FAULT,guard 4 (G4 drift),905,11.929,-8.52/+0.00/+0.00,1114/0/0,42041
+large_1z_sep_6_flick_60_600_c700_0,fixed,large_1z_sep,6,flick,60,600,c700,0,FINISHED,,,14.173,-0.30/+0.00/+0.00,1218/0/0,22804
+large_1z_sep_6_flick_60_600_last100_0,fixed,large_1z_sep,6,flick,60,600,last100,0,FINISHED,,,14.561,+0.38/+0.00/+0.00,1229/0/0,42041
+large_1z_sep_6_flick_60_900_none_0,fixed,large_1z_sep,6,flick,60,900,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_sep_6_flick_60_900_start_1,fixed,large_1z_sep,6,flick,60,900,start,1,FAULT,guard 1 (G1 heating failed),1590,0.442,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_6_flick_60_900_c300_1,fixed,large_1z_sep,6,flick,60,900,c300,1,FAULT,guard 1 (G1 heating failed),864,2.402,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_sep_6_flick_60_900_c700_1,fixed,large_1z_sep,6,flick,60,900,c700,1,FAULT,guard 1 (G1 heating failed),814,6.561,-53.16/+0.00/+0.00,702/0/0,22804
+large_1z_sep_6_flick_60_900_last100_1,fixed,large_1z_sep,6,flick,60,900,last100,1,FAULT,guard 1 (G1 heating failed),784,11.896,-8.52/+0.00/+0.00,1114/0/0,42041
+large_1z_sep_6_flick_60_900_c700_0,fixed,large_1z_sep,6,flick,60,900,c700,0,FINISHED,,,14.143,+0.04/+0.00/+0.00,1225/0/0,22804
+large_1z_sep_6_flick_60_900_last100_0,fixed,large_1z_sep,6,flick,60,900,last100,0,FINISHED,,,14.821,+0.06/+0.00/+0.00,1221/0/0,42041
+large_1z_sep_6_flick_95_200_none_0,fixed,large_1z_sep,6,flick,95,200,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_sep_6_flick_95_200_start_1,fixed,large_1z_sep,6,flick,95,200,start,1,FAULT,guard 4 (G4 drift),2135,0.593,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_6_flick_95_200_c300_1,fixed,large_1z_sep,6,flick,95,200,c300,1,FAULT,guard 4 (G4 drift),1735,2.644,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_sep_6_flick_95_200_c700_1,fixed,large_1z_sep,6,flick,95,200,c700,1,FAULT,guard 4 (G4 drift),1535,6.761,-53.15/+0.00/+0.00,702/0/0,22804
+large_1z_sep_6_flick_95_200_last100_1,fixed,large_1z_sep,6,flick,95,200,last100,1,FAULT,guard 4 (G4 drift),1535,12.104,-8.51/+0.00/+0.00,1114/0/0,42041
+large_1z_sep_6_flick_95_200_c700_0,fixed,large_1z_sep,6,flick,95,200,c700,0,FINISHED,,,12.181,-0.64/+0.00/+0.00,1212/0/0,22804
+large_1z_sep_6_flick_95_200_last100_0,fixed,large_1z_sep,6,flick,95,200,last100,0,FINISHED,,,13.929,-0.66/+0.00/+0.00,1208/0/0,42041
+large_1z_sep_6_flick_95_600_none_0,fixed,large_1z_sep,6,flick,95,600,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_sep_6_flick_95_600_start_1,fixed,large_1z_sep,6,flick,95,600,start,1,FAULT,guard 4 (G4 drift),2020,0.561,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_6_flick_95_600_c300_1,fixed,large_1z_sep,6,flick,95,600,c300,1,FAULT,guard 4 (G4 drift),1143,2.480,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_sep_6_flick_95_600_c700_1,fixed,large_1z_sep,6,flick,95,600,c700,1,FAULT,guard 4 (G4 drift),1001,6.612,-53.16/+0.00/+0.00,702/0/0,22804
+large_1z_sep_6_flick_95_600_last100_1,fixed,large_1z_sep,6,flick,95,600,last100,1,FAULT,guard 4 (G4 drift),933,11.937,-8.52/+0.00/+0.00,1114/0/0,42041
+large_1z_sep_6_flick_95_600_c700_0,fixed,large_1z_sep,6,flick,95,600,c700,0,FINISHED,,,14.339,-0.26/+0.00/+0.00,1218/0/0,22804
+large_1z_sep_6_flick_95_600_last100_0,fixed,large_1z_sep,6,flick,95,600,last100,0,FINISHED,,,14.561,+0.39/+0.00/+0.00,1229/0/0,42041
+large_1z_sep_6_flick_95_900_none_0,fixed,large_1z_sep,6,flick,95,900,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_sep_6_flick_95_900_start_1,fixed,large_1z_sep,6,flick,95,900,start,1,FAULT,guard 1 (G1 heating failed),1619,0.450,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_6_flick_95_900_c300_1,fixed,large_1z_sep,6,flick,95,900,c300,1,FAULT,guard 1 (G1 heating failed),864,2.402,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_sep_6_flick_95_900_c700_1,fixed,large_1z_sep,6,flick,95,900,c700,1,FAULT,guard 1 (G1 heating failed),814,6.561,-53.16/+0.00/+0.00,702/0/0,22804
+large_1z_sep_6_flick_95_900_last100_1,fixed,large_1z_sep,6,flick,95,900,last100,1,FAULT,guard 1 (G1 heating failed),784,11.896,-8.52/+0.00/+0.00,1114/0/0,42041
+large_1z_sep_6_flick_95_900_c700_0,fixed,large_1z_sep,6,flick,95,900,c700,0,FINISHED,,,14.335,+0.07/+0.00/+0.00,1221/0/0,22804
+large_1z_sep_6_flick_95_900_last100_0,fixed,large_1z_sep,6,flick,95,900,last100,0,FINISHED,,,14.825,+0.08/+0.00/+0.00,1222/0/0,42041
+large_1z_same_6_flick_15_200_none_0,fixed,large_1z_same,6,flick,15,200,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_same_6_flick_15_200_start_1,fixed,large_1z_same,6,flick,15,200,start,1,FAULT,guard 1 (G1 heating failed),1075,0.299,-inf/+0.00/+0.00,20/0/0,1
+large_1z_same_6_flick_15_200_c300_1,fixed,large_1z_same,6,flick,15,200,c300,1,FAULT,guard 3 (G3 runaway/weld),155,2.205,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_same_6_flick_15_200_c700_1,fixed,large_1z_same,6,flick,15,200,c700,1,FAULT,guard 1 (G1 heating failed),838,6.567,-53.16/+0.00/+0.00,702/0/0,22804
+large_1z_same_6_flick_15_200_last100_1,fixed,large_1z_same,6,flick,15,200,last100,1,FAULT,guard 1 (G1 heating failed),787,11.897,-8.52/+0.00/+0.00,1114/0/0,42041
+large_1z_same_6_flick_15_200_c700_0,fixed,large_1z_same,6,flick,15,200,c700,0,FINISHED,,,15.095,+0.02/+0.00/+0.00,1221/0/0,22804
+large_1z_same_6_flick_15_200_last100_0,fixed,large_1z_same,6,flick,15,200,last100,0,FINISHED,,,15.077,+0.02/+0.00/+0.00,1222/0/0,42041
+large_1z_same_6_flick_15_600_none_0,fixed,large_1z_same,6,flick,15,600,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_same_6_flick_15_600_start_1,fixed,large_1z_same,6,flick,15,600,start,1,FAULT,guard 1 (G1 heating failed),1071,0.298,-inf/+0.00/+0.00,20/0/0,1
+large_1z_same_6_flick_15_600_c300_1,fixed,large_1z_same,6,flick,15,600,c300,1,FAULT,guard 3 (G3 runaway/weld),155,2.205,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_same_6_flick_15_600_c700_1,fixed,large_1z_same,6,flick,15,600,c700,1,FAULT,guard 1 (G1 heating failed),815,6.561,-53.16/+0.00/+0.00,702/0/0,22804
+large_1z_same_6_flick_15_600_last100_1,fixed,large_1z_same,6,flick,15,600,last100,1,FAULT,guard 1 (G1 heating failed),785,11.896,-8.52/+0.00/+0.00,1114/0/0,42041
+large_1z_same_6_flick_15_600_c700_0,fixed,large_1z_same,6,flick,15,600,c700,0,FINISHED,,,15.139,+0.06/+0.00/+0.00,1221/0/0,22804
+large_1z_same_6_flick_15_600_last100_0,fixed,large_1z_same,6,flick,15,600,last100,0,FINISHED,,,15.062,+0.06/+0.00/+0.00,1222/0/0,42041
+large_1z_same_6_flick_15_900_none_0,fixed,large_1z_same,6,flick,15,900,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_same_6_flick_15_900_start_1,fixed,large_1z_same,6,flick,15,900,start,1,FAULT,guard 1 (G1 heating failed),1071,0.298,-inf/+0.00/+0.00,20/0/0,1
+large_1z_same_6_flick_15_900_c300_1,fixed,large_1z_same,6,flick,15,900,c300,1,FAULT,guard 3 (G3 runaway/weld),155,2.205,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_same_6_flick_15_900_c700_1,fixed,large_1z_same,6,flick,15,900,c700,1,FAULT,guard 1 (G1 heating failed),814,6.561,-53.16/+0.00/+0.00,702/0/0,22804
+large_1z_same_6_flick_15_900_last100_1,fixed,large_1z_same,6,flick,15,900,last100,1,FAULT,guard 1 (G1 heating failed),784,11.896,-8.52/+0.00/+0.00,1114/0/0,42041
+large_1z_same_6_flick_15_900_c700_0,fixed,large_1z_same,6,flick,15,900,c700,0,FINISHED,,,15.118,+0.06/+0.00/+0.00,1221/0/0,22804
+large_1z_same_6_flick_15_900_last100_0,fixed,large_1z_same,6,flick,15,900,last100,0,FINISHED,,,15.071,+0.02/+0.00/+0.00,1221/0/0,42041
+large_1z_same_6_flick_60_200_none_0,fixed,large_1z_same,6,flick,60,200,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_same_6_flick_60_200_start_1,fixed,large_1z_same,6,flick,60,200,start,1,FAULT,guard 105 (S5 sensor),59,0.017,-inf/+0.00/+0.00,20/0/0,1
+large_1z_same_6_flick_60_200_c300_1,fixed,large_1z_same,6,flick,60,200,c300,1,FAULT,guard 105 (S5 sensor),59,2.179,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_same_6_flick_60_200_c700_1,fixed,large_1z_same,6,flick,60,200,c700,1,FAULT,guard 105 (S5 sensor),59,6.351,-53.40/+0.00/+0.00,702/0/0,22804
+large_1z_same_6_flick_60_200_last100_1,fixed,large_1z_same,6,flick,60,200,last100,1,FAULT,guard 105 (S5 sensor),59,11.694,-8.67/+0.00/+0.00,1114/0/0,42041
+large_1z_same_6_flick_60_200_c700_0,fixed,large_1z_same,6,flick,60,200,c700,0,FAULT,guard 105 (S5 sensor),59,6.351,-53.24/+0.00/+0.00,705/0/0,22804
+large_1z_same_6_flick_60_200_last100_0,fixed,large_1z_same,6,flick,60,200,last100,0,FAULT,guard 105 (S5 sensor),59,11.694,-8.63/+0.00/+0.00,1120/0/0,42041
+large_1z_same_6_flick_60_600_none_0,fixed,large_1z_same,6,flick,60,600,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_same_6_flick_60_600_start_1,fixed,large_1z_same,6,flick,60,600,start,1,FAULT,guard 105 (S5 sensor),59,0.017,-inf/+0.00/+0.00,20/0/0,1
+large_1z_same_6_flick_60_600_c300_1,fixed,large_1z_same,6,flick,60,600,c300,1,FAULT,guard 105 (S5 sensor),59,2.179,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_same_6_flick_60_600_c700_1,fixed,large_1z_same,6,flick,60,600,c700,1,FAULT,guard 105 (S5 sensor),59,6.351,-53.40/+0.00/+0.00,702/0/0,22804
+large_1z_same_6_flick_60_600_last100_1,fixed,large_1z_same,6,flick,60,600,last100,1,FAULT,guard 105 (S5 sensor),59,11.694,-8.67/+0.00/+0.00,1114/0/0,42041
+large_1z_same_6_flick_60_600_c700_0,fixed,large_1z_same,6,flick,60,600,c700,0,FAULT,guard 105 (S5 sensor),59,6.351,-53.24/+0.00/+0.00,705/0/0,22804
+large_1z_same_6_flick_60_600_last100_0,fixed,large_1z_same,6,flick,60,600,last100,0,FAULT,guard 105 (S5 sensor),59,11.694,-8.63/+0.00/+0.00,1120/0/0,42041
+large_1z_same_6_flick_60_900_none_0,fixed,large_1z_same,6,flick,60,900,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_same_6_flick_60_900_start_1,fixed,large_1z_same,6,flick,60,900,start,1,FAULT,guard 105 (S5 sensor),59,0.017,-inf/+0.00/+0.00,20/0/0,1
+large_1z_same_6_flick_60_900_c300_1,fixed,large_1z_same,6,flick,60,900,c300,1,FAULT,guard 105 (S5 sensor),59,2.179,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_same_6_flick_60_900_c700_1,fixed,large_1z_same,6,flick,60,900,c700,1,FAULT,guard 105 (S5 sensor),59,6.351,-53.40/+0.00/+0.00,702/0/0,22804
+large_1z_same_6_flick_60_900_last100_1,fixed,large_1z_same,6,flick,60,900,last100,1,FAULT,guard 105 (S5 sensor),59,11.694,-8.67/+0.00/+0.00,1114/0/0,42041
+large_1z_same_6_flick_60_900_c700_0,fixed,large_1z_same,6,flick,60,900,c700,0,FAULT,guard 105 (S5 sensor),59,6.351,-53.24/+0.00/+0.00,705/0/0,22804
+large_1z_same_6_flick_60_900_last100_0,fixed,large_1z_same,6,flick,60,900,last100,0,FAULT,guard 105 (S5 sensor),59,11.694,-8.63/+0.00/+0.00,1120/0/0,42041
+large_1z_same_6_flick_95_200_none_0,fixed,large_1z_same,6,flick,95,200,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_same_6_flick_95_200_start_1,fixed,large_1z_same,6,flick,95,200,start,1,FAULT,guard 105 (S5 sensor),59,0.017,-inf/+0.00/+0.00,20/0/0,1
+large_1z_same_6_flick_95_200_c300_1,fixed,large_1z_same,6,flick,95,200,c300,1,FAULT,guard 105 (S5 sensor),59,2.179,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_same_6_flick_95_200_c700_1,fixed,large_1z_same,6,flick,95,200,c700,1,FAULT,guard 105 (S5 sensor),59,6.351,-53.40/+0.00/+0.00,702/0/0,22804
+large_1z_same_6_flick_95_200_last100_1,fixed,large_1z_same,6,flick,95,200,last100,1,FAULT,guard 105 (S5 sensor),59,11.694,-8.67/+0.00/+0.00,1114/0/0,42041
+large_1z_same_6_flick_95_200_c700_0,fixed,large_1z_same,6,flick,95,200,c700,0,FAULT,guard 105 (S5 sensor),59,6.351,-53.24/+0.00/+0.00,705/0/0,22804
+large_1z_same_6_flick_95_200_last100_0,fixed,large_1z_same,6,flick,95,200,last100,0,FAULT,guard 105 (S5 sensor),59,11.694,-8.63/+0.00/+0.00,1120/0/0,42041
+large_1z_same_6_flick_95_600_none_0,fixed,large_1z_same,6,flick,95,600,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_same_6_flick_95_600_start_1,fixed,large_1z_same,6,flick,95,600,start,1,FAULT,guard 105 (S5 sensor),59,0.017,-inf/+0.00/+0.00,20/0/0,1
+large_1z_same_6_flick_95_600_c300_1,fixed,large_1z_same,6,flick,95,600,c300,1,FAULT,guard 105 (S5 sensor),59,2.179,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_same_6_flick_95_600_c700_1,fixed,large_1z_same,6,flick,95,600,c700,1,FAULT,guard 105 (S5 sensor),59,6.351,-53.40/+0.00/+0.00,702/0/0,22804
+large_1z_same_6_flick_95_600_last100_1,fixed,large_1z_same,6,flick,95,600,last100,1,FAULT,guard 105 (S5 sensor),59,11.694,-8.67/+0.00/+0.00,1114/0/0,42041
+large_1z_same_6_flick_95_600_c700_0,fixed,large_1z_same,6,flick,95,600,c700,0,FAULT,guard 105 (S5 sensor),59,6.351,-53.24/+0.00/+0.00,705/0/0,22804
+large_1z_same_6_flick_95_600_last100_0,fixed,large_1z_same,6,flick,95,600,last100,0,FAULT,guard 105 (S5 sensor),59,11.694,-8.63/+0.00/+0.00,1120/0/0,42041
+large_1z_same_6_flick_95_900_none_0,fixed,large_1z_same,6,flick,95,900,none,0,FINISHED,,,15.105,+0.05/+0.00/+0.00,1221/0/0,
+large_1z_same_6_flick_95_900_start_1,fixed,large_1z_same,6,flick,95,900,start,1,FAULT,guard 105 (S5 sensor),59,0.017,-inf/+0.00/+0.00,20/0/0,1
+large_1z_same_6_flick_95_900_c300_1,fixed,large_1z_same,6,flick,95,900,c300,1,FAULT,guard 105 (S5 sensor),59,2.179,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_same_6_flick_95_900_c700_1,fixed,large_1z_same,6,flick,95,900,c700,1,FAULT,guard 105 (S5 sensor),59,6.351,-53.40/+0.00/+0.00,702/0/0,22804
+large_1z_same_6_flick_95_900_last100_1,fixed,large_1z_same,6,flick,95,900,last100,1,FAULT,guard 105 (S5 sensor),59,11.694,-8.67/+0.00/+0.00,1114/0/0,42041
+large_1z_same_6_flick_95_900_c700_0,fixed,large_1z_same,6,flick,95,900,c700,0,FAULT,guard 105 (S5 sensor),59,6.351,-53.24/+0.00/+0.00,705/0/0,22804
+large_1z_same_6_flick_95_900_last100_0,fixed,large_1z_same,6,flick,95,900,last100,0,FAULT,guard 105 (S5 sensor),59,11.694,-8.63/+0.00/+0.00,1120/0/0,42041
+ok3_1z_sep_6_flick_15_200_none_0,fixed,ok3_1z_sep,6,flick,15,200,none,0,FINISHED,,,9.030,-0.24/+0.00/+0.00,1217/0/0,
+ok3_1z_sep_6_flick_15_200_start_1,fixed,ok3_1z_sep,6,flick,15,200,start,1,FAULT,guard 1 (G1 heating failed),2171,0.603,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_6_flick_15_200_c300_1,fixed,ok3_1z_sep,6,flick,15,200,c300,1,FAULT,guard 1 (G1 heating failed),1200,2.055,-inf/+0.00/+0.00,300/0/0,6198
+ok3_1z_sep_6_flick_15_200_c700_1,fixed,ok3_1z_sep,6,flick,15,200,c700,1,FAULT,guard 1 (G1 heating failed),976,4.744,-52.22/+0.00/+0.00,700/0/0,16103
+ok3_1z_sep_6_flick_15_200_last100_1,fixed,ok3_1z_sep,6,flick,15,200,last100,1,FAULT,guard 1 (G1 heating failed),862,7.516,-8.55/+0.00/+0.00,1113/0/0,26194
+ok3_1z_sep_6_flick_15_200_c700_0,fixed,ok3_1z_sep,6,flick,15,200,c700,0,FINISHED,,,9.053,-0.23/+0.00/+0.00,1216/0/0,16103
+ok3_1z_sep_6_flick_15_200_last100_0,fixed,ok3_1z_sep,6,flick,15,200,last100,0,FINISHED,,,9.038,-0.24/+0.00/+0.00,1216/0/0,26194
+ok3_1z_sep_6_flick_15_600_none_0,fixed,ok3_1z_sep,6,flick,15,600,none,0,FINISHED,,,9.030,-0.24/+0.00/+0.00,1217/0/0,
+ok3_1z_sep_6_flick_15_600_start_1,fixed,ok3_1z_sep,6,flick,15,600,start,1,FAULT,guard 1 (G1 heating failed),2161,0.601,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_6_flick_15_600_c300_1,fixed,ok3_1z_sep,6,flick,15,600,c300,1,FAULT,guard 1 (G1 heating failed),1197,2.054,-inf/+0.00/+0.00,300/0/0,6198
+ok3_1z_sep_6_flick_15_600_c700_1,fixed,ok3_1z_sep,6,flick,15,600,c700,1,FAULT,guard 1 (G1 heating failed),973,4.743,-52.22/+0.00/+0.00,700/0/0,16103
+ok3_1z_sep_6_flick_15_600_last100_1,fixed,ok3_1z_sep,6,flick,15,600,last100,1,FAULT,guard 1 (G1 heating failed),859,7.515,-8.55/+0.00/+0.00,1113/0/0,26194
+ok3_1z_sep_6_flick_15_600_c700_0,fixed,ok3_1z_sep,6,flick,15,600,c700,0,FINISHED,,,9.038,-0.22/+0.00/+0.00,1217/0/0,16103
+ok3_1z_sep_6_flick_15_600_last100_0,fixed,ok3_1z_sep,6,flick,15,600,last100,0,FINISHED,,,9.035,-0.23/+0.00/+0.00,1217/0/0,26194
+ok3_1z_sep_6_flick_15_900_none_0,fixed,ok3_1z_sep,6,flick,15,900,none,0,FINISHED,,,9.030,-0.24/+0.00/+0.00,1217/0/0,
+ok3_1z_sep_6_flick_15_900_start_1,fixed,ok3_1z_sep,6,flick,15,900,start,1,FAULT,guard 1 (G1 heating failed),2160,0.600,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_6_flick_15_900_c300_1,fixed,ok3_1z_sep,6,flick,15,900,c300,1,FAULT,guard 1 (G1 heating failed),1197,2.054,-inf/+0.00/+0.00,300/0/0,6198
+ok3_1z_sep_6_flick_15_900_c700_1,fixed,ok3_1z_sep,6,flick,15,900,c700,1,FAULT,guard 1 (G1 heating failed),973,4.743,-52.22/+0.00/+0.00,700/0/0,16103
+ok3_1z_sep_6_flick_15_900_last100_1,fixed,ok3_1z_sep,6,flick,15,900,last100,1,FAULT,guard 1 (G1 heating failed),858,7.514,-8.55/+0.00/+0.00,1113/0/0,26194
+ok3_1z_sep_6_flick_15_900_c700_0,fixed,ok3_1z_sep,6,flick,15,900,c700,0,FINISHED,,,9.035,-0.23/+0.00/+0.00,1217/0/0,16103
+ok3_1z_sep_6_flick_15_900_last100_0,fixed,ok3_1z_sep,6,flick,15,900,last100,0,FINISHED,,,9.034,-0.23/+0.00/+0.00,1217/0/0,26194
+ok3_1z_sep_6_flick_60_200_none_0,fixed,ok3_1z_sep,6,flick,60,200,none,0,FINISHED,,,9.030,-0.24/+0.00/+0.00,1217/0/0,
+ok3_1z_sep_6_flick_60_200_start_1,fixed,ok3_1z_sep,6,flick,60,200,start,1,FAULT,guard 4 (G4 drift),2135,0.593,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_6_flick_60_200_c300_1,fixed,ok3_1z_sep,6,flick,60,200,c300,1,FAULT,guard 4 (G4 drift),1935,2.259,-inf/+0.00/+0.00,300/0/0,6198
+ok3_1z_sep_6_flick_60_200_c700_1,fixed,ok3_1z_sep,6,flick,60,200,c700,1,FAULT,guard 4 (G4 drift),1604,4.919,-52.21/+0.00/+0.00,700/0/0,16103
+ok3_1z_sep_6_flick_60_200_last100_1,fixed,ok3_1z_sep,6,flick,60,200,last100,1,FAULT,guard 4 (G4 drift),1379,7.659,-8.53/+0.00/+0.00,1113/0/0,26194
+ok3_1z_sep_6_flick_60_200_c700_0,fixed,ok3_1z_sep,6,flick,60,200,c700,0,FINISHED,,,9.169,-0.20/+0.00/+0.00,1216/0/0,16103
+ok3_1z_sep_6_flick_60_200_last100_0,fixed,ok3_1z_sep,6,flick,60,200,last100,0,FINISHED,,,9.122,-0.25/+0.00/+0.00,1219/0/0,26194
+ok3_1z_sep_6_flick_60_600_none_0,fixed,ok3_1z_sep,6,flick,60,600,none,0,FINISHED,,,9.030,-0.24/+0.00/+0.00,1217/0/0,
+ok3_1z_sep_6_flick_60_600_start_1,fixed,ok3_1z_sep,6,flick,60,600,start,1,FAULT,guard 4 (G4 drift),1992,0.554,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_6_flick_60_600_c300_1,fixed,ok3_1z_sep,6,flick,60,600,c300,1,FAULT,guard 4 (G4 drift),1413,2.114,-inf/+0.00/+0.00,300/0/0,6198
+ok3_1z_sep_6_flick_60_600_c700_1,fixed,ok3_1z_sep,6,flick,60,600,c700,1,FAULT,guard 4 (G4 drift),1135,4.788,-52.22/+0.00/+0.00,700/0/0,16103
+ok3_1z_sep_6_flick_60_600_last100_1,fixed,ok3_1z_sep,6,flick,60,600,last100,1,FAULT,guard 4 (G4 drift),978,7.548,-8.54/+0.00/+0.00,1113/0/0,26194
+ok3_1z_sep_6_flick_60_600_c700_0,fixed,ok3_1z_sep,6,flick,60,600,c700,0,FINISHED,,,9.065,-0.24/+0.00/+0.00,1216/0/0,16103
+ok3_1z_sep_6_flick_60_600_last100_0,fixed,ok3_1z_sep,6,flick,60,600,last100,0,FINISHED,,,9.057,-0.20/+0.00/+0.00,1220/0/0,26194
+ok3_1z_sep_6_flick_60_900_none_0,fixed,ok3_1z_sep,6,flick,60,900,none,0,FINISHED,,,9.030,-0.24/+0.00/+0.00,1217/0/0,
+ok3_1z_sep_6_flick_60_900_start_1,fixed,ok3_1z_sep,6,flick,60,900,start,1,FAULT,guard 4 (G4 drift),2489,0.692,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_6_flick_60_900_c300_1,fixed,ok3_1z_sep,6,flick,60,900,c300,1,FAULT,guard 4 (G4 drift),1538,2.149,-inf/+0.00/+0.00,300/0/0,6198
+ok3_1z_sep_6_flick_60_900_c700_1,fixed,ok3_1z_sep,6,flick,60,900,c700,1,FAULT,guard 4 (G4 drift),1135,4.788,-52.22/+0.00/+0.00,700/0/0,16103
+ok3_1z_sep_6_flick_60_900_last100_1,fixed,ok3_1z_sep,6,flick,60,900,last100,1,FAULT,guard 4 (G4 drift),903,7.527,-8.55/+0.00/+0.00,1113/0/0,26194
+ok3_1z_sep_6_flick_60_900_c700_0,fixed,ok3_1z_sep,6,flick,60,900,c700,0,FINISHED,,,9.078,-0.22/+0.00/+0.00,1218/0/0,16103
+ok3_1z_sep_6_flick_60_900_last100_0,fixed,ok3_1z_sep,6,flick,60,900,last100,0,FINISHED,,,9.054,-0.25/+0.00/+0.00,1219/0/0,26194
+ok3_1z_sep_6_flick_95_200_none_0,fixed,ok3_1z_sep,6,flick,95,200,none,0,FINISHED,,,9.030,-0.24/+0.00/+0.00,1217/0/0,
+ok3_1z_sep_6_flick_95_200_start_1,fixed,ok3_1z_sep,6,flick,95,200,start,1,FAULT,guard 4 (G4 drift),2135,0.593,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_6_flick_95_200_c300_1,fixed,ok3_1z_sep,6,flick,95,200,c300,1,FAULT,guard 4 (G4 drift),1935,2.259,-inf/+0.00/+0.00,300/0/0,6198
+ok3_1z_sep_6_flick_95_200_c700_1,fixed,ok3_1z_sep,6,flick,95,200,c700,1,FAULT,guard 4 (G4 drift),1735,4.955,-52.21/+0.00/+0.00,700/0/0,16103
+ok3_1z_sep_6_flick_95_200_last100_1,fixed,ok3_1z_sep,6,flick,95,200,last100,1,FAULT,guard 4 (G4 drift),1535,7.702,-8.53/+0.00/+0.00,1113/0/0,26194
+ok3_1z_sep_6_flick_95_200_c700_0,fixed,ok3_1z_sep,6,flick,95,200,c700,0,FINISHED,,,9.168,-0.25/+0.00/+0.00,1219/0/0,16103
+ok3_1z_sep_6_flick_95_200_last100_0,fixed,ok3_1z_sep,6,flick,95,200,last100,0,FINISHED,,,9.120,-0.27/+0.00/+0.00,1217/0/0,26194
+ok3_1z_sep_6_flick_95_600_none_0,fixed,ok3_1z_sep,6,flick,95,600,none,0,FINISHED,,,9.030,-0.24/+0.00/+0.00,1217/0/0,
+ok3_1z_sep_6_flick_95_600_start_1,fixed,ok3_1z_sep,6,flick,95,600,start,1,FAULT,guard 4 (G4 drift),2020,0.561,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_6_flick_95_600_c300_1,fixed,ok3_1z_sep,6,flick,95,600,c300,1,FAULT,guard 4 (G4 drift),1420,2.116,-inf/+0.00/+0.00,300/0/0,6198
+ok3_1z_sep_6_flick_95_600_c700_1,fixed,ok3_1z_sep,6,flick,95,600,c700,1,FAULT,guard 4 (G4 drift),1163,4.796,-52.22/+0.00/+0.00,700/0/0,16103
+ok3_1z_sep_6_flick_95_600_last100_1,fixed,ok3_1z_sep,6,flick,95,600,last100,1,FAULT,guard 4 (G4 drift),1006,7.556,-8.54/+0.00/+0.00,1113/0/0,26194
+ok3_1z_sep_6_flick_95_600_c700_0,fixed,ok3_1z_sep,6,flick,95,600,c700,0,FINISHED,,,9.067,-0.21/+0.00/+0.00,1217/0/0,16103
+ok3_1z_sep_6_flick_95_600_last100_0,fixed,ok3_1z_sep,6,flick,95,600,last100,0,FINISHED,,,9.058,-0.20/+0.00/+0.00,1220/0/0,26194
+ok3_1z_sep_6_flick_95_900_none_0,fixed,ok3_1z_sep,6,flick,95,900,none,0,FINISHED,,,9.030,-0.24/+0.00/+0.00,1217/0/0,
+ok3_1z_sep_6_flick_95_900_start_1,fixed,ok3_1z_sep,6,flick,95,900,start,1,FAULT,guard 4 (G4 drift),2517,0.699,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_6_flick_95_900_c300_1,fixed,ok3_1z_sep,6,flick,95,900,c300,1,FAULT,guard 4 (G4 drift),1566,2.157,-inf/+0.00/+0.00,300/0/0,6198
+ok3_1z_sep_6_flick_95_900_c700_1,fixed,ok3_1z_sep,6,flick,95,900,c700,1,FAULT,guard 4 (G4 drift),1163,4.796,-52.22/+0.00/+0.00,700/0/0,16103
+ok3_1z_sep_6_flick_95_900_last100_1,fixed,ok3_1z_sep,6,flick,95,900,last100,1,FAULT,guard 4 (G4 drift),903,7.527,-8.55/+0.00/+0.00,1113/0/0,26194
+ok3_1z_sep_6_flick_95_900_c700_0,fixed,ok3_1z_sep,6,flick,95,900,c700,0,FINISHED,,,9.079,-0.22/+0.00/+0.00,1218/0/0,16103
+ok3_1z_sep_6_flick_95_900_last100_0,fixed,ok3_1z_sep,6,flick,95,900,last100,0,FINISHED,,,9.057,-0.24/+0.00/+0.00,1219/0/0,26194
+large_1z_sep_04_flick_15_200_none_0,dev,large_1z_sep,04,flick,15,200,none,0,FINISHED,,,14.297,+0.04/+0.00/+0.00,1071/0/0,
+large_1z_sep_04_flick_15_200_start_1,dev,large_1z_sep,04,flick,15,200,start,1,FAULT,guard 1 (G1 heating failed),2335,0.649,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_04_flick_15_200_c300_1,dev,large_1z_sep,04,flick,15,200,c300,1,FAULT,guard 1 (G1 heating failed),868,4.078,-inf/+0.00/+0.00,304/0/0,13812
+large_1z_sep_04_flick_15_200_c700_1,dev,large_1z_sep,04,flick,15,200,c700,1,FAULT,guard 1 (G1 heating failed),835,8.230,-20.74/+0.00/+0.00,702/0/0,28793
+large_1z_sep_04_flick_15_200_last100_1,dev,large_1z_sep,04,flick,15,200,last100,1,FAULT,guard 1 (G1 heating failed),794,11.373,-5.28/+0.00/+0.00,958/0/0,40149
+large_1z_sep_04_flick_15_200_c700_0,dev,large_1z_sep,04,flick,15,200,c700,0,FINISHED,,,14.271,+0.07/+0.00/+0.00,1072/0/0,28793
+large_1z_sep_04_flick_15_200_last100_0,dev,large_1z_sep,04,flick,15,200,last100,0,FINISHED,,,14.232,+0.07/+0.00/+0.00,1075/0/0,40149
+large_1z_sep_04_flick_15_600_none_0,dev,large_1z_sep,04,flick,15,600,none,0,FINISHED,,,14.297,+0.04/+0.00/+0.00,1071/0/0,
+large_1z_sep_04_flick_15_600_start_1,dev,large_1z_sep,04,flick,15,600,start,1,FAULT,guard 1 (G1 heating failed),2331,0.648,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_04_flick_15_600_c300_1,dev,large_1z_sep,04,flick,15,600,c300,1,FAULT,guard 1 (G1 heating failed),857,4.075,-inf/+0.00/+0.00,304/0/0,13812
+large_1z_sep_04_flick_15_600_c700_1,dev,large_1z_sep,04,flick,15,600,c700,1,FAULT,guard 1 (G1 heating failed),813,8.224,-20.74/+0.00/+0.00,702/0/0,28793
+large_1z_sep_04_flick_15_600_last100_1,dev,large_1z_sep,04,flick,15,600,last100,1,FAULT,guard 1 (G1 heating failed),792,11.373,-5.28/+0.00/+0.00,958/0/0,40149
+large_1z_sep_04_flick_15_600_c700_0,dev,large_1z_sep,04,flick,15,600,c700,0,FINISHED,,,14.295,+0.02/+0.00/+0.00,1070/0/0,28793
+large_1z_sep_04_flick_15_600_last100_0,dev,large_1z_sep,04,flick,15,600,last100,0,FINISHED,,,14.285,+0.07/+0.00/+0.00,1072/0/0,40149
+large_1z_sep_04_flick_15_900_none_0,dev,large_1z_sep,04,flick,15,900,none,0,FINISHED,,,14.297,+0.04/+0.00/+0.00,1071/0/0,
+large_1z_sep_04_flick_15_900_start_1,dev,large_1z_sep,04,flick,15,900,start,1,FAULT,guard 1 (G1 heating failed),2330,0.647,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_04_flick_15_900_c300_1,dev,large_1z_sep,04,flick,15,900,c300,1,FAULT,guard 1 (G1 heating failed),856,4.074,-inf/+0.00/+0.00,304/0/0,13812
+large_1z_sep_04_flick_15_900_c700_1,dev,large_1z_sep,04,flick,15,900,c700,1,FAULT,guard 1 (G1 heating failed),812,8.224,-20.74/+0.00/+0.00,702/0/0,28793
+large_1z_sep_04_flick_15_900_last100_1,dev,large_1z_sep,04,flick,15,900,last100,1,FAULT,guard 1 (G1 heating failed),791,11.372,-5.28/+0.00/+0.00,958/0/0,40149
+large_1z_sep_04_flick_15_900_c700_0,dev,large_1z_sep,04,flick,15,900,c700,0,FINISHED,,,14.294,+0.09/+0.00/+0.00,1072/0/0,28793
+large_1z_sep_04_flick_15_900_last100_0,dev,large_1z_sep,04,flick,15,900,last100,0,FINISHED,,,14.297,+0.04/+0.00/+0.00,1071/0/0,40149
+large_1z_sep_04_flick_60_200_none_0,dev,large_1z_sep,04,flick,60,200,none,0,FINISHED,,,14.297,+0.04/+0.00/+0.00,1071/0/0,
+large_1z_sep_04_flick_60_200_start_1,dev,large_1z_sep,04,flick,60,200,start,1,FAULT,guard 7 (G7 sensor invalid),17,0.005,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_04_flick_60_200_c300_1,dev,large_1z_sep,04,flick,60,200,c300,1,FAULT,guard 7 (G7 sensor invalid),17,3.841,-inf/+0.00/+0.00,304/0/0,13812
+large_1z_sep_04_flick_60_200_c700_1,dev,large_1z_sep,04,flick,60,200,c700,1,FAULT,guard 7 (G7 sensor invalid),17,8.003,-21.00/+0.00/+0.00,702/0/0,28793
+large_1z_sep_04_flick_60_200_last100_1,dev,large_1z_sep,04,flick,60,200,last100,1,FAULT,guard 7 (G7 sensor invalid),17,11.157,-5.42/+0.00/+0.00,958/0/0,40149
+large_1z_sep_04_flick_60_200_c700_0,dev,large_1z_sep,04,flick,60,200,c700,0,FAULT,guard 7 (G7 sensor invalid),17,8.003,-20.99/+0.00/+0.00,704/0/0,28793
+large_1z_sep_04_flick_60_200_last100_0,dev,large_1z_sep,04,flick,60,200,last100,0,FAULT,guard 7 (G7 sensor invalid),17,11.157,-5.42/+0.00/+0.00,960/0/0,40149
+large_1z_sep_04_flick_60_600_none_0,dev,large_1z_sep,04,flick,60,600,none,0,FINISHED,,,14.297,+0.04/+0.00/+0.00,1071/0/0,
+large_1z_sep_04_flick_60_600_start_1,dev,large_1z_sep,04,flick,60,600,start,1,FAULT,guard 7 (G7 sensor invalid),17,0.005,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_04_flick_60_600_c300_1,dev,large_1z_sep,04,flick,60,600,c300,1,FAULT,guard 7 (G7 sensor invalid),17,3.841,-inf/+0.00/+0.00,304/0/0,13812
+large_1z_sep_04_flick_60_600_c700_1,dev,large_1z_sep,04,flick,60,600,c700,1,FAULT,guard 7 (G7 sensor invalid),17,8.003,-21.00/+0.00/+0.00,702/0/0,28793
+large_1z_sep_04_flick_60_600_last100_1,dev,large_1z_sep,04,flick,60,600,last100,1,FAULT,guard 7 (G7 sensor invalid),17,11.157,-5.42/+0.00/+0.00,958/0/0,40149
+large_1z_sep_04_flick_60_600_c700_0,dev,large_1z_sep,04,flick,60,600,c700,0,FAULT,guard 7 (G7 sensor invalid),17,8.003,-20.99/+0.00/+0.00,704/0/0,28793
+large_1z_sep_04_flick_60_600_last100_0,dev,large_1z_sep,04,flick,60,600,last100,0,FAULT,guard 7 (G7 sensor invalid),17,11.157,-5.42/+0.00/+0.00,960/0/0,40149
+large_1z_sep_04_flick_60_900_none_0,dev,large_1z_sep,04,flick,60,900,none,0,FINISHED,,,14.297,+0.04/+0.00/+0.00,1071/0/0,
+large_1z_sep_04_flick_60_900_start_1,dev,large_1z_sep,04,flick,60,900,start,1,FAULT,guard 7 (G7 sensor invalid),17,0.005,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_04_flick_60_900_c300_1,dev,large_1z_sep,04,flick,60,900,c300,1,FAULT,guard 7 (G7 sensor invalid),17,3.841,-inf/+0.00/+0.00,304/0/0,13812
+large_1z_sep_04_flick_60_900_c700_1,dev,large_1z_sep,04,flick,60,900,c700,1,FAULT,guard 7 (G7 sensor invalid),17,8.003,-21.00/+0.00/+0.00,702/0/0,28793
+large_1z_sep_04_flick_60_900_last100_1,dev,large_1z_sep,04,flick,60,900,last100,1,FAULT,guard 7 (G7 sensor invalid),17,11.157,-5.42/+0.00/+0.00,958/0/0,40149
+large_1z_sep_04_flick_60_900_c700_0,dev,large_1z_sep,04,flick,60,900,c700,0,FAULT,guard 7 (G7 sensor invalid),17,8.003,-20.99/+0.00/+0.00,704/0/0,28793
+large_1z_sep_04_flick_60_900_last100_0,dev,large_1z_sep,04,flick,60,900,last100,0,FAULT,guard 7 (G7 sensor invalid),17,11.157,-5.42/+0.00/+0.00,960/0/0,40149
+large_1z_sep_04_flick_95_200_none_0,dev,large_1z_sep,04,flick,95,200,none,0,FINISHED,,,14.297,+0.04/+0.00/+0.00,1071/0/0,
+large_1z_sep_04_flick_95_200_start_1,dev,large_1z_sep,04,flick,95,200,start,1,FAULT,guard 7 (G7 sensor invalid),17,0.005,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_04_flick_95_200_c300_1,dev,large_1z_sep,04,flick,95,200,c300,1,FAULT,guard 7 (G7 sensor invalid),17,3.841,-inf/+0.00/+0.00,304/0/0,13812
+large_1z_sep_04_flick_95_200_c700_1,dev,large_1z_sep,04,flick,95,200,c700,1,FAULT,guard 7 (G7 sensor invalid),17,8.003,-21.00/+0.00/+0.00,702/0/0,28793
+large_1z_sep_04_flick_95_200_last100_1,dev,large_1z_sep,04,flick,95,200,last100,1,FAULT,guard 7 (G7 sensor invalid),17,11.157,-5.42/+0.00/+0.00,958/0/0,40149
+large_1z_sep_04_flick_95_200_c700_0,dev,large_1z_sep,04,flick,95,200,c700,0,FAULT,guard 7 (G7 sensor invalid),17,8.003,-20.99/+0.00/+0.00,704/0/0,28793
+large_1z_sep_04_flick_95_200_last100_0,dev,large_1z_sep,04,flick,95,200,last100,0,FAULT,guard 7 (G7 sensor invalid),17,11.157,-5.42/+0.00/+0.00,960/0/0,40149
+large_1z_sep_04_flick_95_600_none_0,dev,large_1z_sep,04,flick,95,600,none,0,FINISHED,,,14.297,+0.04/+0.00/+0.00,1071/0/0,
+large_1z_sep_04_flick_95_600_start_1,dev,large_1z_sep,04,flick,95,600,start,1,FAULT,guard 7 (G7 sensor invalid),17,0.005,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_04_flick_95_600_c300_1,dev,large_1z_sep,04,flick,95,600,c300,1,FAULT,guard 7 (G7 sensor invalid),17,3.841,-inf/+0.00/+0.00,304/0/0,13812
+large_1z_sep_04_flick_95_600_c700_1,dev,large_1z_sep,04,flick,95,600,c700,1,FAULT,guard 7 (G7 sensor invalid),17,8.003,-21.00/+0.00/+0.00,702/0/0,28793
+large_1z_sep_04_flick_95_600_last100_1,dev,large_1z_sep,04,flick,95,600,last100,1,FAULT,guard 7 (G7 sensor invalid),17,11.157,-5.42/+0.00/+0.00,958/0/0,40149
+large_1z_sep_04_flick_95_600_c700_0,dev,large_1z_sep,04,flick,95,600,c700,0,FAULT,guard 7 (G7 sensor invalid),17,8.003,-20.99/+0.00/+0.00,704/0/0,28793
+large_1z_sep_04_flick_95_600_last100_0,dev,large_1z_sep,04,flick,95,600,last100,0,FAULT,guard 7 (G7 sensor invalid),17,11.157,-5.42/+0.00/+0.00,960/0/0,40149
+large_1z_sep_04_flick_95_900_none_0,dev,large_1z_sep,04,flick,95,900,none,0,FINISHED,,,14.297,+0.04/+0.00/+0.00,1071/0/0,
+large_1z_sep_04_flick_95_900_start_1,dev,large_1z_sep,04,flick,95,900,start,1,FAULT,guard 7 (G7 sensor invalid),17,0.005,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_04_flick_95_900_c300_1,dev,large_1z_sep,04,flick,95,900,c300,1,FAULT,guard 7 (G7 sensor invalid),17,3.841,-inf/+0.00/+0.00,304/0/0,13812
+large_1z_sep_04_flick_95_900_c700_1,dev,large_1z_sep,04,flick,95,900,c700,1,FAULT,guard 7 (G7 sensor invalid),17,8.003,-21.00/+0.00/+0.00,702/0/0,28793
+large_1z_sep_04_flick_95_900_last100_1,dev,large_1z_sep,04,flick,95,900,last100,1,FAULT,guard 7 (G7 sensor invalid),17,11.157,-5.42/+0.00/+0.00,958/0/0,40149
+large_1z_sep_04_flick_95_900_c700_0,dev,large_1z_sep,04,flick,95,900,c700,0,FAULT,guard 7 (G7 sensor invalid),17,8.003,-20.99/+0.00/+0.00,704/0/0,28793
+large_1z_sep_04_flick_95_900_last100_0,dev,large_1z_sep,04,flick,95,900,last100,0,FAULT,guard 7 (G7 sensor invalid),17,11.157,-5.42/+0.00/+0.00,960/0/0,40149
+ok3_1z_sep_04_flick_15_200_none_0,dev,ok3_1z_sep,04,flick,15,200,none,0,FINISHED,,,9.693,-0.17/+0.00/+0.00,1058/0/0,
+ok3_1z_sep_04_flick_15_200_start_1,dev,ok3_1z_sep,04,flick,15,200,start,1,FAULT,guard 1 (G1 heating failed),2711,0.753,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_04_flick_15_200_c300_1,dev,ok3_1z_sep,04,flick,15,200,c300,1,FAULT,guard 1 (G1 heating failed),1184,3.783,-inf/+0.00/+0.00,300/0/0,12433
+ok3_1z_sep_04_flick_15_200_c700_1,dev,ok3_1z_sep,04,flick,15,200,c700,1,FAULT,guard 1 (G1 heating failed),975,6.461,-20.58/+0.00/+0.00,700/0/0,22286
+ok3_1z_sep_04_flick_15_200_last100_1,dev,ok3_1z_sep,04,flick,15,200,last100,1,FAULT,guard 1 (G1 heating failed),851,8.196,-5.04/+0.00/+0.00,957/0/0,28655
+ok3_1z_sep_04_flick_15_200_c700_0,dev,ok3_1z_sep,04,flick,15,200,c700,0,FINISHED,,,9.721,-0.17/+0.00/+0.00,1060/0/0,22286
+ok3_1z_sep_04_flick_15_200_last100_0,dev,ok3_1z_sep,04,flick,15,200,last100,0,FINISHED,,,9.708,-0.16/+0.00/+0.00,1058/0/0,28655
+ok3_1z_sep_04_flick_15_600_none_0,dev,ok3_1z_sep,04,flick,15,600,none,0,FINISHED,,,9.693,-0.17/+0.00/+0.00,1058/0/0,
+ok3_1z_sep_04_flick_15_600_start_1,dev,ok3_1z_sep,04,flick,15,600,start,1,FAULT,guard 1 (G1 heating failed),2699,0.750,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_04_flick_15_600_c300_1,dev,ok3_1z_sep,04,flick,15,600,c300,1,FAULT,guard 1 (G1 heating failed),1181,3.782,-inf/+0.00/+0.00,300/0/0,12433
+ok3_1z_sep_04_flick_15_600_c700_1,dev,ok3_1z_sep,04,flick,15,600,c700,1,FAULT,guard 1 (G1 heating failed),972,6.461,-20.58/+0.00/+0.00,700/0/0,22286
+ok3_1z_sep_04_flick_15_600_last100_1,dev,ok3_1z_sep,04,flick,15,600,last100,1,FAULT,guard 1 (G1 heating failed),848,8.195,-5.04/+0.00/+0.00,957/0/0,28655
+ok3_1z_sep_04_flick_15_600_c700_0,dev,ok3_1z_sep,04,flick,15,600,c700,0,FINISHED,,,9.696,-0.17/+0.00/+0.00,1059/0/0,22286
+ok3_1z_sep_04_flick_15_600_last100_0,dev,ok3_1z_sep,04,flick,15,600,last100,0,FINISHED,,,9.696,-0.17/+0.00/+0.00,1058/0/0,28655
+ok3_1z_sep_04_flick_15_900_none_0,dev,ok3_1z_sep,04,flick,15,900,none,0,FINISHED,,,9.693,-0.17/+0.00/+0.00,1058/0/0,
+ok3_1z_sep_04_flick_15_900_start_1,dev,ok3_1z_sep,04,flick,15,900,start,1,FAULT,guard 1 (G1 heating failed),2698,0.750,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_04_flick_15_900_c300_1,dev,ok3_1z_sep,04,flick,15,900,c300,1,FAULT,guard 1 (G1 heating failed),1181,3.782,-inf/+0.00/+0.00,300/0/0,12433
+ok3_1z_sep_04_flick_15_900_c700_1,dev,ok3_1z_sep,04,flick,15,900,c700,1,FAULT,guard 1 (G1 heating failed),972,6.461,-20.58/+0.00/+0.00,700/0/0,22286
+ok3_1z_sep_04_flick_15_900_last100_1,dev,ok3_1z_sep,04,flick,15,900,last100,1,FAULT,guard 1 (G1 heating failed),847,8.195,-5.04/+0.00/+0.00,957/0/0,28655
+ok3_1z_sep_04_flick_15_900_c700_0,dev,ok3_1z_sep,04,flick,15,900,c700,0,FINISHED,,,9.709,-0.17/+0.00/+0.00,1059/0/0,22286
+ok3_1z_sep_04_flick_15_900_last100_0,dev,ok3_1z_sep,04,flick,15,900,last100,0,FINISHED,,,9.695,-0.17/+0.00/+0.00,1058/0/0,28655
+ok3_1z_sep_04_flick_60_200_none_0,dev,ok3_1z_sep,04,flick,60,200,none,0,FINISHED,,,9.693,-0.17/+0.00/+0.00,1058/0/0,
+ok3_1z_sep_04_flick_60_200_start_1,dev,ok3_1z_sep,04,flick,60,200,start,1,FAULT,guard 7 (G7 sensor invalid),17,0.005,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_04_flick_60_200_c300_1,dev,ok3_1z_sep,04,flick,60,200,c300,1,FAULT,guard 7 (G7 sensor invalid),17,3.458,-inf/+0.00/+0.00,300/0/0,12433
+ok3_1z_sep_04_flick_60_200_c700_1,dev,ok3_1z_sep,04,flick,60,200,c700,1,FAULT,guard 7 (G7 sensor invalid),17,6.195,-20.81/+0.00/+0.00,700/0/0,22286
+ok3_1z_sep_04_flick_60_200_last100_1,dev,ok3_1z_sep,04,flick,60,200,last100,1,FAULT,guard 7 (G7 sensor invalid),17,7.964,-5.22/+0.00/+0.00,957/0/0,28655
+ok3_1z_sep_04_flick_60_200_c700_0,dev,ok3_1z_sep,04,flick,60,200,c700,0,FAULT,guard 7 (G7 sensor invalid),17,6.195,-20.81/+0.00/+0.00,700/0/0,22286
+ok3_1z_sep_04_flick_60_200_last100_0,dev,ok3_1z_sep,04,flick,60,200,last100,0,FAULT,guard 7 (G7 sensor invalid),17,7.964,-5.22/+0.00/+0.00,957/0/0,28655
+ok3_1z_sep_04_flick_60_600_none_0,dev,ok3_1z_sep,04,flick,60,600,none,0,FINISHED,,,9.693,-0.17/+0.00/+0.00,1058/0/0,
+ok3_1z_sep_04_flick_60_600_start_1,dev,ok3_1z_sep,04,flick,60,600,start,1,FAULT,guard 7 (G7 sensor invalid),17,0.005,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_04_flick_60_600_c300_1,dev,ok3_1z_sep,04,flick,60,600,c300,1,FAULT,guard 7 (G7 sensor invalid),17,3.458,-inf/+0.00/+0.00,300/0/0,12433
+ok3_1z_sep_04_flick_60_600_c700_1,dev,ok3_1z_sep,04,flick,60,600,c700,1,FAULT,guard 7 (G7 sensor invalid),17,6.195,-20.81/+0.00/+0.00,700/0/0,22286
+ok3_1z_sep_04_flick_60_600_last100_1,dev,ok3_1z_sep,04,flick,60,600,last100,1,FAULT,guard 7 (G7 sensor invalid),17,7.964,-5.22/+0.00/+0.00,957/0/0,28655
+ok3_1z_sep_04_flick_60_600_c700_0,dev,ok3_1z_sep,04,flick,60,600,c700,0,FAULT,guard 7 (G7 sensor invalid),17,6.195,-20.81/+0.00/+0.00,700/0/0,22286
+ok3_1z_sep_04_flick_60_600_last100_0,dev,ok3_1z_sep,04,flick,60,600,last100,0,FAULT,guard 7 (G7 sensor invalid),17,7.964,-5.22/+0.00/+0.00,957/0/0,28655
+ok3_1z_sep_04_flick_60_900_none_0,dev,ok3_1z_sep,04,flick,60,900,none,0,FINISHED,,,9.693,-0.17/+0.00/+0.00,1058/0/0,
+ok3_1z_sep_04_flick_60_900_start_1,dev,ok3_1z_sep,04,flick,60,900,start,1,FAULT,guard 7 (G7 sensor invalid),17,0.005,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_04_flick_60_900_c300_1,dev,ok3_1z_sep,04,flick,60,900,c300,1,FAULT,guard 7 (G7 sensor invalid),17,3.458,-inf/+0.00/+0.00,300/0/0,12433
+ok3_1z_sep_04_flick_60_900_c700_1,dev,ok3_1z_sep,04,flick,60,900,c700,1,FAULT,guard 7 (G7 sensor invalid),17,6.195,-20.81/+0.00/+0.00,700/0/0,22286
+ok3_1z_sep_04_flick_60_900_last100_1,dev,ok3_1z_sep,04,flick,60,900,last100,1,FAULT,guard 7 (G7 sensor invalid),17,7.964,-5.22/+0.00/+0.00,957/0/0,28655
+ok3_1z_sep_04_flick_60_900_c700_0,dev,ok3_1z_sep,04,flick,60,900,c700,0,FAULT,guard 7 (G7 sensor invalid),17,6.195,-20.81/+0.00/+0.00,700/0/0,22286
+ok3_1z_sep_04_flick_60_900_last100_0,dev,ok3_1z_sep,04,flick,60,900,last100,0,FAULT,guard 7 (G7 sensor invalid),17,7.964,-5.22/+0.00/+0.00,957/0/0,28655
+ok3_1z_sep_04_flick_95_200_none_0,dev,ok3_1z_sep,04,flick,95,200,none,0,FINISHED,,,9.693,-0.17/+0.00/+0.00,1058/0/0,
+ok3_1z_sep_04_flick_95_200_start_1,dev,ok3_1z_sep,04,flick,95,200,start,1,FAULT,guard 7 (G7 sensor invalid),17,0.005,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_04_flick_95_200_c300_1,dev,ok3_1z_sep,04,flick,95,200,c300,1,FAULT,guard 7 (G7 sensor invalid),17,3.458,-inf/+0.00/+0.00,300/0/0,12433
+ok3_1z_sep_04_flick_95_200_c700_1,dev,ok3_1z_sep,04,flick,95,200,c700,1,FAULT,guard 7 (G7 sensor invalid),17,6.195,-20.81/+0.00/+0.00,700/0/0,22286
+ok3_1z_sep_04_flick_95_200_last100_1,dev,ok3_1z_sep,04,flick,95,200,last100,1,FAULT,guard 7 (G7 sensor invalid),17,7.964,-5.22/+0.00/+0.00,957/0/0,28655
+ok3_1z_sep_04_flick_95_200_c700_0,dev,ok3_1z_sep,04,flick,95,200,c700,0,FAULT,guard 7 (G7 sensor invalid),17,6.195,-20.81/+0.00/+0.00,700/0/0,22286
+ok3_1z_sep_04_flick_95_200_last100_0,dev,ok3_1z_sep,04,flick,95,200,last100,0,FAULT,guard 7 (G7 sensor invalid),17,7.964,-5.22/+0.00/+0.00,957/0/0,28655
+ok3_1z_sep_04_flick_95_600_none_0,dev,ok3_1z_sep,04,flick,95,600,none,0,FINISHED,,,9.693,-0.17/+0.00/+0.00,1058/0/0,
+ok3_1z_sep_04_flick_95_600_start_1,dev,ok3_1z_sep,04,flick,95,600,start,1,FAULT,guard 7 (G7 sensor invalid),17,0.005,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_04_flick_95_600_c300_1,dev,ok3_1z_sep,04,flick,95,600,c300,1,FAULT,guard 7 (G7 sensor invalid),17,3.458,-inf/+0.00/+0.00,300/0/0,12433
+ok3_1z_sep_04_flick_95_600_c700_1,dev,ok3_1z_sep,04,flick,95,600,c700,1,FAULT,guard 7 (G7 sensor invalid),17,6.195,-20.81/+0.00/+0.00,700/0/0,22286
+ok3_1z_sep_04_flick_95_600_last100_1,dev,ok3_1z_sep,04,flick,95,600,last100,1,FAULT,guard 7 (G7 sensor invalid),17,7.964,-5.22/+0.00/+0.00,957/0/0,28655
+ok3_1z_sep_04_flick_95_600_c700_0,dev,ok3_1z_sep,04,flick,95,600,c700,0,FAULT,guard 7 (G7 sensor invalid),17,6.195,-20.81/+0.00/+0.00,700/0/0,22286
+ok3_1z_sep_04_flick_95_600_last100_0,dev,ok3_1z_sep,04,flick,95,600,last100,0,FAULT,guard 7 (G7 sensor invalid),17,7.964,-5.22/+0.00/+0.00,957/0/0,28655
+ok3_1z_sep_04_flick_95_900_none_0,dev,ok3_1z_sep,04,flick,95,900,none,0,FINISHED,,,9.693,-0.17/+0.00/+0.00,1058/0/0,
+ok3_1z_sep_04_flick_95_900_start_1,dev,ok3_1z_sep,04,flick,95,900,start,1,FAULT,guard 7 (G7 sensor invalid),17,0.005,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_04_flick_95_900_c300_1,dev,ok3_1z_sep,04,flick,95,900,c300,1,FAULT,guard 7 (G7 sensor invalid),17,3.458,-inf/+0.00/+0.00,300/0/0,12433
+ok3_1z_sep_04_flick_95_900_c700_1,dev,ok3_1z_sep,04,flick,95,900,c700,1,FAULT,guard 7 (G7 sensor invalid),17,6.195,-20.81/+0.00/+0.00,700/0/0,22286
+ok3_1z_sep_04_flick_95_900_last100_1,dev,ok3_1z_sep,04,flick,95,900,last100,1,FAULT,guard 7 (G7 sensor invalid),17,7.964,-5.22/+0.00/+0.00,957/0/0,28655
+ok3_1z_sep_04_flick_95_900_c700_0,dev,ok3_1z_sep,04,flick,95,900,c700,0,FAULT,guard 7 (G7 sensor invalid),17,6.195,-20.81/+0.00/+0.00,700/0/0,22286
+ok3_1z_sep_04_flick_95_900_last100_0,dev,ok3_1z_sep,04,flick,95,900,last100,0,FAULT,guard 7 (G7 sensor invalid),17,7.964,-5.22/+0.00/+0.00,957/0/0,28655
+large_1z_sep_04_flick_15_200_none_0,fixed,large_1z_sep,04,flick,15,200,none,0,FINISHED,,,14.297,+0.04/+0.00/+0.00,1071/0/0,
+large_1z_sep_04_flick_15_200_start_1,fixed,large_1z_sep,04,flick,15,200,start,1,FAULT,guard 1 (G1 heating failed),2335,0.649,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_04_flick_15_200_c300_1,fixed,large_1z_sep,04,flick,15,200,c300,1,FAULT,guard 1 (G1 heating failed),868,4.078,-inf/+0.00/+0.00,304/0/0,13812
+large_1z_sep_04_flick_15_200_c700_1,fixed,large_1z_sep,04,flick,15,200,c700,1,FAULT,guard 1 (G1 heating failed),835,8.230,-20.74/+0.00/+0.00,702/0/0,28793
+large_1z_sep_04_flick_15_200_last100_1,fixed,large_1z_sep,04,flick,15,200,last100,1,FAULT,guard 1 (G1 heating failed),794,11.373,-5.28/+0.00/+0.00,958/0/0,40149
+large_1z_sep_04_flick_15_200_c700_0,fixed,large_1z_sep,04,flick,15,200,c700,0,FINISHED,,,14.271,+0.07/+0.00/+0.00,1072/0/0,28793
+large_1z_sep_04_flick_15_200_last100_0,fixed,large_1z_sep,04,flick,15,200,last100,0,FINISHED,,,14.232,+0.07/+0.00/+0.00,1075/0/0,40149
+large_1z_sep_04_flick_15_600_none_0,fixed,large_1z_sep,04,flick,15,600,none,0,FINISHED,,,14.297,+0.04/+0.00/+0.00,1071/0/0,
+large_1z_sep_04_flick_15_600_start_1,fixed,large_1z_sep,04,flick,15,600,start,1,FAULT,guard 1 (G1 heating failed),2331,0.648,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_04_flick_15_600_c300_1,fixed,large_1z_sep,04,flick,15,600,c300,1,FAULT,guard 1 (G1 heating failed),857,4.075,-inf/+0.00/+0.00,304/0/0,13812
+large_1z_sep_04_flick_15_600_c700_1,fixed,large_1z_sep,04,flick,15,600,c700,1,FAULT,guard 1 (G1 heating failed),813,8.224,-20.74/+0.00/+0.00,702/0/0,28793
+large_1z_sep_04_flick_15_600_last100_1,fixed,large_1z_sep,04,flick,15,600,last100,1,FAULT,guard 1 (G1 heating failed),792,11.373,-5.28/+0.00/+0.00,958/0/0,40149
+large_1z_sep_04_flick_15_600_c700_0,fixed,large_1z_sep,04,flick,15,600,c700,0,FINISHED,,,14.295,+0.02/+0.00/+0.00,1070/0/0,28793
+large_1z_sep_04_flick_15_600_last100_0,fixed,large_1z_sep,04,flick,15,600,last100,0,FINISHED,,,14.285,+0.07/+0.00/+0.00,1072/0/0,40149
+large_1z_sep_04_flick_15_900_none_0,fixed,large_1z_sep,04,flick,15,900,none,0,FINISHED,,,14.297,+0.04/+0.00/+0.00,1071/0/0,
+large_1z_sep_04_flick_15_900_start_1,fixed,large_1z_sep,04,flick,15,900,start,1,FAULT,guard 1 (G1 heating failed),2330,0.647,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_04_flick_15_900_c300_1,fixed,large_1z_sep,04,flick,15,900,c300,1,FAULT,guard 1 (G1 heating failed),856,4.074,-inf/+0.00/+0.00,304/0/0,13812
+large_1z_sep_04_flick_15_900_c700_1,fixed,large_1z_sep,04,flick,15,900,c700,1,FAULT,guard 1 (G1 heating failed),812,8.224,-20.74/+0.00/+0.00,702/0/0,28793
+large_1z_sep_04_flick_15_900_last100_1,fixed,large_1z_sep,04,flick,15,900,last100,1,FAULT,guard 1 (G1 heating failed),791,11.372,-5.28/+0.00/+0.00,958/0/0,40149
+large_1z_sep_04_flick_15_900_c700_0,fixed,large_1z_sep,04,flick,15,900,c700,0,FINISHED,,,14.294,+0.09/+0.00/+0.00,1072/0/0,28793
+large_1z_sep_04_flick_15_900_last100_0,fixed,large_1z_sep,04,flick,15,900,last100,0,FINISHED,,,14.297,+0.04/+0.00/+0.00,1071/0/0,40149
+large_1z_sep_04_flick_60_200_none_0,fixed,large_1z_sep,04,flick,60,200,none,0,FINISHED,,,14.297,+0.04/+0.00/+0.00,1071/0/0,
+large_1z_sep_04_flick_60_200_start_1,fixed,large_1z_sep,04,flick,60,200,start,1,FAULT,guard 4 (G4 drift),3335,0.927,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_04_flick_60_200_c300_1,fixed,large_1z_sep,04,flick,60,200,c300,1,FAULT,guard 4 (G4 drift),1604,4.282,-inf/+0.00/+0.00,304/0/0,13812
+large_1z_sep_04_flick_60_200_c700_1,fixed,large_1z_sep,04,flick,60,200,c700,1,FAULT,guard 4 (G4 drift),1376,8.380,-20.74/+0.00/+0.00,702/0/0,28793
+large_1z_sep_04_flick_60_200_last100_1,fixed,large_1z_sep,04,flick,60,200,last100,1,FAULT,guard 4 (G4 drift),1376,11.535,-5.28/+0.00/+0.00,958/0/0,40149
+large_1z_sep_04_flick_60_200_c700_0,fixed,large_1z_sep,04,flick,60,200,c700,0,FINISHED,,,12.250,-0.53/+0.00/+0.00,1054/0/0,28793
+large_1z_sep_04_flick_60_200_last100_0,fixed,large_1z_sep,04,flick,60,200,last100,0,FINISHED,,,13.350,-0.56/+0.00/+0.00,1042/0/0,40149
+large_1z_sep_04_flick_60_600_none_0,fixed,large_1z_sep,04,flick,60,600,none,0,FINISHED,,,14.297,+0.04/+0.00/+0.00,1071/0/0,
+large_1z_sep_04_flick_60_600_start_1,fixed,large_1z_sep,04,flick,60,600,start,1,FAULT,guard 4 (G4 drift),3820,1.061,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_04_flick_60_600_c300_1,fixed,large_1z_sep,04,flick,60,600,c300,1,FAULT,guard 4 (G4 drift),1094,4.141,-inf/+0.00/+0.00,304/0/0,13812
+large_1z_sep_04_flick_60_600_c700_1,fixed,large_1z_sep,04,flick,60,600,c700,1,FAULT,guard 4 (G4 drift),970,8.268,-20.74/+0.00/+0.00,702/0/0,28793
+large_1z_sep_04_flick_60_600_last100_1,fixed,large_1z_sep,04,flick,60,600,last100,1,FAULT,guard 4 (G4 drift),920,11.408,-5.28/+0.00/+0.00,958/0/0,40149
+large_1z_sep_04_flick_60_600_c700_0,fixed,large_1z_sep,04,flick,60,600,c700,0,FINISHED,,,13.851,-0.14/+0.00/+0.00,1069/0/0,28793
+large_1z_sep_04_flick_60_600_last100_0,fixed,large_1z_sep,04,flick,60,600,last100,0,FINISHED,,,14.105,+0.11/+0.00/+0.00,1074/0/0,40149
+large_1z_sep_04_flick_60_900_none_0,fixed,large_1z_sep,04,flick,60,900,none,0,FINISHED,,,14.297,+0.04/+0.00/+0.00,1071/0/0,
+large_1z_sep_04_flick_60_900_start_1,fixed,large_1z_sep,04,flick,60,900,start,1,FAULT,guard 1 (G1 heating failed),2490,0.692,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_04_flick_60_900_c300_1,fixed,large_1z_sep,04,flick,60,900,c300,1,FAULT,guard 1 (G1 heating failed),856,4.074,-inf/+0.00/+0.00,304/0/0,13812
+large_1z_sep_04_flick_60_900_c700_1,fixed,large_1z_sep,04,flick,60,900,c700,1,FAULT,guard 1 (G1 heating failed),812,8.224,-20.74/+0.00/+0.00,702/0/0,28793
+large_1z_sep_04_flick_60_900_last100_1,fixed,large_1z_sep,04,flick,60,900,last100,1,FAULT,guard 1 (G1 heating failed),791,11.372,-5.28/+0.00/+0.00,958/0/0,40149
+large_1z_sep_04_flick_60_900_c700_0,fixed,large_1z_sep,04,flick,60,900,c700,0,FINISHED,,,13.742,+0.05/+0.00/+0.00,1072/0/0,28793
+large_1z_sep_04_flick_60_900_last100_0,fixed,large_1z_sep,04,flick,60,900,last100,0,FINISHED,,,13.908,-0.10/+0.00/+0.00,1070/0/0,40149
+large_1z_sep_04_flick_95_200_none_0,fixed,large_1z_sep,04,flick,95,200,none,0,FINISHED,,,14.297,+0.04/+0.00/+0.00,1071/0/0,
+large_1z_sep_04_flick_95_200_start_1,fixed,large_1z_sep,04,flick,95,200,start,1,FAULT,guard 4 (G4 drift),3335,0.927,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_04_flick_95_200_c300_1,fixed,large_1z_sep,04,flick,95,200,c300,1,FAULT,guard 4 (G4 drift),1719,4.314,-inf/+0.00/+0.00,304/0/0,13812
+large_1z_sep_04_flick_95_200_c700_1,fixed,large_1z_sep,04,flick,95,200,c700,1,FAULT,guard 4 (G4 drift),1535,8.424,-20.74/+0.00/+0.00,702/0/0,28793
+large_1z_sep_04_flick_95_200_last100_1,fixed,large_1z_sep,04,flick,95,200,last100,1,FAULT,guard 4 (G4 drift),1535,11.579,-5.28/+0.00/+0.00,958/0/0,40149
+large_1z_sep_04_flick_95_200_c700_0,fixed,large_1z_sep,04,flick,95,200,c700,0,FINISHED,,,12.308,-0.42/+0.00/+0.00,1059/0/0,28793
+large_1z_sep_04_flick_95_200_last100_0,fixed,large_1z_sep,04,flick,95,200,last100,0,FINISHED,,,13.326,-0.53/+0.00/+0.00,1043/0/0,40149
+large_1z_sep_04_flick_95_600_none_0,fixed,large_1z_sep,04,flick,95,600,none,0,FINISHED,,,14.297,+0.04/+0.00/+0.00,1071/0/0,
+large_1z_sep_04_flick_95_600_start_1,fixed,large_1z_sep,04,flick,95,600,start,1,FAULT,guard 4 (G4 drift),3820,1.061,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_04_flick_95_600_c300_1,fixed,large_1z_sep,04,flick,95,600,c300,1,FAULT,guard 4 (G4 drift),1122,4.148,-inf/+0.00/+0.00,304/0/0,13812
+large_1z_sep_04_flick_95_600_c700_1,fixed,large_1z_sep,04,flick,95,600,c700,1,FAULT,guard 4 (G4 drift),998,8.275,-20.74/+0.00/+0.00,702/0/0,28793
+large_1z_sep_04_flick_95_600_last100_1,fixed,large_1z_sep,04,flick,95,600,last100,1,FAULT,guard 4 (G4 drift),948,11.416,-5.28/+0.00/+0.00,958/0/0,40149
+large_1z_sep_04_flick_95_600_c700_0,fixed,large_1z_sep,04,flick,95,600,c700,0,FINISHED,,,13.965,-0.08/+0.00/+0.00,1068/0/0,28793
+large_1z_sep_04_flick_95_600_last100_0,fixed,large_1z_sep,04,flick,95,600,last100,0,FINISHED,,,13.957,+0.04/+0.00/+0.00,1072/0/0,40149
+large_1z_sep_04_flick_95_900_none_0,fixed,large_1z_sep,04,flick,95,900,none,0,FINISHED,,,14.297,+0.04/+0.00/+0.00,1071/0/0,
+large_1z_sep_04_flick_95_900_start_1,fixed,large_1z_sep,04,flick,95,900,start,1,FAULT,guard 1 (G1 heating failed),2519,0.700,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_04_flick_95_900_c300_1,fixed,large_1z_sep,04,flick,95,900,c300,1,FAULT,guard 1 (G1 heating failed),856,4.074,-inf/+0.00/+0.00,304/0/0,13812
+large_1z_sep_04_flick_95_900_c700_1,fixed,large_1z_sep,04,flick,95,900,c700,1,FAULT,guard 1 (G1 heating failed),812,8.224,-20.74/+0.00/+0.00,702/0/0,28793
+large_1z_sep_04_flick_95_900_last100_1,fixed,large_1z_sep,04,flick,95,900,last100,1,FAULT,guard 1 (G1 heating failed),791,11.372,-5.28/+0.00/+0.00,958/0/0,40149
+large_1z_sep_04_flick_95_900_c700_0,fixed,large_1z_sep,04,flick,95,900,c700,0,FINISHED,,,13.742,+0.06/+0.00/+0.00,1072/0/0,28793
+large_1z_sep_04_flick_95_900_last100_0,fixed,large_1z_sep,04,flick,95,900,last100,0,FINISHED,,,13.873,-0.01/+0.00/+0.00,1071/0/0,40149
+ok3_1z_sep_04_flick_15_200_none_0,fixed,ok3_1z_sep,04,flick,15,200,none,0,FINISHED,,,9.693,-0.17/+0.00/+0.00,1058/0/0,
+ok3_1z_sep_04_flick_15_200_start_1,fixed,ok3_1z_sep,04,flick,15,200,start,1,FAULT,guard 1 (G1 heating failed),2711,0.753,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_04_flick_15_200_c300_1,fixed,ok3_1z_sep,04,flick,15,200,c300,1,FAULT,guard 1 (G1 heating failed),1184,3.783,-inf/+0.00/+0.00,300/0/0,12433
+ok3_1z_sep_04_flick_15_200_c700_1,fixed,ok3_1z_sep,04,flick,15,200,c700,1,FAULT,guard 1 (G1 heating failed),975,6.461,-20.58/+0.00/+0.00,700/0/0,22286
+ok3_1z_sep_04_flick_15_200_last100_1,fixed,ok3_1z_sep,04,flick,15,200,last100,1,FAULT,guard 1 (G1 heating failed),851,8.196,-5.04/+0.00/+0.00,957/0/0,28655
+ok3_1z_sep_04_flick_15_200_c700_0,fixed,ok3_1z_sep,04,flick,15,200,c700,0,FINISHED,,,9.721,-0.17/+0.00/+0.00,1060/0/0,22286
+ok3_1z_sep_04_flick_15_200_last100_0,fixed,ok3_1z_sep,04,flick,15,200,last100,0,FINISHED,,,9.708,-0.16/+0.00/+0.00,1058/0/0,28655
+ok3_1z_sep_04_flick_15_600_none_0,fixed,ok3_1z_sep,04,flick,15,600,none,0,FINISHED,,,9.693,-0.17/+0.00/+0.00,1058/0/0,
+ok3_1z_sep_04_flick_15_600_start_1,fixed,ok3_1z_sep,04,flick,15,600,start,1,FAULT,guard 1 (G1 heating failed),2699,0.750,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_04_flick_15_600_c300_1,fixed,ok3_1z_sep,04,flick,15,600,c300,1,FAULT,guard 1 (G1 heating failed),1181,3.782,-inf/+0.00/+0.00,300/0/0,12433
+ok3_1z_sep_04_flick_15_600_c700_1,fixed,ok3_1z_sep,04,flick,15,600,c700,1,FAULT,guard 1 (G1 heating failed),972,6.461,-20.58/+0.00/+0.00,700/0/0,22286
+ok3_1z_sep_04_flick_15_600_last100_1,fixed,ok3_1z_sep,04,flick,15,600,last100,1,FAULT,guard 1 (G1 heating failed),848,8.195,-5.04/+0.00/+0.00,957/0/0,28655
+ok3_1z_sep_04_flick_15_600_c700_0,fixed,ok3_1z_sep,04,flick,15,600,c700,0,FINISHED,,,9.696,-0.17/+0.00/+0.00,1059/0/0,22286
+ok3_1z_sep_04_flick_15_600_last100_0,fixed,ok3_1z_sep,04,flick,15,600,last100,0,FINISHED,,,9.696,-0.17/+0.00/+0.00,1058/0/0,28655
+ok3_1z_sep_04_flick_15_900_none_0,fixed,ok3_1z_sep,04,flick,15,900,none,0,FINISHED,,,9.693,-0.17/+0.00/+0.00,1058/0/0,
+ok3_1z_sep_04_flick_15_900_start_1,fixed,ok3_1z_sep,04,flick,15,900,start,1,FAULT,guard 1 (G1 heating failed),2698,0.750,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_04_flick_15_900_c300_1,fixed,ok3_1z_sep,04,flick,15,900,c300,1,FAULT,guard 1 (G1 heating failed),1181,3.782,-inf/+0.00/+0.00,300/0/0,12433
+ok3_1z_sep_04_flick_15_900_c700_1,fixed,ok3_1z_sep,04,flick,15,900,c700,1,FAULT,guard 1 (G1 heating failed),972,6.461,-20.58/+0.00/+0.00,700/0/0,22286
+ok3_1z_sep_04_flick_15_900_last100_1,fixed,ok3_1z_sep,04,flick,15,900,last100,1,FAULT,guard 1 (G1 heating failed),847,8.195,-5.04/+0.00/+0.00,957/0/0,28655
+ok3_1z_sep_04_flick_15_900_c700_0,fixed,ok3_1z_sep,04,flick,15,900,c700,0,FINISHED,,,9.709,-0.17/+0.00/+0.00,1059/0/0,22286
+ok3_1z_sep_04_flick_15_900_last100_0,fixed,ok3_1z_sep,04,flick,15,900,last100,0,FINISHED,,,9.695,-0.17/+0.00/+0.00,1058/0/0,28655
+ok3_1z_sep_04_flick_60_200_none_0,fixed,ok3_1z_sep,04,flick,60,200,none,0,FINISHED,,,9.693,-0.17/+0.00/+0.00,1058/0/0,
+ok3_1z_sep_04_flick_60_200_start_1,fixed,ok3_1z_sep,04,flick,60,200,start,1,FAULT,guard 4 (G4 drift),3335,0.927,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_04_flick_60_200_c300_1,fixed,ok3_1z_sep,04,flick,60,200,c300,1,FAULT,guard 4 (G4 drift),1935,3.991,-inf/+0.00/+0.00,300/0/0,12433
+ok3_1z_sep_04_flick_60_200_c700_1,fixed,ok3_1z_sep,04,flick,60,200,c700,1,FAULT,guard 4 (G4 drift),1604,6.636,-20.58/+0.00/+0.00,700/0/0,22286
+ok3_1z_sep_04_flick_60_200_last100_1,fixed,ok3_1z_sep,04,flick,60,200,last100,1,FAULT,guard 4 (G4 drift),1553,8.391,-5.03/+0.00/+0.00,957/0/0,28655
+ok3_1z_sep_04_flick_60_200_c700_0,fixed,ok3_1z_sep,04,flick,60,200,c700,0,FINISHED,,,9.773,-0.17/+0.00/+0.00,1060/0/0,22286
+ok3_1z_sep_04_flick_60_200_last100_0,fixed,ok3_1z_sep,04,flick,60,200,last100,0,FINISHED,,,9.746,-0.16/+0.00/+0.00,1062/0/0,28655
+ok3_1z_sep_04_flick_60_600_none_0,fixed,ok3_1z_sep,04,flick,60,600,none,0,FINISHED,,,9.693,-0.17/+0.00/+0.00,1058/0/0,
+ok3_1z_sep_04_flick_60_600_start_1,fixed,ok3_1z_sep,04,flick,60,600,start,1,FAULT,guard 4 (G4 drift),3820,1.061,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_04_flick_60_600_c300_1,fixed,ok3_1z_sep,04,flick,60,600,c300,1,FAULT,guard 4 (G4 drift),1402,3.843,-inf/+0.00/+0.00,300/0/0,12433
+ok3_1z_sep_04_flick_60_600_c700_1,fixed,ok3_1z_sep,04,flick,60,600,c700,1,FAULT,guard 4 (G4 drift),1142,6.508,-20.58/+0.00/+0.00,700/0/0,22286
+ok3_1z_sep_04_flick_60_600_last100_1,fixed,ok3_1z_sep,04,flick,60,600,last100,1,FAULT,guard 4 (G4 drift),1043,8.249,-5.03/+0.00/+0.00,957/0/0,28655
+ok3_1z_sep_04_flick_60_600_c700_0,fixed,ok3_1z_sep,04,flick,60,600,c700,0,FINISHED,,,9.719,-0.20/+0.00/+0.00,1061/0/0,22286
+ok3_1z_sep_04_flick_60_600_last100_0,fixed,ok3_1z_sep,04,flick,60,600,last100,0,FINISHED,,,9.742,-0.17/+0.00/+0.00,1060/0/0,28655
+ok3_1z_sep_04_flick_60_900_none_0,fixed,ok3_1z_sep,04,flick,60,900,none,0,FINISHED,,,9.693,-0.17/+0.00/+0.00,1058/0/0,
+ok3_1z_sep_04_flick_60_900_start_1,fixed,ok3_1z_sep,04,flick,60,900,start,1,FAULT,guard 4 (G4 drift),5217,1.449,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_04_flick_60_900_c300_1,fixed,ok3_1z_sep,04,flick,60,900,c300,1,FAULT,guard 4 (G4 drift),1533,3.879,-inf/+0.00/+0.00,300/0/0,12433
+ok3_1z_sep_04_flick_60_900_c700_1,fixed,ok3_1z_sep,04,flick,60,900,c700,1,FAULT,guard 4 (G4 drift),1142,6.508,-20.58/+0.00/+0.00,700/0/0,22286
+ok3_1z_sep_04_flick_60_900_last100_1,fixed,ok3_1z_sep,04,flick,60,900,last100,1,FAULT,guard 4 (G4 drift),1043,8.249,-5.03/+0.00/+0.00,957/0/0,28655
+ok3_1z_sep_04_flick_60_900_c700_0,fixed,ok3_1z_sep,04,flick,60,900,c700,0,FINISHED,,,9.720,-0.15/+0.00/+0.00,1061/0/0,22286
+ok3_1z_sep_04_flick_60_900_last100_0,fixed,ok3_1z_sep,04,flick,60,900,last100,0,FINISHED,,,9.715,-0.16/+0.00/+0.00,1061/0/0,28655
+ok3_1z_sep_04_flick_95_200_none_0,fixed,ok3_1z_sep,04,flick,95,200,none,0,FINISHED,,,9.693,-0.17/+0.00/+0.00,1058/0/0,
+ok3_1z_sep_04_flick_95_200_start_1,fixed,ok3_1z_sep,04,flick,95,200,start,1,FAULT,guard 4 (G4 drift),3335,0.927,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_04_flick_95_200_c300_1,fixed,ok3_1z_sep,04,flick,95,200,c300,1,FAULT,guard 4 (G4 drift),1935,3.991,-inf/+0.00/+0.00,300/0/0,12433
+ok3_1z_sep_04_flick_95_200_c700_1,fixed,ok3_1z_sep,04,flick,95,200,c700,1,FAULT,guard 4 (G4 drift),1735,6.673,-20.58/+0.00/+0.00,700/0/0,22286
+ok3_1z_sep_04_flick_95_200_last100_1,fixed,ok3_1z_sep,04,flick,95,200,last100,1,FAULT,guard 4 (G4 drift),1574,8.397,-5.03/+0.00/+0.00,957/0/0,28655
+ok3_1z_sep_04_flick_95_200_c700_0,fixed,ok3_1z_sep,04,flick,95,200,c700,0,FINISHED,,,9.787,-0.16/+0.00/+0.00,1061/0/0,22286
+ok3_1z_sep_04_flick_95_200_last100_0,fixed,ok3_1z_sep,04,flick,95,200,last100,0,FINISHED,,,9.771,-0.19/+0.00/+0.00,1060/0/0,28655
+ok3_1z_sep_04_flick_95_600_none_0,fixed,ok3_1z_sep,04,flick,95,600,none,0,FINISHED,,,9.693,-0.17/+0.00/+0.00,1058/0/0,
+ok3_1z_sep_04_flick_95_600_start_1,fixed,ok3_1z_sep,04,flick,95,600,start,1,FAULT,guard 4 (G4 drift),3820,1.061,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_04_flick_95_600_c300_1,fixed,ok3_1z_sep,04,flick,95,600,c300,1,FAULT,guard 4 (G4 drift),1420,3.848,-inf/+0.00/+0.00,300/0/0,12433
+ok3_1z_sep_04_flick_95_600_c700_1,fixed,ok3_1z_sep,04,flick,95,600,c700,1,FAULT,guard 4 (G4 drift),1170,6.516,-20.58/+0.00/+0.00,700/0/0,22286
+ok3_1z_sep_04_flick_95_600_last100_1,fixed,ok3_1z_sep,04,flick,95,600,last100,1,FAULT,guard 4 (G4 drift),1071,8.257,-5.03/+0.00/+0.00,957/0/0,28655
+ok3_1z_sep_04_flick_95_600_c700_0,fixed,ok3_1z_sep,04,flick,95,600,c700,0,FINISHED,,,9.722,-0.19/+0.00/+0.00,1061/0/0,22286
+ok3_1z_sep_04_flick_95_600_last100_0,fixed,ok3_1z_sep,04,flick,95,600,last100,0,FINISHED,,,9.742,-0.17/+0.00/+0.00,1060/0/0,28655
+ok3_1z_sep_04_flick_95_900_none_0,fixed,ok3_1z_sep,04,flick,95,900,none,0,FINISHED,,,9.693,-0.17/+0.00/+0.00,1058/0/0,
+ok3_1z_sep_04_flick_95_900_start_1,fixed,ok3_1z_sep,04,flick,95,900,start,1,FAULT,guard 4 (G4 drift),4317,1.199,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_04_flick_95_900_c300_1,fixed,ok3_1z_sep,04,flick,95,900,c300,1,FAULT,guard 4 (G4 drift),1561,3.887,-inf/+0.00/+0.00,300/0/0,12433
+ok3_1z_sep_04_flick_95_900_c700_1,fixed,ok3_1z_sep,04,flick,95,900,c700,1,FAULT,guard 4 (G4 drift),1170,6.516,-20.58/+0.00/+0.00,700/0/0,22286
+ok3_1z_sep_04_flick_95_900_last100_1,fixed,ok3_1z_sep,04,flick,95,900,last100,1,FAULT,guard 4 (G4 drift),1071,8.257,-5.03/+0.00/+0.00,957/0/0,28655
+ok3_1z_sep_04_flick_95_900_c700_0,fixed,ok3_1z_sep,04,flick,95,900,c700,0,FINISHED,,,9.722,-0.14/+0.00/+0.00,1061/0/0,22286
+ok3_1z_sep_04_flick_95_900_last100_0,fixed,ok3_1z_sep,04,flick,95,900,last100,0,FINISHED,,,9.721,-0.14/+0.00/+0.00,1061/0/0,28655
+large_1z_sep_6_detached_0_0_start_0,dev,large_1z_sep,6,detached,0,0,start,0,FAULT,guard 1 (G1 heating failed),8322,2.312,-43.30/+0.00/+0.00,775/0/0,1
+large_1z_sep_6_detached_0_0_c300_0,dev,large_1z_sep,6,detached,0,0,c300,0,FAULT,guard 4 (G4 drift),721,2.362,-inf/+0.00/+0.00,378/0/0,7784
+large_1z_sep_6_detached_0_0_c700_0,dev,large_1z_sep,6,detached,0,0,c700,0,FAULT,guard 4 (G4 drift),721,6.535,-46.40/+0.00/+0.00,755/0/0,22804
+large_1z_sep_6_detached_0_0_last100_0,dev,large_1z_sep,6,detached,0,0,last100,0,FAULT,guard 4 (G4 drift),721,11.878,-6.72/+0.00/+0.00,1152/0/0,42041
+large_1z_sep_6_frozen_0_0_start_0,dev,large_1z_sep,6,frozen,0,0,start,0,FAULT,guard 8 (G8 frozen),601,0.167,-inf/+0.00/+0.00,68/0/0,1
+large_1z_sep_6_frozen_0_0_c300_0,dev,large_1z_sep,6,frozen,0,0,c300,0,FAULT,guard 8 (G8 frozen),601,2.329,-inf/+0.00/+0.00,368/0/0,7784
+large_1z_sep_6_frozen_0_0_c700_0,dev,large_1z_sep,6,frozen,0,0,c700,0,FAULT,guard 8 (G8 frozen),601,6.501,-46.34/+0.00/+0.00,755/0/0,22804
+large_1z_sep_6_frozen_0_0_last100_0,dev,large_1z_sep,6,frozen,0,0,last100,0,FAULT,guard 1 (G1 heating failed),311,11.764,-7.63/+0.00/+0.00,1139/0/0,42041
+large_1z_sep_6_pulled_0_0_start_0,dev,large_1z_sep,6,pulled,0,0,start,0,FAULT,guard 1 (G1 heating failed),1052,0.292,-inf/+0.00/+0.00,151/0/0,1
+large_1z_sep_6_pulled_0_0_c300_0,dev,large_1z_sep,6,pulled,0,0,c300,0,FAULT,guard 102 (S2 over setpoint),545,2.314,-inf/+0.00/+0.00,374/0/0,7784
+large_1z_sep_6_pulled_0_0_c700_0,dev,large_1z_sep,6,pulled,0,0,c700,0,FAULT,guard 4 (G4 drift),600,6.501,-45.85/+0.00/+0.00,758/0/0,22804
+large_1z_sep_6_pulled_0_0_last100_0,dev,large_1z_sep,6,pulled,0,0,last100,0,FAULT,guard 1 (G1 heating failed),311,11.764,-7.63/+0.00/+0.00,1139/0/0,42041
+large_1z_sep_6_dead_0_0_start_1,dev,large_1z_sep,6,dead,0,0,start,1,FAULT,guard 1 (G1 heating failed),1070,0.297,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_6_dead_0_0_c300_1,dev,large_1z_sep,6,dead,0,0,c300,1,FAULT,guard 1 (G1 heating failed),864,2.402,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_sep_6_dead_0_0_c700_1,dev,large_1z_sep,6,dead,0,0,c700,1,FAULT,guard 1 (G1 heating failed),814,6.561,-53.16/+0.00/+0.00,702/0/0,22804
+large_1z_sep_6_dead_0_0_last100_1,dev,large_1z_sep,6,dead,0,0,last100,1,FAULT,guard 1 (G1 heating failed),784,11.896,-8.52/+0.00/+0.00,1114/0/0,42041
+large_1z_sep_04_detached_0_0_start_0,dev,large_1z_sep,04,detached,0,0,start,0,FAULT,guard 1 (G1 heating failed),2559,0.711,-inf/+0.00/+0.00,220/0/0,1
+large_1z_sep_04_detached_0_0_c300_0,dev,large_1z_sep,04,detached,0,0,c300,0,FAULT,guard 4 (G4 drift),721,4.037,-inf/+0.00/+0.00,377/0/0,13812
+large_1z_sep_04_detached_0_0_c700_0,dev,large_1z_sep,04,detached,0,0,c700,0,FAULT,guard 4 (G4 drift),721,8.198,-16.61/+0.00/+0.00,763/0/0,28793
+large_1z_sep_04_detached_0_0_last100_0,dev,large_1z_sep,04,detached,0,0,last100,0,FAULT,guard 4 (G4 drift),721,11.353,-3.70/+0.00/+0.00,998/0/0,40149
+large_1z_sep_04_frozen_0_0_start_0,dev,large_1z_sep,04,frozen,0,0,start,0,FAULT,guard 8 (G8 frozen),601,0.167,-inf/+0.00/+0.00,35/0/0,1
+large_1z_sep_04_frozen_0_0_c300_0,dev,large_1z_sep,04,frozen,0,0,c300,0,FAULT,guard 8 (G8 frozen),601,4.004,-inf/+0.00/+0.00,372/0/0,13812
+large_1z_sep_04_frozen_0_0_c700_0,dev,large_1z_sep,04,frozen,0,0,c700,0,FAULT,guard 8 (G8 frozen),601,8.165,-16.77/+0.00/+0.00,760/0/0,28793
+large_1z_sep_04_frozen_0_0_last100_0,dev,large_1z_sep,04,frozen,0,0,last100,0,FAULT,guard 8 (G8 frozen),601,11.319,-3.45/+0.00/+0.00,1002/0/0,40149
+large_1z_sep_04_pulled_0_0_start_0,dev,large_1z_sep,04,pulled,0,0,start,0,FAULT,guard 102 (S2 over setpoint),1762,0.490,-inf/+0.00/+0.00,164/0/0,1
+large_1z_sep_04_pulled_0_0_c300_0,dev,large_1z_sep,04,pulled,0,0,c300,0,FAULT,guard 4 (G4 drift),600,4.003,-inf/+0.00/+0.00,378/0/0,13812
+large_1z_sep_04_pulled_0_0_c700_0,dev,large_1z_sep,04,pulled,0,0,c700,0,FAULT,guard 4 (G4 drift),600,8.165,-16.47/+0.00/+0.00,764/0/0,28793
+large_1z_sep_04_pulled_0_0_last100_0,dev,large_1z_sep,04,pulled,0,0,last100,0,FAULT,guard 4 (G4 drift),600,11.319,-3.45/+0.00/+0.00,1002/0/0,40149
+large_1z_sep_04_dead_0_0_start_1,dev,large_1z_sep,04,dead,0,0,start,1,FAULT,guard 1 (G1 heating failed),2329,0.647,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_04_dead_0_0_c300_1,dev,large_1z_sep,04,dead,0,0,c300,1,FAULT,guard 1 (G1 heating failed),856,4.074,-inf/+0.00/+0.00,304/0/0,13812
+large_1z_sep_04_dead_0_0_c700_1,dev,large_1z_sep,04,dead,0,0,c700,1,FAULT,guard 1 (G1 heating failed),812,8.224,-20.74/+0.00/+0.00,702/0/0,28793
+large_1z_sep_04_dead_0_0_last100_1,dev,large_1z_sep,04,dead,0,0,last100,1,FAULT,guard 1 (G1 heating failed),791,11.372,-5.28/+0.00/+0.00,958/0/0,40149
+large_1z_same_6_detached_0_0_start_0,dev,large_1z_same,6,detached,0,0,start,0,FAULT,guard 1 (G1 heating failed),8322,2.312,-43.30/+0.00/+0.00,775/0/0,1
+large_1z_same_6_detached_0_0_c300_0,dev,large_1z_same,6,detached,0,0,c300,0,FAULT,guard 4 (G4 drift),721,2.362,-inf/+0.00/+0.00,378/0/0,7784
+large_1z_same_6_detached_0_0_c700_0,dev,large_1z_same,6,detached,0,0,c700,0,FAULT,guard 4 (G4 drift),721,6.535,-46.40/+0.00/+0.00,755/0/0,22804
+large_1z_same_6_detached_0_0_last100_0,dev,large_1z_same,6,detached,0,0,last100,0,FAULT,guard 4 (G4 drift),721,11.878,-6.72/+0.00/+0.00,1152/0/0,42041
+large_1z_same_6_frozen_0_0_start_0,dev,large_1z_same,6,frozen,0,0,start,0,FAULT,guard 8 (G8 frozen),601,0.167,-inf/+0.00/+0.00,68/0/0,1
+large_1z_same_6_frozen_0_0_c300_0,dev,large_1z_same,6,frozen,0,0,c300,0,FAULT,guard 8 (G8 frozen),601,2.329,-inf/+0.00/+0.00,368/0/0,7784
+large_1z_same_6_frozen_0_0_c700_0,dev,large_1z_same,6,frozen,0,0,c700,0,FAULT,guard 8 (G8 frozen),601,6.501,-46.34/+0.00/+0.00,755/0/0,22804
+large_1z_same_6_frozen_0_0_last100_0,dev,large_1z_same,6,frozen,0,0,last100,0,FAULT,guard 1 (G1 heating failed),311,11.764,-7.63/+0.00/+0.00,1139/0/0,42041
+large_1z_same_6_pulled_0_0_start_0,dev,large_1z_same,6,pulled,0,0,start,0,FAULT,guard 1 (G1 heating failed),1052,0.292,-inf/+0.00/+0.00,151/0/0,1
+large_1z_same_6_pulled_0_0_c300_0,dev,large_1z_same,6,pulled,0,0,c300,0,FAULT,guard 4 (G4 drift),600,2.329,-inf/+0.00/+0.00,379/0/0,7784
+large_1z_same_6_pulled_0_0_c700_0,dev,large_1z_same,6,pulled,0,0,c700,0,FAULT,guard 4 (G4 drift),600,6.501,-45.85/+0.00/+0.00,758/0/0,22804
+large_1z_same_6_pulled_0_0_last100_0,dev,large_1z_same,6,pulled,0,0,last100,0,FAULT,guard 1 (G1 heating failed),311,11.764,-7.63/+0.00/+0.00,1139/0/0,42041
+large_1z_same_6_dead_0_0_start_1,dev,large_1z_same,6,dead,0,0,start,1,FAULT,guard 1 (G1 heating failed),1070,0.297,-inf/+0.00/+0.00,20/0/0,1
+large_1z_same_6_dead_0_0_c300_1,dev,large_1z_same,6,dead,0,0,c300,1,FAULT,guard 1 (G1 heating failed),864,2.402,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_same_6_dead_0_0_c700_1,dev,large_1z_same,6,dead,0,0,c700,1,FAULT,guard 1 (G1 heating failed),814,6.561,-53.16/+0.00/+0.00,702/0/0,22804
+large_1z_same_6_dead_0_0_last100_1,dev,large_1z_same,6,dead,0,0,last100,1,FAULT,guard 1 (G1 heating failed),784,11.896,-8.52/+0.00/+0.00,1114/0/0,42041
+large_1z_same_04_detached_0_0_start_0,dev,large_1z_same,04,detached,0,0,start,0,FAULT,guard 1 (G1 heating failed),2559,0.711,-inf/+0.00/+0.00,220/0/0,1
+large_1z_same_04_detached_0_0_c300_0,dev,large_1z_same,04,detached,0,0,c300,0,FAULT,guard 4 (G4 drift),721,4.037,-inf/+0.00/+0.00,377/0/0,13812
+large_1z_same_04_detached_0_0_c700_0,dev,large_1z_same,04,detached,0,0,c700,0,FAULT,guard 4 (G4 drift),721,8.198,-16.61/+0.00/+0.00,763/0/0,28793
+large_1z_same_04_detached_0_0_last100_0,dev,large_1z_same,04,detached,0,0,last100,0,FAULT,guard 4 (G4 drift),721,11.353,-3.70/+0.00/+0.00,998/0/0,40149
+large_1z_same_04_frozen_0_0_start_0,dev,large_1z_same,04,frozen,0,0,start,0,FAULT,guard 8 (G8 frozen),601,0.167,-inf/+0.00/+0.00,35/0/0,1
+large_1z_same_04_frozen_0_0_c300_0,dev,large_1z_same,04,frozen,0,0,c300,0,FAULT,guard 8 (G8 frozen),601,4.004,-inf/+0.00/+0.00,372/0/0,13812
+large_1z_same_04_frozen_0_0_c700_0,dev,large_1z_same,04,frozen,0,0,c700,0,FAULT,guard 8 (G8 frozen),601,8.165,-16.77/+0.00/+0.00,760/0/0,28793
+large_1z_same_04_frozen_0_0_last100_0,dev,large_1z_same,04,frozen,0,0,last100,0,FAULT,guard 8 (G8 frozen),601,11.319,-3.45/+0.00/+0.00,1002/0/0,40149
+large_1z_same_04_pulled_0_0_start_0,dev,large_1z_same,04,pulled,0,0,start,0,FAULT,guard 1 (G1 heating failed),2283,0.634,-inf/+0.00/+0.00,218/0/0,1
+large_1z_same_04_pulled_0_0_c300_0,dev,large_1z_same,04,pulled,0,0,c300,0,FAULT,guard 4 (G4 drift),600,4.003,-inf/+0.00/+0.00,378/0/0,13812
+large_1z_same_04_pulled_0_0_c700_0,dev,large_1z_same,04,pulled,0,0,c700,0,FAULT,guard 4 (G4 drift),600,8.165,-16.47/+0.00/+0.00,764/0/0,28793
+large_1z_same_04_pulled_0_0_last100_0,dev,large_1z_same,04,pulled,0,0,last100,0,FAULT,guard 4 (G4 drift),600,11.319,-3.45/+0.00/+0.00,1002/0/0,40149
+large_1z_same_04_dead_0_0_start_1,dev,large_1z_same,04,dead,0,0,start,1,FAULT,guard 1 (G1 heating failed),2329,0.647,-inf/+0.00/+0.00,20/0/0,1
+large_1z_same_04_dead_0_0_c300_1,dev,large_1z_same,04,dead,0,0,c300,1,FAULT,guard 1 (G1 heating failed),856,4.074,-inf/+0.00/+0.00,304/0/0,13812
+large_1z_same_04_dead_0_0_c700_1,dev,large_1z_same,04,dead,0,0,c700,1,FAULT,guard 1 (G1 heating failed),812,8.224,-20.74/+0.00/+0.00,702/0/0,28793
+large_1z_same_04_dead_0_0_last100_1,dev,large_1z_same,04,dead,0,0,last100,1,FAULT,guard 1 (G1 heating failed),791,11.372,-5.28/+0.00/+0.00,958/0/0,40149
+ok3_1z_sep_6_detached_0_0_start_0,dev,ok3_1z_sep,6,detached,0,0,start,0,FAULT,guard 1 (G1 heating failed),11784,3.274,+9.78/+0.00/+0.00,1429/0/0,1
+ok3_1z_sep_6_detached_0_0_c300_0,dev,ok3_1z_sep,6,detached,0,0,c300,0,FAULT,guard 4 (G4 drift),712,1.919,-109.78/+0.00/+0.00,435/0/0,6198
+ok3_1z_sep_6_detached_0_0_c700_0,dev,ok3_1z_sep,6,detached,0,0,c700,0,FAULT,guard 4 (G4 drift),621,4.646,-42.50/+0.00/+0.00,790/0/0,16103
+ok3_1z_sep_6_detached_0_0_last100_0,dev,ok3_1z_sep,6,detached,0,0,last100,0,FAULT,guard 4 (G4 drift),606,7.444,-6.08/+0.00/+0.00,1173/0/0,26194
+ok3_1z_sep_6_frozen_0_0_start_0,dev,ok3_1z_sep,6,frozen,0,0,start,0,FAULT,guard 8 (G8 frozen),601,0.167,-inf/+0.00/+0.00,161/0/0,1
+ok3_1z_sep_6_frozen_0_0_c300_0,dev,ok3_1z_sep,6,frozen,0,0,c300,0,FAULT,guard 8 (G8 frozen),600,1.888,-inf/+0.00/+0.00,364/0/0,6198
+ok3_1z_sep_6_frozen_0_0_c700_0,dev,ok3_1z_sep,6,frozen,0,0,c700,0,FAULT,guard 8 (G8 frozen),600,4.640,-46.78/+0.00/+0.00,755/0/0,16103
+ok3_1z_sep_6_frozen_0_0_last100_0,dev,ok3_1z_sep,6,frozen,0,0,last100,0,FAULT,guard 8 (G8 frozen),601,7.443,-7.19/+0.00/+0.00,1144/0/0,26194
+ok3_1z_sep_6_pulled_0_0_start_0,dev,ok3_1z_sep,6,pulled,0,0,start,0,FAULT,guard 102 (S2 over setpoint),993,0.276,-inf/+0.00/+0.00,216/0/0,1
+ok3_1z_sep_6_pulled_0_0_c300_0,dev,ok3_1z_sep,6,pulled,0,0,c300,0,FAULT,guard 102 (S2 over setpoint),587,1.885,-114.76/+0.00/+0.00,418/0/0,6198
+ok3_1z_sep_6_pulled_0_0_c700_0,dev,ok3_1z_sep,6,pulled,0,0,c700,0,FAULT,guard 4 (G4 drift),600,4.640,-42.88/+0.00/+0.00,787/0/0,16103
+ok3_1z_sep_6_pulled_0_0_last100_0,dev,ok3_1z_sep,6,pulled,0,0,last100,0,FAULT,guard 4 (G4 drift),600,7.443,-6.12/+0.00/+0.00,1172/0/0,26194
+ok3_1z_sep_6_dead_0_0_start_1,dev,ok3_1z_sep,6,dead,0,0,start,1,FAULT,guard 1 (G1 heating failed),2158,0.600,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_6_dead_0_0_c300_1,dev,ok3_1z_sep,6,dead,0,0,c300,1,FAULT,guard 1 (G1 heating failed),1195,2.054,-inf/+0.00/+0.00,300/0/0,6198
+ok3_1z_sep_6_dead_0_0_c700_1,dev,ok3_1z_sep,6,dead,0,0,c700,1,FAULT,guard 1 (G1 heating failed),972,4.743,-52.22/+0.00/+0.00,700/0/0,16103
+ok3_1z_sep_6_dead_0_0_last100_1,dev,ok3_1z_sep,6,dead,0,0,last100,1,FAULT,guard 1 (G1 heating failed),857,7.514,-8.55/+0.00/+0.00,1113/0/0,26194
+ok3_1z_sep_04_detached_0_0_start_0,dev,ok3_1z_sep,04,detached,0,0,start,0,FAULT,guard 1 (G1 heating failed),15419,4.283,+11.99/+0.00/+0.00,1465/0/0,1
+ok3_1z_sep_04_detached_0_0_c300_0,dev,ok3_1z_sep,04,detached,0,0,c300,0,FAULT,guard 4 (G4 drift),711,3.651,-48.90/+0.00/+0.00,437/0/0,12433
+ok3_1z_sep_04_detached_0_0_c700_0,dev,ok3_1z_sep,04,detached,0,0,c700,0,FAULT,guard 4 (G4 drift),621,6.363,-15.13/+0.00/+0.00,790/0/0,22286
+ok3_1z_sep_04_detached_0_0_last100_0,dev,ok3_1z_sep,04,detached,0,0,last100,0,FAULT,guard 4 (G4 drift),609,8.129,-2.54/+0.00/+0.00,1029/0/0,28655
+ok3_1z_sep_04_frozen_0_0_start_0,dev,ok3_1z_sep,04,frozen,0,0,start,0,FAULT,guard 8 (G8 frozen),601,0.167,-inf/+0.00/+0.00,80/0/0,1
+ok3_1z_sep_04_frozen_0_0_c300_0,dev,ok3_1z_sep,04,frozen,0,0,c300,0,FAULT,guard 8 (G8 frozen),600,3.620,-inf/+0.00/+0.00,366/0/0,12433
+ok3_1z_sep_04_frozen_0_0_c700_0,dev,ok3_1z_sep,04,frozen,0,0,c700,0,FAULT,guard 8 (G8 frozen),601,6.357,-17.38/+0.00/+0.00,755/0/0,22286
+ok3_1z_sep_04_frozen_0_0_last100_0,dev,ok3_1z_sep,04,frozen,0,0,last100,0,FAULT,guard 8 (G8 frozen),601,8.127,-3.79/+0.00/+0.00,995/0/0,28655
+ok3_1z_sep_04_pulled_0_0_start_0,dev,ok3_1z_sep,04,pulled,0,0,start,0,FAULT,guard 102 (S2 over setpoint),1409,0.392,-inf/+0.00/+0.00,209/0/0,1
+ok3_1z_sep_04_pulled_0_0_c300_0,dev,ok3_1z_sep,04,pulled,0,0,c300,0,FAULT,guard 102 (S2 over setpoint),591,3.618,-51.37/+0.00/+0.00,420/0/0,12433
+ok3_1z_sep_04_pulled_0_0_c700_0,dev,ok3_1z_sep,04,pulled,0,0,c700,0,FAULT,guard 4 (G4 drift),600,6.357,-15.32/+0.00/+0.00,787/0/0,22286
+ok3_1z_sep_04_pulled_0_0_last100_0,dev,ok3_1z_sep,04,pulled,0,0,last100,0,FAULT,guard 4 (G4 drift),600,8.126,-2.59/+0.00/+0.00,1028/0/0,28655
+ok3_1z_sep_04_dead_0_0_start_1,dev,ok3_1z_sep,04,dead,0,0,start,1,FAULT,guard 1 (G1 heating failed),2696,0.749,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_04_dead_0_0_c300_1,dev,ok3_1z_sep,04,dead,0,0,c300,1,FAULT,guard 1 (G1 heating failed),1180,3.781,-inf/+0.00/+0.00,300/0/0,12433
+ok3_1z_sep_04_dead_0_0_c700_1,dev,ok3_1z_sep,04,dead,0,0,c700,1,FAULT,guard 1 (G1 heating failed),975,6.461,-20.58/+0.00/+0.00,700/0/0,22286
+ok3_1z_sep_04_dead_0_0_last100_1,dev,ok3_1z_sep,04,dead,0,0,last100,1,FAULT,guard 1 (G1 heating failed),846,8.195,-5.04/+0.00/+0.00,957/0/0,28655
+large_1z_sep_6_detached_0_0_start_0,fixed,large_1z_sep,6,detached,0,0,start,0,FAULT,guard 1 (G1 heating failed),8322,2.312,-43.30/+0.00/+0.00,775/0/0,1
+large_1z_sep_6_detached_0_0_c300_0,fixed,large_1z_sep,6,detached,0,0,c300,0,FAULT,guard 4 (G4 drift),721,2.362,-inf/+0.00/+0.00,378/0/0,7784
+large_1z_sep_6_detached_0_0_c700_0,fixed,large_1z_sep,6,detached,0,0,c700,0,FAULT,guard 4 (G4 drift),721,6.535,-46.40/+0.00/+0.00,755/0/0,22804
+large_1z_sep_6_detached_0_0_last100_0,fixed,large_1z_sep,6,detached,0,0,last100,0,FAULT,guard 4 (G4 drift),721,11.878,-6.72/+0.00/+0.00,1152/0/0,42041
+large_1z_sep_6_frozen_0_0_start_0,fixed,large_1z_sep,6,frozen,0,0,start,0,FAULT,guard 8 (G8 frozen),601,0.167,-inf/+0.00/+0.00,68/0/0,1
+large_1z_sep_6_frozen_0_0_c300_0,fixed,large_1z_sep,6,frozen,0,0,c300,0,FAULT,guard 8 (G8 frozen),601,2.329,-inf/+0.00/+0.00,368/0/0,7784
+large_1z_sep_6_frozen_0_0_c700_0,fixed,large_1z_sep,6,frozen,0,0,c700,0,FAULT,guard 8 (G8 frozen),601,6.501,-46.34/+0.00/+0.00,755/0/0,22804
+large_1z_sep_6_frozen_0_0_last100_0,fixed,large_1z_sep,6,frozen,0,0,last100,0,FAULT,guard 1 (G1 heating failed),311,11.764,-7.63/+0.00/+0.00,1139/0/0,42041
+large_1z_sep_6_pulled_0_0_start_0,fixed,large_1z_sep,6,pulled,0,0,start,0,FAULT,guard 1 (G1 heating failed),1052,0.292,-inf/+0.00/+0.00,151/0/0,1
+large_1z_sep_6_pulled_0_0_c300_0,fixed,large_1z_sep,6,pulled,0,0,c300,0,FAULT,guard 102 (S2 over setpoint),545,2.314,-inf/+0.00/+0.00,374/0/0,7784
+large_1z_sep_6_pulled_0_0_c700_0,fixed,large_1z_sep,6,pulled,0,0,c700,0,FAULT,guard 4 (G4 drift),600,6.501,-45.85/+0.00/+0.00,758/0/0,22804
+large_1z_sep_6_pulled_0_0_last100_0,fixed,large_1z_sep,6,pulled,0,0,last100,0,FAULT,guard 1 (G1 heating failed),311,11.764,-7.63/+0.00/+0.00,1139/0/0,42041
+large_1z_sep_6_dead_0_0_start_1,fixed,large_1z_sep,6,dead,0,0,start,1,FAULT,guard 1 (G1 heating failed),1070,0.297,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_6_dead_0_0_c300_1,fixed,large_1z_sep,6,dead,0,0,c300,1,FAULT,guard 1 (G1 heating failed),864,2.402,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_sep_6_dead_0_0_c700_1,fixed,large_1z_sep,6,dead,0,0,c700,1,FAULT,guard 1 (G1 heating failed),814,6.561,-53.16/+0.00/+0.00,702/0/0,22804
+large_1z_sep_6_dead_0_0_last100_1,fixed,large_1z_sep,6,dead,0,0,last100,1,FAULT,guard 1 (G1 heating failed),784,11.896,-8.52/+0.00/+0.00,1114/0/0,42041
+large_1z_sep_04_detached_0_0_start_0,fixed,large_1z_sep,04,detached,0,0,start,0,FAULT,guard 1 (G1 heating failed),2559,0.711,-inf/+0.00/+0.00,220/0/0,1
+large_1z_sep_04_detached_0_0_c300_0,fixed,large_1z_sep,04,detached,0,0,c300,0,FAULT,guard 4 (G4 drift),721,4.037,-inf/+0.00/+0.00,377/0/0,13812
+large_1z_sep_04_detached_0_0_c700_0,fixed,large_1z_sep,04,detached,0,0,c700,0,FAULT,guard 4 (G4 drift),721,8.198,-16.61/+0.00/+0.00,763/0/0,28793
+large_1z_sep_04_detached_0_0_last100_0,fixed,large_1z_sep,04,detached,0,0,last100,0,FAULT,guard 4 (G4 drift),721,11.353,-3.70/+0.00/+0.00,998/0/0,40149
+large_1z_sep_04_frozen_0_0_start_0,fixed,large_1z_sep,04,frozen,0,0,start,0,FAULT,guard 8 (G8 frozen),601,0.167,-inf/+0.00/+0.00,35/0/0,1
+large_1z_sep_04_frozen_0_0_c300_0,fixed,large_1z_sep,04,frozen,0,0,c300,0,FAULT,guard 8 (G8 frozen),601,4.004,-inf/+0.00/+0.00,372/0/0,13812
+large_1z_sep_04_frozen_0_0_c700_0,fixed,large_1z_sep,04,frozen,0,0,c700,0,FAULT,guard 8 (G8 frozen),601,8.165,-16.77/+0.00/+0.00,760/0/0,28793
+large_1z_sep_04_frozen_0_0_last100_0,fixed,large_1z_sep,04,frozen,0,0,last100,0,FAULT,guard 8 (G8 frozen),601,11.319,-3.45/+0.00/+0.00,1002/0/0,40149
+large_1z_sep_04_pulled_0_0_start_0,fixed,large_1z_sep,04,pulled,0,0,start,0,FAULT,guard 102 (S2 over setpoint),1762,0.490,-inf/+0.00/+0.00,164/0/0,1
+large_1z_sep_04_pulled_0_0_c300_0,fixed,large_1z_sep,04,pulled,0,0,c300,0,FAULT,guard 4 (G4 drift),600,4.003,-inf/+0.00/+0.00,378/0/0,13812
+large_1z_sep_04_pulled_0_0_c700_0,fixed,large_1z_sep,04,pulled,0,0,c700,0,FAULT,guard 4 (G4 drift),600,8.165,-16.47/+0.00/+0.00,764/0/0,28793
+large_1z_sep_04_pulled_0_0_last100_0,fixed,large_1z_sep,04,pulled,0,0,last100,0,FAULT,guard 4 (G4 drift),600,11.319,-3.45/+0.00/+0.00,1002/0/0,40149
+large_1z_sep_04_dead_0_0_start_1,fixed,large_1z_sep,04,dead,0,0,start,1,FAULT,guard 1 (G1 heating failed),2329,0.647,-inf/+0.00/+0.00,20/0/0,1
+large_1z_sep_04_dead_0_0_c300_1,fixed,large_1z_sep,04,dead,0,0,c300,1,FAULT,guard 1 (G1 heating failed),856,4.074,-inf/+0.00/+0.00,304/0/0,13812
+large_1z_sep_04_dead_0_0_c700_1,fixed,large_1z_sep,04,dead,0,0,c700,1,FAULT,guard 1 (G1 heating failed),812,8.224,-20.74/+0.00/+0.00,702/0/0,28793
+large_1z_sep_04_dead_0_0_last100_1,fixed,large_1z_sep,04,dead,0,0,last100,1,FAULT,guard 1 (G1 heating failed),791,11.372,-5.28/+0.00/+0.00,958/0/0,40149
+large_1z_same_6_detached_0_0_start_0,fixed,large_1z_same,6,detached,0,0,start,0,FAULT,guard 1 (G1 heating failed),8322,2.312,-43.30/+0.00/+0.00,775/0/0,1
+large_1z_same_6_detached_0_0_c300_0,fixed,large_1z_same,6,detached,0,0,c300,0,FAULT,guard 4 (G4 drift),721,2.362,-inf/+0.00/+0.00,378/0/0,7784
+large_1z_same_6_detached_0_0_c700_0,fixed,large_1z_same,6,detached,0,0,c700,0,FAULT,guard 4 (G4 drift),721,6.535,-46.40/+0.00/+0.00,755/0/0,22804
+large_1z_same_6_detached_0_0_last100_0,fixed,large_1z_same,6,detached,0,0,last100,0,FAULT,guard 4 (G4 drift),721,11.878,-6.72/+0.00/+0.00,1152/0/0,42041
+large_1z_same_6_frozen_0_0_start_0,fixed,large_1z_same,6,frozen,0,0,start,0,FAULT,guard 8 (G8 frozen),601,0.167,-inf/+0.00/+0.00,68/0/0,1
+large_1z_same_6_frozen_0_0_c300_0,fixed,large_1z_same,6,frozen,0,0,c300,0,FAULT,guard 8 (G8 frozen),601,2.329,-inf/+0.00/+0.00,368/0/0,7784
+large_1z_same_6_frozen_0_0_c700_0,fixed,large_1z_same,6,frozen,0,0,c700,0,FAULT,guard 8 (G8 frozen),601,6.501,-46.34/+0.00/+0.00,755/0/0,22804
+large_1z_same_6_frozen_0_0_last100_0,fixed,large_1z_same,6,frozen,0,0,last100,0,FAULT,guard 1 (G1 heating failed),311,11.764,-7.63/+0.00/+0.00,1139/0/0,42041
+large_1z_same_6_pulled_0_0_start_0,fixed,large_1z_same,6,pulled,0,0,start,0,FAULT,guard 1 (G1 heating failed),1052,0.292,-inf/+0.00/+0.00,151/0/0,1
+large_1z_same_6_pulled_0_0_c300_0,fixed,large_1z_same,6,pulled,0,0,c300,0,FAULT,guard 4 (G4 drift),600,2.329,-inf/+0.00/+0.00,379/0/0,7784
+large_1z_same_6_pulled_0_0_c700_0,fixed,large_1z_same,6,pulled,0,0,c700,0,FAULT,guard 4 (G4 drift),600,6.501,-45.85/+0.00/+0.00,758/0/0,22804
+large_1z_same_6_pulled_0_0_last100_0,fixed,large_1z_same,6,pulled,0,0,last100,0,FAULT,guard 1 (G1 heating failed),311,11.764,-7.63/+0.00/+0.00,1139/0/0,42041
+large_1z_same_6_dead_0_0_start_1,fixed,large_1z_same,6,dead,0,0,start,1,FAULT,guard 1 (G1 heating failed),1070,0.297,-inf/+0.00/+0.00,20/0/0,1
+large_1z_same_6_dead_0_0_c300_1,fixed,large_1z_same,6,dead,0,0,c300,1,FAULT,guard 1 (G1 heating failed),864,2.402,-inf/+0.00/+0.00,303/0/0,7784
+large_1z_same_6_dead_0_0_c700_1,fixed,large_1z_same,6,dead,0,0,c700,1,FAULT,guard 1 (G1 heating failed),814,6.561,-53.16/+0.00/+0.00,702/0/0,22804
+large_1z_same_6_dead_0_0_last100_1,fixed,large_1z_same,6,dead,0,0,last100,1,FAULT,guard 1 (G1 heating failed),784,11.896,-8.52/+0.00/+0.00,1114/0/0,42041
+large_1z_same_04_detached_0_0_start_0,fixed,large_1z_same,04,detached,0,0,start,0,FAULT,guard 1 (G1 heating failed),2559,0.711,-inf/+0.00/+0.00,220/0/0,1
+large_1z_same_04_detached_0_0_c300_0,fixed,large_1z_same,04,detached,0,0,c300,0,FAULT,guard 4 (G4 drift),721,4.037,-inf/+0.00/+0.00,377/0/0,13812
+large_1z_same_04_detached_0_0_c700_0,fixed,large_1z_same,04,detached,0,0,c700,0,FAULT,guard 4 (G4 drift),721,8.198,-16.61/+0.00/+0.00,763/0/0,28793
+large_1z_same_04_detached_0_0_last100_0,fixed,large_1z_same,04,detached,0,0,last100,0,FAULT,guard 4 (G4 drift),721,11.353,-3.70/+0.00/+0.00,998/0/0,40149
+large_1z_same_04_frozen_0_0_start_0,fixed,large_1z_same,04,frozen,0,0,start,0,FAULT,guard 8 (G8 frozen),601,0.167,-inf/+0.00/+0.00,35/0/0,1
+large_1z_same_04_frozen_0_0_c300_0,fixed,large_1z_same,04,frozen,0,0,c300,0,FAULT,guard 8 (G8 frozen),601,4.004,-inf/+0.00/+0.00,372/0/0,13812
+large_1z_same_04_frozen_0_0_c700_0,fixed,large_1z_same,04,frozen,0,0,c700,0,FAULT,guard 8 (G8 frozen),601,8.165,-16.77/+0.00/+0.00,760/0/0,28793
+large_1z_same_04_frozen_0_0_last100_0,fixed,large_1z_same,04,frozen,0,0,last100,0,FAULT,guard 8 (G8 frozen),601,11.319,-3.45/+0.00/+0.00,1002/0/0,40149
+large_1z_same_04_pulled_0_0_start_0,fixed,large_1z_same,04,pulled,0,0,start,0,FAULT,guard 1 (G1 heating failed),2283,0.634,-inf/+0.00/+0.00,218/0/0,1
+large_1z_same_04_pulled_0_0_c300_0,fixed,large_1z_same,04,pulled,0,0,c300,0,FAULT,guard 4 (G4 drift),600,4.003,-inf/+0.00/+0.00,378/0/0,13812
+large_1z_same_04_pulled_0_0_c700_0,fixed,large_1z_same,04,pulled,0,0,c700,0,FAULT,guard 4 (G4 drift),600,8.165,-16.47/+0.00/+0.00,764/0/0,28793
+large_1z_same_04_pulled_0_0_last100_0,fixed,large_1z_same,04,pulled,0,0,last100,0,FAULT,guard 4 (G4 drift),600,11.319,-3.45/+0.00/+0.00,1002/0/0,40149
+large_1z_same_04_dead_0_0_start_1,fixed,large_1z_same,04,dead,0,0,start,1,FAULT,guard 1 (G1 heating failed),2329,0.647,-inf/+0.00/+0.00,20/0/0,1
+large_1z_same_04_dead_0_0_c300_1,fixed,large_1z_same,04,dead,0,0,c300,1,FAULT,guard 1 (G1 heating failed),856,4.074,-inf/+0.00/+0.00,304/0/0,13812
+large_1z_same_04_dead_0_0_c700_1,fixed,large_1z_same,04,dead,0,0,c700,1,FAULT,guard 1 (G1 heating failed),812,8.224,-20.74/+0.00/+0.00,702/0/0,28793
+large_1z_same_04_dead_0_0_last100_1,fixed,large_1z_same,04,dead,0,0,last100,1,FAULT,guard 1 (G1 heating failed),791,11.372,-5.28/+0.00/+0.00,958/0/0,40149
+ok3_1z_sep_6_detached_0_0_start_0,fixed,ok3_1z_sep,6,detached,0,0,start,0,FAULT,guard 1 (G1 heating failed),11784,3.274,+9.78/+0.00/+0.00,1429/0/0,1
+ok3_1z_sep_6_detached_0_0_c300_0,fixed,ok3_1z_sep,6,detached,0,0,c300,0,FAULT,guard 4 (G4 drift),712,1.919,-109.78/+0.00/+0.00,435/0/0,6198
+ok3_1z_sep_6_detached_0_0_c700_0,fixed,ok3_1z_sep,6,detached,0,0,c700,0,FAULT,guard 4 (G4 drift),621,4.646,-42.50/+0.00/+0.00,790/0/0,16103
+ok3_1z_sep_6_detached_0_0_last100_0,fixed,ok3_1z_sep,6,detached,0,0,last100,0,FAULT,guard 4 (G4 drift),606,7.444,-6.08/+0.00/+0.00,1173/0/0,26194
+ok3_1z_sep_6_frozen_0_0_start_0,fixed,ok3_1z_sep,6,frozen,0,0,start,0,FAULT,guard 8 (G8 frozen),601,0.167,-inf/+0.00/+0.00,161/0/0,1
+ok3_1z_sep_6_frozen_0_0_c300_0,fixed,ok3_1z_sep,6,frozen,0,0,c300,0,FAULT,guard 8 (G8 frozen),600,1.888,-inf/+0.00/+0.00,364/0/0,6198
+ok3_1z_sep_6_frozen_0_0_c700_0,fixed,ok3_1z_sep,6,frozen,0,0,c700,0,FAULT,guard 8 (G8 frozen),600,4.640,-46.78/+0.00/+0.00,755/0/0,16103
+ok3_1z_sep_6_frozen_0_0_last100_0,fixed,ok3_1z_sep,6,frozen,0,0,last100,0,FAULT,guard 8 (G8 frozen),601,7.443,-7.19/+0.00/+0.00,1144/0/0,26194
+ok3_1z_sep_6_pulled_0_0_start_0,fixed,ok3_1z_sep,6,pulled,0,0,start,0,FAULT,guard 102 (S2 over setpoint),993,0.276,-inf/+0.00/+0.00,216/0/0,1
+ok3_1z_sep_6_pulled_0_0_c300_0,fixed,ok3_1z_sep,6,pulled,0,0,c300,0,FAULT,guard 102 (S2 over setpoint),587,1.885,-114.76/+0.00/+0.00,418/0/0,6198
+ok3_1z_sep_6_pulled_0_0_c700_0,fixed,ok3_1z_sep,6,pulled,0,0,c700,0,FAULT,guard 4 (G4 drift),600,4.640,-42.88/+0.00/+0.00,787/0/0,16103
+ok3_1z_sep_6_pulled_0_0_last100_0,fixed,ok3_1z_sep,6,pulled,0,0,last100,0,FAULT,guard 4 (G4 drift),600,7.443,-6.12/+0.00/+0.00,1172/0/0,26194
+ok3_1z_sep_6_dead_0_0_start_1,fixed,ok3_1z_sep,6,dead,0,0,start,1,FAULT,guard 1 (G1 heating failed),2158,0.600,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_6_dead_0_0_c300_1,fixed,ok3_1z_sep,6,dead,0,0,c300,1,FAULT,guard 1 (G1 heating failed),1195,2.054,-inf/+0.00/+0.00,300/0/0,6198
+ok3_1z_sep_6_dead_0_0_c700_1,fixed,ok3_1z_sep,6,dead,0,0,c700,1,FAULT,guard 1 (G1 heating failed),972,4.743,-52.22/+0.00/+0.00,700/0/0,16103
+ok3_1z_sep_6_dead_0_0_last100_1,fixed,ok3_1z_sep,6,dead,0,0,last100,1,FAULT,guard 1 (G1 heating failed),857,7.514,-8.55/+0.00/+0.00,1113/0/0,26194
+ok3_1z_sep_04_detached_0_0_start_0,fixed,ok3_1z_sep,04,detached,0,0,start,0,FAULT,guard 1 (G1 heating failed),15419,4.283,+11.99/+0.00/+0.00,1465/0/0,1
+ok3_1z_sep_04_detached_0_0_c300_0,fixed,ok3_1z_sep,04,detached,0,0,c300,0,FAULT,guard 4 (G4 drift),711,3.651,-48.90/+0.00/+0.00,437/0/0,12433
+ok3_1z_sep_04_detached_0_0_c700_0,fixed,ok3_1z_sep,04,detached,0,0,c700,0,FAULT,guard 4 (G4 drift),621,6.363,-15.13/+0.00/+0.00,790/0/0,22286
+ok3_1z_sep_04_detached_0_0_last100_0,fixed,ok3_1z_sep,04,detached,0,0,last100,0,FAULT,guard 4 (G4 drift),609,8.129,-2.54/+0.00/+0.00,1029/0/0,28655
+ok3_1z_sep_04_frozen_0_0_start_0,fixed,ok3_1z_sep,04,frozen,0,0,start,0,FAULT,guard 8 (G8 frozen),601,0.167,-inf/+0.00/+0.00,80/0/0,1
+ok3_1z_sep_04_frozen_0_0_c300_0,fixed,ok3_1z_sep,04,frozen,0,0,c300,0,FAULT,guard 8 (G8 frozen),600,3.620,-inf/+0.00/+0.00,366/0/0,12433
+ok3_1z_sep_04_frozen_0_0_c700_0,fixed,ok3_1z_sep,04,frozen,0,0,c700,0,FAULT,guard 8 (G8 frozen),601,6.357,-17.38/+0.00/+0.00,755/0/0,22286
+ok3_1z_sep_04_frozen_0_0_last100_0,fixed,ok3_1z_sep,04,frozen,0,0,last100,0,FAULT,guard 8 (G8 frozen),601,8.127,-3.79/+0.00/+0.00,995/0/0,28655
+ok3_1z_sep_04_pulled_0_0_start_0,fixed,ok3_1z_sep,04,pulled,0,0,start,0,FAULT,guard 102 (S2 over setpoint),1409,0.392,-inf/+0.00/+0.00,209/0/0,1
+ok3_1z_sep_04_pulled_0_0_c300_0,fixed,ok3_1z_sep,04,pulled,0,0,c300,0,FAULT,guard 102 (S2 over setpoint),591,3.618,-51.37/+0.00/+0.00,420/0/0,12433
+ok3_1z_sep_04_pulled_0_0_c700_0,fixed,ok3_1z_sep,04,pulled,0,0,c700,0,FAULT,guard 4 (G4 drift),600,6.357,-15.32/+0.00/+0.00,787/0/0,22286
+ok3_1z_sep_04_pulled_0_0_last100_0,fixed,ok3_1z_sep,04,pulled,0,0,last100,0,FAULT,guard 4 (G4 drift),600,8.126,-2.59/+0.00/+0.00,1028/0/0,28655
+ok3_1z_sep_04_dead_0_0_start_1,fixed,ok3_1z_sep,04,dead,0,0,start,1,FAULT,guard 1 (G1 heating failed),2696,0.749,-inf/+0.00/+0.00,23/0/0,1
+ok3_1z_sep_04_dead_0_0_c300_1,fixed,ok3_1z_sep,04,dead,0,0,c300,1,FAULT,guard 1 (G1 heating failed),1180,3.781,-inf/+0.00/+0.00,300/0/0,12433
+ok3_1z_sep_04_dead_0_0_c700_1,fixed,ok3_1z_sep,04,dead,0,0,c700,1,FAULT,guard 1 (G1 heating failed),975,6.461,-20.58/+0.00/+0.00,700/0/0,22286
+ok3_1z_sep_04_dead_0_0_last100_1,fixed,ok3_1z_sep,04,dead,0,0,last100,1,FAULT,guard 1 (G1 heating failed),846,8.195,-5.04/+0.00/+0.00,957/0/0,28655

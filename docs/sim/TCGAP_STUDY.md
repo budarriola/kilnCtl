@@ -1,4 +1,4 @@
-# TCGAP: what a momentary thermocouple dropout does to a firing (host simulation, 2026-12-27)
+# TCGAP (built 2026-12-27, section 5): what a momentary thermocouple dropout does to a firing (host simulation, 2026-12-27)
 
 Host simulation only (`sim_realexec`: the real profile executor, guards, ride-through and `tc_reading_hold.c`, one tick per simulated second; no kiln, board or device was touched). Base: origin/dev `b155c9cc5`. Every number is a sim measurement. The remedies exist only as scratch patch text (`data/tcgap/tcgap_proto.patch.txt`, switch `TG_MODE`, default 0 = today); no shipped source changed (the patch was reverted with `git apply -R`). Data, runners, tables: `docs/sim/data/tcgap/`.
 
@@ -158,6 +158,155 @@ Build rule B, and rule F; do not build G; keep A, D, E out.
 - INTEGRAL (resume after a pause): not closed. The cause class is the same (a reseed or zeroed integral after a stop), the code is not (`exec_resume` zeroes the integral). `RX_KEEP_I=1` (keep the integral over a pause) on 15 pause-only rows (ownerkiln2, ownerkiln3, large cones 04 and 6, small; pause 60, 120, 300 s at the last 100 C; `rows/pauseonly_keepI.csv`): ownerkiln2 cone 6: +2.4 to +2.5 h becomes +0.1 to +0.6 h, small cone 04: +2.0 / +5.7 / +6.4 h becomes -0.03 / +5.9 / +0.5 h, large cone 6 mixed (+0.2 to +0.4 cone on one zone at 60 and 120 s), ownerkiln3 cone 6 stays 4.5 cones short or faults. That matches PAUSEG4 round 2; a bounded keep (pauses up to 300 s) is the candidate and needs its own row.
 - Also relevant for the LEADBACK work in `C:/wt/leadb3_pa9mco` (read, not run): its deferral of the end verdict would let a sagged kiln finish later instead of short, but the sag itself (integral loss at the return) is upstream of it; both are needed on a power-limited kiln, and B is independent of that design (it does not touch the back-off).
 
+## 5. Built (2026-12-27, host simulation, not kiln-verified)
+
+Rules B and F are in the executor, with two extensions (a neighbour shield and a larger rule B limit) and a change to the PID seed. Files: `profile_executor_ridethru.c` (rule B keep path, rule F hold, the shield), `profile_executor_relay_io.c` (guard 6/7 escalation tries the hold after ride-through entry fails), `profile_executor_pid_tick.c` (the shield), `profile_executor_status.c` and `profile_executor_config_reload.c` and `profile_executor_feedforward.c` (a pause, gain change or reseed during a gap forgets the frozen state), `pid.c`. Status field `ridethru` is 3 while a zone holds its own duty; the dashboard text for 3 reads "thermocouple failed; no other thermocouple works, holding its own heat for a short time". `profile_exec_status_t` stays 1808 B.
+
+Rules as built:
+- Rule B: a zone returning from a gap whose age is at most 3600 s (repeated gaps add up; 1 s of normal running repays 1 s) resumes with the PID state it had when the gap began; only the derivative is re-based. It is not kept when the reading returns more than the 75 C recovery band from the working neighbours (median), when a pause, a gain, model or mode change or a reseed happened during the gap (all call `ridethru_gap_forget`), or in PID mode other than the normal PID. A setpoint move, a segment change or a plan edit during the gap does not drop it: the PID resumes against the real error of the live reading (section 6.5).
+- Neighbour shield (knee cause): while a zone's reading is invalid before entry, while it is in a gap rule B covers, and for 3 ticks after the return, the neighbours are not re-seeded by `ff_membership_changed`. Without it the working mid zone's integral fell 134,401 to 99,505 at the start of the gap (a bumpless re-seed when the dropped zone left the coupled solve), the back-off then drifted -18 to -21 C, and the bottom or top zone at the plan knee sagged. A longer gap, a forget or a latched zone re-seeds as before.
+- Rule F: a zone with no other working thermocouple holds the mean of its own PID duty (time constant 180 s, never above what it used) for 100 s (30 s when its thermocouple is the safety board's), zero when the setpoint falls or the zone was above the setpoint; then guard 6/7 runs as before. Pico guards are unchanged.
+- Limit sweep (96 rows each, last 100 C, gaps 300 to 5400 s, single zones, ownerkiln3, ownerkiln2, large, small; against today's re-seed): limit 600 s: 3 better, 91 same, 2 worse (ownerkiln3 cone 6 zone 0, 900 and 1200 s: finished short became a fault); 1800 s, 3600 s and no limit: 7 better, 89 same, 0 worse. 3600 s is built, the smallest limit that is as good as no limit. No gradual change past it was needed. 
+
+Gate against origin/dev (0d1f33e8b), final build:
+
+| Check | Result |
+|---|---|
+| healthy rows (13) | bit-identical |
+| grid, 385 rows | better 63, same 303, worse 6 (see below) |
+| rows newly over +0.35 cone | 4: ok3_6_hold_30_600_1 (a fault in both, repeated gaps), large_6_last100_120_0_0 and _2 (large plant noise band), large_1z_sep_6_last100_60_600_0 (a repeated gap that today faults) |
+| long set (75 rows) | 28 differ, none worse (ok3_6 zone 0 300 and 900 s: fault to finished) |
+| pause set (55 rows) | 14 differ, none worse (large one-zone: fault to finished) |
+| fault set (144 real-fault rows) | 2 ended firings lost (ok3_6_last100_open60_weld, zones 0 and 1: today a guard 1 / finish-short end caused by the sag, new: finished at the plan cones with the stuck element); 21 later, 14 by more than 120 s |
+| the worse rows | small_04_last100_60_600_0 (finished 4.6 cones short today, guard 4 drift fault now; zones 1 and 2 swap the other way), the other small and large_1z repeated rows are the same pairs |
+
+Known costs (accepted by the owner's rulings): rule F finds a real fault later on a one-zone kiln: dead element 633 to 790 s, weld in a gap 166 to 376 s later at +14 to +19 C (small_04 +20 C), a permanent open about 100 s later; the two ownerkiln2 rows (+0.36 and +0.44 cone: an end rule flips, the PID is right); large-plant rows inside its noise band; the two flicker rows. ownerkiln2 three-zone dead-element rows are also later (ok2_6_last100_open60_dead and open20_dead, +159 and +199 s, +0 C, guard 4 instead of guard 1).
+
+PID seed clip (`pid.c`, the back-off review): `pid_seed_bumpless` and `pid_rescale_integral_for_new_ki` limited the raw integral to 1e5; with ki 1.07e-6 the I term could be at most 0.107 where 0.354 was needed. They now limit ki x integral to the output range (|ki x integral| <= 1; rescaling keeps ki x integral; ki = 0 leaves the integral 0 and rescale untouched; a float-range backstop 1e12 for a practically zero ki). Rows (ownerkiln2 cone 10, last 100 C, 60 s drop of zone 0): today 33.695 h, clip alone 32.976 h, rule B and shield alone 32.972 h, both 32.972 h (no dropout 32.972 h). ownerkiln3 cone 10 at 100 percent ends short at -7.9 cones in this harness without any dropout and with every variant (identical rows), so the back-off review's rows could not be reproduced here. Healthy rows: bit-identical with the clip (13 of 13); with a drop, 16 grid rows move against rule B alone, all repeated-gap rows of ownerkiln2 and ownerkiln3 (two ownerkiln2 cone 10 faults become finished firings, the rest finish 1 to 2 h earlier or equal), none over +0.35 cone.
+
+Open measurements: cool-down dropouts (an invented 100 C/h cool to 700 C on ownerkiln2 and ownerkiln3 is identical to today for single-zone gaps; all-zone gaps of 30 to 300 s fault today and finish now), two zones and all zones (all zones: 30 s finishes, 60 s and longer fault at guard 7), ownerkiln3 as a one-zone kiln (finishes up to 90 s), a large one-zone plant at cone 10 (finishes to 90 s with an independent safety thermocouple, 30 s when the safety thermocouple is the zone's). The small-plant row that ended in Pico S2 (guard 102) came with a hold that ended 0.15 h earlier than today; it follows the shifted hold end of an invented cooling profile, not the dropout rules directly (not conclusively traced).
+
+## 6. Review fixes (TCGAP-BF, 2026-12-27, host simulation, not kiln-verified)
+
+Review of the built rules (`tcgap_review.md`, two HIGH findings) and the rulings on it. Rows are `sim_realexec` runs; a dev row needs this branch's `sim_realexec.c` (it carries the switches `RX_OPEN_PERIOD_S`, `RX_ALSO`, `RX_OPEN_ZONES`), so build dev with that one file copied over. Row data: `data/tcgap/rows/review_*.csv` (small CSVs), runners `tg_run.py`, `tg_flick.py`, gate `tg_gate.py`, `tg_cmp.py`.
+
+### 6.1 H1: a flickering contact must not hide a dead element
+
+Cause: every return from a rule F hold reset all guard windows, and rule F may repeat without a limit, so on a one-zone kiln whose contact opens every 600 s or more often guards 1 and 4 never completed (a reviewed row ran 10 h at full heat and "finished" 8.5 cones short). Fix: after a hold (the return, and the used-up hold) `thermal_guard_reset_keep_drift` keeps guard 4's clocks (idle and at-setpoint clocks, the in-band answer, the below-band and fall-tail trackers) and clears everything else.
+
+Test grid (`tg_flick.py`): one-zone kilns `large_1z_sep` (own safety thermocouple), `large_1z_same` (the zone reads the safety board's), `ok3_1z_sep` (ownerkiln3 as one zone), cone 6 and for two of them cone 04; contact open 15, 60 and 95 s, every 200, 600 and 900 s; no dead element, and a dead element from the start, at 300 C, at 700 C (ramp) and at the plan peak minus 100 C. 315 rows per tree.
+
+| result | dev | fixed |
+|---|---|---|
+| dead-element rows (216 over the 6 kiln and cone combinations) that end the firing by a guard | 216 of 216 | 216 of 216 |
+| ... by which guard | guard 7 at +17 s (24 of 36 per kiln: any gap of 60 s or more faults at once), else guard 1 / 3 | guard 4 or guard 1 (or Pico S5 for the safety-board zone), guard 3 for a weld |
+| longest time to the end | +1075 s (from start, cone 6) to +2711 s | +2135 s (large, cone 6), +2517 s (ok3), +3820 s and +5217 s (cone 04 and ok3, element dead from a cold start, no heat at risk) |
+| healthy flicker rows (contact flickers, element fine) that finish | 6 of 18 per kiln (the 15 s rows) | 18 of 18 |
+| worst cone of a finished healthy flicker row | 0.06 to 0.24 | 0.20 to 0.71 (large, cone 6: 60 s every 200 s ends -0.71 cone short; dev faults there) |
+
+`large_1z_sep`, cone 6, element dead from the plan peak minus 100 C, time to the guard: 15 s rows guard 1 at +784 to +787 s (any period); 60 s: guard 4 at +1376 (every 200 s), +905 (600), guard 1 +784 (900); 95 s: guard 4 +1535, +933, guard 1 +784. Reviewed rows: 60 s every 600 s, cone 6: guard 4 at +905 s (was "finished" after 37,867 s).
+
+No row of any period stayed undetected, so rule F is not bounded by a count or a total hold time. The rows where the flicker is shorter than the 30 s debounce never entered a hold and are identical to dev.
+
+Other thermocouple faults on the same kilns (`--set single`, 96 rows per tree: detached, frozen, pulled thermocouple and a dead element, injected at the start, 300 C, 700 C and the plan peak minus 100 C): identical to dev in every row (detached guard 4 at +721 s, frozen guard 8 at +601 s, pulled guard 4 at +600 s or guard 1; nothing there enters a hold, the reading stays valid). A detached or frozen thermocouple together with a flicker on the same zone was not run (the harness takes one fault kind per row).
+
+### 6.2 H2: the new seed limit and the negative side
+
+`pid_integral_neg_bound` keeps the old raw limit of 1e5 on the negative side (the -hold floor, a resume seeded at duty 0); the positive side keeps the duty-space bound. Pause-only rows (21 compared, ownerkiln2, ownerkiln3, large, small, 60/120/300 s at the plan peak minus 100 C): identical to dev, 0 differ (the reviewer's 44 of 51 changed). Healthy rows (13): identical. The rows with a pause and a gap (55, 48 compared) change as intended (14 differ, none worse: small_04 pause rows end 0.6 to 2.6 h earlier, ok3 cone 6 pause rows end later but still short: -5.3 to -4.5 cones, large one-zone faults become finished firings).
+
+### 6.3 Gate against dev (same harness, current origin/dev with this branch's `sim_realexec.c`)
+
+| check | result |
+|---|---|
+| healthy rows (13) | bit-identical |
+| grid (385 rows) | better 63, same 303, worse 6 (the same counts as section 5) |
+| rows newly over +0.35 cone | the same 4 as section 5 (`ok3_6_hold_30_600_1`, `large_6_last100_120_0_0` and `_2`, `large_1z_sep_6_last100_60_600_0`) |
+| the 6 worse rows | `ok2_6_hold_60_600_1` and `ok3_6_last100_30_600_1`, `_60_600_1` (finished short today, guard 4 fault now), `large_6_last100_120_0_0` and `_2` (noise band), `small_04_last100_60_600_0` (the section 5 pair) |
+| pause-only (21 compared) | 0 differ |
+| pause with gap (48 compared) | 4 better, 44 same, 0 worse |
+| long gaps (68) | 8 better, 60 same, 0 worse |
+| real faults (144) | 2 ended firings lost (the two `ok3_6_last100_open60_weld` rows of section 5), 23 later (section 5: 21), 16 over the limits (14): the dead element 633 to 774 s later on the one-zone kiln, weld 166 to 376 s later at +14 to +19 C, permanent open about 100 s later |
+
+Re-run after merging origin/dev with LEADBACK (merge tip): the 385-row grid against that dev gives 53 better, 313 same, 6 worse; healthy rows 13, none differ; newly over +0.35 cone: the same 4 rows as above; pause-only 21 rows, none differ. Against the pre-merge result of this branch all 372 compared rows are identical (0 better, 0 worse). The pause-with-gap, long-gap and faults sets and the flicker table were not re-run after the merge.
+
+### 6.4 Replaying the swallowed membership edge: built, measured, left out
+
+The shield swallows the one-tick membership edge when a zone drops out; a gap that later passes 3600 s, latches or is forgotten never re-seeded the neighbours for that start. A replay (remember the edge, re-seed once when the shield ends otherwise, drop it at a kept return) was built and run on 52 long-gap rows (3700, 7200, 100000 s; ownerkiln2, ownerkiln3, large, small): 8 rows differ from no replay, by at most 0.02 cone and 0.06 h, none better in cones. On the repeated 30 and 60 s gaps at cone 04 it cost: `ok3_04_last100_60_600_0` -0.11/+0.12/-0.12 became -0.58/-0.23/-0.32, `ok3_04_last100_30_600_2` third zone -0.34 to -0.48, `ok2_04_last100_*_600` +0.45 h. So the edge is not replayed; the comment in `profile_executor_pid_tick.c` says so and the unit test pins it. The row files of this measurement were in the author's scratch folder, which is gone; the numbers above are as the author recorded them and were not reproduced in the second round (the replay prototype is not in the repository).
+
+### 6.5 Text, tests, what stays open
+
+- A zone in a rule F hold with no other thermocouple shows "No temperature reading. Heat goes on for a short time at its last average and stops if the reading does not come back." on the web page (also when it reads the safety board's thermocouple, which used to show the connector text that says the firing goes on on the other thermocouples). The LCD shows no ride-through text, so nothing changed there.
+- `SAFETY_CASE.md` and section 5: a setpoint move, segment change or plan edit during a gap does not drop the kept PID state (the code never did); a pause, gain, model or mode change, a reseed, or a return more than 75 C from the neighbours does.
+- Tests added: surviving mutations (the 3-tick shield after the return and its length, the shield before the entry, rule F's 75 C check on both sides), a segment change during a gap, the membership edge inside a gap, the web text, H1 (executor and `thermal_guard_reset_keep_drift`), H2 (`test_pid.c`). The monitor-only exclusion at `ridethru_solo_enter` was a duplicate of `profile_executor_zone_drives_run` and was removed instead of tested.
+- Still open (corrected by the second review, `tcgap_review2.md` M2; the first text said 600 s from 1.75 h on and that 60 and 300 s finish, which is true only in part): a gap of the MIDDLE zone after the lead back-off deferral, ownerkiln3, measured on the branch:
+
+| middle zone, hours after deferral | 60 s | 300 s | 600 s | 900 s |
+|---|---|---|---|---|
+| cone 10: 0.5 / 1 | finish | finish | finish | short -7.2 / -6.8 |
+| cone 10: 2 | finish | finish | short -5.8 | guard 1 fault |
+| cone 10: 3 | finish | finish | guard 1 fault | guard 1 fault |
+| cone 10: 4 | finish | short -4.0 | guard 1 fault | guard 1 fault |
+| cone 6 at 92 % power: 0.5 | finish | finish | finish | short -4.6 |
+| cone 6: 1 | finish | finish | short -4.6 | short -4.6 |
+| cone 6: 2 | finish | short -3.9 | short -3.9 | guard 1 fault |
+| cone 6: 3 | finish | short -3.1 | guard 4 fault | guard 4 fault |
+| cone 6: 4 | finish | short -2.3 | guard 4 fault | guard 4 fault |
+
+  Zones 0 and 2 finish at cone 10 (40 rows). At cone 6 zone 2 is unchanged (20 rows); zone 0 with 600 and 900 s at 2 h ends 8 h late as finished short, cones within 0.35. Dev is the same or worse in all 14 rows compared (short or faulting already at 60 s), so this is no regression, but a healthy kiln ends in a fault there, and cone 6 has no deferral at full power. Likely cause (not proven): the copied duty is clamped at 0.50 where the zone needs about 0.63; whether another duty for the lost zone cures it was not measured (ROADMAP row TCGAP-OPEN). A relay welded at the end of a firing heats nothing because K4 opens, and nothing tells the user (ROADMAP row WELD-REPORT).
+
+## 7. Second review (TCGAP-BF round 2, 2026-12-27, host simulation, not kiln-verified)
+
+Review `tcgap_review2.md` (two HIGH, four MEDIUM, eight LOW) and the rulings on it. Row data: `rows/review2_*.csv` (runners `tg_cool.py`, `tg_run.py`, `tg_flick.py`; `tg_cmp2.py` and `tg_flick_an.py` summarise). New harness switches in `sim_realexec.c`, all default off: `RX_COUPLING` (a stored coupling, ratio x K_dc), `RX_DROP_AT_INJ` (the periodic drop of `RX_DROP_*` starts with the injected fault; a stuck, pulled or sliding reading behind it stays open while the contact is open).
+
+### 7.1 What changed
+- H1 and H2 (prototype as reviewed): `thermal_guard_reset_keep_drift` also keeps the windows that excuse guard 4's clock (heat-off fall, at-rail rise, fall tail, the g4c fields) and the frozen-reading window (guard 7/8). One comment block there lists every kept and cleared field and why, and says the pause package must add its `g4r_*` fields (M4).
+- M1: a latched zone with no other thermocouple (`rt_solo`) returns to its own reading after the 30 s debounce instead of holding blind heat for 100 s at every gap after the fourth.
+- L7: the neighbour shield swallows only the membership change the gap caused. The solver records which signature bits changed (`ff_membership_diff`); a bit of the gap zone (and the gap zone's own qualification bit) is covered, any other bit (another zone's interlock) re-seeds as always.
+- L2/L8 (`pid.c` comment: the negative limit is min(1/ki, 1e5), so for ki above 1e-5 it is 1/ki; owner and preset ki, 1.07e-6 to 5.5e-6, keep 1e5), L3 (web text now true for a zero held duty and for the 30 s return wait), L4 (SAFETY_CASE times and the "never faults" sentence), L5 (GUARD_TEST_MATRIX), M2 (6.5 and ROADMAP). L1: SAFETY_CASE names the exception (a gap that begins during a pause, or less than 18 s before it, and lasts past the resume keeps the pre-pause integral; about 0.03 cone). L6: the replay rows were in the author's scratch folder and could not be recovered (see 6.4).
+- Tests: `test_thermal_guard.c` (hold inside the heat-off window: falling zone no trip, rising zone trips; frozen reading behind a flicker still found), `test_profile_executor_prestart.c` (latched solo zone returns after 30 s, latched zone with peers never; per-bit shield: gap zone covered, other zone's bit re-seeds). Negtest, 5 mutations all caught: keep_drift without `cool_active`, without `frozen_elapsed_s`, the latch condition, the shield returning true, the own-qualification bit.
+
+### 7.2 Gate against dev (same harness; dev rows are the stored `review_*_dev.csv`, current dev re-run for the rows named)
+| check | result |
+|---|---|
+| healthy rows (13) | bit-identical |
+| grid (385) | better 63, same 303, worse 6: `ok2_6_hold_60_600_1`, `ok3_6_last100_30_600_1`, `_60_600_1` (finished short today, guard 4 fault now), `large_6_last100_120_0_0` and `_2` (noise band), `small_04_last100_60_600_0`; re-run on current dev: same verdicts |
+| newly over +0.35 cone | 3 (`ok3_6_hold_30_600_1`, `large_6_last100_120_0_0`, `_2`); the fourth of 6.3 (`large_1z_sep_6_last100_60_600_0`) is gone |
+| long gaps (68) | 8 better, 60 same, 0 worse |
+| pause with gap (48) | 12 better, 36 same, 0 worse |
+| pause only (21) | 3 better (ok3 cone 6, short against the stored dev row; the current dev build finishes those too, so the stored dev rows are older), 18 same, 0 worse |
+| real faults (144) | 2 ended firings lost (the two `ok3_6_last100_open60_weld` rows, as in 6.3), 23 later, 16 over the limits (>120 s or >20 C), the same rows as 6.3 |
+| one-zone flicker matrix (378 committed rows) | all 216 dead-element rows end by a guard (longest +6017 s: ownerkiln3 cone 04, element dead from a cold start, 60 s every 900 s; before +5217 s; cone 6 rows <= +2517 s); healthy rows with their own safety thermocouple 66 of 66 finish (worst -0.66 cone); healthy rows on a zone that reads the safety board's thermocouple finish for 25 s gaps and fault at +59 s (Pico S5, 60 s blind) for 60 s and longer gaps, as designed (dev faults at +17 s) |
+
+### 7.3 Extra rows (fixed against dev)
+- Flicker while cooling, one-zone plants, cone 6 then a 300 C/h cool to 700 C, a 100 C/h cool, and (large plant) a natural cool: dev faults every flicker row at +17 s; fixed finishes all separate-thermocouple rows (21 of 21 are committed in `rows/review2_cool.csv`; the larger run of 45 was not kept; 25 or 60 or 95 s gaps every 200, 600, 900 s), and the same-thermocouple plant finishes the 25 s rows and faults at Pico S5 for 60 s rows. Three zones, programmed 300 C/h cool, flicker on each zone: large plant 6 of 6 finish (dev 6 of 6); ownerkiln3 from mid cool 6 of 6 finish both trees. Started 60 C before the peak on ownerkiln3 the gap lands on the power-limited plateau and both trees fault in guard 4 in most rows (fixed 5 of 6, dev 4 of 6; `ok3_3z_c300_flick_30_200_z2` faults only at an injection of 1150.8 C and finishes at 1150.0 C: a knife edge of the plateau, not of the cool).
+- Frozen, detached, pulled reading with flicker (25 s every 200 s, 60 s every 600 s, 80 s every 200 s; start at 700 C and at the plan peak minus 100 C; one-zone plants, cone 6): all 54 rows end by a guard or the Pico within 59 to 1364 s while heating (in a programmed cooling a frozen or stuck reading behind a flicker is found 1188 to 2205 s later than at 041dd57e4, at most 3748 s after the fault, the cones are unchanged at -0.59 and -0.64; the earlier time was the false trip itself), true peak at most 1215 C (dev: guard 7 at +17 s). A sliding reading (0.3 C/min) is found in 10 of 18 rows by S2 at true 1200 to 1283 C and finished in 8 (peaks 1250 to 1362 C); the same rows without the flicker end the same way (1281 C, 1379 C, S2 at 1285 C), so this is the unfound class of a slide, not the flicker.
+- Frozen and sliding thermocouple on three zones, cone 04 (ownerkiln2, ownerkiln3, large; zones 0 to 2): 21 of 21 rows identical to dev.
+
+### 7.4 M3 (long gap, one row worse than dev): closed, not this package
+Review 3 reproduced it with a coupling that means something. `RX_COUPLING` is now a ratio of the heating zone's K_dc (`RX_COUPLING_ROW=1`: the receiving zone's); the earlier switch took 0.15 as C per unit duty (K_dc is 1112 to 2725 on ownerkiln3), a ratio of about 0.0001, so the run equalled one without coupling and "not reproduced" had no basis. ownerkiln3 cone 10, zone 2 open 5400 s at peak - 100 C (reviewer's table):
+
+| stored coupling | no gap (dev = branch) | gap, dev | gap, branch |
+|---|---|---|---|
+| row 0.05 | finish 31.29 h | guard 4 fault 22.32 h | finish 31.28 h |
+| row 0.15 | finish 32.64 h | guard 4 fault 23.33 h | finish 32.64 h |
+| column 0.05 | finish 30.75 h | finished short | finish 30.75 h |
+| column 0.10 | finish 30.86 h | finished short | finish 30.94 h |
+| 167 C per duty | finish 31.22 h | guard 4 fault 22.10 h | finish 31.22 h |
+| column 0.12 / 0.15 | guard 4 fault 17.85 / 17.90 h | same, gap never reached | same |
+| 250 C per duty | guard 4 fault 18.22 h | same | same |
+| row 0.25 | guard 4, finished short | same | same |
+
+Where the gap really happens the branch finishes at the cones of the run without a gap and dev faults or ends short. With a stored coupling of about 0.12 or more the kiln faults in guard 4 near 17.9 h without any gap, on dev too: that is COUPLING-G4 (ROADMAP), not this package. Limit: the reviewer's exact earlier switch is unknown, and its dev result (finished short at 27.94 h) came up in no setting.
+
+
+### 7.5 Two of three thermocouples open (review 3, same on dev)
+ownerkiln3 cone 6, zones 1 and 2 open together at peak - 100 C: 30 s finishes on the branch (dev: guard 4 fault); 60 s and 120 s end in a guard 1 fault at 11.246 h on both trees (87 s after the drop, cones -4.97/-4.76/-5.43). Open as TCGAP-TWO in ROADMAP. The fault is not caused by this package.
+### 7.5 Build and tests
+`build_host_tests.ps1 -Tier quick`: 131 of 131 executables pass (profile_executor 64150/64150, thermal_guard 40690/40690, store_link 148/148), including the `sim_realexec` self-check and `sim_at_e3q` (822 s). Target build OK: `.dram0.data` 0x6122 = 24866 B (ceiling 25000); `check_no_exec_status_stack_locals`, `check_psram_task_stacks`, stack table checks pass; doc citations pass.
+
+### 7.6 Not checked
+Fuzzy PID with the new rules; the LCD; the target on a board; sensor noise seeds other than the default; three-zone grids at cones 04 and 10 for the cooling flicker; the long, pause and pause-only dev rows were not re-run on current dev (only the worse and over rows were); the replay measurement of 6.4; M3 as the reviewer ran it.
+
 ## What was not checked
 
 - Cool-down rows (no heating, the harness ends at the end of the hold). Cones other than 04, 6, 10; sets other than L and the preset gains (the "own gains" column was not crossed with L). ownerkiln3 cone 10 (finishes short without any dropout), small cones 6 and 10 (do not finish), a large one-zone plant at cone 10, three-zone plants with a thermocouple dropout on two zones at once. Dropouts of 5 s outside the last 100 C. Gaps between 120 and 300 s and between 300 and 900 s except 300 s; B's 600 s limit is a choice, not a measured edge. The A prototype on the whole grid (decomposition only; its first version held a duty of 0 and was discarded). Real-fault rows beyond the 144; faults with two simultaneous gaps. The target build (stack, DRAM), the wire protocol, the web and LCD notices, the safety processor model beyond what `sim_realexec` includes (its S5 blind rule is in). A quantitative check of B on ownerkiln2/3 with sensor noise seeds other than the default. The knee rows of ownerkiln3 cone 6 (cause of the finish-short flip not found).
@@ -168,4 +317,7 @@ Build rule B, and rule F; do not build G; keep A, D, E out.
 - `tg_run.py` (runner: `--set grid|faults|long|pause|pauseonly`), `tg_sum.py`, `tg_cmp.py`, `tg_tables.py`, `tg_faults.py`, `tg_trace.py`, `tg_seeds.py`, `tg_decomp.sh`.
 - `tcgap_proto.patch.txt`: scratch patch (apply to a copy, build `sim_realexec` with `build_host_tests.ps1 -Only sim_realexec`, run with `TG_MODE=<bits> TG_N=300 TG_NB=600 TG_NF=30`; never commit it applied).
 - `rows/`: `grid_today.csv`, `grid_BF.csv` (B+F), `grid_BFG.csv` (B+F+G, F 30 s), `grid_BFG_nf100_1z.csv`, `faults_*.csv`, `long_*.csv`, `pause_*.csv`, `pauseonly_*.csv`, `seeds_today.csv`, `decomp.txt`, tables (`tables_*.md`, `faults_table*.md`, `summary_3z.txt`, `mech_table_60.md`), `trace/` (minute traces).
+- Section 6: `rows/review_{grid,pauseonly,pause,long,faults}_{dev,fixed}.csv` and `rows/review_flicker.csv` (dev rows need this branch's `sim_realexec.c` copied over origin/dev's: it carries `RX_OPEN_PERIOD_S`, `RX_ALSO`, `RX_OPEN_ZONES`), runner `tg_flick.py` (`--set flick|single`), `tg_run.py --set custom --jobfile` for the rows of 6.4.
 - Gains: `G3_ROOT=<dir> python docs/sim/data/g3nomodel/scripts/g3nm_gen.py`, then append `grep "^RXPROF 1[456] " <dir>/g/L.txt` to every `<dir>/g/preset_*.txt` (as in `docs/sim/data/leadback/README.md`).
+
+Section 6 (review fixes) not checked: a detached or frozen thermocouple together with a flicker on the same zone (one fault kind per harness row); fuzzy PID with the new seed limit; the LCD (no ride-through text exists there); sensor-noise seeds other than the default; the target stack beyond the executor-stack scripts (no on-target measurement); a kiln.

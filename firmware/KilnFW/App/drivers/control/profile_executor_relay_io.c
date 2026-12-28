@@ -1659,6 +1659,8 @@ bool escalate_guard_trip(uint8_t zi, thermal_guard_trip_t reason, const char *de
             ESP_LOGE(PE_TAG, "zone %u: %s", (unsigned)zi + 1u, detail);
         } else if (ridethru_try_enter(zi)) {
             return false;
+        } else if (ridethru_solo_enter(zi)) { /* TCGAP rule F: no other thermocouple works: hold the zone's own mean duty for a limited time first */
+            return false;
         }
     }
     uint32_t source = (reason == THERMAL_GUARD_TRIP_SENSOR_INVALID) ? SAFETY_FAULT_SRC_THERMO

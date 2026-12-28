@@ -547,6 +547,7 @@ bool profile_executor_resume(void)
              * re-energised a relay that was open all pause, for up to min_on_s. Aux outputs hold their
              * last state through a pause (profile_executor.c), so they are deliberately not reset here. */
             z->rt_recover_s = 0.0f; /* decision 71: the recovery debounce restarts after a pause */
+            ridethru_gap_forget(z); /* TCGAP rule B: a pause during a gap: the return re-seeds as before */
             /* tcstep: no sample was taken while PAUSED and the kiln cooled; the first sample after resume must not be compared with the pre-pause one. A latched notice is kept. */
             z->ts_contig = false;
             z->ts_prev_c = NAN;
@@ -825,7 +826,7 @@ void profile_executor_get_status(profile_exec_status_t *out)
             zo->cool_slow = s_exec.state == PROFILE_EXEC_RUNNING && !z->faulted && !z->rt_active &&
                             (z->guard_state.cool_exempt_now || z->cooling_limited) && z->cs_falling;
             /* bit 2 (value 4) = the zone's sensor is the safety board's J7 (j7ride): the dashboard says so in plain words. */
-            zo->ridethru = !z->rt_active ? 0u : (uint8_t)(((z->rt_follow >= 0 && !z->rt_no_model) ? 1u : 2u) | (ridethru_zone_uses_j7(zi) ? 4u : 0u) | (z->rt_g4 ? 8u : 0u)); /* bit 3 (8): g4follow, entered by guard 4's hand-off, not a lost thermocouple */
+            zo->ridethru = !z->rt_active ? 0u : (uint8_t)((z->rt_solo ? 3u : ((z->rt_follow >= 0 && !z->rt_no_model) ? 1u : 2u)) | (ridethru_zone_uses_j7(zi) ? 4u : 0u) | (z->rt_g4 ? 8u : 0u)); /* bit 3 (8): g4follow, entered by guard 4's hand-off, not a lost thermocouple */
             zo->ridethru_follow = z->rt_follow;
             zo->own_setpoint_c = zone_commanded_setpoint_c(z, zi);
             zo->trim_applied_c = z->trim_applied_c;

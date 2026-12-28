@@ -256,6 +256,9 @@ static uint16_t s_coupling_prev_membership_sig[MAX31856_CHANNEL_COUNT];
  * having no way to see it at all -- call sites below now call that function
  * directly rather than reading a local static. */
 
+static uint16_t s_hold_sig_diff; /* L7: the signature bits the last solve_hold_for_zone() changed (shield: which zone caused the edge) */
+static uint16_t s_climb_sig_diff;
+
 static float solve_hold_for_zone(const zone_runtime_t *z, uint8_t zi, float setpoint_c, float ambient_c,
                                   bool *out_used_matrix, bool *out_infeasible,
                                   coupling_solve_reason_t *out_reason, bool *out_membership_changed)
@@ -272,10 +275,13 @@ static float solve_hold_for_zone(const zone_runtime_t *z, uint8_t zi, float setp
         /* Deliberately the caller's base plus the neighbour's trim, NOT a capped neighbour's own effective_target_c. */
         sp[j] = (j == zi) ? setpoint_c : setpoint_c - z->trim_applied_c + s_exec.zones[j].trim_applied_c;
     }
-    return zone_coupling_solve_hold_sp(z_qualifies, z->ff_k_dc, zi, zone_coupling_use_measured_diag_k_dc(), zones,
+    const uint16_t sig_before = *prev_sig;
+    const float r = zone_coupling_solve_hold_sp(z_qualifies, z->ff_k_dc, zi, zone_coupling_use_measured_diag_k_dc(), zones,
                                     MAX31856_CHANNEL_COUNT, sp,
                                     ambient_c, out_used_matrix, out_infeasible, out_reason,
                                     out_membership_changed, cache_row, prev_sig);
+    s_hold_sig_diff = (uint16_t)(sig_before ^ *prev_sig);
+    return r;
 }
 
 /* Climb-term counterpart of solve_hold_for_zone() above -- own cache/
@@ -297,10 +303,13 @@ static float solve_climb_for_zone(const zone_runtime_t *z, uint8_t zi, float rat
     bool z_qualifies = zone_qualifies_as_coupling_neighbor(z);
     zone_coupling_climb_cache_t *cache_row = (zi < MAX31856_CHANNEL_COUNT) ? &s_coupling_climb_cache[zi] : &s_coupling_climb_cache[0];
     uint16_t *prev_sig = (zi < MAX31856_CHANNEL_COUNT) ? &s_coupling_climb_prev_membership_sig[zi] : &s_coupling_climb_prev_membership_sig[0];
-    return zone_coupling_solve_climb(z_qualifies, z->ff_k_dc, z->ff_tau_s, zi, zone_coupling_use_measured_diag_k_dc(),
+    const uint16_t sig_before = *prev_sig;
+    const float r = zone_coupling_solve_climb(z_qualifies, z->ff_k_dc, z->ff_tau_s, zi, zone_coupling_use_measured_diag_k_dc(),
                                      zones, MAX31856_CHANNEL_COUNT,
                                      rate_c_per_s, out_used_matrix, out_infeasible, out_reason,
                                      out_membership_changed, cache_row, prev_sig);
+    s_climb_sig_diff = (uint16_t)(sig_before ^ *prev_sig);
+    return r;
 }
 
 
@@ -444,6 +453,7 @@ float zone_feedforward(const zone_runtime_t *z, uint8_t zi, float setpoint_c, fl
         s_exec.zones[zi].ff_climb_infeasible = climb_infeasible;
         s_exec.zones[zi].ff_climb_reason = (uint8_t)climb_reason;
         s_exec.zones[zi].ff_membership_changed = hold_membership_changed || climb_membership_changed;
+        s_exec.zones[zi].ff_membership_diff = (uint16_t)((hold_membership_changed ? s_hold_sig_diff : 0u) | (climb_membership_changed ? s_climb_sig_diff : 0u));
         static bool s_fallback_active[MAX31856_CHANNEL_COUNT];
         static bool s_infeasible_active[MAX31856_CHANNEL_COUNT];
         bool fell_back = !hold_used_matrix;
@@ -713,6 +723,7 @@ void seed_bumpless_with_ff(zone_runtime_t *z, uint8_t zi, float u_desired)
      * Same "paired input left shared" class, same fix: call the one owning
      * helper instead of the raw shared field. Inert today (every zone's
      * approach_rate_cap_c_per_hr reads 0.0 live), live once a cap is set. */
+    ridethru_gap_forget(z); /* TCGAP rule B: a reseed during a gap (pause, gain or model reload) stands; the return does not overwrite it */
     float setpoint_c = zone_commanded_setpoint_c(z, zi);
     float rate_c_per_s = s_exec.target_rate_c_per_s;
     if (!s_exec.dwelling && rate_c_per_s != 0.0f) {

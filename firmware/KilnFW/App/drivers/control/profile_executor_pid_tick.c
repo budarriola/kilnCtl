@@ -288,7 +288,10 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
          * target smoothly rather than jumping to it. z->duty, not
          * z->last_pid_terms.ff, is deliberately used as u_desired: it is
          * the actual physical thing that must not step. */
-        if (z->ff_membership_changed) {
+        /* TCGAP: a zone entering or leaving a covered ride-through gap does not re-seed its neighbours (integral and duty kept). The swallowed edge is NOT replayed when the gap later passes RT_GAP_KEEP_MAX_S,
+         * latches or is forgotten: replaying it was built and measured (TCGAP_STUDY section 6): on 52 long-gap rows (3700, 7200, 100000 s) it moved nothing beyond 0.02 cone and 0.06 h, and on the repeated 30 and 60 s
+         * gaps of ownerkiln2 and ownerkiln3 at cone 04 it cost up to 0.47 cone (a re-seed after every kept return), so it was left out. */
+        if (z->ff_membership_changed && !ridethru_membership_shielded_for(zi, z->ff_membership_diff)) {
             seed_bumpless_with_ff(z, zi, exec_reseed_duty(z));
             /* Same bump-transfer bookkeeping as the other reseed paths
              * (reload_zone_config()'s gain/model reloads, resume()) --

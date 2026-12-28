@@ -247,6 +247,60 @@ void thermal_guard_reset(thermal_guard_state_t *state)
     memset(state, 0, sizeof(*state));
 }
 
+/* TCGAP rule F: fresh windows after a short own-duty hold, except guard 4's state, which goes on where it stopped (no guard ran during the hold, so the hold itself is not counted).
+ * WHICH FIELDS ARE KEPT, AND WHY. A new field of guard 4 (or of the frozen-reading window) must be decided here: forgetting it fails silently.
+ *  - Guard 4's clocks: idle_elapsed_s, at_setpoint_window_active, at_setpoint_elapsed_s, drift_in_band, g4b_prev_rail/relief_ok/since/judged/cur, g4f_rail_s/cur/nocur_s/start_c/start_valid.
+ *    Why: a contact that opens more often than the clock's period must not keep a dead element on a one-zone kiln from ever being found.
+ *  - The windows that EXCUSE those clocks: cool_* (heat-off fall above the band; at-rail rise below it), cool_tail*, g4c_proof/cur/grace. Why: a clock kept without its excuse reaches the
+ *    period first and trips guard 4 on a healthy one-zone kiln that cools slower than programmed after one 60 s gap (tcgap_review2.md H1).
+ *  - frozen_window_active/last_c/elapsed_s (guard 7/8 value identity). Why: a reading frozen at one value that comes back after every hold is still the same frozen reading (H2); any
+ *    other value restarts the window on the next tick.
+ *  - Cleared on purpose: guard 1/2/3 windows and the g4b_slow*, g4b_fall_n, g4f_follow_ok/rail_ok/end_ok judgements (recomputed from live readings), sensor_fault_streak, cross_zone_elapsed_s.
+ *  - The pause package adds g4r_* (guard 4 allowance after a pause): whichever package lands second must keep them here too (tcgap_review2.md M4).
+ */
+void thermal_guard_reset_keep_drift(thermal_guard_state_t *state)
+{
+    const thermal_guard_state_t o = *state;
+    thermal_guard_reset(state);
+    state->idle_elapsed_s = o.idle_elapsed_s;
+    state->at_setpoint_window_active = o.at_setpoint_window_active;
+    state->at_setpoint_elapsed_s = o.at_setpoint_elapsed_s;
+    state->drift_in_band = o.drift_in_band;
+    state->g4b_prev_rail = o.g4b_prev_rail;
+    state->g4b_relief_ok = o.g4b_relief_ok;
+    state->g4b_since = o.g4b_since;
+    state->g4b_judged = o.g4b_judged;
+    state->g4b_cur = o.g4b_cur;
+    state->g4f_rail_s = o.g4f_rail_s;
+    state->g4f_cur = o.g4f_cur;
+    state->g4f_nocur_s = o.g4f_nocur_s;
+    state->g4f_start_c = o.g4f_start_c;
+    state->g4f_start_valid = o.g4f_start_valid;
+    /* The window that can excuse the clock goes on with it (heat-off fall above the band, at-rail rise below it): a clock kept without its window reached the period first and
+     * tripped guard 4 on a healthy one-zone kiln that cools slower than programmed after ONE 60 s gap (tcgap_review2.md H1). */
+    state->cool_active = o.cool_active;
+    state->cool_elapsed_s = o.cool_elapsed_s;
+    state->cool_start_c = o.cool_start_c;
+    state->cool_need_c = o.cool_need_c;
+    state->cool_exempt_windows = o.cool_exempt_windows;
+    state->cool_exempt_now = o.cool_exempt_now;
+    state->cool_rise_prev_c = o.cool_rise_prev_c;
+    state->cool_rise_c = o.cool_rise_c;
+    state->cool_s0_sum = o.cool_s0_sum;
+    state->cool_s1_sum = o.cool_s1_sum;
+    state->cool_s0_n = o.cool_s0_n;
+    state->cool_s1_n = o.cool_s1_n;
+    state->cool_tail = o.cool_tail;
+    state->cool_tail_live = o.cool_tail_live;
+    state->g4c_proof = o.g4c_proof;
+    state->g4c_cur = o.g4c_cur;
+    state->g4c_grace = o.g4c_grace;
+    /* Guard 7/8 value-identity window: a reading that comes back at the same value is still the same frozen reading; any other value restarts the window on the next tick. */
+    state->frozen_window_active = o.frozen_window_active;
+    state->frozen_last_c = o.frozen_last_c;
+    state->frozen_elapsed_s = o.frozen_elapsed_s;
+}
+
 static float cool_rate(float temp_c, float ambient_c, float tau_s, bool clamp)
 {
     if (!isfinite(temp_c) || !isfinite(ambient_c)) return 0.0f;
