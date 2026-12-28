@@ -2499,6 +2499,11 @@ static void test_finish_short_drift_end(void)
     TEST_CHECK(finish_short_drift_end(0, &gs) && s_exec.state == PROFILE_EXEC_DONE, "LEADBACK: at 3 C an hour it ends as before");
     finshort_setup(&gs); s_exec.lb_seg = 0u; s_exec.lb_verdict_mask = 0u; g4c_fill(0, lb4_rise18);
     TEST_CHECK(finish_short_drift_end(0, &gs) && s_exec.state == PROFILE_EXEC_DONE, "without a deferral a climbing zone ends as before");
+    finshort_setup(&gs); s_exec.lb_seg = 0u; s_exec.lb_verdict_mask = 0u; s_exec.lb_defer_tick = false; s_exec.paused_run = true; g4c_fill(0, lb4_rise18);
+    TEST_CHECK(!finish_short_drift_end(0, &gs) && s_exec.state == PROFILE_EXEC_RUNNING && !gs.is_tripped && s_exec.lb_defer_tick, "PAUSELIM: after a pause a zone that still climbs 18 C an hour does not end the firing (the trip is cleared, the wait goes on)");
+    finshort_setup(&gs); s_exec.lb_seg = 0u; s_exec.lb_verdict_mask = 0u; s_exec.paused_run = true; g4c_fill(0, lb4_rise3);
+    TEST_CHECK(finish_short_drift_end(0, &gs) && s_exec.state == PROFILE_EXEC_DONE, "PAUSELIM: after a pause a zone that climbs 3 C an hour ends as before");
+    s_exec.paused_run = false;
     plateau_hist_reset(&s_exec.plateau[0]);
     finshort_setup(&gs); gs.g4f_end_ok = false;
     TEST_CHECK(!finish_short_drift_end(0, &gs) && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped, "condition 1/3 (below setpoint, rail, proven current) not met: a fault, untouched");
@@ -2843,6 +2848,20 @@ static uint8_t g4c_expect_mask(void)
 #define G4C_ENDS(ct, msg) TEST_CHECK(finish_short_plateau_end(0, &gs, (ct), 1020.0f) && s_exec.state == PROFILE_EXEC_DONE && !s_exec.zones[0].faulted && s_exec.fault_reason[0] == '\0' && s_exec.fault_guard == THERMAL_GUARD_TRIP_NONE && \
                                      s_exec.wzr.reason == WZR_PLATEAU_END && s_exec.wzr.last_mask == g4c_expect_mask() && s_exec.wzr.rel_e == 1020.0f && s_exec.finish_short_run && !gs.is_tripped && g_relay_release_calls == 1, msg)
 #define G4C_FAULT(ct, msg) TEST_CHECK(!finish_short_plateau_end(0, &gs, (ct), 1020.0f) && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped && !s_exec.finish_short_run && s_exec.wzr.reason == WZR_NONE && g_relay_release_calls == 0, msg)
+static float g4c_slowclimb(float t) { return t < 3600.0f ? 650.0f + 0.1f * t : 1010.0f + 40.0f * (1.0f - expf(-(t - 3600.0f) / 1500.0f)); } /* PAUSELIM: the same plateau shape, still climbing 1.4 C in 10 minutes at the end */
+static void test_pauselim_plateau_end_waits(void)
+{
+    TEST_SECTION("PAUSELIM: finish_short_plateau_end() does not end a firing that still climbs after a pause (the trip is cleared, the wait goes on); without a pause the same reading ends it");
+    thermal_guard_state_t gs;
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT); g4c_fill(0, g4c_slowclimb); s_exec.paused_run = false; s_exec.lb_seg = 0u; s_exec.lb_verdict_mask = 0u;
+    G4C_ENDS(true, "setup: no pause, a plateau that still climbs 1.4 C in 10 minutes ends the run as before");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT); g4c_fill(0, g4c_slowclimb); s_exec.paused_run = true; s_exec.lb_seg = 0u; s_exec.lb_verdict_mask = 0u; s_exec.lb_defer_tick = false;
+    TEST_CHECK(!finish_short_plateau_end(0, &gs, true, 1020.0f) && s_exec.state == PROFILE_EXEC_RUNNING && !gs.is_tripped && s_exec.lb_defer_tick && !s_exec.finish_short_run, "after a pause the same reading does not end the run: no trip kept, no finish-short record, the wait goes on");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT); s_exec.paused_run = true; s_exec.lb_seg = 0u; s_exec.lb_verdict_mask = 0u;
+    G4C_ENDS(true, "after a pause a zone that has stopped climbing (the smooth decay) ends as before");
+    s_exec.paused_run = false;
+}
+
 /* STALLEND: finish_short_stall_end() ends the run DONE through the plateau end's own record (same dashboard and LCD text), not a fault. */
 /* STALLEND wiring: stallend_exec_tick() builds the driving / valid zone sets from the executor state and ends the run through finish_short_stall_end(). One call = one second. */
 static void se_exec_setup(thermal_guard_state_t *gs)
@@ -24062,6 +24081,514 @@ static void test_pausefix_step_back_ramp_and_short_pause(void)
     profile_executor_halt();
 }
 
+static void test_pauselim_at_limit_resume(void)
+{
+    TEST_SECTION("PAUSELIM: a kiln at its limit (ramp lock held, 30 C under the setpoint) that lost less than 60 C resumes at the setpoint it had; one that lost more steps back to the coldest reading");
+    profile_t p; memset(&p, 0, sizeof p);
+    p.zone_mask = 0x03; p.segment_count = 1; p.segments[0] = zone_ramp_seg(600.0f, 480.0f, 30);
+    for (int pass = 0; pass < 2; pass++) {
+        pf_setup(&p, 2);
+        char err[128] = {0};
+        TEST_CHECK(profile_executor_run(0, err, sizeof err), err[0] ? err : "run starts");
+        TEST_CHECK(pf_reach(4000, 2, false, 450.0f), "setup: the ramp is past 450 C");
+        for (int i = 0; i < 60 && pf_run_ok(); i++) { float r[2] = { s_exec.target_c - 30.0f, s_exec.target_c - 30.0f }; pf_tick(r, 2); }
+        const float sp = s_exec.target_c;
+        TEST_CHECK(pf_run_ok(), "setup: 30 C under the setpoint at its limit, still running");
+        TEST_CHECK(s_exec.ramp_lock_held, "setup: the ramp lock is held");
+        TEST_CHECK(s_exec.target_c - (s_exec.target_c - 30.0f) > EXEC_RAMP_LOCK_BAND_C(0), "setup: 30 C is outside the lock band");
+        const float lost = pass == 0 ? 40.0f : 80.0f;
+        float rr[2] = { sp - 30.0f - lost, sp - 30.0f - lost };
+        TEST_CHECK(pf_pause_cool_resume(rr, 2) && pf_run_ok(), "resume: RUNNING, no guard fired");
+        if (pass == 0) TEST_CHECK(s_exec.target_c >= sp - 0.5f, "lost 40 C at its limit: the setpoint is not stepped back (every zone stays at full power)");
+        else TEST_CHECK(s_exec.target_c < sp - 60.0f && s_exec.target_c > sp - 120.0f, "lost 80 C: the setpoint steps back to the coldest reading");
+        profile_executor_halt();
+    }
+}
+
+static void test_pauselim_second_pause_keeps_reference(void)
+{
+    TEST_SECTION("PAUSELIM: a second pause before the zones have recovered keeps the first reference: two pauses cannot add up to more than the limit");
+    profile_t p; memset(&p, 0, sizeof p);
+    p.zone_mask = 0x03; p.segment_count = 1; p.segments[0] = zone_ramp_seg(600.0f, 480.0f, 30);
+    for (int pass = 0; pass < 5; pass++) {
+        if (pass == 2) continue; /* the old pass 2 set the first reference by hand: test_pauselim_second_resume_reference_in_band reaches it in production order */
+        pf_setup(&p, 2);
+        char err[128] = {0};
+        TEST_CHECK(profile_executor_run(0, err, sizeof err), err[0] ? err : "run starts");
+        TEST_CHECK(pf_reach(4000, 2, false, 450.0f), "setup: the ramp is past 450 C");
+        for (int i = 0; i < 60 && pf_run_ok(); i++) { float r[2] = { s_exec.target_c - 30.0f, s_exec.target_c - 30.0f }; pf_tick(r, 2); }
+        const float sp = s_exec.target_c;
+        TEST_CHECK(pf_run_ok() && s_exec.ramp_lock_held, "setup: at its limit, the ramp lock is held");
+        float r1[2] = { sp - 70.0f, sp - 70.0f }; /* the first pause costs 40 C: under the limit, the setpoint is kept */
+        TEST_CHECK(pf_pause_cool_resume(r1, 2) && pf_run_ok() && s_exec.target_c >= sp - 0.5f, "first pause: 40 C lost, the setpoint is kept");
+        TEST_CHECK(s_exec.zones[0].guard_state.g4r_left_s > 0.0f, "the allowance is live");
+        for (int i = 0; i < 30 && pf_run_ok(); i++) pf_tick1(r1, 2);
+        if (pass == 1) { /* the zones recovered to the first reading: the allowance is spent, the second pause starts afresh */
+            float rb[2] = { sp - 28.0f, sp - 28.0f };
+            for (int i = 0; i < 5 && pf_run_ok(); i++) pf_tick1(rb, 2);
+            r1[0] = r1[1] = sp - 28.0f;
+        }
+        if (pass == 3) { /* back within 3 C of the first reference (2 C under it): spent, the second pause starts afresh from this reading, not from the first */
+            float rb[2] = { sp - 32.0f, sp - 32.0f };
+            for (int i = 0; i < 5 && pf_run_ok(); i++) pf_tick1(rb, 2);
+            r1[0] = r1[1] = sp - 32.0f;
+        }
+        if (pass == 4) { /* zone 1 has not recovered, 5 C under the first reference less 3 (the allowance and the first reference stay), zone 0 is 4 C over the first reference: its own reading is the reference of the second pause */
+            float rb[2] = { sp - 26.0f, sp - 35.0f };
+            for (int i = 0; i < 5 && pf_run_ok(); i++) pf_tick1(rb, 2);
+            r1[0] = sp - 26.0f; r1[1] = sp - 35.0f;
+        }
+        const float sp2 = s_exec.target_c;
+        const float more = pass == 3 ? 58.5f : 30.0f;
+        float r2[2] = { r1[0] - more, r1[1] - more };
+        if (pass == 4) { r2[0] = sp - 87.0f; r2[1] = sp - 70.0f; } /* zone 0 lost 61 C from its own reading (57 C from the first reference) */ /* the second pause costs 30 C more: 70 C from the first reference when it is kept */
+        TEST_CHECK(pf_pause_cool_resume(r2, 2) && pf_run_ok(), "second pause: RUNNING");
+        if (pass == 0) TEST_CHECK(s_exec.target_c < sp2 - 50.0f, "recovering from the first pause: 70 C lost in all, the setpoint steps back");
+        else if (pass == 4) TEST_CHECK(s_exec.target_c < sp2 - 60.0f, "a recovered zone beside one that has not: 61 C lost from its own reading, the setpoint steps back");
+        else TEST_CHECK(s_exec.target_c >= sp2 - 0.5f, pass == 1 ? "recovered first: only 30 C lost, the setpoint is kept" : "2 C under the first reference at the second pause: 58.5 C lost from this reading, the setpoint is kept (60.5 C from the first)");
+        profile_executor_halt();
+    }
+}
+
+/* The second-resume case of test_pauselim_second_pause_keeps_reference (pass 2) in production order, no hand-set reference: the first pause begins inside the band (20 C under, lock free),
+ * the kiln then sags 40 C under the setpoint and the ramp lock holds; the second pause keeps the first reference (20 C under the setpoint, inside the 25 C band). */
+static void test_pauselim_second_resume_reference_in_band(void)
+{
+    TEST_SECTION("PAUSELIM: two pauses, the first inside the band: the second resume keeps the setpoint although the first reference is inside the lock band");
+    profile_t p; memset(&p, 0, sizeof p);
+    p.zone_mask = 0x03; p.segment_count = 1; p.segments[0] = zone_ramp_seg(600.0f, 480.0f, 30);
+    pf_setup(&p, 2);
+    char err[128] = {0};
+    TEST_CHECK(profile_executor_run(0, err, sizeof err), err[0] ? err : "run starts");
+    TEST_CHECK(pf_reach(4000, 2, false, 450.0f), "setup: the ramp is past 450 C");
+    for (int i = 0; i < 60 && pf_run_ok(); i++) { float r[2] = { s_exec.target_c - 20.0f, s_exec.target_c - 20.0f }; pf_tick1(r, 2); }
+    const float sp = s_exec.target_c;
+    TEST_CHECK(pf_run_ok() && !s_exec.ramp_lock_held, "setup: 20 C under the setpoint, inside the band, the lock is free");
+    float r1[2] = { sp - 24.0f, sp - 24.0f };
+    TEST_CHECK(pf_pause_cool_resume(r1, 2) && pf_run_ok() && s_exec.target_c >= sp - 0.1f, "first pause: 4 C lost, no step back");
+    float r2[2] = { sp - 40.0f, sp - 40.0f };
+    for (int i = 0; i < 60 && pf_run_ok(); i++) pf_tick1(r2, 2);
+    const float sp2 = s_exec.target_c;
+    TEST_CHECK(pf_run_ok() && s_exec.ramp_lock_held && sp2 < sp + 2.0f, "the sag: 40 C under the setpoint, the ramp lock holds");
+    TEST_CHECK(s_exec.zones[0].guard_state.g4r_left_s > 0.0f && sp2 - s_exec.zones[0].guard_state.g4r_ref_c < EXEC_RAMP_LOCK_BAND_C(0), "the first reference is live and inside the lock band of this setpoint");
+    float r3[2] = { sp - 45.0f, sp - 45.0f };
+    TEST_CHECK(pf_pause_cool_resume(r3, 2) && pf_run_ok(), "second pause: RUNNING");
+    TEST_CHECK(s_exec.target_c >= sp2 - 0.5f, "second resume: the setpoint is kept");
+    profile_executor_halt();
+}
+
+/* PAUSELIM round 5: a kiln at its limit keeps each zone's PID integral over a pause (the bumpless seed and pid.c outside pid_range_c clear it); a kiln with reserve keeps the seed.
+ * Production order: the integral grows while the zone runs 20 C under its setpoint, the pause and the resume follow, the zone drops out of the PID range and comes back. */
+static void test_pauselim_keeps_integral_at_limit(void)
+{
+    TEST_SECTION("PAUSELIM: at its limit a zone gets its PID integral back when it is inside the PID range again, until it is 5 C inside; a kiln with reserve restarts from the seed");
+    profile_t p; memset(&p, 0, sizeof p);
+    p.zone_mask = 0x03; p.segment_count = 1; p.segments[0] = zone_ramp_seg(600.0f, 480.0f, 30);
+    for (int pass = 0; pass < 2; pass++) {
+        pf_setup(&p, 2);
+        char err[128] = {0};
+        TEST_CHECK(profile_executor_run(0, err, sizeof err), err[0] ? err : "run starts");
+        TEST_CHECK(pf_reach(4000, 2, false, 450.0f), "setup: the ramp is past 450 C");
+        const float under = pass == 0 ? 20.0f : 3.0f; /* pass 0: zone 0 20 C under (inside the PID range) beside zone 1 at the rail; pass 1: both 3 C under, duty below the rail */
+        for (int i = 0; i < 300 && pf_run_ok(); i++) { float r[2] = { s_exec.target_c - under, s_exec.target_c - (pass == 0 ? 30.0f : under) }; pf_tick1(r, 2); }
+        const float sp = s_exec.target_c;
+        const float range = s_exec.zones[0].pid_cfg.pid_range_c;
+        const float i0 = s_exec.zones[0].pid_state.integral;
+        TEST_CHECK(pf_run_ok() && i0 > 0.0f && under < range, "setup: running, the integral has grown");
+        if (pass == 0) TEST_CHECK(s_exec.zones[1].duty >= 0.99f, "setup: zone 1 (30 C under, outside the PID range) is at the rail");
+        else TEST_CHECK(s_exec.zones[0].duty < 0.99f, "setup: the zone has reserve");
+        float rr[2] = { sp - range - 15.0f, sp - range - 15.0f }; /* cooled out of the PID range: pid.c clears the integral */
+        TEST_CHECK(pf_pause_cool_resume(rr, 2) && pf_run_ok(), "resumed");
+        for (int i = 0; i < 5 && pf_run_ok(); i++) pf_tick1(rr, 2);
+        if (pass == 0) TEST_CHECK(s_exec.zones[0].pid_state.integral == 0.0f, "outside the range the integral is 0 (pid.c clears it)");
+        float rb[2] = { s_exec.target_c - range + 2.0f, s_exec.target_c - range + 2.0f }; /* back inside, 2 C from the edge */
+        for (int i = 0; i < 3 && pf_run_ok(); i++) pf_tick1(rb, 2);
+        if (pass == 0) TEST_CHECK(s_exec.zones[0].pid_state.integral >= i0, "at its limit: the integral of the pause is back");
+        else TEST_CHECK(s_exec.zones[0].pid_state.integral < 0.5f * i0, "with reserve: the integral restarts from the seed");
+        profile_executor_halt();
+    }
+}
+
+/* The one-zone branch of pause_allowance_peers in production order: with no peer the zone loses the allowance once it reads more than 10 C under its highest reading since the resume, with any calibration offset. */
+static void test_pauselim_one_zone_odd_rule(void)
+{
+    TEST_SECTION("PAUSELIM: one zone, no peer: 8 C under its highest reading since the resume keeps the allowance, 12 C under it loses it; a calibration offset changes nothing");
+    profile_t p; memset(&p, 0, sizeof p);
+    p.zone_mask = 0x01; p.segment_count = 1; p.segments[0] = zone_ramp_seg(600.0f, 480.0f, 30);
+    for (int k = 0; k < 3; k++) {
+        const float off = k == 0 ? 0.0f : k == 1 ? 12.0f : -12.0f;
+        pf_setup(&p, 1);
+        g_stub_cal_offset_c = off;
+        char err[128] = {0};
+        float raw = 300.0f - off;
+        set_test_thermo_reading(0, raw);
+        TEST_CHECK(profile_executor_run(0, err, sizeof err), err[0] ? err : "run starts");
+        for (int i = 0; i < 4000 && s_exec.state == PROFILE_EXEC_RUNNING && s_exec.target_c < 450.0f; i++) { raw = s_exec.target_c - PF_LAG_C - off; pf_tick(&raw, 1); }
+        for (int i = 0; i < 60 && s_exec.state == PROFILE_EXEC_RUNNING; i++) { raw = s_exec.target_c - 30.0f - off; pf_tick(&raw, 1); }
+        const float sp = s_exec.target_c;
+        TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && s_exec.ramp_lock_held, "setup: at its limit, the ramp lock is held");
+        raw = sp - 50.0f - off;
+        TEST_CHECK(pf_pause_cool_resume(&raw, 1) && s_exec.target_c >= sp - 0.5f, "resumed, 20 C lost, the setpoint is kept");
+        for (int i = 0; i < 5; i++) pf_tick1(&raw, 1);
+        raw = sp - 58.0f - off;
+        for (int i = 0; i < 5; i++) pf_tick1(&raw, 1);
+        TEST_CHECK(s_exec.zones[0].guard_state.g4r_left_s > 0.0f, "8 C under its highest reading since the resume: the allowance stays");
+        raw = sp - 62.0f - off;
+        for (int i = 0; i < 5; i++) pf_tick1(&raw, 1);
+        TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && s_exec.zones[0].guard_state.g4r_left_s == 0.0f, "12 C under it: the allowance is gone");
+        profile_executor_halt();
+        g_stub_cal_offset_c = 0.0f;
+    }
+}
+
+/* Fourth review: the kept integral must not come back when the plan went down (CL-04), and must survive two quick pauses. Production order, no hand-set state. */
+static void rev4_setup(float *i0)
+{
+    static profile_t p; memset(&p, 0, sizeof p);
+    p.zone_mask = 0x03; p.segment_count = 1; p.segments[0] = zone_ramp_seg(600.0f, 480.0f, 30);
+    pf_setup(&p, 2);
+    char err[128] = {0};
+    TEST_CHECK(profile_executor_run(0, err, sizeof err), err[0] ? err : "run starts");
+    TEST_CHECK(pf_reach(4000, 2, false, 450.0f), "setup: the ramp is past 450 C");
+    for (int i = 0; i < 300 && pf_run_ok(); i++) { float r[2] = { s_exec.target_c - 20.0f, s_exec.target_c - 30.0f }; pf_tick1(r, 2); }
+    *i0 = s_exec.zones[0].pid_state.integral;
+    TEST_CHECK(pf_run_ok() && *i0 > 0.0f && s_exec.zones[1].duty >= 0.99f, "setup: zone 1 at the rail, the integral of zone 0 has grown");
+}
+static void test_pauselim_live_edit_down_drops_integral(void)
+{
+    TEST_SECTION("PAUSELIM: a live edit during the pause that jumps down to 300 C: the integral of the hotter kiln is not put back when the zone comes down into the PID range");
+    float i0 = 0.0f; rev4_setup(&i0);
+    const float sp = s_exec.target_c;
+    TEST_CHECK(profile_executor_pause(), "pause");
+    static profile_t cand; cand = s_exec.profile; cand.segments[0] = zone_ramp_seg(300.0f, 0.0f, 30);
+    arm_live_edit_pickup(&cand);
+    aux_test_run_task_ticks(2);
+    TEST_CHECK(profile_executor_resume(), "resume");
+    float r = sp - 40.0f; { float rr[2] = { r, r }; pf_tick1(rr, 2); }
+    r = sp - 23.0f; for (int i = 0; i < 5; i++) { float rr[2] = { r, r }; pf_tick1(rr, 2); } /* 23 C under: inside the 25 C lock band, the jump down is taken */
+    for (int i = 0; i < 4000 && r > 324.0f && s_exec.state == PROFILE_EXEC_RUNNING; i++) { r -= 0.2f; float rr[2] = { r, r }; pf_tick1(rr, 2); }
+    printf("  rev4: target %.1f reading %.1f integral %.1f (at the pause %.1f) duty %.3f state %d trip %d %d\n", (double)s_exec.target_c, (double)r, (double)s_exec.zones[0].pid_state.integral, (double)i0, (double)s_exec.zones[0].duty, (int)s_exec.state, (int)s_exec.zones[0].guard_state.reason, (int)s_exec.zones[1].guard_state.reason);
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && s_exec.target_c <= 301.0f, "the setpoint jumped down to 300 C");
+    TEST_CHECK(s_exec.zones[0].pid_state.integral < 0.5f * i0, "23 C above the lower setpoint: the old integral is not put back");
+    profile_executor_halt();
+    s_exec.live_edit_generation = live_profile_generation();
+}
+/* Fifth review: the setpoint the live-edit rule compares with is the one of THIS pause, also after an earlier pause in the same firing. Production order. */
+static void test_pauselim_live_edit_down_after_earlier_pause(void)
+{
+    TEST_SECTION("PAUSELIM: an earlier, fully recovered pause does not keep its old setpoint: a jump down at the second pause drops the integral too");
+    float i0 = 0.0f; rev4_setup(&i0);
+    const float sp1 = s_exec.target_c;
+    float r1[2] = { sp1 - 30.0f, sp1 - 30.0f };
+    TEST_CHECK(pf_pause_cool_resume(r1, 2) && pf_run_ok(), "first pause and resume");
+    TEST_CHECK(pf_reach(4000, 2, false, sp1 + 70.0f), "recovered, the ramp is 70 C further");
+    for (int i = 0; i < 300 && pf_run_ok(); i++) { float r[2] = { s_exec.target_c - 20.0f, s_exec.target_c - 30.0f }; pf_tick1(r, 2); }
+    const float sp2 = s_exec.target_c, i2 = s_exec.zones[0].pid_state.integral;
+    TEST_CHECK(pf_run_ok() && i2 > 0.0f && s_exec.zones[1].duty >= 0.99f && sp2 > sp1 + 60.0f, "setup: at the rail again, the integral has grown");
+    TEST_CHECK(profile_executor_pause(), "second pause");
+    static profile_t cand; cand = s_exec.profile; const float tgt = sp1 + 10.0f; cand.segments[0] = zone_ramp_seg(tgt, 0.0f, 30);
+    arm_live_edit_pickup(&cand);
+    aux_test_run_task_ticks(2);
+    TEST_CHECK(profile_executor_resume(), "resume");
+    float r = sp2 - 40.0f; { float rr[2] = { r, r }; pf_tick1(rr, 2); }
+    r = sp2 - 23.0f; for (int i = 0; i < 5; i++) { float rr[2] = { r, r }; pf_tick1(rr, 2); }
+    for (int i = 0; i < 4000 && r > tgt + 24.0f && s_exec.state == PROFILE_EXEC_RUNNING; i++) { r -= 0.2f; float rr[2] = { r, r }; pf_tick1(rr, 2); }
+    printf("  rev5: sp1 %.1f sp2 %.1f target %.1f reading %.1f integral %.1f (at the pause %.1f) state %d\n", (double)sp1, (double)sp2, (double)s_exec.target_c, (double)r, (double)s_exec.zones[0].pid_state.integral, (double)i2, (int)s_exec.state);
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && s_exec.target_c <= tgt + 1.0f, "the setpoint jumped down");
+    TEST_CHECK(s_exec.zones[0].pid_state.integral < 0.5f * i2, "second pause: 24 C above the lower setpoint, the old integral is not put back");
+    profile_executor_halt();
+    s_exec.live_edit_generation = live_profile_generation();
+}
+static void test_pauselim_two_quick_pauses_keep_integral(void)
+{
+    TEST_SECTION("PAUSELIM: pause, resume and pause again before the executor ticked: the integral of the first pause is kept");
+    float i0 = 0.0f; rev4_setup(&i0);
+    const float sp = s_exec.target_c;
+    TEST_CHECK(profile_executor_pause() && profile_executor_resume(), "pause and resume, no tick");
+    float rr[2] = { sp - 40.0f, sp - 40.0f };
+    TEST_CHECK(pf_pause_cool_resume(rr, 2), "second pause");
+    float rb[2] = { sp - 22.0f, sp - 22.0f };
+    for (int i = 0; i < 5 && pf_run_ok(); i++) pf_tick1(rb, 2);
+    printf("  rev4: integral %.1f, at the first pause %.1f\n", (double)s_exec.zones[0].pid_state.integral, (double)i0);
+    TEST_CHECK(s_exec.zones[0].pid_state.integral >= i0, "back in the range: the integral of the first pause is back");
+    profile_executor_halt();
+}
+
+/* Review 4 M2: the rules of the integral restore that no test pinned. Production order: pause and resume through the executor, readings fed tick by tick. */
+static void test_pauselim_restore_rules(void)
+{
+    TEST_SECTION("PAUSELIM: the integral is given back on every way into the range until 5 C inside; a zone still waiting takes the first pause's integral at a second pause");
+    for (int pass = 0; pass < 2; pass++) {
+        float i0 = 0.0f; rev4_setup(&i0);
+        const float sp = s_exec.target_c;
+        const float range = s_exec.zones[0].pid_cfg.pid_range_c;
+        float rr[2] = { sp - range - 15.0f, sp - range - 15.0f };
+        TEST_CHECK(pf_pause_cool_resume(rr, 2) && pf_run_ok(), "resumed, out of the PID range");
+        for (int i = 0; i < 5 && pf_run_ok(); i++) pf_tick1(rr, 2);
+        if (pass == 1) { /* a second pause while the zone still waits: its integral is 0 now, the first pause's one stays */
+            TEST_CHECK(s_exec.zones[0].pid_state.integral == 0.0f, "setup: out of the range the integral is 0");
+            TEST_CHECK(pf_pause_cool_resume(rr, 2) && pf_run_ok(), "second pause and resume, still out of the range");
+            for (int i = 0; i < 5 && pf_run_ok(); i++) pf_tick1(rr, 2);
+        }
+        float rb[2] = { s_exec.target_c - range + 2.0f, s_exec.target_c - range + 2.0f }; /* 2 C inside the edge: restored, but not yet 5 C inside */
+        for (int i = 0; i < 3 && pf_run_ok(); i++) pf_tick1(rb, 2);
+        TEST_CHECK(s_exec.zones[0].pid_state.integral >= i0, pass == 0 ? "inside the range: the integral is back" : "after a second pause: the integral of the first pause is back");
+        if (pass == 0) { /* out again (pid.c clears it) and in again: still waiting, given back again */
+            float ro[2] = { s_exec.target_c - range - 3.0f, s_exec.target_c - range - 3.0f };
+            for (int i = 0; i < 3 && pf_run_ok(); i++) pf_tick1(ro, 2);
+            TEST_CHECK(s_exec.zones[0].pid_state.integral == 0.0f, "out of the range again: 0");
+            rb[0] = rb[1] = s_exec.target_c - range + 2.0f;
+            for (int i = 0; i < 3 && pf_run_ok(); i++) pf_tick1(rb, 2);
+            TEST_CHECK(s_exec.zones[0].pid_state.integral >= i0, "in again 2 C from the edge: the integral is given back again (done only 5 C inside)");
+        }
+        profile_executor_halt();
+    }
+}
+static void test_pauselim_second_pause_keeps_rail_answer(void)
+{
+    TEST_SECTION("PAUSELIM: a second pause while the zone is still recovering keeps the at-rail answer of the first (heat was off for a moment in between)");
+    float i0 = 0.0f; rev4_setup(&i0);
+    const float sp = s_exec.target_c;
+    const float range = s_exec.zones[0].pid_cfg.pid_range_c;
+    float rr[2] = { sp - range - 15.0f, sp - range - 15.0f };
+    TEST_CHECK(pf_pause_cool_resume(rr, 2) && pf_run_ok(), "resumed, out of the PID range");
+    for (int i = 0; i < 5 && pf_run_ok(); i++) pf_tick1(rr, 2);
+    float rh[2] = { s_exec.target_c + 4.0f, s_exec.target_c + 4.0f }; /* above the setpoint: no heat, the guard's rail state is gone */
+    for (int i = 0; i < 10 && pf_run_ok(); i++) pf_tick1(rh, 2);
+    TEST_CHECK(pf_pause_cool_resume(rr, 2) && pf_run_ok(), "second pause and resume");
+    for (int i = 0; i < 5 && pf_run_ok(); i++) pf_tick1(rr, 2);
+    float rb[2] = { s_exec.target_c - range + 2.0f, s_exec.target_c - range + 2.0f };
+    for (int i = 0; i < 3 && pf_run_ok(); i++) pf_tick1(rb, 2);
+    printf("  rev4b: integral %.1f, at the first pause %.1f\n", (double)s_exec.zones[0].pid_state.integral, (double)i0);
+    TEST_CHECK(s_exec.zones[0].pid_state.integral >= i0, "back in the range after the second pause: the integral of the first is back");
+    profile_executor_halt();
+}
+
+/* Fifth review L1: the rule "a second pause while the first is still waiting for its first tick keeps the first pause's integral" must not reach a second pause AFTER the first resume was ticked.
+ * Production order: pause at the rail, resume, tick, recover into the range (the integral is given back, then grows with the readings), pause again. The integral of THIS pause comes back, not the first one's. */
+static void test_pauselim_second_pause_after_tick_takes_new_integral(void)
+{
+    TEST_SECTION("PAUSELIM: a second pause AFTER the first resume was ticked takes the integral of the second pause, not the first one's");
+    float i0 = 0.0f; rev4_setup(&i0);
+    const float sp = s_exec.target_c;
+    const float range = s_exec.zones[0].pid_cfg.pid_range_c;
+    float rr[2] = { sp - range - 15.0f, sp - range - 15.0f };
+    TEST_CHECK(pf_pause_cool_resume(rr, 2) && pf_run_ok(), "resumed, out of the PID range");
+    for (int i = 0; i < 5 && pf_run_ok(); i++) pf_tick1(rr, 2);
+    float rb[2] = { s_exec.target_c - range + 2.0f, s_exec.target_c - range + 2.0f };
+    for (int i = 0; i < 8 && pf_run_ok(); i++) pf_tick1(rb, 2);
+    float rn[2] = { s_exec.target_c - 3.0f, s_exec.target_c - 3.0f }; /* close to the setpoint: the integral moves away from the first pause's value */
+    for (int i = 0; i < 120 && pf_run_ok(); i++) pf_tick1(rn, 2);
+    const float i1 = s_exec.zones[0].pid_state.integral;
+    TEST_CHECK(pf_run_ok() && s_exec.zones[0].guard_state.g4r_left_s > 0.0f && fabsf(i1 - i0) > 0.1f * i0, "setup: the allowance is still live, the integral now differs from the first pause's");
+    TEST_CHECK(pf_pause_cool_resume(rr, 2) && pf_run_ok(), "second pause and resume, out of the range");
+    for (int i = 0; i < 5 && pf_run_ok(); i++) pf_tick1(rr, 2);
+    for (int i = 0; i < 3 && pf_run_ok(); i++) { rb[0] = rb[1] = s_exec.target_c - range + 2.0f; pf_tick1(rb, 2); }
+    printf("  rev5 L1: integral %.1f, first pause %.1f, second pause %.1f\n", (double)s_exec.zones[0].pid_state.integral, (double)i0, (double)i1);
+    TEST_CHECK(fabsf(s_exec.zones[0].pid_state.integral - i1) < fabsf(s_exec.zones[0].pid_state.integral - i0), "back in the range: the integral of the second pause is back, not the first one's");
+    profile_executor_halt();
+}
+
+/* Fifth review H1 part 1: a one-zone kiln waits for a zone that climbs after a pause only while the zone reads UNDER its reading from before the pause. Production order: a real one-zone run, a pause, readings fed tick by tick. */
+static void test_pauselim_one_zone_wait_only_under_old_reading(void)
+{
+    TEST_SECTION("PAUSELIM: one zone, no peer: the finish-short wait after a pause holds while the zone reads under its old reading, not once it is back over it");
+    profile_t p; memset(&p, 0, sizeof p);
+    p.zone_mask = 0x01; p.segment_count = 1; p.segments[0] = zone_ramp_seg(600.0f, 480.0f, 30);
+    pf_setup(&p, 1);
+    char err[128] = {0};
+    s_exec.pause_end_waited = true; /* left over from an earlier firing */
+    TEST_CHECK(profile_executor_run(0, err, sizeof err), err[0] ? err : "run starts");
+    TEST_CHECK(!s_exec.pause_end_waited, "a start clears the put-off flag of an earlier firing");
+    float raw = 300.0f;
+    for (int i = 0; i < 4000 && s_exec.state == PROFILE_EXEC_RUNNING && s_exec.target_c < 450.0f; i++) { raw = s_exec.target_c - PF_LAG_C; pf_tick(&raw, 1); }
+    for (int i = 0; i < 60 && s_exec.state == PROFILE_EXEC_RUNNING; i++) { raw = s_exec.target_c - 30.0f; pf_tick(&raw, 1); }
+    const float sp = s_exec.target_c;
+    raw = sp - 50.0f;
+    TEST_CHECK(pf_pause_cool_resume(&raw, 1) && s_exec.state == PROFILE_EXEC_RUNNING, "resumed 20 C under the reading from before the pause");
+    const float ref = exec_pause_ref_c(0);
+    for (int i = 0; i < 1800 && s_exec.state == PROFILE_EXEC_RUNNING; i++) { raw += 0.01f; pf_tick1(&raw, 1); } /* 6 C in 10 minutes, still under the old reading */
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && s_exec.zones[0].actual_cal_c < ref && leadback_pause_recovering(0), "under its old reading and climbing 6 C in 10 minutes: the zone is recovering, the end waits");
+    while (s_exec.state == PROFILE_EXEC_RUNNING && raw < ref + 4.0f) { raw += 0.01f; pf_tick1(&raw, 1); }
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && s_exec.zones[0].actual_cal_c > ref, "setup: the zone is over its old reading and still climbs");
+    TEST_CHECK(!leadback_pause_recovering(0), "over its old reading: the wait is over, a plateau end is judged as without a pause");
+    profile_executor_halt();
+}
+
+/* Fifth review H1 part 2: once an end was put off because of a pause, the firing runs on and the 0.30 cone look (the over-fire bound) runs, also with no lead back-off deferral in the run. */
+static void test_pauselim_put_off_end_runs_over_look(void)
+{
+    TEST_SECTION("PAUSELIM: an end put off because of a pause arms the 0.30 cone look; without a put-off end the look does not run; the flag ends with the pause run");
+    thermal_guard_state_t gs;
+    const bool ok[MAX31856_CHANNEL_COUNT] = {true, true, true};
+    const bool ex_none[MAX31856_CHANNEL_COUNT] = {false};
+    for (int pass = 0; pass < 3; pass++) {
+        g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT); g4c_fill(0, g4c_slowclimb);
+        { static s_exec_state_t peak; pf_make_peak_profile(&peak, 1100.0f, 10); s_exec.profile = peak.profile; s_exec.run_start_c = peak.run_start_c; }
+        s_exec.segment_index = 0; s_exec.target_c = 1100.0f; s_exec.witness_seg = WITNESS_REC_SEG_NONE; s_exec.arrival_gate_seg = -1;
+        for (int z = 0; z < 3; z++) heatwork_reset(&s_exec.zones[z].hw);
+        pf_feed_plan(&s_exec, 1100.0f, 600, 0, -1, 0.0f);
+        TEST_CHECK(fabs(lb2_set_cone(0, 0.31) - 0.31) < 0.01, "over-fire setup: zone 1 is 0.31 cone over the plan");
+        s_exec.paused_run = true; s_exec.ramp_lock_held = true; s_exec.dwelling = false;
+        if (pass == 1) { /* production: the plateau end is judged first, after a pause, and puts the end off */
+            TEST_CHECK(!finish_short_plateau_end(0, &gs, true, 1020.0f) && s_exec.state == PROFILE_EXEC_RUNNING && s_exec.pause_end_waited, "the end after a pause is put off and the look is armed");
+        }
+        if (pass == 2) { /* the drift end: guard 4 judged it at the rail after a weak-zone release */
+            s_exec.wzr.rel_mask = 0x01u; gs.g4f_end_ok = true;
+            TEST_CHECK(!finish_short_drift_end(0, &gs) && s_exec.state == PROFILE_EXEC_RUNNING && s_exec.pause_end_waited, "the drift end after a pause is put off too and arms the look");
+        }
+        s_exec.lb_over_s = 599.0f;
+        const bool ended = leadback_exec_tick(ok, ex_none, 1.0f);
+        if (pass == 0) TEST_CHECK(!ended && s_exec.state == PROFILE_EXEC_RUNNING, "no end was put off: the look does not run (as before)");
+        else TEST_CHECK(ended && s_exec.state == PROFILE_EXEC_DONE && s_exec.finish_short_run && s_exec.wzr.reason == WZR_OVERFIRE_END && !s_exec.zones[0].faulted, "an end was put off: the 0.30 cone look ends the firing finished short, no fault");
+    }
+    lb2_setup(false, false, true);
+    s_exec.lb_seg = 0u; s_exec.paused_run = false; s_exec.pause_end_waited = true; s_exec.lb_over_s = 0.0f;
+    (void)leadback_exec_tick(ok, ex_none, 1.0f);
+    TEST_CHECK(!s_exec.pause_end_waited, "a run that is not a pause run holds no flag");
+    s_exec.pause_end_waited = true; s_exec.state = PROFILE_EXEC_RUNNING;
+    exec_enter_terminal_state(PROFILE_EXEC_IDLE);
+    TEST_CHECK(!s_exec.pause_end_waited, "the end of a run clears the flag");
+    s_exec.paused_run = false;
+}
+
+/* Fourth review: a zone that ran 28 C under its setpoint (inside guard 4's 30 C band) before the pause and is back at 30.8 C under it 20 minutes after the resume is outside the band but under 3 C from its old reading:
+ * the allowance must not end there, the drift clock is already nearly full. Production order (measured: ok3 93 percent, 1120 C, 60 s). */
+static void test_pauselim_allowance_not_spent_outside_band(void)
+{
+    TEST_SECTION("PAUSELIM: the allowance is not spent while the zone is still outside guard 4's band: 28 C under before the pause, 30.8 C under 20 minutes after it, no trip");
+    static profile_t p; memset(&p, 0, sizeof p);
+    p.zone_mask = 0x03; p.segment_count = 1; p.segments[0] = zone_ramp_seg(600.0f, 480.0f, 30);
+    pf_setup(&p, 2);
+    char err[128] = {0};
+    TEST_CHECK(profile_executor_run(0, err, sizeof err), err[0] ? err : "run starts");
+    TEST_CHECK(pf_reach(4000, 2, false, 450.0f), "setup: the ramp is past 450 C");
+    for (int i = 0; i < 300 && pf_run_ok(); i++) { float r[2] = { s_exec.target_c - 28.0f, s_exec.target_c - 28.0f }; pf_tick1(r, 2); }
+    const float sp = s_exec.target_c;
+    TEST_CHECK(pf_run_ok() && s_exec.ramp_lock_held && s_exec.zones[0].guard_state.drift_in_band, "setup: 28 C under the setpoint, the lock is held, inside guard 4's band");
+    float r[2] = { sp - 56.0f, sp - 56.0f };
+    TEST_CHECK(pf_pause_cool_resume(r, 2) && pf_run_ok() && s_exec.target_c >= sp - 0.5f, "resumed 28 C lower, the setpoint is kept");
+    int i = 0;
+    for (; i < 1450 && pf_run_ok(); i++) { r[0] = r[1] = sp - 56.0f + 0.021f * (float)i; pf_tick1(r, 2); } /* 1.26 C a minute: 30.8 C under the setpoint at 20 minutes, 2.8 C under the old reading, outside the band */
+    printf("  rev4: ticks %d state %d trip %d in band %d allowance %.0f sp %.1f reading %.1f\n", i, (int)s_exec.state, (int)s_exec.zones[0].guard_state.reason, (int)s_exec.zones[0].guard_state.drift_in_band, (double)s_exec.zones[0].guard_state.g4r_left_s, (double)s_exec.target_c, (double)r[0]);
+    TEST_CHECK(i == 1450 && pf_run_ok(), "24 minutes later: still RUNNING, no trip");
+    profile_executor_halt();
+}
+
+static void test_pauselim_resume_without_reading(void)
+{
+    TEST_SECTION("PAUSELIM: a resume with no valid reading on a zone drops the allowance an earlier pause left on it");
+    profile_t p; memset(&p, 0, sizeof p);
+    p.zone_mask = 0x03; p.segment_count = 1; p.segments[0] = zone_ramp_seg(600.0f, 480.0f, 30);
+    pf_setup(&p, 2);
+    char err[128] = {0};
+    TEST_CHECK(profile_executor_run(0, err, sizeof err), err[0] ? err : "run starts");
+    TEST_CHECK(pf_reach(4000, 2, false, 450.0f), "setup: the ramp is past 450 C");
+    for (int i = 0; i < 60 && pf_run_ok(); i++) { float r[2] = { s_exec.target_c - 30.0f, s_exec.target_c - 30.0f }; pf_tick(r, 2); }
+    float r1[2] = { s_exec.target_c - 70.0f, s_exec.target_c - 70.0f };
+    TEST_CHECK(pf_pause_cool_resume(r1, 2) && pf_run_ok(), "first pause resumed");
+    TEST_CHECK(s_exec.zones[0].guard_state.g4r_left_s > 0.0f && s_exec.zones[1].guard_state.g4r_left_s > 0.0f, "the allowance is live on both zones");
+    TEST_CHECK(profile_executor_pause(), "second pause");
+    s_exec.zones[0].actual_valid = false; /* zone 0 has no valid reading at the resume */
+    TEST_CHECK(profile_executor_resume(), "second resume");
+    TEST_CHECK(s_exec.zones[0].guard_state.g4r_left_s == 0.0f, "zone 0 (no reading): the old allowance is dropped");
+    TEST_CHECK(s_exec.zones[1].guard_state.g4r_left_s > 0.0f, "zone 1 (valid reading) is armed");
+    profile_executor_halt();
+}
+
+static void test_pauselim_long_pause_sampled(void)
+{
+    TEST_SECTION("PAUSELIM: a pause as the device runs it (the executor samples while paused): 90 C lost slowly over 30 minutes is real cooling, the setpoint steps back");
+    profile_t p; memset(&p, 0, sizeof p);
+    p.zone_mask = 0x03; p.segment_count = 1; p.segments[0] = zone_ramp_seg(600.0f, 480.0f, 30);
+    pf_setup(&p, 2);
+    char err[128] = {0};
+    TEST_CHECK(profile_executor_run(0, err, sizeof err), err[0] ? err : "run starts");
+    TEST_CHECK(pf_reach(4000, 2, false, 450.0f), "setup: the ramp is past 450 C");
+    for (int i = 0; i < 60 && pf_run_ok(); i++) { float r[2] = { s_exec.target_c - 30.0f, s_exec.target_c - 30.0f }; pf_tick1(r, 2); }
+    const float sp = s_exec.target_c;
+    TEST_CHECK(pf_run_ok() && s_exec.ramp_lock_held, "setup: at its limit, the ramp lock is held");
+    TEST_CHECK(profile_executor_pause(), "paused");
+    float r[2] = { sp - 30.0f, sp - 30.0f };
+    for (int i = 0; i < 1800; i++) { r[0] = r[1] = sp - 30.0f - 90.0f * (float)i / 1800.0f; pf_tick1(r, 2); }
+    TEST_CHECK(profile_executor_resume(), "resumed");
+    pf_tick1(r, 2);
+    TEST_CHECK(pf_run_ok(), "RUNNING, no guard fired");
+    TEST_CHECK(s_exec.target_c < sp - 90.0f, "90 C lost in 30 minutes: the setpoint steps back to the coldest reading (it must not be measured against a reading 30 to 60 s old)");
+    TEST_CHECK(s_exec.paused_run, "the run knows it was paused");
+    profile_executor_halt();
+    pf_setup(&p, 2);
+    s_exec.paused_run = true; s_exec.lb_reheat = true; s_exec.lb_reheat_pause = true; /* stale: pf_setup clears s_exec, the device does not */
+    TEST_CHECK(profile_executor_run(0, err, sizeof err) && !s_exec.paused_run && !s_exec.lb_reheat && !s_exec.lb_reheat_pause, "a new run does not inherit the pause of the last one");
+    profile_executor_halt();
+}
+
+static void test_pauselim_recovering_and_peers(void)
+{
+    TEST_SECTION("PAUSELIM: leadback_pause_recovering and the odd-one-out test outside the reheat wait");
+    profile_t p; memset(&p, 0, sizeof p);
+    p.zone_mask = 0x03; p.segment_count = 1; p.segments[0] = zone_ramp_seg(600.0f, 480.0f, 30);
+    pf_setup(&p, 2);
+    char err[128] = {0};
+    TEST_CHECK(profile_executor_run(0, err, sizeof err), err[0] ? err : "run starts");
+    pf_follow(5, 2);
+    TEST_CHECK(!leadback_pause_recovering(0), "no pause in this run: nothing recovers");
+    plateau_hist_t *h = &s_exec.plateau[0];
+    h->n = 3; h->mean_c[0] = 500.0f; h->mean_c[1] = 501.0f; h->mean_c[2] = 502.0f;
+    TEST_CHECK(!leadback_pause_recovering(0), "no pause: a climbing zone does not hold back the finish-short ends");
+    s_exec.paused_run = true;
+    TEST_CHECK(leadback_pause_recovering(0), "after a pause a zone that climbs 2 C in 10 minutes is recovering");
+    h->mean_c[2] = 500.5f;
+    TEST_CHECK(!leadback_pause_recovering(0), "after a pause a zone that climbs 0.5 C in 10 minutes is not");
+    s_exec.lb_reheat = true;
+    TEST_CHECK(leadback_pause_recovering(0), "the reheat wait holds whatever the climb");
+    s_exec.lb_reheat = false;
+    exec_pausefix_reset(true); /* the references: the readings now */
+    s_exec.paused_run = true;
+    const bool ok[MAX31856_CHANNEL_COUNT] = {true, true}; const bool ex[MAX31856_CHANNEL_COUNT] = {false};
+    for (int z = 0; z < 2; z++) { thermal_guard_pause_allowance(&s_exec.zones[z].guard_state, s_exec.zones[z].actual_cal_c); s_exec.zones[z].guard_state.g4r_floor_c = s_exec.zones[z].actual_cal_c - 25.0f; }
+    s_exec.zones[1].actual_cal_c -= 15.0f; s_exec.zones[1].actual_c -= 15.0f;
+    (void)leadback_exec_tick(ok, ex, 1.0f);
+    TEST_CHECK(s_exec.zones[1].guard_state.g4r_left_s == 0.0f, "the reheat wait is over: a zone that fell 15 C more than its peer still loses the allowance");
+    TEST_CHECK(s_exec.zones[0].guard_state.g4r_left_s > 0.0f, "its healthy peer keeps it");
+    profile_executor_halt();
+}
+
+static void test_pauselim_wait_start_and_climb_rule(void)
+{
+    TEST_SECTION("PAUSELIM: the recovery wait starts at a resume, outlasts the first 20 minutes, and a zone that climbs 2.5 C less than the mean of its peers loses the allowance after 10 minutes");
+    profile_t p; memset(&p, 0, sizeof p);
+    p.zone_mask = 0x03; p.segment_count = 1; p.segments[0] = zone_ramp_seg(600.0f, 480.0f, 30);
+    pf_setup(&p, 2);
+    char err[128] = {0};
+    TEST_CHECK(profile_executor_run(0, err, sizeof err), err[0] ? err : "run starts");
+    pf_follow(5, 2);
+    s_exec.zones[1].actual_cal_c -= 7.0f; s_exec.zones[1].actual_c = s_exec.zones[1].actual_cal_c; s_exec.zones[0].actual_c = s_exec.zones[0].actual_cal_c;
+    exec_pausefix_reset(true);
+    s_exec.lb_seg = 0u; s_exec.lb_reheat = false; s_exec.lb_reheat_pause = false;
+    leadback_resumed();
+    TEST_CHECK(s_exec.lb_reheat && s_exec.lb_reheat_pause && s_exec.lb_zone == 1 && s_exec.lb_t0_c == s_exec.zones[1].actual_cal_c, "a resume with no deferral starts the wait on the coldest driving zone, its reference its reading before the pause");
+    s_exec.paused_run = true;
+    const bool ok[MAX31856_CHANNEL_COUNT] = {true, true}; const bool ex[MAX31856_CHANNEL_COUNT] = {false};
+    for (int z = 0; z < 2; z++) { s_exec.zones[z].actual_c += 5.0f; s_exec.zones[z].actual_cal_c += 5.0f; }
+    (void)leadback_exec_tick(ok, ex, 1.0f);
+    TEST_CHECK(s_exec.lb_reheat, "back at its reference in the first 20 minutes: the wait goes on (the sag of a short pause follows later)");
+    s_pa_t_s = PAUSE_ALLOW_SETTLE_S;
+    (void)leadback_exec_tick(ok, ex, 1.0f);
+    TEST_CHECK(!s_exec.lb_reheat, "20 minutes after the resume, back at its reference: the wait is over");
+    for (int pass = 0; pass < 2; pass++) { /* 600 s of 2.5 C or more less climb than the peers */
+        exec_pausefix_reset(true); s_exec.paused_run = true; s_exec.lb_reheat = false; s_pa_t_s = 1500.0f; s_pa_odd_s[0] = s_pa_odd_s[1] = 0.0f;
+        for (int z = 0; z < 2; z++) { thermal_guard_pause_allowance(&s_exec.zones[z].guard_state, s_exec.zones[z].actual_cal_c); s_exec.zones[z].guard_state.g4r_floor_c = s_exec.zones[z].actual_cal_c - 25.0f; }
+        plateau_hist_t *h0 = &s_exec.plateau[0], *h1 = &s_exec.plateau[1];
+        h0->n = h1->n = 3; h0->mean_c[0] = h1->mean_c[0] = 500.0f; h0->mean_c[1] = h1->mean_c[1] = 500.0f; h0->mean_c[2] = 503.0f; h1->mean_c[2] = pass == 0 ? 499.5f : 501.0f;
+        for (int i = 0; i < 650; i++) (void)leadback_exec_tick(ok, ex, 1.0f);
+        if (pass == 0) TEST_CHECK(s_exec.zones[1].guard_state.g4r_left_s == 0.0f && s_exec.zones[0].guard_state.g4r_left_s > 0.0f, "a zone that climbs 3.5 C less than its peer for over 10 minutes loses the allowance, the peer keeps it");
+        else TEST_CHECK(s_exec.zones[1].guard_state.g4r_left_s > 0.0f && s_exec.zones[0].guard_state.g4r_left_s > 0.0f, "2 C less climb is inside the 2.5 C margin: both keep it");
+    }
+    s_exec.paused_run = false;
+    profile_executor_halt();
+}
+
 static void pf_hold_and_timer_body(bool gate_on)
 {
     TEST_SECTION("PAUSEFIX: a hold climbs back at the ramp rate; its timer counts only once the setpoint is at the hold");
@@ -26246,6 +26773,25 @@ void run_test_profile_executor_prestart(void)
     test_resume_restarts_thermal_guard_windows();
     test_resume_resets_on_off_actuation_state();
     test_pausefix_step_back_ramp_and_short_pause();
+    test_pauselim_at_limit_resume();
+    test_pauselim_long_pause_sampled();
+    test_pauselim_resume_without_reading();
+    test_pauselim_one_zone_odd_rule();
+    test_pauselim_second_resume_reference_in_band();
+    test_pauselim_keeps_integral_at_limit();
+    test_pauselim_live_edit_down_drops_integral();
+    test_pauselim_live_edit_down_after_earlier_pause();
+    test_pauselim_two_quick_pauses_keep_integral();
+    test_pauselim_restore_rules();
+    test_pauselim_second_pause_keeps_rail_answer();
+    test_pauselim_second_pause_after_tick_takes_new_integral();
+    test_pauselim_one_zone_wait_only_under_old_reading();
+    test_pauselim_put_off_end_runs_over_look();
+    test_pauselim_allowance_not_spent_outside_band();
+    test_pauselim_second_pause_keeps_reference();
+    test_pauselim_recovering_and_peers();
+    test_pauselim_wait_start_and_climb_rule();
+    test_pauselim_plateau_end_waits();
     test_pausefix_step_back_hold_and_timer();
     test_pausefix_cooling_segment_and_zones_differ();
     test_pausefix_outlier_zones();

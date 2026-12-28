@@ -1,0 +1,20 @@
+plant,pwr,env,state,detail,end_h,cones,peak
+ok3,0.93,{},FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",24.307,-1.62/-1.15/-2.06,1146.0
+ok3,0.93,"{""RX_PAUSE_AT_C"": 1108, ""RX_PAUSE_S"": 60}",FINISHED,,27.666,-0.30/+0.23/-0.79,1163.0
+ok3,0.93,"{""RX_PAUSE_AT_C"": 1111, ""RX_PAUSE_S"": 60}",FINISHED,,27.705,-0.30/+0.23/-0.79,1163.0
+ok3,0.93,"{""RX_PAUSE_AT_C"": 1114, ""RX_PAUSE_S"": 60}",FINISHED,,27.709,-0.30/+0.23/-0.79,1163.0
+ok3,0.93,"{""RX_PAUSE_AT_C"": 1117, ""RX_PAUSE_S"": 60}",FINISHED,,27.750,-0.30/+0.23/-0.80,1163.0
+ok3,0.93,"{""RX_PAUSE_AT_C"": 1120, ""RX_PAUSE_S"": 60}",FINISHED,,27.811,-0.30/+0.23/-0.80,1163.0
+ok3,0.93,"{""RX_PAUSE_AT_C"": 1123, ""RX_PAUSE_S"": 60}",FINISHED,,27.845,-0.30/+0.23/-0.80,1163.0
+ok3,0.93,"{""RX_PAUSE_AT_C"": 1126, ""RX_PAUSE_S"": 60}",FINISHED,,27.907,-0.30/+0.23/-0.79,1163.0
+ok3,0.93,"{""RX_PAUSE_AT_C"": 1129, ""RX_PAUSE_S"": 60}",FINISHED,,27.932,-0.30/+0.23/-0.79,1163.0
+ok3,0.93,"{""RX_PAUSE_AT_C"": 1132, ""RX_PAUSE_S"": 60}",FINISHED,,28.063,-0.30/+0.23/-0.79,1163.0
+ok3,0.93,"{""RX_PAUSE_AT_C"": 1135, ""RX_PAUSE_S"": 60}",FINISHED,,28.044,-0.30/+0.23/-0.79,1163.0
+ok3_1z,1.0,"{""RX_PAUSE_AT_C"": 1087, ""RX_PAUSE_S"": 60}",FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",11.742,-0.21/+0.00/+0.00,1187.0
+ok3_1z,1.0,"{""RX_PAUSE_AT_C"": 1127, ""RX_PAUSE_S"": 60}",FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",11.668,-0.29/+0.00/+0.00,1187.0
+ok3_1z,1.0,"{""RX_PAUSE_AT_C"": 1147, ""RX_PAUSE_S"": 60}",FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",11.712,-0.25/+0.00/+0.00,1187.0
+ok3_1z,1.0,"{""RX_PAUSE_AT_C"": 1167, ""RX_PAUSE_S"": 60}",FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",11.690,-0.28/+0.00/+0.00,1187.0
+ok3_1z,0.9,"{""RX_PAUSE_AT_C"": 1030, ""RX_PAUSE_S"": 60}",FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",13.497,-3.05/+0.00/+0.00,1135.0
+ok3_1z,0.9,"{""RX_PAUSE_AT_C"": 1070, ""RX_PAUSE_S"": 60}",FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",13.450,-3.11/+0.00/+0.00,1135.0
+ok3_1z,0.9,"{""RX_PAUSE_AT_C"": 1090, ""RX_PAUSE_S"": 60}",FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",13.521,-3.11/+0.00/+0.00,1135.0
+ok3_1z,0.9,"{""RX_PAUSE_AT_C"": 1110, ""RX_PAUSE_S"": 60}",FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",13.452,-3.12/+0.00/+0.00,1135.0

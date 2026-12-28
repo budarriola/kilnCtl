@@ -1,0 +1,17 @@
+key,plant,cone,pwr,ct,slip,zone,seed,fault,state,detail,trip_h,trip_zone,end_h,cones,peak,ons,flips,inj
+large_1z_6_1.0_1_0_0_dead600,large_1z,6,1.0,1,0,0,0,dead:600,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,8.911,-47.36/+0.00/+0.00,729/0/0,289,0,0
+large_1z_6_1.0_1_0_0_weld600,large_1z,6,1.0,1,0,0,0,weld:600,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,8.911,-47.36/+0.00/+0.00,729/0/0,289,0,0
+large_1z_6_1.0_1_0_0_pulled600,large_1z,6,1.0,1,0,0,0,pulled:600,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,8.911,-47.36/+0.00/+0.00,729/0/0,289,0,0
+large_1z_6_1.0_1_0_0_detached600,large_1z,6,1.0,1,0,0,0,detached:600,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,8.911,-47.36/+0.00/+0.00,729/0/0,289,0,0
+large_1z_6_1.0_1_0_0_slide03600_z0,large_1z,6,1.0,1,0,0,0,slide03:600,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,8.911,-47.36/+0.00/+0.00,729/0/0,289,0,0
+large_1z_6_1.0_1_0_0_slide1600_z0,large_1z,6,1.0,1,0,0,0,slide1:600,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,8.911,-47.36/+0.00/+0.00,729/0/0,289,0,0
+large_1z_6_1.0_1_0_0_frozen600,large_1z,6,1.0,1,0,0,0,frozen:600,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,8.911,-47.36/+0.00/+0.00,729/0/0,289,0,0
+large_1z_6_1.0_1_0_0_k4600,large_1z,6,1.0,1,0,0,0,k4:600,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,8.911,-47.36/+0.00/+0.00,729/0/0,289,0,0
+large_1z_6_1.0_0_0_0_dead600,large_1z,6,1.0,0,0,0,0,dead:600,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,8.911,-47.36/+0.00/+0.00,729/0/0,289,0,0
+large_1z_6_1.0_0_0_0_weld600,large_1z,6,1.0,0,0,0,0,weld:600,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,8.911,-47.36/+0.00/+0.00,729/0/0,289,0,0
+large_1z_6_1.0_0_0_0_pulled600,large_1z,6,1.0,0,0,0,0,pulled:600,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,8.911,-47.36/+0.00/+0.00,729/0/0,289,0,0
+large_1z_6_1.0_0_0_0_detached600,large_1z,6,1.0,0,0,0,0,detached:600,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,8.911,-47.36/+0.00/+0.00,729/0/0,289,0,0
+large_1z_6_1.0_0_0_0_slide03600_z0,large_1z,6,1.0,0,0,0,0,slide03:600,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,8.911,-47.36/+0.00/+0.00,729/0/0,289,0,0
+large_1z_6_1.0_0_0_0_slide1600_z0,large_1z,6,1.0,0,0,0,0,slide1:600,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,8.911,-47.36/+0.00/+0.00,729/0/0,289,0,0
+large_1z_6_1.0_0_0_0_frozen600,large_1z,6,1.0,0,0,0,0,frozen:600,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,8.911,-47.36/+0.00/+0.00,729/0/0,289,0,0
+large_1z_6_1.0_0_0_0_k4600,large_1z,6,1.0,0,0,0,0,k4:600,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,8.911,-47.36/+0.00/+0.00,729/0/0,289,0,0

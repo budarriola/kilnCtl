@@ -743,6 +743,15 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
             if (t < 1.5) pg_p2 = 0;
             if (getenv("RX_PAUSE2_S") && pg_done && pg_p2 == 0 && s_exec.state == PROFILE_EXEC_RUNNING && t - g_pg_tr >= (getenv("RX_PAUSE2_AFTER_S") ? atof(getenv("RX_PAUSE2_AFTER_S")) : 300.0)) { profile_executor_pause(); pg_p2 = 1; pg_t2 = t; printf("PAUSEG4 pause2 t %.0f s sp %.1f\n", t, (double)s_exec.target_c); }
             else if (pg_p2 == 1 && t - pg_t2 >= atof(getenv("RX_PAUSE2_S"))) { profile_executor_resume(); pg_p2 = 2; printf("PAUSEG4 resume2 t %.0f s sp %.1f\n", t, (double)s_exec.target_c); }
+            /* PAUSELIM round 5: a train of RX_PAUSE_N pauses in all (the first is the one above), each RX_PAUSE_S long, RX_PAUSE_GAP_S (default 300) after the last resume, default off */
+            static int pn_n; static double pn_t;
+            if (t < 1.5) pn_n = 0;
+            if (getenv("RX_PAUSE_N") && pg_done && !pg_paused) {
+                const int want = atoi(getenv("RX_PAUSE_N")); const double gap = getenv("RX_PAUSE_GAP_S") ? atof(getenv("RX_PAUSE_GAP_S")) : 300.0;
+                if (pn_n == 0 && want > 1 && s_exec.state == PROFILE_EXEC_RUNNING && t - g_pg_tr >= gap) { profile_executor_pause(); pn_n = 1; pn_t = t; printf("PAUSEG4 train pause %d t %.0f s sp %.1f\n", pn_n + 1, t, (double)s_exec.target_c); }
+                else if (pn_n > 0 && (pn_n & 1) && t - pn_t >= atof(getenv("RX_PAUSE_S"))) { profile_executor_resume(); pn_n++; pn_t = t; }
+                else if (pn_n > 0 && !(pn_n & 1) && pn_n / 2 + 1 < want && s_exec.state == PROFILE_EXEC_RUNNING && t - pn_t >= gap) { profile_executor_pause(); pn_n++; pn_t = t; printf("PAUSEG4 train pause %d t %.0f s sp %.1f\n", (pn_n + 1) / 2 + 1, t, (double)s_exec.target_c); }
+            }
             if (pg_paused && t > pg_t0 && ((long)(t - pg_t0) % 30) == 0) { /* PAUSEFIX study: the largest fall of a reading between two paused samples 30 s apart (the harness's own 30 s measure, not the executor's test: the executor samples every second and tests each sample against a reading 30 to 60 s old, see fallref below) */
                 for (int z = 0; z < nz; z++) { const double prev = pg_prev[z] != 0.0 ? pg_prev[z] : (double)pg_r0[z]; if (isfinite(meas[z]) && prev - (double)meas[z] > pg_fall30) pg_fall30 = prev - (double)meas[z]; pg_prev[z] = (double)meas[z]; }
             }
@@ -802,6 +811,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         if (getenv("RX_TRACE") && ((long)t % 60) == 0) { /* RX_TRACE=zone,from_s,to_s (diagnostic, default off): reading, duty and PID duty once a minute */
             int tz = 0; double t0 = 0, t1 = 0; if (sscanf(getenv("RX_TRACE"), "%d,%lf,%lf", &tz, &t0, &t1) == 3 && tz < nz && t >= t0 && t <= t1) printf("G1TRACE t=%.0f s zone %d reading %.2f duty %.3f pid_duty %.3f sp %.1f ramp_lock %d lag_mask %u seg %u\n", t, tz, (double)s_exec.zones[tz].actual_c, (double)s_exec.zones[tz].duty, (double)s_exec.zones[tz].pid_duty, (double)s_exec.guard_sp_c[tz], (int)s_exec.ramp_lock_held, (unsigned)s_exec.ramp_lock_lagging_mask, (unsigned)s_exec.segment_index); /* G1QUICK-M4 round 4: ramp lock state, lagging mask, segment added to the trace (default off) */
         }
+        if (getenv("RX_ITRACE") && ((long)t % 60) == 0 && t >= atof(getenv("RX_ITRACE"))) for (int tz = 0; tz < nz; tz++) printf("ITRACE t=%.0f s zone %d reading %.2f integral %.1f duty %.3f ramp_lock %d g4r_left %.0f\n", t, tz, (double)s_exec.zones[tz].actual_c, (double)s_exec.zones[tz].pid_state.integral, (double)s_exec.zones[tz].duty, (int)s_exec.ramp_lock_held, (double)s_exec.zones[tz].guard_state.g4r_left_s); /* PAUSELIM round 5 (diagnostic, default off): RX_ITRACE=<from s>, the PID integral of every zone once a minute */
         if (getenv("RX_PROBELOG")) rx_probelog(t, nz); /* G1QUICK-M4 diagnostic, default off */
         float duty[NZ] = {0, 0, 0};
         for (int z = 0; z < nz; z++) {

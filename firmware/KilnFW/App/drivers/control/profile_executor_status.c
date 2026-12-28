@@ -541,6 +541,8 @@ bool profile_executor_resume(void)
          * armed (same thresholds) and any latched trip is kept. */
         if (z->active) {
             thermal_guard_restart_windows(&z->guard_state);
+            if (z->actual_valid) thermal_guard_pause_allowance(&z->guard_state, exec_pause_ref_c(zi)); /* PAUSELIM */
+            else z->guard_state.g4r_left_s = 0.0f; /* PAUSELIM: no valid reading at the resume: an allowance left from an earlier pause does not carry on */
             /* AUDIT_CONTROL_EXECUTOR LOW-1 / ON_OFF_ZONE.md sec 5: pause opened the relay, so resume starts
              * the on/off device in its fail-safe state -- the same three resets a fresh run applies in
              * profile_executor_run(). Without them on_off_actuated_on stayed true and apply_relay(true)
@@ -564,6 +566,7 @@ bool profile_executor_resume(void)
     s_exec.state = PROFILE_EXEC_RUNNING;
     s_exec.pause_reason[0] = '\0';
     leadback_resumed();
+    s_exec.paused_run = true; /* PAUSELIM */
     stallend_reset(&s_exec.stall_end); /* STALLEND: the kiln may have cooled while paused; the buckets from before the pause are no evidence about the readings after it */
     run_snapshot_buf_t resume_snap;
     capture_run_snapshot(&resume_snap);

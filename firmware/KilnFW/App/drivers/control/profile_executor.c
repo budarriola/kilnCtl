@@ -1401,6 +1401,7 @@ static void heatwork_cooling_tick(TickType_t now, const ThermoChannelSnapshot *s
     if (!any_live) s_exec.hw_live = false;
 }
 
+#define EXEC_RESUME_AT_LIMIT_FALL_C 60.0f /* PAUSELIM: a kiln that was lock-held at its limit and lost less than this keeps its setpoint at the resume */
 #define EXEC_RESUME_SPREAD_C 50.0f /* PAUSEFIX: the most the restart setpoint may sit under the hottest driven zone (the Pico flags a zone more than 75 C over the setpoint) */
 #define EXEC_RESUME_FALLBACK_RATE_C_PER_HR 100.0f /* PAUSEFIX M3: the climb back of a hold that stores no ramp rate, when no driving zone stores a maximum ramp either (no such named constant existed) */
 /* PAUSEFIX H1: a thermocouple that slips during the pause. The executor samples every second while paused (the shared read of the tick), so the test keeps an older reading as the reference
@@ -1430,17 +1431,49 @@ static uint32_t s_pf_up_ms[MAX31856_CHANNEL_COUNT];
 static float s_resume_goal_c;      /* the setpoint before the resume step (a blocking relay/IO segment climbs back to it) */
 static uint8_t s_resume_climb_seg; /* the segment the climb belongs to */
 
+static bool s_pause_lock_held; /* PAUSELIM: the ramp lock was held when the pause began */
+static float s_pause_ref_c[MAX31856_CHANNEL_COUNT]; /* PAUSELIM: each zone's reading when the pause began (NaN: none) */
+static float s_pause_integral[MAX31856_CHANNEL_COUNT]; /* PAUSELIM: the PID integral when the pause began */
+static float s_pause_seg_c; /* PAUSELIM: the setpoint when the pause began: a lower segment target afterwards (a jump down, a live edit) needs less heat than the kept integral */
+static uint8_t s_pause_keep_mask; /* PAUSELIM: zones that still wait for their integral after a resume */
+#if defined(__GNUC__)
+#define EXEC_KEEP_NOINLINE __attribute__((noinline)) /* off the executor task entry's frame (stack budget) */
+#else
+#define EXEC_KEEP_NOINLINE
+#endif
+static bool s_pause_at_rail; /* PAUSELIM: a driving zone was at full duty when the pause began: the kiln has no reserve */
+float exec_pause_ref_c(uint8_t zi) { return zi < MAX31856_CHANNEL_COUNT ? s_pause_ref_c[zi] : NAN; }
+
 void exec_pausefix_reset(bool at_pause)
 {
     const uint32_t now_ms = ticks_to_ms(xTaskGetTickCount());
     if (!at_pause) { s_pf_fell = 0u; s_pf_up = 0u; } /* only a start clears the marks (besides the rise rules): a second pause remembers the slip of the first */
     s_pf_wait_on = false;
+    bool keep_first = false; /* PAUSELIM: a second pause while a zone's post-pause allowance is still live keeps the first reference (the kiln has not recovered yet), so repeated pauses cannot add up to more than the limit */
+    if (at_pause) {
+        for (uint8_t kz = 0; kz < MAX31856_CHANNEL_COUNT; kz++) {
+            const thermal_guard_state_t *kg = &s_exec.zones[kz].guard_state;
+            if (s_exec.zones[kz].active && kg->g4r_left_s > 0.0f && isfinite(kg->g4r_ref_c) && s_exec.zones[kz].actual_cal_c < kg->g4r_ref_c - 3.0f) keep_first = true; /* really not recovered yet */
+        }
+        s_pause_lock_held = s_exec.ramp_lock_held;
+        bool was_rail = false; /* a pause while the last one is still being recovered: the guard's own at-rail state is new, the answer of the first pause stands */
+        for (uint8_t kz = 0; kz < MAX31856_CHANNEL_COUNT; kz++) if (s_pause_at_rail && s_exec.zones[kz].active && s_exec.zones[kz].guard_state.g4r_left_s > 0.0f) was_rail = true;
+        s_pause_at_rail = was_rail;
+        if (s_pause_keep_mask == 0u) s_pause_seg_c = s_exec.target_c;
+        for (uint8_t kz = 0; kz < MAX31856_CHANNEL_COUNT; kz++) {
+            const zone_runtime_t *kr = &s_exec.zones[kz];
+            if ((s_pause_keep_mask & (1u << kz)) == 0u && !(was_rail && s_exec.resume_step)) s_pause_integral[kz] = kr->pid_state.integral; /* a zone still waiting for its integral from the last pause keeps that one */
+            if (kr->active && !kr->faulted && !kr->rt_active && profile_executor_zone_drives_run(kz) && (kr->guard_state.drift_in_band ? kr->guard_state.g4b_prev_rail : kr->guard_state.g4f_rail_s > 0.0f)) s_pause_at_rail = true;
+        }
+    }
+    s_pause_keep_mask = 0u;
     if (!(at_pause && s_exec.resume_climb)) s_resume_goal_c = 0.0f; /* a pause during the climb back keeps the goal the first pause stepped away from */
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
         const zone_runtime_t *z = &s_exec.zones[zi];
         const uint8_t bit = (uint8_t)(1u << zi);
         const bool have = at_pause && z->active && z->actual_valid && isfinite(z->actual_cal_c);
         s_pf_r0_c[zi] = have ? z->actual_cal_c : NAN; /* the last valid reading before the pause */
+        s_pause_ref_c[zi] = have ? ((keep_first && z->guard_state.g4r_left_s > 0.0f && isfinite(z->guard_state.g4r_ref_c) && z->actual_cal_c < z->guard_state.g4r_ref_c) ? z->guard_state.g4r_ref_c : z->actual_cal_c) : NAN;
         s_pf_r1_c[zi] = NAN;
         s_pf_r0_ms[zi] = s_pf_r1_ms[zi] = now_ms;
         s_pf_off_c[zi] = NAN;
@@ -1578,6 +1611,7 @@ float exec_resume_climb_rate_c_per_hr(float seg_rate_c_per_hr)
 static bool exec_resume_step_back(const bool *sensor_ok)
 {
     float cold_c = NAN, hot_c = NAN;
+    uint8_t cold_zi = 0xFFu;
     bool lagging = false, any_valid = false;
     const uint32_t now_ms = ticks_to_ms(xTaskGetTickCount());
     uint8_t n_drv = 0u, n_fell = 0u;
@@ -1620,7 +1654,7 @@ static bool exec_resume_step_back(const bool *sensor_ok)
         const float eq_c = z->actual_c - fminf(z->trim_applied_c, 0.0f);
         if (!isfinite(hot_c) || eq_c > hot_c) hot_c = eq_c;
         if (weak_release_zone_released(&s_exec, zi)) continue; /* M1: a released weak zone is far below on purpose */
-        if (!isfinite(cold_c) || eq_c < cold_c) cold_c = eq_c;
+        if (!isfinite(cold_c) || eq_c < cold_c) { cold_c = eq_c; cold_zi = zi; }
         if (s_exec.target_c - eq_c > EXEC_RAMP_LOCK_BAND_C(zi)) lagging = true;
     }
     if (!any_valid) return false;
@@ -1629,6 +1663,12 @@ static bool exec_resume_step_back(const bool *sensor_ok)
      * and the fault would only be caught at the old time. The restart is never more than EXEC_RESUME_SPREAD_C under the hottest driven zone; a zone left outside its band then holds the lock and guard 4 as before. */
     cold_c = fmaxf(cold_c, hot_c - EXEC_RESUME_SPREAD_C);
     if (!lagging || !isfinite(cold_c) || !(cold_c < s_exec.target_c)) return done;
+    /* PAUSELIM: a kiln that was at its limit under a held ramp lock and lost less than EXEC_RESUME_AT_LIMIT_FALL_C resumes at the setpoint it had: stepping to its reading put the hotter zones above the setpoint (no heat for about 3 minutes) and let the setpoint run away from a kiln that cannot follow. */
+    if (s_pause_lock_held && cold_zi < MAX31856_CHANNEL_COUNT) {
+        const float ref_c = s_pause_ref_c[cold_zi]; /* the reading when the pause began. Never s_pf_r0_c: that one rolls, it is 30 to 60 s old, so any slow cooling (every long pause) would pass this test */
+        if (isfinite(ref_c) && ref_c - s_exec.zones[cold_zi].actual_cal_c < EXEC_RESUME_AT_LIMIT_FALL_C) return done; /* the ramp lock held at this pause IS the lag; the reference may be the first pause's (higher) reading, so it is not compared with the setpoint */
+    }
+
     const profile_segment_t *seg = exec_eff_seg();
     bool climb = s_exec.dwelling;
     if (!climb && seg != NULL && seg->seg_kind == PROFILE_SEG_KIND_RELAY_IO && seg->io_blocking) {
@@ -1642,6 +1682,25 @@ static bool exec_resume_step_back(const bool *sensor_ok)
     s_exec.resume_climb = s_exec.resume_climb || climb;
     s_resume_climb_seg = (uint8_t)s_exec.segment_index;
     return done;
+}
+
+/* PAUSELIM: a kiln at its limit keeps its PID integral over a pause: the resume's bumpless seed (and pid.c outside pid_range_c) sets it to 0, which drops a zone that ran just under
+ * full duty to about half of it for hours, and a kiln with no reserve then sags or stalls (guard 1 or 4, or finished short). Each zone gets it back when its reading is inside its PID range again, until it is 5 C inside.
+ * On a kiln with reserve the seed stands. Every tick after a resume until each zone had it; lock held, readings fresh. */
+static void EXEC_KEEP_NOINLINE exec_resume_keep_integral(void)
+{
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        zone_runtime_t *z = &s_exec.zones[zi];
+        const uint8_t bit = (uint8_t)(1u << zi);
+        if ((s_pause_keep_mask & bit) == 0u) continue;
+        if (!z->active || z->faulted || z->rt_active || !(z->control_mode == ZONE_CONTROL_MODE_PID || z->control_mode == ZONE_CONTROL_MODE_PID_FUZZY) || !isfinite(s_pause_integral[zi])) { s_pause_keep_mask = (uint8_t)(s_pause_keep_mask & ~bit); continue; }
+        if (!z->actual_valid || !(fabsf(zone_commanded_setpoint_c(z, zi) - z->actual_c) < z->pid_cfg.pid_range_c)) continue;
+        if (!(s_exec.segment_index < s_exec.profile.segment_count) || s_exec.profile.segments[s_exec.segment_index].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP ||
+            !(s_exec.profile.segments[s_exec.segment_index].target_c < s_pause_seg_c - z->pid_cfg.pid_range_c)) {
+            z->pid_state.integral = fmaxf(z->pid_state.integral, s_pause_integral[zi]);
+        }
+        if (fabsf(zone_commanded_setpoint_c(z, zi) - z->actual_c) < z->pid_cfg.pid_range_c - 5.0f) s_pause_keep_mask = (uint8_t)(s_pause_keep_mask & ~bit); /* at the edge of the range pid.c clears it again on each way out, the zone hovers there: done only 5 C inside */
+    }
 }
 
 /* COOLING: a once-a-second observer, registered at boot (NULL in host tests, which link no cooling code). */
@@ -2007,8 +2066,9 @@ void executor_task_entry(void *arg)
         ridethru_recovery_tick(sensor_ok, dt_s); /* decision 71: 30 s valid reading -> back to the zone's own PID, bumpless */
         reload_config_if_changed();
 
+        if (s_pause_keep_mask != 0u && !s_exec.resume_step) exec_resume_keep_integral(); /* PAUSELIM */
         if (s_exec.resume_step) { /* PAUSEFIX: first tick after a resume, readings fresh */
-            if (exec_resume_step_back(sensor_ok)) s_exec.resume_step = false; /* L1: used up only once a driving zone had a valid reading */
+            if (exec_resume_step_back(sensor_ok)) { s_exec.resume_step = false; s_pause_keep_mask = (s_pause_at_rail) ? (uint8_t)((1u << MAX31856_CHANNEL_COUNT) - 1u) : 0u; /* only bits the loop can clear: a bit that stays set makes the next pause keep the old s_pause_seg_c */ } /* L1: used up only once a driving zone had a valid reading */
         } else {
             exec_pf_running(sensor_ok); /* PAUSEFIX r3: the fall test while running (a slip shortly before a pause) */
         }

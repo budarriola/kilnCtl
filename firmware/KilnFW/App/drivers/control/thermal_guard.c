@@ -303,7 +303,7 @@ void thermal_guard_reset(thermal_guard_state_t *state)
  *  - frozen_window_active/last_c/elapsed_s (guard 7/8 value identity). Why: a reading frozen at one value that comes back after every hold is still the same frozen reading (H2); any
  *    other value restarts the window on the next tick.
  *  - Cleared on purpose: guard 1/2/3 windows and the g4b_slow*, g4b_fall_n, g4f_follow_ok/rail_ok/end_ok judgements (recomputed from live readings), sensor_fault_streak, cross_zone_elapsed_s.
- *  - The pause package adds g4r_* (guard 4 allowance after a pause): whichever package lands second must keep them here too (tcgap_review2.md M4).
+ *  - g4r_left_s/ref_c/floor_c (guard 4 allowance after a pause, PAUSELIM): kept. Why: a one-zone hold return during the recovery must not drop the allowance, else a healthy kiln near its limit faults 10 min later.
  */
 void thermal_guard_reset_keep_drift(thermal_guard_state_t *state)
 {
@@ -345,6 +345,9 @@ void thermal_guard_reset_keep_drift(thermal_guard_state_t *state)
     /* Guard 7/8 value-identity window: a reading that comes back at the same value is still the same frozen reading; any other value restarts the window on the next tick. */
     state->frozen_window_active = o.frozen_window_active;
     state->frozen_last_c = o.frozen_last_c;
+    state->g4r_left_s = o.g4r_left_s; /* PAUSELIM: guard 4's allowance after a pause survives a one-zone hold return (the hold is not recovery; a plain reset clears it) */
+    state->g4r_ref_c = o.g4r_ref_c;
+    state->g4r_floor_c = o.g4r_floor_c;
     state->frozen_elapsed_s = o.frozen_elapsed_s;
 }
 
@@ -397,6 +400,20 @@ static float g4_tail_rise(const thermal_guard_state_t *state, float now_c)
 static void g1ct_slope_reset(thermal_guard_state_t *state)
 {
     state->g1s_n = state->g1s_t = state->g1s_y = state->g1s_tt = state->g1s_ty = 0.0f;
+}
+
+/* PAUSELIM (docs/sim/PAUSELIM_STUDY.md): a kiln near its power limit cannot make up the heat a pause cost it and sags a further 10 to 20 C at full power; guard 4 then ended a healthy firing 10 minutes after
+ * the zone left the band. For THERMAL_GUARD_G4R_MAX_S after a resume a zone that has been at its rail the whole period, with current when its sensor is proven, no valid peer far below, and a reading not more than
+ * THERMAL_GUARD_G4R_BELOW_C under its highest reading since the resume is recovering, not drifting: the drift clock restarts. A pause that cooled the zone by more than THERMAL_GUARD_G4R_MAX_FALL_C arms nothing (the setpoint step back covers it). */
+#define THERMAL_GUARD_G4R_MAX_S 21600.0f /* longest recovery measured with the setpoint kept: 14561 s after a 300 s pause (ok3 90 percent, 1100 C) */
+#define THERMAL_GUARD_G4R_SETTLE_S 1200.0f
+#define THERMAL_GUARD_G4R_MAX_FALL_C 70.0f /* the setpoint is kept only when the coldest zone lost less than 60 C (EXEC_RESUME_AT_LIMIT_FALL_C); another zone may have lost a little more */
+void thermal_guard_pause_allowance(thermal_guard_state_t *state, float pre_pause_c)
+{
+    const bool ok = isfinite(pre_pause_c);
+    state->g4r_left_s = ok ? THERMAL_GUARD_G4R_MAX_S : 0.0f;
+    state->g4r_ref_c = ok ? pre_pause_c : 0.0f;
+    state->g4r_floor_c = NAN; /* set from the first reading after the resume (the reading held over the pause is the old one) */
 }
 
 void thermal_guard_restart_windows(thermal_guard_state_t *state)
@@ -864,6 +881,20 @@ static G1CT_NOINLINE bool g1ct_relief(const thermal_guard_state_t *state, const 
 bool thermal_guard_g1_window_not_falling(const thermal_guard_state_t *state)
 {
     return state != NULL && g1ct_not_falling(state);
+}
+
+/* PAUSELIM: the allowance's own bookkeeping, every tick inside and outside the band: its 6 h are time since the resume. Calibrated readings (the reference is one). It is spent when the zone is back at its reading
+ * before the pause, but not in the first THERMAL_GUARD_G4R_SETTLE_S: a pause of seconds costs less than 3 C at first and the sag follows 10 minutes later. */
+static void g4r_tick(thermal_guard_state_t *state, const thermal_guard_input_t *in)
+{
+    if (!(state->g4r_left_s > 0.0f)) return;
+    state->g4r_left_s -= in->dt_s;
+    if (!isfinite(in->measurement_c)) return;
+    const float m = in->measurement_c + (isfinite(in->cal_offset_c) ? in->cal_offset_c : 0.0f);
+    if (isnan(state->g4r_floor_c) && state->g4r_ref_c - m > THERMAL_GUARD_G4R_MAX_FALL_C) { state->g4r_left_s = 0.0f; return; } /* cooled far: the setpoint step back covers it */
+    state->g4r_floor_c = fmaxf(state->g4r_floor_c, m - THERMAL_GUARD_G4R_BELOW_C); /* follows the highest reading since the resume (NaN: the first one) */
+    /* spent inside the band only: a zone that ran 27 to 30 C under its setpoint before the pause is still outside the band at 3 C under its old reading, with a drift clock of up to 10 minutes: it would trip on this tick. */
+    if (m >= state->g4r_ref_c - 3.0f && (state->drift_in_band || m >= state->g4r_ref_c) && state->g4r_left_s <= THERMAL_GUARD_G4R_MAX_S - THERMAL_GUARD_G4R_SETTLE_S) state->g4r_left_s = 0.0f;
 }
 
 bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t *cfg,
@@ -1685,6 +1716,7 @@ g1_probe_requested:
                 if (!under || g4b_fell) state->g4b_slow_c += (in->dt_s / (G4_BELOW_FELL_TAU_S + in->dt_s)) * (in->measurement_c - state->g4b_slow_c);
             }
         }
+        g4r_tick(state, in);
         state->drift_in_band = abs_error <= drift_band_c;
         if (abs_error <= drift_band_c) {
             state->g4b_relief_ok = false; /* decided again at the next exit */
@@ -1842,6 +1874,14 @@ g1_probe_requested:
                         state->cool_s0_n = state->cool_s1_n = 0;
                         state->cool_s0_sum = state->cool_s1_sum = 0.0f;
                     }
+                }
+            }
+            if (state->g4r_left_s > 0.0f) { /* PAUSELIM */
+                if (state->at_setpoint_elapsed_s >= drift_period_cfg && !cool_failed && !above && isfinite(in->measurement_c) && state->g4f_rail_s >= drift_period_cfg &&
+                         isfinite(state->g4r_floor_c) && in->measurement_c + (isfinite(in->cal_offset_c) ? in->cal_offset_c : 0.0f) >= state->g4r_floor_c && !g4f_peer_far_below(in) &&
+                         (!g4c_have || !in->ct_live_run || (state->g4f_cur && state->g4f_nocur_s <= G4F_CUR_MAX_AGE_S))) {
+                    state->at_setpoint_elapsed_s = 0.0f; /* recovering from the pause at its rail: the clock restarts */
+                    state->g4f_start_c = in->measurement_c; state->g4f_start_valid = true;
                 }
             }
             if (state->at_setpoint_elapsed_s >= drift_period_cfg) {

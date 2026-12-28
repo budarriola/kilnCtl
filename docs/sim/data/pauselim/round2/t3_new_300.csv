@@ -1,0 +1,5 @@
+key,plant,cone,pwr,state,detail,trip_h,trip_zone,end_h,cones,peak,pause_at,pause_s
+ok3_0.9_c6_0_0,ok3,6,0.9,FINISHED,,,,24.894,-0.38/+0.23/-0.86,1138/1147/1131,0,0
+ok3_0.9_c6_1100_300,ok3,6,0.9,FINISHED,,,,27.894,-0.38/+0.23/-0.85,1138/1146/1131,1100,300
+ok3_0.9_c6_1115_300,ok3,6,0.9,FINISHED,,,,26.779,-0.38/+0.23/-0.86,1138/1146/1131,1115,300
+ok3_0.9_c6_1135_300,ok3,6,0.9,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,22.283,-1.96/-1.36/-2.39,1125/1134/1119,1135,300

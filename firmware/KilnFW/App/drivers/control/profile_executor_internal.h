@@ -1184,6 +1184,9 @@ typedef struct {
     float lb_reheat_sum;       /* running sum of the readings of the 5 minute mean being taken (first or last 5 minutes of the window) */
     uint16_t lb_reheat_n;      /* and their count */
     uint8_t lb_gap_n;          /* clock restarts by a reading gap since the last judgement */
+    bool lb_reheat_pause;      /* PAUSELIM: the recovery wait was started by a pause with no deferral: a window needs only LB_REHEAT_PAUSE_MIN_C of climb */
+    bool paused_run;           /* PAUSELIM: this run was resumed from a pause (cleared at a start) */
+    bool pause_end_waited;     /* PAUSELIM: a finish-short end was put off because of a pause: the 0.30 cone look runs (cleared at a start and at the end of a run) */
     bool lb_defer_tick;        /* LEADBACK round 3: the guard chain of this tick deferred a verdict: the trip is cleared, not escalated */
     float wzr_arr_s[MAX31856_CHANNEL_COUNT]; /* seconds each zone has been not-arrived at the dwell gate (sustained-lag rule for the arrival path) */
     bool hh_arrived;           /* peakfix part H: every driving zone has arrived once in this dwell (latched; cleared at dwell entry, live edit, pause, run start) */
@@ -1770,6 +1773,7 @@ bool leadback_withholding(void);
 #define LB_GAP_RESTARTS 3u      /* restarts of the clocks by reading gaps between two judgements */
 #define LB_REHEAT_WIN_S 3600.0f /* after a pause the clocks wait for the old temperature as long as the zone climbs, in each window this long, ... */
 #define LB_REHEAT_MEAN_S 300.0f /* the climb of a window is the mean of its last 5 minutes minus the mean of its first 5 minutes (single readings carry noise and the steps at the zone's own heater switching) */
+#define LB_REHEAT_PAUSE_MIN_C 2.0f /* PAUSELIM: a kiln at its limit recovers 2 to 8 C an hour; any rise of the 5 minute means keeps the wait */
 #define LB_REHEAT_MIN_C 10.0f   /* ... at least this much (a kiln that heats back up: 60 to 80 C an hour; near its limit it is back at the old temperature by then) */
 #define LB_OVER_LOOK_S 600.0f   /* the over-fire look: every 10 minutes while the firing waits */
 #define LB_OVER_CONE 0.30       /* the lead cap: a driving zone with this much more heat work than the plan (in cones) ends the wait */
@@ -1777,6 +1781,7 @@ bool leadback_withholding(void);
 #define LB_DROP_C 5.0f          /* ... the reading now is not this much under its last 5 minute mean ... */
 #define LB_PEER_WORSE_C 0.5f    /* ... or at most this much below its peers' and at least LB_PEER_FLOOR_C (sags shared after a 60 s or 600 s thermocouple drop: down to -4.7; next to a dead element: -5.7 and lower) */
 #define LB_PEER_FLOOR_C (-5.0f)
+bool leadback_pause_recovering(uint8_t zi); /* PAUSELIM */
 void leadback_resumed(void); /* resume: the kiln cooled while paused, the clocks wait until it is back */
 bool leadback_exec_tick(const bool *sensor_ok, const bool *exempt, float dt_s); /* one executor tick after a deferral: response test and run-on limit; true = it ended the run finished short */
 /* STALLEND: end the firing finished short (same state and texts as the plateau end, not a fault) because no driving zone climbed in 3 h of full duty under the ramp lock. */
@@ -1966,6 +1971,7 @@ void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *loc
                             uint16_t stretch_max_pct, float dt_s);
 bool weak_release_zone_released(const s_exec_state_t *ex, uint8_t zi);
 float exec_resume_climb_rate_c_per_hr(float seg_rate_c_per_hr); /* PAUSEFIX: the climb-back rate of a hold (own ramp, else the lowest stored maximum ramp of the driving zones, else 100 C/h). Lock held. */
+float exec_pause_ref_c(uint8_t zi); /* PAUSELIM: the zone's reading when the pause began */
 void exec_pausefix_reset(bool at_pause); /* PAUSEFIX: the fell-in-the-pause marks and the climb-back goal; at a pause (with the last valid readings) and at every start. Lock held. */
 float weak_release_fc_hold_target_c(void); /* test seam */
 int weak_release_tail_holds(const s_exec_state_t *ex, float *c, float *m, int max, float *cool_from_c); /* MED-2: the programmed holds after the current segment (tail segments, blocking IO dwells): target, minutes; *cool_from_c: the last tail segment's target after the current one (the programmed cool starts there), 1e9 when none */

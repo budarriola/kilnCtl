@@ -1,0 +1,31 @@
+key,plant,cone,pwr,state,detail,trip_h,trip_zone,end_h,cones,peak,pause_at,pause_s
+ok3_1z_0.9_c04_0_0,ok3_1z,04,0.9,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,12.326,-0.86/+0.00/+0.00,1032/0/0,0,0
+ok3_1z_0.9_c04_300_60,ok3_1z,04,0.9,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,12.526,-0.75/+0.00/+0.00,1032/0/0,300,60
+ok3_1z_0.9_c04_300_300,ok3_1z,04,0.9,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,12.555,-0.75/+0.00/+0.00,1032/0/0,300,300
+ok3_1z_0.9_c04_300_1800,ok3_1z,04,0.9,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,13.495,-0.64/+0.00/+0.00,1032/0/0,300,1800
+ok3_1z_0.9_c04_600_60,ok3_1z,04,0.9,FINISHED,,,,13.848,-0.43/+0.00/+0.00,1042/0/0,600,60
+ok3_1z_0.9_c04_600_300,ok3_1z,04,0.9,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,13.301,-0.80/+0.00/+0.00,1032/0/0,600,300
+ok3_1z_0.9_c04_600_1800,ok3_1z,04,0.9,FINISHED,,,,14.028,-0.45/+0.00/+0.00,1042/0/0,600,1800
+ok3_1z_0.9_c04_1000_60,ok3_1z,04,0.9,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,13.413,-0.66/+0.00/+0.00,1032/0/0,1000,60
+ok3_1z_0.9_c04_1000_300,ok3_1z,04,0.9,FINISHED,,,,14.051,-0.56/+0.00/+0.00,1033/0/0,1000,300
+ok3_1z_0.9_c04_1000_1800,ok3_1z,04,0.9,FINISHED,,,,17.054,-0.41/+0.00/+0.00,1042/0/0,1000,1800
+ok3_1z_0.9_c6_0_0,ok3_1z,6,0.9,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,12.525,-3.79/+0.00/+0.00,1130/0/0,0,0
+ok3_1z_0.9_c6_300_60,ok3_1z,6,0.9,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,13.442,-3.08/+0.00/+0.00,1135/0/0,300,60
+ok3_1z_0.9_c6_300_300,ok3_1z,6,0.9,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,13.501,-3.10/+0.00/+0.00,1135/0/0,300,300
+ok3_1z_0.9_c6_300_1800,ok3_1z,6,0.9,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,14.204,-3.02/+0.00/+0.00,1136/0/0,300,1800
+ok3_1z_0.9_c6_600_60,ok3_1z,6,0.9,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,13.931,-2.95/+0.00/+0.00,1136/0/0,600,60
+ok3_1z_0.9_c6_600_300,ok3_1z,6,0.9,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,10.802,-8.04/+0.00/+0.00,1089/0/0,600,300
+ok3_1z_0.9_c6_600_1800,ok3_1z,6,0.9,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,14.584,-3.14/+0.00/+0.00,1135/0/0,600,1800
+ok3_1z_0.9_c6_1000_60,ok3_1z,6,0.9,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,13.471,-3.01/+0.00/+0.00,1136/0/0,1000,60
+ok3_1z_0.9_c6_1000_300,ok3_1z,6,0.9,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,13.787,-3.09/+0.00/+0.00,1135/0/0,1000,300
+ok3_1z_0.9_c6_1000_1800,ok3_1z,6,0.9,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,15.204,-3.15/+0.00/+0.00,1135/0/0,1000,1800
+ok3_1z_0.9_c10_0_0,ok3_1z,10,0.9,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,16.241,-11.86/+0.00/+0.00,1125/0/0,0,0
+ok3_1z_0.9_c10_300_60,ok3_1z,10,0.9,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,17.727,-9.99/+0.00/+0.00,1136/0/0,300,60
+ok3_1z_0.9_c10_300_300,ok3_1z,10,0.9,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,17.770,-10.02/+0.00/+0.00,1135/0/0,300,300
+ok3_1z_0.9_c10_300_1800,ok3_1z,10,0.9,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,18.561,-10.00/+0.00/+0.00,1136/0/0,300,1800
+ok3_1z_0.9_c10_600_60,ok3_1z,10,0.9,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,18.139,-9.94/+0.00/+0.00,1136/0/0,600,60
+ok3_1z_0.9_c10_600_300,ok3_1z,10,0.9,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,18.065,-10.01/+0.00/+0.00,1135/0/0,600,300
+ok3_1z_0.9_c10_600_1800,ok3_1z,10,0.9,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,18.995,-10.07/+0.00/+0.00,1135/0/0,600,1800
+ok3_1z_0.9_c10_1000_60,ok3_1z,10,0.9,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,17.692,-10.07/+0.00/+0.00,1135/0/0,1000,60
+ok3_1z_0.9_c10_1000_300,ok3_1z,10,0.9,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,18.009,-10.05/+0.00/+0.00,1135/0/0,1000,300
+ok3_1z_0.9_c10_1000_1800,ok3_1z,10,0.9,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,19.678,-10.13/+0.00/+0.00,1135/0/0,1000,1800

@@ -2186,6 +2186,82 @@ static void test_g4_follow_momentary_drop(void)
     }
 }
 
+/* PAUSELIM: guard 4's post-pause allowance. Settle at 200 C against a setpoint of 200, then the setpoint is 300 and the zone reads 200 (100 C under, past the band) at its rail: the drift clock trips at tick 60 unless
+ * the resume armed the allowance (pre-pause reading 220). mode: 1 no allowance, 2 no current on any tick (a proven sensor), 4 the reading falls 1 C per tick (30 C under its first reading after 25 ticks), 8 pre-pause reading 201 (back within 3 C),
+ * 16 a valid peer 160 C below, 32 no current sensor at all (the rail alone decides), 64 pre-pause reading 290 (90 C lost: arms nothing), 128 the reading climbs to 215 and then falls to 185 (30 C under its highest). 512 pre-pause reading 200 (fully back). Returns the trip tick or -1 (130 ticks). */
+static int pa_go(unsigned mode)
+{
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .runaway_margin_c = 1e9f, .runaway_rate_c_per_min = 1e9f, .progress_window_s = 1.0e9f, .frozen_window_s = 1.0e9f};
+    thermal_guard_state_t s;
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    float peers[2];
+    bool pok[2] = {true, true};
+    in.setpoint_c = 200.0f; in.measurement_c = 200.0f; in.commanded_duty = 1.0f;
+    (void)thermal_guard_tick(&s, &cfg, &in); /* settled, in band */
+    thermal_guard_restart_windows(&s);
+    if (!(mode & 1u)) thermal_guard_pause_allowance(&s, (mode & 8u) ? 201.0f : (mode & 64u) ? 290.0f : (mode & 256u) ? 250.0f : (mode & 512u) ? 200.0f : 220.0f);
+    for (int i = 1; i <= 130; i++) {
+        in.setpoint_c = 300.0f;
+        in.measurement_c = 200.0f - ((mode & 4u) ? (float)i : 0.0f);
+        if (mode & 128u) in.measurement_c = i <= 15 ? 200.0f + (float)i : 185.0f;
+        in.commanded_duty = 1.0f;
+        in.ct_evidence = !(mode & 32u);
+        in.ct_g4_threshold_a = 2.0f;
+        in.ct_current_a = (mode & 2u) ? 0.0f : 14.0f;
+        in.ct_live_run = true;
+        in.cal_offset_c = (mode & 256u) ? 30.0f : 0.0f;
+        if (mode & 16u) { peers[0] = in.measurement_c; peers[1] = in.measurement_c - 160.0f; in.peer_c = peers; in.peer_ok = pok; in.peer_count = 2; in.peer_index_self = 0; }
+        if (thermal_guard_tick(&s, &cfg, &in)) return i;
+    }
+    return -1;
+}
+
+static void test_pause_allowance(void)
+{
+    TEST_CHECK(pa_go(1u) == 60, "pause allowance: without it a zone at its rail 100 C under its setpoint trips guard 4 at the unchanged tick (60)");
+    TEST_CHECK(pa_go(0u) == -1, "pause allowance: armed by a resume, a zone at its rail with current that was 20 C hotter before the pause does not trip");
+    TEST_CHECK(pa_go(2u) >= 0, "pause allowance: a proven sensor that shows no current at the rail (a dead element) still trips");
+    TEST_CHECK(pa_go(4u) >= 0, "pause allowance: a reading that falls 25 C under its first reading after the resume loses the allowance");
+    TEST_CHECK(pa_go(8u) == -1, "pause allowance: a zone 1 C under its pre-pause reading and still outside the band keeps it after the first 20 minutes");
+    TEST_CHECK(pa_go(512u) == 120, "pause allowance: a zone back at its pre-pause reading keeps it for the first 20 minutes (the sag follows a short pause) and has none left after that");
+    { /* calibrated readings: the reference is one; and the 6 h are time since the resume, inside the band too */
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .runaway_margin_c = 1e9f, .runaway_rate_c_per_min = 1e9f, .progress_window_s = 1.0e9f, .frozen_window_s = 1.0e9f};
+        for (int off = -10; off <= 10; off += 20) {
+            thermal_guard_state_t s; thermal_guard_reset(&s);
+            thermal_guard_input_t in = base_input();
+            in.setpoint_c = 200.0f; in.measurement_c = 200.0f; in.commanded_duty = 1.0f; in.cal_offset_c = (float)off;
+            (void)thermal_guard_tick(&s, &cfg, &in);
+            thermal_guard_restart_windows(&s);
+            thermal_guard_pause_allowance(&s, 200.0f + (float)off + 8.0f); /* calibrated: 8 C hotter before the pause */
+            for (int i = 0; i < 200; i++) (void)thermal_guard_tick(&s, &cfg, &in);
+            TEST_CHECK(s.g4r_left_s > 0.0f && s.g4r_left_s < 21600.0f - 1900.0f, "pause allowance: 8 C under the calibrated reference it stays, and its time runs inside the band");
+            in.measurement_c = 206.0f;
+            (void)thermal_guard_tick(&s, &cfg, &in);
+            TEST_CHECK(s.g4r_left_s == 0.0f, "pause allowance: 2 C under the calibrated reference it is spent, inside the band too");
+        }
+    }
+    TEST_CHECK(pa_go(256u) == -1, "pause allowance: with a calibration offset of +30 C the recovery floor and the reading both are calibrated: 20 C under the calibrated reference, no trip");
+    TEST_CHECK(pa_go(16u) >= 0, "pause allowance: a valid peer far below makes this zone the odd one out: it trips");
+    TEST_CHECK(pa_go(32u) == -1, "pause allowance: with no current sensor the rail alone decides (the documented no-sensor behaviour)");
+    TEST_CHECK(pa_go(64u) == 60, "pause allowance: a zone that lost 90 C in the pause (over the 70 C limit) arms nothing");
+    TEST_CHECK(pa_go(128u) >= 0, "pause allowance: the floor follows the highest reading since the resume: a zone that climbed to 215 and fell to 185 is no longer recovering");
+    { /* a NaN reading: the allowance is neither spent nor refreshed */
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .runaway_margin_c = 1e9f, .runaway_rate_c_per_min = 1e9f, .progress_window_s = 1.0e9f, .frozen_window_s = 1.0e9f};
+        thermal_guard_state_t s; thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.setpoint_c = 200.0f; in.measurement_c = 200.0f; in.commanded_duty = 1.0f;
+        (void)thermal_guard_tick(&s, &cfg, &in);
+        thermal_guard_restart_windows(&s);
+        thermal_guard_pause_allowance(&s, 220.0f);
+        in.setpoint_c = 300.0f; (void)thermal_guard_tick(&s, &cfg, &in); /* first reading after the resume */
+        TEST_CHECK(s.g4r_left_s > 0.0f, "pause allowance: armed and live after the first reading");
+        in.measurement_c = NAN;
+        (void)thermal_guard_tick(&s, &cfg, &in);
+        TEST_CHECK(s.g4r_left_s > 0.0f, "pause allowance: a NaN reading does not end it");
+    }
+}
+
 static void test_g4below(void)
 {
     thermal_guard_trip_t r = THERMAL_GUARD_TRIP_NONE;
@@ -3247,6 +3323,7 @@ void run_test_thermal_guard(void)
     test_g1ct();
     test_g1_edge_steps();
     test_g4below();
+    test_pause_allowance();
     test_g4_finshort_guard();
     test_g4_follow_guard();
     test_g4_follow_momentary_drop();
@@ -5862,12 +5939,14 @@ void run_test_thermal_guard(void)
             KEPT(cool_s0_sum); KEPT(cool_s1_sum); KEPT(cool_s0_n); KEPT(cool_s1_n); KEPT(cool_tail); KEPT(cool_tail_live);
             KEPT(g4c_proof); KEPT(g4c_cur); KEPT(g4c_grace);
             KEPT(frozen_window_active); KEPT(frozen_last_c); KEPT(frozen_elapsed_s);
+            KEPT(g4r_left_s); KEPT(g4r_ref_c); KEPT(g4r_floor_c); /* PAUSELIM: the allowance after a pause survives a one-zone hold return */
 #undef KEPT
         }
         thermal_guard_state_t f;
         memset(&f, 0x5A, sizeof f);
         thermal_guard_reset(&f);
         TEST_CHECK(f.idle_elapsed_s == 0.0f && f.g4f_rail_s == 0.0f && !f.at_setpoint_window_active, "the plain reset still clears everything, drift clock included");
+        TEST_CHECK(f.g4r_left_s == 0.0f && f.g4r_ref_c == 0.0f, "the plain reset clears the pause allowance");
     }
     /* tcgap_review2 H1/H2: one rule F hold in the middle of a guard 4 heat-off window of a kiln that cools slower than programmed (2 C/min, 60 C above the setpoint) is no fault; a zone that rises there still trips.
      * A reading that comes back at the same value after every hold is still found by the frozen-reading guard. */

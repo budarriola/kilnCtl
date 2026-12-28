@@ -650,6 +650,10 @@ typedef struct {
     bool  g4b_cur;    /* g4ct (M3): below the band, some tick of this period showed current at or above the threshold */
     uint8_t g4b_since; /* g4below: ticks since the last period boundary that granted relief (255 = none this excursion) */
     uint8_t g4b_fall_n; /* g4below: consecutive finite ticks with the reading more than G4_BELOW_FELL_C under its 20 s average */
+    float g4r_left_s; /* PAUSELIM: seconds left of the post-pause allowance (0 = none): a zone at its rail that is only recovering from a pause is not a drift fault */
+    float g4r_ref_c;  /* PAUSELIM: the zone's reading when the pause began */
+    float g4r_floor_c; /* PAUSELIM: its reading at the resume less THERMAL_GUARD_G4R_BELOW_C: further under it is not a recovery */
+    uint8_t g4r_pad[12]; /* the size of this struct sets how executor_task_entry addresses zones[]: with 4 or 8 bytes here (and the ONEZONE-G1 fields) its frame is 704 B and check_executor_task_stack_budget fails (3456 B, ceiling 3440 B); 12 gives 688 B (3440 B). Re-measure after any field change in this struct */
     uint8_t g4c_grace; /* g4ct: windows excused by the proven-live sensor so far in this heat-off stretch (at most G4C_LIVE_GRACE_WINDOWS) */
     bool  g4b_relief_ok; /* g4below: this excursion left the band at the rail with a reading that had not fallen; false from reset, cleared inside the band */
     /* finshort: seconds the zone has been below the band at its duty rail without a break (relay not held off, reading finite); 0 inside the band, above it, or on any tick off the rail. */
@@ -722,6 +726,8 @@ void thermal_guard_reset_keep_drift(thermal_guard_state_t *state); /* TCGAP rule
  * trip (is_tripped/reason/detail), the guard 4 settled latch and idle backstop, the guard 6 streak and
  * the guard 8 clock are all KEPT, and every guard evaluates from the first post-resume tick. */
 void thermal_guard_restart_windows(thermal_guard_state_t *state);
+#define THERMAL_GUARD_G4R_BELOW_C 25.0f /* PAUSELIM: a zone further than this under its highest reading since the resume is not recovering (also the executor's odd-one-out floor) */
+void thermal_guard_pause_allowance(thermal_guard_state_t *state, float pre_pause_c); /* PAUSELIM: arm the post-pause allowance (the resume calls it after restart_windows) */
 
 /* Explicit operator acknowledgement -- the only way out of a latched trip
  * (TODO.md 6A.3: "no auto-recovery when the condition clears"). Resets

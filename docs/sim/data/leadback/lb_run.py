@@ -24,7 +24,8 @@ PL = {  # name: (env, gains file with CT-on model)
  'ok2_wt85': (dict(OK, RX_VARIANT='4', RX_WEAK_FRAC='0.85', RX_WEAK_ZONE='2'), 'L.txt'),   # weak top (WEAKTOP_STUDY: top element at 85 % power)
  'large_wt85': (dict(RX_PRESET='size_6h_3z', RX_MAX_H='40', RX_WEAK_FRAC='0.85', RX_WEAK_ZONE='2'), 'preset_large.txt'),
  'ok2_wb85': (dict(OK, RX_VARIANT='4', RX_WEAK_FRAC='0.85', RX_WEAK_ZONE='0'), 'L.txt'),
- 'ok3_1z': (dict(OK, RX_VARIANT='5', RX_ONEZONE='1'), 'L_oz.txt')}
+ 'ok3_1z': (dict(OK, RX_VARIANT='5', RX_ONEZONE='1'), 'L_oz.txt'),
+ 'large_1z': (dict(RX_PRESET='size_6h_3z', RX_MAX_H='40', RX_ONEZONE='1'), 'preset_large.txt')}   # PAUSELIM: a large kiln as one zone, one thermocouple
 def jobs():
     pls = PLS or ['ok2', 'ok3', 'large', 'small', 'ok2_wt85', 'large_wt85']
     if SET == 'repro':
@@ -55,6 +56,11 @@ def jobs():
             for cone in CONES:
                 for pwr in PWRS:
                     for zn in SZ: yield dict(plant=pl, cone=cone, pwr=pwr, ct=1, slip=0, fault='step35:' + AT[cone], seed=0, zone=zn)
+    elif SET == 'faultpl':  # PAUSELIM: one injection per fault and current-sensor setting (the injection temperature and the pause come from --env)
+        for pl in pls:
+            for cone in CONES:
+                for ct in (1, 0):
+                    for fl in FLT: yield dict(plant=pl, cone=cone, pwr='1.0', ct=ct, slip=0, fault=fl + ':600', seed=0, zone=2 if not pl.endswith('_1z') else 0)
     elif SET == 'fault':  # real faults at 600 C and at the start of the peak hold
         for pl in pls:
             for cone in CONES:
@@ -74,7 +80,7 @@ def run(j):
     if j['slip']: e.update(RX_FAULT='tcstep', RX_FAULT_T='0', RX_STEP_C=str(-j['slip']), RX_FAULT_ZONE=str(j['zone']))  # a constant offset from the first second
     if j['fault']:
         fl, when = j['fault'].split(':'); e['RX_FAULT_ZONE'] = str(j['zone'])
-        if fl.startswith('slide'): e['RX_SLIDE_CPM'] = {'slide03': '0.3', 'slide02': '0.2', 'slide005': '0.05', 'slide01': '0.1'}[fl]; fl = 'slide'
+        if fl.startswith('slide'): e['RX_SLIDE_CPM'] = {'slide03': '0.3', 'slide1': '1.0', 'slide02': '0.2', 'slide005': '0.05', 'slide01': '0.1'}[fl]; fl = 'slide'
         if fl == 'step35': e['RX_STEP_C'] = '-35'; fl = 'tcstep'
         e['RX_FAULT'] = fl
         if when == 'hold': e['RX_FAULT_HOLD'] = '1'
