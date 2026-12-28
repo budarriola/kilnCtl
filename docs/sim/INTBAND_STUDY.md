@@ -124,3 +124,18 @@ The two rows that end badly in both starts: `ok3_3z` cone 6 kiln gains pause 10 
 **The two costs the review named.** `large_1z` log-derived, 30 s pause at 800 C ends in guard 1 in the review's tree; on this tree (merged with dev f6ff8fde1) it finishes: cone 6 19.55 h, -1.24 (d64944f98 14.02 h, -6.85; dev -47 on its harness), cone 4 14.05 h, -0.12; six more noise seeds, cone 6 -0.81 to -1.24 and cone 4 -0.09 to -0.22, no fault. The pause at 1000 C that faulted d64944f98 (guard 1 at 44864 s, cone 4) ends -0.19. The weak plant is a knife edge for guard 1 (it faulted d64944f98 and dev in other rows) and the merge moved it; nothing was changed for it. `ok3_3z` log-derived 10 min pause at 1000 C from 300 C: -0.00/+0.13/-0.13 to +0.02/+0.13/-0.13 (9.47 h, d64944f98 8.97 h; 4.5 cones short is not reproduced); with kiln gains the guard 4 row above is the only bad one.
 
 **Checks.** sim_realexec self-check, test_pid, the prestart test: pass. Negative tests (`tools/negtest.ps1` on the committed tree, 5 mutations): CAUGHT by `test_pid.c`: the kept integral not limited, the limit linear instead of square, the limit in steps of 50 C (the new smoothness check), the follow aiming at full output below 800 C. The mutation the second review missed (flag set only when the range inputs changed) is MISSED again and cannot be caught: `zone_runtime_t` is zeroed at every start (`profile_executor_run.c` `memset(s_exec.zones, ...)`), so the range cache is cold at each firing and the mutant is equivalent to the code; the comment that said the cache outlives a firing was wrong and is corrected. The prestart test now starts a firing without a model, a second one without a model, a third with a model saved in between and a fourth after it was cleared; each flag is checked after the per-tick refresh. Target build: `.dram0.data` 24866 of 25000, executor stack 3440 B (ceiling 3440, no reserve).
+
+## 10. Third review: programmed cooling and guard 4 (2026-12-28)
+
+A firing told to cool at 300 C/h, faster than the kiln can, ended in a guard 4 fault more often with the kept integral: a relay pulse is then often still on when the zone leaves the band, and the drift clock ran out before the heat-off window that excuses a slow cooling. The clock now waits up to 120 s for that window (`G4_COOL_PULSE_S`, `thermal_guard.c`).
+
+| Faults | before INTBAND | without the fix | with the fix |
+|---|---|---|---|
+| 1000 C, 300 C/h down to a 760 C hold (27 rows, 7 plants, 4 gain sets) | 4 | 10 | 0 |
+| 700 C, cool to 400 C, up to a 500 C hold (24 rows) | 0 | 9 | 0 |
+
+At 150 C/h no program faults (16 rows). The 64 fault rows of section 6 are unchanged. Of 96 welded-relay rows 94 fault with and without the fix; four differ, two of them later.
+
+Not cured, also measured: holds at 550 to 700 C end up to 27.5 C hotter than before (-16.4 to +11.1 C; worst +19.3 C against -7.9 C), while the mean error of these holds is much smaller than before; `large_1z` with Kp 0.01 and double heat loss ends cone 6 in guard 1 at 8 to 9 h where it finished 10 cones short before; a model removed just below a hold overshoots it by 30 to 37 C, the same before.
+
+Together with ARRGATE the pause rows of `docs/sim/data/pauselim/round5` (49 + 3 + 3 + 10) are identical to those before, except one undisturbed row (`large`, full power, cone 6): 23.3 h to 10.2 h, 0.33 cone lower, inside the band.

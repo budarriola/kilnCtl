@@ -334,6 +334,33 @@ static void g4c_tests(void)
          * window itself restarted at tick 100 and is only 21 ticks long then, so the plain drift text. */
         TEST_CHECK(trip == 120 && !strstr(s.detail, "not falling"), "g4cool: heat re-commanded mid-window restarts the cool window; normal timing applies");
     }
+    /* INTBAND review 3: the zone leaves the band upward (a programmed cooling faster than the kiln can cool) while its last relay pulse is still on: the drift clock starts some seconds
+     * before the heat-off window and must wait for it. Columns: ticks (10 s) the pulse outlives the exit, fall per tick, first tick of the trip (-1 none). */
+    {
+        static const struct { int on; float fall; int trip; const char *what; } k[] = {
+            {3, 1.0f, -1, "a 30 s pulse tail, then falling: a kiln that cools slower than programmed is not a fault"},
+            {3, 0.0f, 63, "a 30 s pulse tail, then flat: trips when the heat-off window ends, 30 s later"},
+            {12, 1.0f, -1, "a 120 s pulse tail, then falling: still no fault"},
+            {13, 1.0f, 60, "heat on for 130 s above the band: the clock does not wait"},
+        };
+        for (unsigned c = 0; c < sizeof(k) / sizeof(k[0]); c++) {
+            thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f};
+            thermal_guard_state_t s;
+            thermal_guard_reset(&s);
+            thermal_guard_input_t in = base_input();
+            in.setpoint_c = 500.0f, in.measurement_c = 500.0f, in.commanded_duty = 0.25f;
+            (void)thermal_guard_tick(&s, &cfg, &in);
+            float t = 800.0f;
+            int trip = -1;
+            for (int i = 1; i <= 200 && trip < 0; i++) {
+                in.commanded_duty = i <= k[c].on ? 0.25f : 0.0f;
+                t -= k[c].fall;
+                in.measurement_c = t;
+                if (thermal_guard_tick(&s, &cfg, &in)) trip = i;
+            }
+            TEST_CHECK(trip == k[c].trip, k[c].what);
+        }
+    }
 
     /* non-finite reading: never a falling zone */
     {

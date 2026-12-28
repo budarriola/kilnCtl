@@ -65,6 +65,7 @@
  * above-band requirement is then "not rising": the window trips only if the reading ROSE by at least this much. */
 #define G4_TAIL_RISE_C 1.0f
 #define G4_TAIL_KEEP_FRAC 0.5f /* the second window must rise at least this fraction of the first (catch-up decays, real heating does not) */
+#define G4_COOL_PULSE_S 120.0f /* INTBAND review 3: two relay windows: the longest the last pulses can outlive the band exit (the PID range edge is passed a little after the guard band edge; 60 s left one large kiln faulting) */
 #define G4_TAIL_MEAN_S 60.0f /* the window ends are 60 s means (not single samples) */
 /* g4below (2026-12-21): below the band, a zone that sat at its rail on EVERY tick of one drift period (duty / rail >= THERMAL_GUARD_G12_AT_RAIL_FRAC, relay not
  * held off) and whose reading rose by at least this much (60 s means at both ends, the tail rule's own measure) is slow, not drifting: the drift clock restarts.
@@ -1885,7 +1886,11 @@ g1_probe_requested:
                     state->g4f_start_c = in->measurement_c; state->g4f_start_valid = true;
                 }
             }
-            if (state->at_setpoint_elapsed_s >= drift_period_cfg) {
+            /* INTBAND review 3: a zone that leaves the band upward while its last relay pulse is still on starts the heat-off window some seconds after the drift clock, and the clock ran
+             * out first: a healthy kiln that cools slower than the program asked was a fault. The clock waits for a heat-off window that began within G4_COOL_PULSE_S of it (the window
+             * ends the wait itself: a failed window trips, one tick of heat closes the window and the clock trips at once), so a real fault is found at most that much later. */
+            const bool cool_pending = above && state->cool_active && !cool_failed && state->at_setpoint_elapsed_s - state->cool_elapsed_s <= G4_COOL_PULSE_S;
+            if (state->at_setpoint_elapsed_s >= drift_period_cfg && !cool_pending) {
                 /* finshort: decided here, read by the executor only for a below-band drift trip (never for the heat-off path, a zone above its setpoint, or without proven current evidence) */
                 state->g4f_end_ok = !cool_failed && !above && isfinite(in->measurement_c) && in->measurement_c < in->setpoint_c && state->g4f_rail_s >= drift_period_cfg &&
                                     state->g4f_cur && state->g4f_nocur_s <= G4F_CUR_MAX_AGE_S && g4c_have && in->ct_live_run &&
