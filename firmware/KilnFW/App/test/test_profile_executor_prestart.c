@@ -3041,6 +3041,121 @@ static void test_c10g4_executor(void)
     g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f); g4c_set_climbs(1, 1.6f, 0.4f, -1.3f, -1.2f); g4c_set_climbs(2, 1.7f, 0.5f, -1.1f, -1.1f);
     G4C_FAULT(false, "the tripping zone is itself faulted: no peer-relative acceptance, today's test only, a fault");
 }
+/* TCTWO-ALONE: the last zone with a working thermocouple. The lost thermocouples come from the production calls (escalate_guard_trip -> ride-through, g4follow_try, ridethru_zone_reset), the plateau history from plateau_hist_tick. */
+static float tctwo_ramp(float t) { return 650.0f + 0.1f * t; } /* still climbing at 6 C/min: not a plateau */
+static void tctwo_setup(thermal_guard_state_t *gs)
+{
+    g4follow_setup(gs);
+    g4c_fill(0, g4c_reading);
+    s_exec.zones[0].actual_valid = true;
+    s_exec.zones[0].actual_c = s_exec.zones[0].actual_cal_c = 1020.0f;
+    s_exec.g1_alone_left_s = 0.0f;
+    s_exec.g1_alone_lost = 0u;
+    s_exec.wzr.reason = WZR_NONE; s_exec.wzr.released = false; s_exec.wzr.last_mask = 0u; s_exec.wzr.end_z1 = 0u; /* the release mask stays as g4follow_setup left it (zone 1 released: guard 4 may hand it off) */
+    s_exec.finish_short_run = false;
+    s_exec.g4_seen_mask = s_exec.g4_sample_mask = 0x07u;
+    for (int gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) s_exec.g4_oncur_age_s[gz] = 0.0f;
+    memset(&s_exec.j7w, 0, sizeof(s_exec.j7w));
+    g_stub_zone_is_on_off[0] = g_stub_zone_is_on_off[1] = g_stub_zone_is_on_off[2] = false;
+    for (uint8_t zi = 0; zi < 3; zi++) s_exec.zones[zi].monitor_only = false;
+}
+static void tctwo_lose(uint8_t zi) { (void)escalate_guard_trip(zi, THERMAL_GUARD_TRIP_SENSOR_INVALID, "lost"); }
+static void tctwo_trip(thermal_guard_state_t *g)
+{
+    memset(g, 0, sizeof(*g));
+    g->is_tripped = true;
+    g->reason = THERMAL_GUARD_TRIP_HEATING_FAILED;
+    g->progress_window_start_c = 1020.0f;
+    snprintf(g->detail, sizeof(g->detail), "no rise");
+    j7w_fill_window(g, 0.0f, 900.0f, 900.0f); /* guard 1's window: flat, current on every rail second */
+}
+static void test_tctwo_alone(void)
+{
+    TEST_SECTION("TCTWO-ALONE: the last zone with a working thermocouple stands in for the missing peer, and ends short when it cannot reach the peak");
+    thermal_guard_state_t gs, gt;
+    thermal_guard_input_t gq;
+    bool exq[MAX31856_CHANNEL_COUNT] = { false };
+    tctwo_setup(&gt);
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && !exec_g1_alone_ok(0, 1020.0f) && s_exec.g1_alone_left_s == 0.0f, "two working peers: no stand-in, no memory");
+    tctwo_lose(1);
+    TEST_CHECK(s_exec.zones[1].rt_active && !exec_g1_alone_ok(0, 1020.0f), "one peer lost, the other still works: no stand-in");
+    tctwo_lose(2);
+    TEST_CHECK(s_exec.zones[2].rt_active && s_exec.state == PROFILE_EXEC_RUNNING, "setup: both peers ride through");
+    TEST_CHECK(exec_g1_alone_ok(0, 1020.0f), "both peers lost, the zone has the plateau shape: stands in");
+    TEST_CHECK(s_exec.g1_alone_left_s == 3600.0f && s_exec.g1_alone_lost == 0x06u, "the hour of memory starts and the lost zones are noted");
+    memset(&gq, 0, sizeof(gq));
+    guard3_fill_input(&gq, 0, 1020.0f, 1.0f, exq);
+    TEST_CHECK(gq.g1_alone_ok, "the guard input builder hands the verdict to guard 1");
+    TEST_CHECK(!exec_g1_alone_ok(0, 590.0f), "under 600 C: no stand-in");
+    TEST_CHECK(!exec_g1_alone_ok(1, 1010.0f), "a lost zone is never the one that is alone");
+    g4c_fill(0, tctwo_ramp);
+    TEST_CHECK(!exec_g1_alone_ok(0, 1020.0f), "a zone that still climbs at the rate of a ramp has no plateau: no stand-in");
+    /* excluded zones */
+    tctwo_setup(&gt); g_continue_on_zone_trip = true;
+    TEST_CHECK(!escalate_guard_trip(2, THERMAL_GUARD_TRIP_DRIFT, "drifted") && s_exec.zones[2].faulted && s_exec.state == PROFILE_EXEC_RUNNING, "setup: zone 2 faulted, the run goes on (continue on zone trip)");
+    tctwo_lose(1);
+    s_exec.zones[2].actual_valid = false; /* its thermocouple then reads invalid too: a faulted zone is still no lost thermocouple */
+    TEST_CHECK(s_exec.zones[1].rt_active && !exec_g1_alone_ok(0, 1020.0f), "a faulted zone is no lost thermocouple: no stand-in");
+    g_continue_on_zone_trip = false;
+    tctwo_setup(&gt); tctwo_lose(1); tctwo_lose(2); s_exec.at_run = true;
+    TEST_CHECK(!exec_g1_alone_ok(0, 1020.0f), "an autotune run (at_run) never gets the stand-in");
+    s_exec.at_run = false;
+    tctwo_setup(&gs);
+    TEST_CHECK(g4follow_try(1, &gs) && s_exec.zones[1].rt_g4, "setup: guard 4 handed zone 1 off");
+    tctwo_lose(2);
+    TEST_CHECK(s_exec.zones[2].rt_active && !exec_g1_alone_ok(0, 1020.0f), "a zone handed off by guard 4 is no lost thermocouple: no stand-in");
+    /* the end */
+    tctwo_setup(&gt); tctwo_lose(1); tctwo_lose(2);
+    TEST_CHECK(exec_g1_alone_ok(0, 1020.0f), "setup: alone");
+    tctwo_trip(&gs);
+    TEST_CHECK(finish_short_plateau_end(0, &gs, true, 1020.0f) && s_exec.state == PROFILE_EXEC_DONE && s_exec.finish_short_run && !s_exec.zones[0].faulted && s_exec.fault_reason[0] == '\0' && !gs.is_tripped &&
+               s_exec.wzr.reason == WZR_TCLOST_END && s_exec.wzr.last_mask == 0x06u && s_exec.wzr.end_z1 == 1u && s_exec.wzr.rel_e == 1020.0f && g_relay_release_calls >= 1,
+               "guard 1 on the zone that is alone, live current: finished short (reason tclost_end naming zones 1 and 2), heat off, no fault");
+    {
+        profile_exec_weak_release_t wq;
+        profile_executor_get_weak_release(&wq);
+        TEST_CHECK(wq.reason == (uint8_t)WZR_TCLOST_END && wq.zone == 0 && wq.mask == 0x06u, "the status record carries the lost zones as its mask");
+    }
+    tctwo_setup(&gt); tctwo_lose(1); tctwo_lose(2); (void)exec_g1_alone_ok(0, 1020.0f);
+    tctwo_trip(&gs); gs.progress_window_ct_s = 0.0f;
+    TEST_CHECK(!finish_short_plateau_end(0, &gs, true, 1020.0f) && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped && !s_exec.finish_short_run, "no element current in the window (a dead element): the fault stays");
+    tctwo_trip(&gs); gs.frozen_elapsed_s = 300.0f;
+    TEST_CHECK(!finish_short_plateau_end(0, &gs, true, 1020.0f) && s_exec.state == PROFILE_EXEC_RUNNING, "a reading that did not move for 300 s (frozen): the fault stays");
+    tctwo_trip(&gs); gs.progress_window_start_c = 1000.0f; /* guard 1's own window did not fall: only the reading against its mean says detached */
+    TEST_CHECK(!finish_short_plateau_end(0, &gs, true, 1000.0f) && s_exec.state == PROFILE_EXEC_RUNNING, "a reading 20 C under its own mean (a detached thermocouple): the fault stays");
+    tctwo_trip(&gs); gs.progress_window_start_c = 1040.0f; gs.progress_window_elapsed_s = 600.0f;
+    TEST_CHECK(!finish_short_plateau_end(0, &gs, true, 1020.0f) && s_exec.state == PROFILE_EXEC_RUNNING, "guard 1's window fell 20 C in 10 minutes: the fault stays");
+    s_exec.g4_oncur_age_s[0] = 8.0f; tctwo_trip(&gs);
+    TEST_CHECK(!finish_short_plateau_end(0, &gs, true, 1020.0f) && s_exec.state == PROFILE_EXEC_RUNNING, "a current sample 8 s old (an element that died): the fault stays");
+    s_exec.g4_oncur_age_s[0] = 0.0f;
+    /* the hour after the others are back */
+    ridethru_zone_reset(&s_exec.zones[1]);
+    TEST_CHECK(!s_exec.zones[1].rt_active && s_exec.zones[2].rt_active, "setup: zone 2 is back, zone 3 still lost");
+    tctwo_trip(&gs);
+    TEST_CHECK(finish_short_plateau_end(0, &gs, true, 1020.0f) && s_exec.wzr.reason == WZR_TCLOST_END && s_exec.wzr.last_mask == 0x04u, "F7: within the hour the end names only the thermocouple that is still lost (zone 3), not the one that works again");
+    ridethru_zone_reset(&s_exec.zones[2]);
+    tctwo_setup(&gt); tctwo_lose(1); tctwo_lose(2); (void)exec_g1_alone_ok(0, 1020.0f); ridethru_zone_reset(&s_exec.zones[1]); ridethru_zone_reset(&s_exec.zones[2]);
+    tctwo_trip(&gs);
+    TEST_CHECK(finish_short_plateau_end(0, &gs, true, 1020.0f) && s_exec.wzr.reason == WZR_TCLOST_END && s_exec.wzr.last_mask == 0x06u, "F7: every lost thermocouple is back within the hour: the end still stands and names those that were lost");
+    tctwo_setup(&gt); tctwo_lose(1); tctwo_lose(2); ridethru_zone_reset(&s_exec.zones[1]); ridethru_zone_reset(&s_exec.zones[2]);
+    tctwo_trip(&gs);
+    TEST_CHECK(!finish_short_plateau_end(0, &gs, true, 1020.0f) && s_exec.wzr.reason != WZR_TCLOST_END, "never alone and no memory: the ordinary plateau test decides, no tclost_end");
+    /* a kiln without a current sensor: nothing says an element is dead, the no-sensor tests decide (window did not fall, 600 C, plateau shape of a zone with no peer) */
+    tctwo_setup(&gt); tctwo_lose(1); tctwo_lose(2);
+    s_exec.g4_seen_mask = s_exec.g4_sample_mask = 0u; for (int gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) s_exec.g4_oncur_age_s[gz] = EXEC_G4_ONCUR_NONE;
+    tctwo_trip(&gs);
+    TEST_CHECK(finish_short_plateau_end(0, &gs, false, 1020.0f) && s_exec.wzr.reason == WZR_TCLOST_END && s_exec.wzr.last_mask == 0x06u && s_exec.state == PROFILE_EXEC_DONE && !s_exec.zones[0].faulted, "no current sensor, flat window at the plateau, the others lost: finished short (tclost_end)");
+    tctwo_setup(&gt); tctwo_lose(1); tctwo_lose(2);
+    s_exec.g4_seen_mask = s_exec.g4_sample_mask = 0u; for (int gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) s_exec.g4_oncur_age_s[gz] = EXEC_G4_ONCUR_NONE;
+    tctwo_trip(&gs); j7w_fill_window(&gs, -2.0f, 900.0f, 900.0f);
+    TEST_CHECK(!finish_short_plateau_end(0, &gs, false, 1020.0f) && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped, "no current sensor, the window fell (a dead element cools): the fault stays");
+    tctwo_trip(&gs);
+    TEST_CHECK(!finish_short_plateau_end(0, &gs, false, 590.0f) && s_exec.state == PROFILE_EXEC_RUNNING, "no current sensor, under 600 C: the fault stays");
+    tctwo_trip(&gs); gs.frozen_elapsed_s = 300.0f;
+    TEST_CHECK(!finish_short_plateau_end(0, &gs, false, 1020.0f) && s_exec.state == PROFILE_EXEC_RUNNING, "no current sensor, a reading frozen for 300 s: the fault stays");
+    g4c_fill(0, tctwo_ramp); tctwo_trip(&gs);
+    TEST_CHECK(!finish_short_plateau_end(0, &gs, false, 1020.0f) && s_exec.state == PROFILE_EXEC_RUNNING, "no current sensor, a zone that still climbs at the rate of a ramp (no plateau): the fault stays");
+}
 static void test_g4climb_executor(void)
 {
     TEST_SECTION("G4CLIMB: finish_short_plateau_end() -- a plateau at full power ends DONE, every other case stays a fault");
@@ -7739,6 +7854,47 @@ static void test_d71_ridethru_lock_recovery_flap(void)
     ridethru_recovery_tick(ok, 1.0f);
     ridethru_recovery_tick(ok, 1.0f);
     TEST_CHECK(!s_exec.zones[1].rt_active, "after the 4th gap a solo zone returns to its own reading after 30 s of valid readings (no blind heat beside a valid reading)");
+    reset_relay_claim_test_state();
+}
+
+/* M1 (test audit): a flapping (latched) zone that is the last one that reads is taken back, in production order: four gaps through guard 6's escalation, plain recovery ticks, then the other two zones lose theirs. */
+static bool tclatch_run_drop(unsigned good_s, bool moving, bool g4_cause, unsigned drop_at_s, bool *taken_back)
+{
+    rt_setup_three_zones();
+    bool ok[MAX31856_CHANNEL_COUNT] = {true, true, true};
+    zone_runtime_t *z2 = &s_exec.zones[2];
+    for (int k = 0; k < (int)RT_MAX_FAULTS + 1; k++) {
+        z2->rt_active = false;
+        z2->actual_valid = false;
+        (void)escalate_guard_trip(2, THERMAL_GUARD_TRIP_SENSOR_INVALID, "lost");
+    }
+    z2->actual_valid = true;
+    for (unsigned i = 0; i < good_s; i++) {
+        z2->actual_c = z2->actual_cal_c = 600.0f + (moving ? 0.1f * (float)(i % 5u) : 0.0f);
+        ok[2] = !(drop_at_s != 0u && i == drop_at_s); /* one tick the reading drops out: the 30 s clock starts again */
+        ridethru_recovery_tick(ok, 1.0f);
+        ok[2] = true;
+    }
+    z2->rt_g4 = g4_cause; /* the guard 4 hand-off marks a zone that has been reading well for the whole time */
+    s_exec.zones[0].actual_valid = false;
+    const bool first = escalate_guard_trip(0, THERMAL_GUARD_TRIP_SENSOR_INVALID, "lost");
+    s_exec.zones[1].actual_valid = false;
+    const bool second = escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "lost");
+    *taken_back = !z2->rt_active && !z2->rt_latched;
+    /* without the take-back the last zone only holds its own heat (rt_solo, 100 s) and then faults; with it, it rides through on the zone that reads */
+    return !first && !second && s_exec.zones[1].rt_active && s_exec.zones[0].rt_active && !s_exec.zones[1].rt_solo && !s_exec.zones[0].rt_solo;
+}
+static bool tclatch_run(unsigned good_s, bool moving, bool g4_cause, bool *taken_back) { return tclatch_run_drop(good_s, moving, g4_cause, 0u, taken_back); }
+static void test_tclatch_taken_back(void)
+{
+    TEST_SECTION("TCGAP-TWO M1 -- a flapping zone is taken back when it is the last thermocouple that reads");
+    bool back = false;
+    TEST_CHECK(tclatch_run(1800u, true, false, &back) && back, "4 gaps, 30 min of moving readings, then the other two are lost: the zone that reads is taken back and the others ride through on it (no 100 s own-heat hold)");
+    TEST_CHECK(!tclatch_run(20u, true, false, &back) && !back, "20 s of readings are not enough: the old 100 s own-heat hold");
+    TEST_CHECK(!tclatch_run(1800u, false, false, &back) && !back, "a reading that never moves (frozen) is not taken back");
+    TEST_CHECK(!tclatch_run(1800u, true, true, &back) && !back, "the guard 4 hand-off is not taken back");
+    TEST_CHECK(tclatch_run_drop(40u, true, false, 5u, &back) && back, "F4: a drop-out at 5 s, then 34 s of readings: taken back (the clock restarted at the drop-out and passed 30 s)");
+    TEST_CHECK(!tclatch_run_drop(40u, true, false, 20u, &back) && !back, "F4: 40 s in all but a drop-out at 20 s: only 19 s since, the old 100 s own-heat hold (the 30 s clock restarts at a drop-out)");
     reset_relay_claim_test_state();
 }
 
@@ -17634,6 +17790,48 @@ static void test_leadback_review2(void)
       TEST_CHECK(s_exec.wzr.reason == WZR_SLOW_END && s_exec.wzr.end_z1 != 0u, "M2: the 12 h end has its own reason (slow_end)"); }
 }
 
+/* TCTWO review 2 F4: three rules of the alone stand-in that no other test pins. */
+static void test_tctwo_alone_rules(void)
+{
+    TEST_SECTION("TCTWO-ALONE review 2: the -3 C floor, no relief once the heat work is reached");
+    thermal_guard_state_t gt;
+    tctwo_setup(&gt); tctwo_lose(1); tctwo_lose(2);
+    g4c_set_climbs(0, 2.0f, 1.0f, -0.5f, -2.5f);
+    TEST_CHECK(exec_g1_alone_ok(0, 1020.0f), "F4 floor: the last climb falls 2.5 C per 10 min (above the -3 C floor): stands in");
+    g4c_set_climbs(0, 2.0f, 1.0f, -0.5f, -3.5f);
+    TEST_CHECK(!exec_g1_alone_ok(0, 1020.0f), "F4 floor: the last climb falls 3.5 C per 10 min (under the floor): no stand-in");
+    g4c_set_climbs(0, 2.0f, 1.0f, -3.5f, -1.0f);
+    TEST_CHECK(!exec_g1_alone_ok(0, 1020.0f), "F4 floor: the climb before it fell 3.5 C per 10 min: no stand-in");
+    /* F1: a kiln without a current sensor sags slowly after the loss (the lost zones run on a copied duty): finished short; a faster fall (a dead element) stays a fault */
+    {
+        thermal_guard_state_t gs;
+        for (int k = 0; k < 4; k++) {
+            const float climb3 = (k == 2) ? -9.0f : -5.0f, win_c_per_10min = (k == 1) ? -8.0f : -6.0f;
+            tctwo_setup(&gt); tctwo_lose(1); tctwo_lose(2);
+            s_exec.g4_seen_mask = s_exec.g4_sample_mask = 0u; for (int gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) s_exec.g4_oncur_age_s[gz] = EXEC_G4_ONCUR_NONE;
+            g4c_set_climbs(0, 2.0f, 1.0f, -2.5f, climb3);
+            tctwo_trip(&gs); j7w_fill_window(&gs, win_c_per_10min / 10.0f, 900.0f, 900.0f);
+            gs.progress_window_elapsed_s = 600.0f; gs.progress_window_start_c = 1020.0f - win_c_per_10min;
+            if (k == 3) gs.reason = THERMAL_GUARD_TRIP_SENSOR_INVALID; /* another trip reason: the sag path is not for it */
+            const bool ends = finish_short_plateau_end(0, &gs, false, 1020.0f);
+            TEST_CHECK(ends == (k == 0), k == 0 ? "F1: no current sensor, a slow sag (6 C per 10 min window, last climb -5): finished short" :
+                                         k == 1 ? "F1: no current sensor, the window fell 8 C per 10 min (a dead element): the fault stays" :
+                                         k == 2 ? "F1: no current sensor, the last 10 minutes fell 9 C: the fault stays" : "F1: the sag path is for guard 1 and guard 4 only");
+        }
+    }
+    tctwo_setup(&gt); tctwo_lose(1); tctwo_lose(2);
+    s_exec.profile.segment_count = 1; s_exec.profile.segments[0].seg_kind = PROFILE_SEG_KIND_ZONE_RAMP; s_exec.profile.segments[0].target_c = 1100.0f; s_exec.profile.segments[0].ramp_c_per_hr = 100.0f; s_exec.profile.segments[0].dwell_min = 10;
+    s_exec.run_start_c = 20.0f; s_exec.target_c = 1100.0f; s_exec.segment_index = 0; s_exec.dwelling = true;
+    for (int z = 0; z < 3; z++) heatwork_reset(&s_exec.zones[z].hw);
+    pf_feed_plan(&s_exec, 1100.0f, 600, 0, -1, 0.0f);
+    { double fn = 0.0, fg = 0.0; TEST_CHECK(exec_stall_heat_work(&s_exec, 0, &fn, &fg) && fg > fn, "F4 heat work setup: a figure and a goal beyond it"); }
+    g4c_fill(0, g4c_reading);
+    TEST_CHECK(exec_g1_alone_ok(0, 1020.0f), "F4 heat work: the plan has not reached its heat work: stands in");
+    pf_feed_plan(&s_exec, 1100.0f, 600, 600, -1, 0.0f);
+    { double fn = 0.0, fg = 0.0; TEST_CHECK(exec_stall_heat_work(&s_exec, 0, &fn, &fg) && fn >= fg, "F4 heat work setup: the goal is reached"); }
+    g4c_fill(0, g4c_reading);
+    TEST_CHECK(exec_g1_alone_ok(0, 1020.0f) == false, "F4 heat work: the heat work of the plan is reached: no relief, the firing ends instead of holding on");
+}
 /* STALLEND: exec_stall_heat_work() gives the stall end the same heat work and the same goal as the peak-hold heat-work end. */
 static void test_stallend_heat_work_figures(void)
 {
@@ -26759,6 +26957,7 @@ void run_test_profile_executor_prestart(void)
     test_finish_short_drift_end();
     test_finish_short_g1_end();
     test_g4climb_executor();
+    test_tctwo_alone();
     test_leadback_defer();
     test_leadback_review();
     test_leadback_review2();
@@ -26918,6 +27117,7 @@ void run_test_profile_executor_prestart(void)
     test_holdclock_b2_review();
     test_peakfix_hold_heat_end();
     test_stallend_heat_work_figures();
+    test_tctwo_alone_rules();
     test_stallend_goal_reached_wiring();
     test_stallend_offset_change_restarts();
     test_stallend_live_edit_resets_window();
@@ -27010,6 +27210,7 @@ void run_test_profile_executor_prestart(void)
     test_tcgap_bf_review_fixes();
     test_ff_membership_diff_written_by_zone_feedforward();
     test_d71_ridethru_lock_recovery_flap();
+    test_tclatch_taken_back();
     test_rtct_window_interval_and_refusals();
     test_rtct_weld_caught_and_healthy_silent();
     test_rtct_round4_review();

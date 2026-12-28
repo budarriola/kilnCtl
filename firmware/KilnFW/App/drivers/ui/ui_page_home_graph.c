@@ -313,7 +313,7 @@ size_t ui_page_home_pause_reason_text(const char *reason, char *out, size_t out_
 
 bool ui_page_home_release_reason_is_early_end(uint8_t reason)
 {
-    return reason >= 4u && reason <= 9u;
+    return reason >= 4u && reason <= 10u;
 }
 
 size_t ui_page_home_lead_end_text(uint8_t reason, char *out, size_t out_cap)
@@ -441,6 +441,40 @@ size_t ui_page_home_finish_short_text(bool state_done, bool finish_short, bool e
     return strlen(out);
 }
 
+size_t ui_page_home_tclost_end_text(bool boot, uint8_t lost_mask, const char *const *names, size_t name_count, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    char list[32];
+    size_t n = 0, len = 0;
+    list[0] = '\0';
+    for (size_t zi = 0; zi < 8; zi++) {
+        if ((lost_mask & (1u << zi)) == 0u) {
+            continue;
+        }
+        char piece[16];
+        if (names != NULL && zi < name_count && names[zi] != NULL && names[zi][0] != '\0') {
+            snprintf(piece, sizeof(piece), "%s%.8s", n ? ", " : "", names[zi]);
+        } else {
+            snprintf(piece, sizeof(piece), "%sZone %u", n ? ", " : "", (unsigned)zi + 1u);
+        }
+        const size_t pl = strlen(piece);
+        if (len + pl < sizeof(list)) {
+            memcpy(list + len, piece, pl + 1u);
+            len += pl;
+        }
+        n++;
+    }
+    /* Live at most 53 characters for two zones with 8-letter names (the strip's safe length is 55), after a reboot 56 (the line speaks of the last firing, no "heat off"). More than two zones, or none: the plain line. */
+    if (n == 0u || n > 2u) {
+        snprintf(out, out_cap, "%s", boot ? "Last firing short, thermocouples lost. See web page" : "Finished short, thermocouples lost. See web page");
+    } else {
+        snprintf(out, out_cap, "%s %s thermocouple%s lost", boot ? "Last firing short:" : "Finished short,", list, n == 1u ? "" : "s");
+    }
+    return strlen(out);
+}
+
 size_t ui_page_home_stall_end_text(bool boot, char *out, size_t out_cap)
 {
     if (out == NULL || out_cap == 0) {
@@ -469,6 +503,7 @@ size_t ui_page_home_finish_short_boot_text(uint8_t reason, uint8_t mask, char *o
     case 7u: t = "Last firing: cone heat work reached, peak not"; break;                 /* not "check elements" */
     case 8u: t = "Last firing ended early: enough heat work in one zone"; break;        /* LEADBACK WZR_OVERFIRE_END */
     case 9u: t = "Last firing ended early: kiln too slow for one day"; break;           /* LEADBACK WZR_SLOW_END */
+    case 10u: return ui_page_home_tclost_end_text(true, mask, NULL, 0, out, out_cap);          /* TCTWO-ALONE: the caller with zone names uses ui_page_home_tclost_end_text itself */
     default: t = "Last firing ended early, see web page"; break;                        /* a reason this build does not know (a newer build stored it) */
     }
     snprintf(out, out_cap, "%s", t);

@@ -373,7 +373,7 @@ bool ui_page_home_lowlevel_gap(float fit_c, float peak_c);
 /* The Start dialog's advice line (display-unit whole numbers, suffix "C" or "F"). At most ~125 chars. Returns the length. */
 size_t ui_page_home_lowlevel_text(int fit_disp, int peak_disp, const char *unit_suffix, char *out, size_t out_cap);
 
-/* The release reasons (profile_executor_weak_release.h) that end a run early: WZR_DRIFT_END 4, WZR_J7_END 5, WZR_PLATEAU_END 6, WZR_HEATWORK_END 7, WZR_OVERFIRE_END 8, WZR_SLOW_END 9. */
+/* The release reasons (profile_executor_weak_release.h) that end a run early: WZR_DRIFT_END 4, WZR_J7_END 5, WZR_PLATEAU_END 6, WZR_HEATWORK_END 7, WZR_OVERFIRE_END 8, WZR_SLOW_END 9, WZR_TCLOST_END 10. */
 bool ui_page_home_release_reason_is_early_end(uint8_t reason);
 /* STALLEND: the finished-short line for release reason 7 (WZR_HEATWORK_END: the ramp stalled but the cone's heat work was reached; "check elements" would be untrue). At most 55 chars, no scrolling. Returns the length. */
 size_t ui_page_home_heatwork_end_text(char *out, size_t out_cap);
@@ -383,6 +383,9 @@ size_t ui_page_home_lead_end_text(uint8_t reason, char *out, size_t out_cap);
 /* ONEZONE-G1 M5: the line for a one-zone kiln that stopped getting hotter at full power (release reason J7 end, or plateau end on one zone). One short sentence: the kiln stopped getting hotter and the elements, the relay and the thermocouple are to be checked
  * (the thermocouple can be the cause, so the end may hide a stuck reading). boot false: live line, 55 chars; boot true: after a reboot, 59 chars. Returns the length, 0 and nothing written without a buffer. No scrolling. */
 size_t ui_page_home_stall_end_text(bool boot, char *out, size_t out_cap);
+/* TCTWO-ALONE (release reason 10, WZR_TCLOST_END): the kiln finished short because the thermocouples of the zones in lost_mask stopped working and the one that works could not reach the peak. Names the lost zones (8 letters each, "Zone n" when
+ * names is NULL or the name empty): "Finished short, Middle, Top thermocouples lost" (53 characters at most); boot true (after a reboot): "Last firing short: Middle, Top thermocouples lost" (56 at most, no "heat off"). No scrolling. Returns the length, 0 and nothing written without a buffer. */
+size_t ui_page_home_tclost_end_text(bool boot, uint8_t lost_mask, const char *const *names, size_t name_count, char *out, size_t out_cap);
 
 /* The progress block's line while the executor is FAULTED and the cooling banner does not show (the banner's lead says it otherwise): one line that
  * fits the block, the banner's fault words plus "See web page.", e.g. "Fault: not heating. See web page."; "Stopped by a fault. See web page." for no or an unknown guard. */

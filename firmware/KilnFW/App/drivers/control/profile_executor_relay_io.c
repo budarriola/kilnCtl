@@ -2344,6 +2344,83 @@ bool finish_short_end_with(uint8_t zi, wzr_reason_t reason, const char *why)
     return true;
 }
 
+/* TCTWO-ALONE: the zones whose thermocouple is lost (invalid or in ride-through) while zone zi has a live reading and every other driving zone (at least one) is lost: a bit mask, 0 when zi is not alone. A faulted zone
+ * or guard 4's own hand-off is not a lost thermocouple: then 0. */
+J7W_NOINLINE static uint8_t exec_zone_lost_peers(uint8_t zi)
+{
+    uint8_t lost = 0u;
+    const zone_runtime_t *z = &s_exec.zones[zi];
+    if (s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING || z->tc_held || z->rt_active || !z->actual_valid) return 0u;
+    for (uint8_t pi = 0; pi < (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0])); pi++) {
+        const zone_runtime_t *pz = &s_exec.zones[pi];
+        if (pi == zi || !pz->active || exec_zone_exempt(zone_is_on_off(pi), pz->monitor_only)) continue;
+        if (pz->faulted || pz->rt_g4 || (pz->actual_valid && !pz->rt_active)) return 0u;
+        lost |= (uint8_t)(1u << pi);
+    }
+    return lost;
+}
+
+#define ALONE_SAG_WIN_C (-7.5f)  /* no-sensor end only: guard window's fall per 10 minutes */
+#define ALONE_SAG_CLIMB_C (-8.0f) /* no-sensor end only: the last 10 minutes of the history */
+#define ALONE_SAG_MEAN_C (-6.0f) /* no-sensor end only: against the last 5 minute mean */
+/* A zone without a current sensor that is alone: the lost zones run on a copied duty lower than their own, so a kiln at its limit starts to sag right after the loss (3 to 7 C per 10 minutes). A dead element falls faster
+ * against the window, the history or the last mean. The guard has tripped, the heat goes off either way: this only chooses finished short instead of a fault. */
+J7W_NOINLINE static bool alone_sag_ok(const plateau_hist_t *h, const thermal_guard_state_t *gs, float meas_c)
+{
+    float c[4];
+    if (!plateau_climbs(h, c) || h->best_climb_c < PLATEAU_PROVEN_CLIMB_C || c[3] >= PLATEAU_MAX_CLIMB_C || c[3] < ALONE_SAG_CLIMB_C || c[2] < PLATEAU_PEER_FLOOR_C) return false;
+    if (meas_c < h->mean_c[h->n - 1u] + ALONE_SAG_MEAN_C || !(gs->progress_window_duty_s > 0.0f) || !(gs->progress_window_elapsed_s > 0.0f)) return false;
+    return meas_c - gs->progress_window_start_c >= ALONE_SAG_WIN_C * (gs->progress_window_elapsed_s / 600.0f);
+}
+#define ALONE_MEMORY_S 3600.0f
+/* The one-zone plateau shape, with one difference: the lost zones run on a copied duty that can be lower than their own, so the whole kiln may sag slowly at full power. The fall limit is the one a shared sag has
+ * (PLATEAU_PEER_FLOOR_C). No relief once the zone has the heat work of the plan: the firing then ends finished short instead of holding on. */
+J7W_NOINLINE static bool alone_shape_ok(uint8_t zi, float meas_c)
+{
+    const plateau_hist_t *h = &s_exec.plateau[zi];
+    float c[4];
+    if (leadback_verdict_valid(zi)) return leadback_reading_ok(zi, meas_c); /* the lead back-off's deferral already found the kiln at its limit in this run and emptied the histories */
+    if (!plateau_climbs(h, c) || h->best_climb_c < PLATEAU_PROVEN_CLIMB_C || c[3] >= PLATEAU_MAX_CLIMB_C || c[3] < PLATEAU_PEER_FLOOR_C || c[2] < PLATEAU_PEER_FLOOR_C) return false;
+    for (unsigned k = 0; k < 3u; k++) if (c[k] > PLATEAU_ONEZONE_DECAY_FLOOR_C && c[k + 1u] < PLATEAU_DECAY_MIN_RATIO * c[k]) return false;
+    return true;
+}
+J7W_NOINLINE bool exec_g1_alone_ok(uint8_t zi, float meas_c)
+{
+    const uint8_t lost = exec_zone_lost_peers(zi);
+    if (lost == 0u) return false;
+    s_exec.g1_alone_left_s = ALONE_MEMORY_S;
+    s_exec.g1_alone_lost |= lost; /* the end notice names them even after they are back */
+    if (!isfinite(meas_c) || meas_c < PLATEAU_MIN_C || !alone_shape_ok(zi, meas_c)) return false;
+    double f_now = 0.0, f_goal = 0.0;
+    if (exec_stall_heat_work(&s_exec, zi, &f_now, &f_goal) && f_goal > 0.0 && f_now >= f_goal) return false;
+    return true;
+}
+
+/* The end of a zone that is alone and trips guard 1 or 4 all the same: with its own element proven live by a current sensor and no fall a pulled or detached thermocouple makes, the cause is the heat the lost zones no longer get:
+ * finished short, not a fault. Without a current sensor (or with one that shows no current) this is false and the fault stays. */
+#define ALONE_FROZEN_S 300.0f
+#define ALONE_FALL_MAX_C 15.0f /* against the last 5 minute mean, and per 10 minutes over guard 1's window */
+J7W_NOINLINE static uint8_t alone_end_ok(uint8_t zi, const thermal_guard_state_t *gs, bool ct_ev, float meas_c)
+{
+    const plateau_hist_t *h = &s_exec.plateau[zi];
+    uint8_t still = 0u; /* TCTWO review 2 F7: the hour's memory names only thermocouples that are still lost */
+    for (uint8_t pi = 0; pi < (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0])); pi++) if (s_exec.zones[pi].active && (s_exec.zones[pi].rt_active || !s_exec.zones[pi].actual_valid)) still |= (uint8_t)(1u << pi);
+    const uint8_t lost_all = (uint8_t)((exec_zone_lost_peers(zi) | s_exec.g1_alone_lost) & (uint8_t)~(1u << zi)); /* 0: not alone now and not within the hour after */
+    const uint8_t lost = (uint8_t)((lost_all & still) != 0u ? (lost_all & still) : lost_all); /* what the notice names: those still lost, else those that were */
+    if (lost_all == 0u || s_exec.at_run || s_exec.zones[zi].tc_held || !isfinite(meas_c) || meas_c < PLATEAU_MIN_C || h->n == 0u || (h->best_climb_c < PLATEAU_PROVEN_CLIMB_C && !leadback_verdict_valid(zi))) return 0u;
+    if (meas_c < h->mean_c[h->n - 1u] - ALONE_FALL_MAX_C) return 0u;
+    if (gs->frozen_elapsed_s >= ALONE_FROZEN_S) return 0u; /* a reading that has not moved for this long is a stuck thermocouple, not a kiln at its limit */
+    if (!ct_ev && (s_exec.g4_sample_mask & (uint8_t)(1u << zi)) == 0u) { /* a zone that never delivered a current sample: nothing says an element is dead, the ordinary no-sensor tests decide (the window did not fall, 600 C, the plateau shape of a zone with no peer) */
+        if (((gs->reason == THERMAL_GUARD_TRIP_DRIFT && gs->g4f_rail_ok) || gs->reason == THERMAL_GUARD_TRIP_HEATING_FAILED) && alone_sag_ok(h, gs, meas_c)) return lost;
+        return plateau_trip_ok(zi, gs, ct_ev) && alone_shape_ok(zi, meas_c) ? lost : 0u;
+    }
+    if (!plateau_current_ok((s_exec.g4_seen_mask & (uint8_t)(1u << zi)) != 0u, ct_ev, s_exec.g4_oncur_age_s[zi])) return 0u;
+    if (gs->reason == THERMAL_GUARD_TRIP_DRIFT) return gs->g4f_rail_ok ? lost : 0u;
+    if (gs->reason != THERMAL_GUARD_TRIP_HEATING_FAILED) return 0u;
+    if (!(gs->progress_window_duty_s > 0.0f && gs->progress_window_ct_s >= 0.5f * gs->progress_window_duty_s)) return 0u;
+    return meas_c - gs->progress_window_start_c >= -ALONE_FALL_MAX_C * (gs->progress_window_elapsed_s / 600.0f) ? lost : 0u;
+}
+
 bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, float meas_c)
 {
     if (gs == NULL || zi >= (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0]))) return false;
@@ -2352,22 +2429,24 @@ bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev,
     const bool have_peers = plateau_peer_climbs(zi, peer_climb);
     /* ONEZONE-G1 (A): on a kiln with no other driving zone the plateau may stop abruptly after a small climb (a ceiling kiln: climbs of 2 to 3 C per 10 minutes, then none): the abrupt-stop clause only judges
      * climbs above PLATEAU_ONEZONE_DECAY_FLOOR_C, a stop from a ramp stays a fault. Every other clause is unchanged. */
+    const uint8_t alone_lost = alone_end_ok(zi, gs, ct_ev, meas_c); /* TCTWO-ALONE: the lost zones, 0 = not this case */
+    const bool alone = alone_lost != 0u;
     float decay_floor_c = PLATEAU_DECAY_FLOOR_C;
     if (!have_peers && !j7w_has_peer(zi) && j7w_kiln_is_one_zone()) decay_floor_c = PLATEAU_ONEZONE_DECAY_FLOOR_C;
     /* LEADBACK round 3: a zone whose verdict was already justified in this run (deferred while the back-off withheld heat) needs no plateau shape: the sag after the release is the kiln's own, the evidence of a real fault is unchanged */
-    if (!plateau_trip_ok(zi, gs, ct_ev)
+    if (!alone && (!plateau_trip_ok(zi, gs, ct_ev)
         || !((leadback_verdict_valid(zi) && leadback_reading_ok(zi, meas_c))
              || plateau_shape_ok_floor(&s_exec.plateau[zi], meas_c, have_peers ? peer_climb : NULL, decay_floor_c))
-        || !plateau_peers_ok(zi)) return false;
+        || !plateau_peers_ok(zi))) return false;
     if (j7w_kiln_is_one_zone() && !j7w_has_peer(zi) && j7w_testifies_against(zi, true)) return false; /* one-zone kiln only: a usable safety thermocouple at or over plan, or far from the zone, says the zone reading is false-low: a fault. Cost: a sliding zone thermocouple on a multi-zone kiln ends finished short */
     if (leadback_defer_end(zi, gs)) return false; /* LEADBACK round 3: the verdict is deferred, the guard chain clears the trip */
     if (leadback_pause_recovering(zi)) { s_exec.pause_end_waited = true; thermal_guard_clear(gs); s_exec.lb_defer_tick = true; return false; } /* PAUSELIM: the firing is still recovering from a pause (below its reading before it, and the 5 minute means still climb): no early end */
     const int guard = gs->reason == THERMAL_GUARD_TRIP_DRIFT ? 4 : 1;
-    s_exec.wzr.reason = WZR_PLATEAU_END;
+    s_exec.wzr.reason = alone ? WZR_TCLOST_END : WZR_PLATEAU_END; /* TCTWO-ALONE: the notice names the lost thermocouples (last_mask), not the elements */
     s_exec.wzr.released = true;
-    s_exec.wzr.last_mask = (uint8_t)(1u << zi);
+    s_exec.wzr.last_mask = alone ? alone_lost : (uint8_t)(1u << zi);
     s_exec.wzr.end_z1 = (uint8_t)(zi + 1u); /* NOCTHOT M1: the zone that really tripped, whatever the mask below says */
-    plateau_end_widen_mask(zi);
+    if (!alone) plateau_end_widen_mask(zi);
     s_exec.wzr.rel_e = s_exec.zones[zi].actual_c; /* the dashboard notice's temperature (C) */
     s_exec.finish_short_run = true; /* status finish_short, excluded from adaptive tuning */
     exec_enter_terminal_state(PROFILE_EXEC_DONE);

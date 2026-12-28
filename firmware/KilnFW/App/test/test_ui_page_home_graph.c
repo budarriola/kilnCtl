@@ -529,7 +529,7 @@ void run_test_ui_page_home_graph(void)
         TEST_CHECK(ui_page_home_finish_short_text(true, true, true, false, NULL, 0) == 0, "no buffer: nothing");
         (void)ui_page_home_finish_short_text(true, true, true, false, b, sizeof(b));
         TEST_CHECK(strstr(b, "autotune") == NULL, "the text carries no autotune word");
-        TEST_CHECK(ui_page_home_release_reason_is_early_end(4) && ui_page_home_release_reason_is_early_end(5) && ui_page_home_release_reason_is_early_end(6) && ui_page_home_release_reason_is_early_end(7) && ui_page_home_release_reason_is_early_end(8) && ui_page_home_release_reason_is_early_end(9) && !ui_page_home_release_reason_is_early_end(10) &&
+        TEST_CHECK(ui_page_home_release_reason_is_early_end(4) && ui_page_home_release_reason_is_early_end(5) && ui_page_home_release_reason_is_early_end(6) && ui_page_home_release_reason_is_early_end(7) && ui_page_home_release_reason_is_early_end(8) && ui_page_home_release_reason_is_early_end(9) && ui_page_home_release_reason_is_early_end(10) && !ui_page_home_release_reason_is_early_end(11) &&
                        !ui_page_home_release_reason_is_early_end(0) && !ui_page_home_release_reason_is_early_end(1) && !ui_page_home_release_reason_is_early_end(2) && !ui_page_home_release_reason_is_early_end(3),
                    "early ends are the drift, J7, plateau and heat-work release reasons only");
         {   /* STALLEND: the cone was reached (reason 7): the line must not send the user to the elements; the no-current line fits the strip with a 6-letter zone name */
@@ -562,10 +562,23 @@ void run_test_ui_page_home_graph(void)
             TEST_CHECK(ui_page_home_finish_short_boot_text(7, 1, rb, sizeof(rb)) > 0 && strstr(rb, "cone") != NULL && strstr(rb, "element") == NULL, "after a reboot: a heat-work end says the cone was reached");
             TEST_CHECK(ui_page_home_finish_short_boot_text(8, 1, rb, sizeof(rb)) > 0 && strstr(rb, "enough heat work in one zone") != NULL && strstr(rb, "element") == NULL, "after a reboot: an over-fire end says one zone had enough heat work, no element advice");
             TEST_CHECK(ui_page_home_finish_short_boot_text(9, 1, rb, sizeof(rb)) > 0 && strstr(rb, "too slow") != NULL && strstr(rb, "element") == NULL, "after a reboot: a slow end says the kiln is too slow, no element advice");
-            TEST_CHECK(ui_page_home_finish_short_boot_text(10, 1, rb, sizeof(rb)) > 0 && strcmp(rb, "Last firing ended early, see web page") == 0, "after a reboot: a reason this build does not know says the plain ended-early line, no guessed advice");
+            TEST_CHECK(ui_page_home_finish_short_boot_text(11, 1, rb, sizeof(rb)) > 0 && strcmp(rb, "Last firing ended early, see web page") == 0, "after a reboot: a reason this build does not know says the plain ended-early line, no guessed advice");
             { bool heat = false, notlast = false;
               for (unsigned r = 0; r < 12u; r++) for (unsigned m = 1; m < 4u; m += 2u) { (void)ui_page_home_finish_short_boot_text((uint8_t)r, (uint8_t)m, rb, sizeof(rb)); if (strstr(rb, "eat off") || strstr(rb, "eat is off")) heat = true; if (strncmp(rb, "Last firing", 11) != 0) notlast = true; }
               TEST_CHECK(!heat && !notlast, "after a reboot: every line speaks of the last firing and none says that heat is off (a relay may be on again)"); }
+            {   /* TCTWO-ALONE (reason 10): the lost thermocouples are named, live and after a reboot, one line that fits the strip */
+                char tb[96];
+                const char *nm[3] = {"Bottom", "Middle", "Top"};
+                TEST_CHECK(ui_page_home_tclost_end_text(false, 0x06u, nm, 3, tb, sizeof(tb)) > 0 && strcmp(tb, "Finished short, Middle, Top thermocouples lost") == 0, "TCTWO-ALONE: the live line names the two lost thermocouples");
+                TEST_CHECK(ui_page_home_tclost_end_text(true, 0x06u, nm, 3, tb, sizeof(tb)) > 0 && strcmp(tb, "Last firing short: Middle, Top thermocouples lost") == 0, "TCTWO-ALONE: after a reboot the line says the last firing, no heat off");
+                TEST_CHECK(ui_page_home_tclost_end_text(false, 0x02u, nm, 3, tb, sizeof(tb)) > 0 && strcmp(tb, "Finished short, Middle thermocouple lost") == 0, "TCTWO-ALONE: one lost thermocouple: singular");
+                TEST_CHECK(ui_page_home_tclost_end_text(false, 0x03u, NULL, 0, tb, sizeof(tb)) > 0 && strcmp(tb, "Finished short, Zone 1, Zone 2 thermocouples lost") == 0, "TCTWO-ALONE: no names: Zone n");
+                const char *lg[3] = {"Bottom element", "Middle element", "Top element"};
+                TEST_CHECK(ui_page_home_tclost_end_text(false, 0x06u, lg, 3, tb, sizeof(tb)) > 0 && strlen(tb) <= 55 && ui_page_home_tclost_end_text(true, 0x06u, lg, 3, tb, sizeof(tb)) > 0 && strlen(tb) <= 58, "TCTWO-ALONE: long names are cut so the line fits (55 live, 58 after a reboot), no scrolling");
+                TEST_CHECK(ui_page_home_finish_short_boot_text(10, 0x06u, tb, sizeof(tb)) > 0 && strstr(tb, "Last firing short") == tb && strstr(tb, "Zone 2, Zone 3") != NULL, "TCTWO-ALONE: the name-free boot helper still names the zones");
+                TEST_CHECK(ui_page_home_tclost_end_text(false, 0x07u, nm, 3, tb, sizeof(tb)) > 0 && strstr(tb, "See web page") != NULL && strlen(tb) <= 55, "TCTWO-ALONE: three lost zones: the plain line");
+                TEST_CHECK(ui_page_home_tclost_end_text(false, 0x06u, nm, 3, NULL, 0) == 0, "TCTWO-ALONE: no buffer: nothing");
+            }
             TEST_CHECK(ui_page_home_finish_short_boot_text(0, 0, NULL, 0) == 0, "no buffer: nothing");
             TEST_CHECK(ui_page_home_lowlevel_gap(586.0f, 1063.0f) == false && ui_page_home_lowlevel_gap(586.0f, 1093.0f) == true, "ATLOWLVL-START: a gap of 477 C is quiet, 507 C warns");
             TEST_CHECK(ui_page_home_lowlevel_gap(-273.15f, 1300.0f) == false, "ATLOWLVL-START: the unknown fit temperature is never judged");

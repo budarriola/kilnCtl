@@ -300,12 +300,78 @@ Where the gap really happens the branch finishes at the cones of the run without
 
 
 ### 7.5 Two of three thermocouples open (review 3, same on dev)
-ownerkiln3 cone 6, zones 1 and 2 open together at peak - 100 C: 30 s finishes on the branch (dev: guard 4 fault); 60 s and 120 s end in a guard 1 fault at 11.246 h on both trees (87 s after the drop, cones -4.97/-4.76/-5.43). Open as TCGAP-TWO in ROADMAP. The fault is not caused by this package.
+ownerkiln3 cone 6, zones 1 and 2 open together at peak - 100 C: 30 s finishes on the branch (dev: guard 4 fault); 60 s and 120 s end in a guard 1 fault at 11.246 h on both trees (87 s after the drop, cones -4.97/-4.76/-5.43). Closed for gaps up to the bound by section 8 (TCGAP-TWO); longer gaps fault as before.
 ### 7.5 Build and tests
 `build_host_tests.ps1 -Tier quick`: 131 of 131 executables pass (profile_executor 64150/64150, thermal_guard 40690/40690, store_link 148/148), including the `sim_realexec` self-check and `sim_at_e3q` (822 s). Target build OK: `.dram0.data` 0x6122 = 24866 B (ceiling 25000); `check_no_exec_status_stack_locals`, `check_psram_task_stacks`, stack table checks pass; doc citations pass.
 
 ### 7.6 Not checked
 Fuzzy PID with the new rules; the LCD; the target on a board; sensor noise seeds other than the default; three-zone grids at cones 04 and 10 for the cooling flicker; the long, pause and pause-only dev rows were not re-run on current dev (only the worse and over rows were); the replay measurement of 6.4; M3 as the reviewer ran it.
+
+## 8. TCGAP-TWO round 1 (2026-12-27): superseded by section 9
+
+Round 1 held a failed guard 1 window for at most 100 s while another zone's thermocouple was in a gap (`g1_peer_gap`, `EXEC_G1_PEER_GAP_MAX_S`). The Opus review (`C:/wt/coord_tools/tctwo_review1.md`, kept by the coordinator) found it did not hold: repeated short drops latched ride-through at the 4th drop and left the hold, one gap age was kept for all zones, 90 and 100 s gaps still faulted (the real limit was between 80 and 90 s, not 100 s), and the executor half had no honest test. The rule, its map rows (`two/`) and its tests are removed; the round 1 data stays in `two/` as the dev side of the comparison. Two numbers in the round 1 text were wrong and are corrected here: the large plant cone 6 over-fire with a gap at peak - 100 C is 7 rows (cone 6 only, not cones 04 and 10), cured by HOLDCAP (`docs/sim/HOLDCAP_STUDY.md`), at most +0.18 cone: the row is closed; and the healthy gap rows that fault are not "none": the author's own map holds 25 healthy rows with gaps of 120 to 600 s that faulted on the round 1 build; the same map has no fault on the round 2 build (dev faults 25 of its 298 rows, section 9.2).
+
+## 9. TCGAP-TWO round 2 (2026-12-28, host simulation, not kiln-verified)
+
+### 9.1 Rule
+`thermal_guard_input_t.g1_alone_ok` replaces the missing peer in `g1ct_relief_core` (the current, 600 C and "not falling" clauses stay). `exec_g1_alone_ok` (`profile_executor_relay_io.c`) says yes only when: this zone's reading is valid and not in ride-through, every other zone that drives the run is lost (invalid or in ride-through; none is faulted or handed off by guard 4), the run is not an autotune, the reading is at least 600 C, the plateau shape holds (the heat work of the cone is not yet reached, the zone is not on a ramp) and the zone's element showed current. A zone that never delivered a current sample (no current sensor) uses the ordinary no-sensor tests plus the same shape. What is remembered for 1 h after the others come back is the list of zones that were lost (`g1_alone_left_s`, `g1_alone_lost`, run start clears both), and since round 3 only those of them that are still lost are named and counted; the relief itself (the stand-in in guard 1) stops as soon as a peer reads.
+
+When guard 1 or guard 4 still trips for the zone that is alone, `finish_short_plateau_end` ends the firing FINISHED SHORT with reason `WZR_TCLOST_END` (10, `tclost_end`), `last_mask` = the lost zones, `end_z1` = the working zone, heat off, no fault. It is refused (the fault stays) when the reading fell more than 15 C below its last 5 minute mean, when it has not moved for 300 s (frozen), when the window fell, or when the element showed no current (dead element, old current sample).
+
+M1 of the test audit (`C:/wt/coord_tools/test_audit_link_lcd.md`): a zone that dropped four times is latched in ride-through for the rest of the firing (`RT_MAX_FAULTS`). When it was the last zone that reads and the other two then lost theirs, the firing ended 100 s later (the own-heat hold) although one thermocouple worked. Now a latched zone (not guard 4's hand-off) that has read plausibly and moving for 30 s is taken back inside `ridethru_try_enter` when no other thermocouple works; a reading that never moves stays latched.
+
+### 9.2 Gate against dev (host simulation, `sim_realexec`, scripts and rows in `two2/`)
+Dev = origin/dev 2a0bb9dac with this branch's `sim_realexec.c` (switches RX_OPEN_ZONES, RX_OPEN_PERIOD_S, RX_ALSO). Runner `two2/tg3.py`, comparison `two2/cmp3.py`; rows `two2/<set>_dev.csv`, `<set>_new3.csv`.
+
+| Set | rows | dev | this build |
+|---|---|---|---|
+| no gap (base) | 24 | - | 24 of 24 bit-identical |
+| single thermocouple lost | 78 | - | 78 of 78 bit-identical |
+| permanent loss of two thermocouples, ok3/ok2/large/small, cones 04/6/10, peak - 300/-100/-30/hold | 132 | 82 finished, 50 faulted | 0 faulted; 38 end by `tclost_end`, 5 short by the older rules; the 82 dev-finished rows are bit-identical |
+| gap map (gaps 15 to 600 s, three pairs, ok3/ok2/large/small, 90 percent) | 298 | 265 finished, 8 short, 25 faulted | 296 finished, 2 short, 0 faulted; 267 bit-identical; no row faults that did not fault on dev |
+| flicker (20 s every 60 and 300 s, 60 s every 2 h, ok3/ok2/large) | 14 | 9 faulted | 0 faulted; the 5 finished rows are bit-identical |
+
+Over +0.35 cone: permanent loss dev 33, now 36 (three rows that dev faulted now finish: ok3 cone 6 m300 pair 6 +0.51, ok2 cone 6 m300 pairs 5 and 6 about +0.43); gap map 50 and 50; flicker 4 and 4. Rows with every zone more than 1 cone low (finished short, ware lost): permanent loss 0 to 17 of the 43 short rows, gap map 2 to 5, flicker 0 to 4: see ROADMAP LOSTTC-DUTY.
+
+### 9.3 Real faults of the working zone (132 rows: dead, frozen, detached element, welded relay; 11 plant and cone rows x peak - 100 and - 30 C and hold; zones 1 and 2 lost for good, same moment)
+| Kind | rows | faults on dev | faults now |
+|---|---|---|---|
+| dead element | 33 | 29 | 29 |
+| frozen reading | 33 | 29 | 29 |
+| detached | 33 | 29 | 29 |
+| welded relay | 33 | 17 | 7 |
+
+111 rows are bit-identical and no row faults now that did not fault on dev. 11 fault rows are found later than on dev: dead element ok3 cone 6 peak - 100 C +709 s (dev +87 s), peak - 30 C +635 s (dev +26 s), ok2 cone 04 peak - 30 C +995 s (dev +221 s), ok2 cone 6 peak - 30 C +671 s (dev +193 s); frozen reading +600 s in 7 rows (dev +87 to +595 s). The latest extra delay is 774 s (ok2 cone 04 peak - 30 C: +221 s on dev, +995 s now).
+
+### 9.4 Weld rows (cost)
+10 of the 17 weld rows that dev faulted (guard 1, always a false trip: the same weld without a loss finishes on dev) now end FINISHED SHORT with `tclost_end`. Heat goes off at the end of the firing instead of at the dev fault: from 0 s (the smallest difference) to 3767 s later (the others 296 to 3239 s later). The peak is the same in dev and now (1110 to 1206 C on the three thermocouples); no guard tripped in these rows (`ntrips` 0), so guards 4 and 8 and the safety processor's overtemperature were not exercised by the rows; their code is not changed. A weld at a temperature that would reach those limits was not simulated here. Accepted as a cost of "a firing is never aborted while one thermocouple works".
+
+### 9.5 Kilns without a current sensor (`nct`, 90 rows)
+69 rows bit-identical; 9 rows that dev faulted now finish; 12 fault rows are found later (ok3 no sensor cone 04 dead +181 to +1008 s, ok2 no sensor cone 6 hold +276 to +868 s). Healthy rows with two thermocouples lost (18): dev faults 6, now 2 (ok2 no sensor cone 6, hold, pairs 3 and 6: guard 4 drift at about -0.3 cone). That is an open row (ROADMAP TCGAP-TWO); the review's "14 of 18" was the round 1 build.
+
+### 9.6 Notice text
+The text for `tclost_end` names the lost thermocouples: web page (`tclostEndNoticeHtml`, live and after a reboot: "The Middle and Top thermocouples stopped working, so the kiln was running on the rest ... finished short instead of a fault. Heat is off."), the LCD (`ui_page_home_tclost_end_text`: "Finished short, Middle, Top thermocouples lost", at most 53 characters; after a reboot "Last firing short: ...", at most 56; zone names cut to 8 characters, "Zone n" when unnamed; three or more lost zones: "See web page"; one line, no scrolling), the telemetry end note (tag `tclost`) and the status JSON (`weak_release.reason` "tclost_end", `mask`).
+
+### 9.7 Tests, build
+Honest unit tests in production call order: `test_thermal_guard.c` "alone:"; `test_profile_executor_prestart.c` `test_tctwo_alone` and `test_tclatch_taken_back`; `sim_realexec` self-check "TCTWO-ALONE" (5 rows); `test_dashboard_exec_http_handlers.c`, `test_ui_page_home_graph.c`, `test_cooling_text.c`, `test_boot_finish_short.js`. `tools/negtest.ps1`: 17 prestart mutations (three first found unpinned: another zone faulted, reading against its mean, guard 4 hand-off of a latched zone; tests added, caught on re-run), 4 main (thermal_guard, UI range, two refresh wirings), 2 JSON, 2 JS and 3 sim_realexec mutations caught (the run-start reset needs an earlier-run seed: see the self-check). Target build OK: `.dram0.data` 24866 B, `.dram0.bss` 63984 B (as before), `check_executor_task_stack_budget` 3440 B.
+
+### 9.8 Not checked
+Real faults that start 15 min to 2 h after the loss (the review's 150 rows, prototype: dead 25 of 25 found, frozen 25 of 25, detached 22 of 25, welded relay 8 of 25) were not re-run on this build. Two-zone kilns (a zone is "alone" when one is lost) were not simulated. Fuzzy PID, other seeds, the LCD on a board, a kiln.
+
+### 9.9 Large-plant rows and gains
+The `large` rows of 9.2 and 9.3 were made with a gains file that holds a stored model for the lost zones; that file is not in the repository and is not identified. With the README recipe (`ffon 0`, no model, `preset_large.txt`) a lost zone gets no heat and the large rows end 1 to 31 cones low in the lost zones, on dev the same (review 2, large cone 10 peak - 100 C pair 3: -6.86/-6.91/-0.54 against the committed +0.15/+0.04/+0.03, injection at 57547 s against 48986 s). The no-model large rows are therefore not comparable with the committed ones.
+
+### 9.10 Round 3 (2026-12-28, host simulation, not kiln-verified)
+Review 2 (`C:/wt/coord_tools/tctwo_review2.md`) found no HIGH. Applied: F1 the no-sensor sag end (`alone_sag_ok`, prototype of the review: window fall at most 7.5 C per 10 min, last 10 min at most 8 C, the 10 min before at most 3 C, reading at most 6 C under its last 5 min mean; only for guard 1 and guard 4 of a zone without any current sample); F4 tests for the -3 C floor, no relief once the heat work is reached and the 30 s clock restart at a drop-out, plus the sag rows; F5 notice text (over-fired, stuck relay and a working thermocouple that reads low are named); F7 the one-hour memory names only thermocouples that are still lost; F8 numbers above. Not applied: F2 (ROADMAP LOSTTC-DUTY, over-fires), F6 (KNOWN_ISSUES). F3 is in ROADMAP WELD-REPORT.
+
+Gate against 5dec011af (host simulation, `sim_realexec`, runner `two2/tg3.py`, no-sensor set added as `nctg`, gains of section 6 without a stored model for large; rows in `two3/`):
+| Set | rows | result |
+|---|---|---|
+| no current sensor, healthy (ok2/ok3/large, cones 04 and 6, peak - 100/-30/hold, three pairs) | 54 | faults 12 to 2; the two left are ok3 cone 6 hold rows whose harness hold position is invalid (fault at 60 s, identical on 5dec011af) |
+| no current sensor, dead element, same grid | 54 | faults 50 to 49 (ok3 cone 6 peak - 30 C pair 5 now ends short: the review's 35 of 36) |
+| permanent loss (perm) | 132 on the first build, 22 re-run on the final build | 132 and 22 of 132 and 22 bit-identical, 0 new faults |
+| gap map | 298 | 298 of 298 bit-identical on the final build, 0 faults |
+No new fault in any set; the only fault lost is the healthy row ok2 cone 6 peak - 30 C pair 3 (no sensor), the one the sag end exists for. The first F7 form (memory masked by the zones still lost, used also for the decision) refused the end after the zones had returned: 17 of the 298 map rows ended in guard 4 where 5dec011af ended short (ok3, ok2, ok3_90, large; gaps 120 to 600 s). The final form decides on the whole memory and only names the zones still lost (`alone_end_ok`); the 17 rows and all 298 were re-run on it. 336 rows re-run on the final build (298 map, 22 perm, 16 no-sensor); the first-build rows of the perm (132) and no-sensor (108) sets are not re-run in full. The permanent test is the F7 pair in `test_tctwo_alone` (all back within the hour: still `tclost_end` naming the lost; one back: names only the one still lost); negtest of the masked decision: caught.
 
 ## What was not checked
 
@@ -318,6 +384,7 @@ Fuzzy PID with the new rules; the LCD; the target on a board; sensor noise seeds
 - `tcgap_proto.patch.txt`: scratch patch (apply to a copy, build `sim_realexec` with `build_host_tests.ps1 -Only sim_realexec`, run with `TG_MODE=<bits> TG_N=300 TG_NB=600 TG_NF=30`; never commit it applied).
 - `rows/`: `grid_today.csv`, `grid_BF.csv` (B+F), `grid_BFG.csv` (B+F+G, F 30 s), `grid_BFG_nf100_1z.csv`, `faults_*.csv`, `long_*.csv`, `pause_*.csv`, `pauseonly_*.csv`, `seeds_today.csv`, `decomp.txt`, tables (`tables_*.md`, `faults_table*.md`, `summary_3z.txt`, `mech_table_60.md`), `trace/` (minute traces).
 - Section 6: `rows/review_{grid,pauseonly,pause,long,faults}_{dev,fixed}.csv` and `rows/review_flicker.csv` (dev rows need this branch's `sim_realexec.c` copied over origin/dev's: it carries `RX_OPEN_PERIOD_S`, `RX_ALSO`, `RX_OPEN_ZONES`), runner `tg_flick.py` (`--set flick|single`), `tg_run.py --set custom --jobfile` for the rows of 6.4.
+- Section 9 (round 2): `two2/` (`tg3.py` runner, sets perm|real|nct|flick|single|map|base, `cmp3.py <set> [suffix]`, `<set>_dev.csv` and `<set>_new3.csv`, `base_end_s.csv`); needs the dev exe built from origin/dev with this branch's `sim_realexec.c` and the gains directory of section 6.
 - Gains: `G3_ROOT=<dir> python docs/sim/data/g3nomodel/scripts/g3nm_gen.py`, then append `grep "^RXPROF 1[456] " <dir>/g/L.txt` to every `<dir>/g/preset_*.txt` (as in `docs/sim/data/leadback/README.md`).
 
 Section 6 (review fixes) not checked: a detached or frozen thermocouple together with a flicker on the same zone (one fault kind per harness row); fuzzy PID with the new seed limit; the LCD (no ride-through text exists there); sensor-noise seeds other than the default; the target stack beyond the executor-stack scripts (no on-target measurement); a kiln.

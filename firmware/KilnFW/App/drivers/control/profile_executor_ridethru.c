@@ -159,6 +159,8 @@ bool ridethru_solo_enter(uint8_t zi)
     return true;
 }
 
+static void rt_return(uint8_t zi, zone_runtime_t *z);
+
 bool ridethru_try_enter(uint8_t zi)
 {
     if (zi >= MAX31856_CHANNEL_COUNT || s_exec.at_run) return false; /* an executor autotune run aborts on a TC fault, as before */
@@ -170,7 +172,21 @@ bool ridethru_try_enter(uint8_t zi)
     /* A monitor-only or on/off zone has no heat to ride through: its dead reading is just marked invalid (on/off goes to its fail-safe)
      * and the firing continues. A heater zone needs at least one OTHER heating zone with a working TC (OFF-mode zones do not count). */
     const bool heater = !z->monitor_only && profile_executor_zone_drives_run(zi);
-    if (heater && (rt_working_mask() & (uint8_t)~(1u << zi) & 0xFFu) == 0u) return false;
+    if (heater && (rt_working_mask() & (uint8_t)~(1u << zi) & 0xFFu) == 0u) {
+        /* M1: no other thermocouple works. A flapping zone (latched) whose reading has been plausible and moving for the 30 s debounce is taken back: a firing is never aborted while one thermocouple works. A frozen reading (never moved) or the guard 4 hand-off stays out. */
+        bool back = false;
+        for (uint8_t zj = 0; zj < MAX31856_CHANNEL_COUNT && zj < 8u && !back; zj++) {
+            zone_runtime_t *zl = &s_exec.zones[zj];
+            if (zj == zi || !zl->active || !zl->rt_active || !zl->rt_latched || zl->rt_g4 || zl->rt_solo || zl->faulted || zl->monitor_only ||
+                zl->control_mode == ZONE_CONTROL_MODE_OFF || !profile_executor_zone_drives_run(zj) || !zl->actual_valid ||
+                zl->rt_recover_s < RT_RECOVER_DEBOUNCE_S || !zl->rt_lat_moved) continue;
+            zl->rt_latched = false;
+            rt_return(zj, zl);
+            ESP_LOGW(PE_TAG, "zone %u: the only other thermocouple that reads is taken back from its flapping latch", (unsigned)zj + 1u);
+            back = true;
+        }
+        if (!back) return false;
+    }
     ridethru_win_reset(&z->rt_win); /* rtct: a ride-through starts with a closed window and no payback debt */
     z->rt_active = true;
     z->rt_by_fall = false;
@@ -624,6 +640,40 @@ static void rt_normal_tick(zone_runtime_t *z, bool sensor_ok, float dt_s)
     }
 }
 
+/* The zone leaves ride-through for its own reading: kept PID state (rule B) or a bumpless re-seed, fresh guard windows. */
+static void rt_return(uint8_t zi, zone_runtime_t *z)
+{
+    const bool keep = rt_keep_pid_state(zi, z);
+    if (keep) {
+        /* TCGAP rule B: the PID state is the one it had when the gap began (nothing ran it); only its derivative is re-based, on the first live reading. */
+        z->pid_sensor_outage = true;
+        s_rt_leave_mask = (uint8_t)((s_rt_leave_shield > 0u ? s_rt_leave_mask : 0u) | (1u << zi)); /* zones that return together (one cable) are all covered */
+        s_rt_leave_shield = 3u;
+    } else {
+        /* Bumpless return to the zone's own PID at the duty it was running, derivative re-based on the live reading. */
+        if (!z->monitor_only && profile_executor_zone_drives_run(zi) && z->control_mode != ZONE_CONTROL_MODE_OFF) {
+            seed_bumpless_with_ff(z, zi, z->rt_last_duty);
+            pid_reseed_derivative(&z->pid_state, z->actual_c);
+        }
+        z->pid_sensor_outage = false;
+        z->fuzzy_prev_effective_ki = z->pid_cfg.ki;
+        z->rt_gap_s = 0.0f; /* the PID state is new */
+    }
+    z->rt_gap_forget = false;
+    const bool solo = z->rt_solo;
+    z->rt_solo = false;
+    z->rt_solo_done = false;
+    if (solo) thermal_guard_reset_keep_drift(&z->guard_state); /* rule F may repeat without a limit: guard 4's clock goes on */
+    else thermal_guard_reset(&z->guard_state); /* fresh windows: the dead period must not count against guards 1-4, 7 */
+    ridethru_win_reset(&z->rt_win); /* rtct: ride-through ends: drop the window state */
+    z->rt_active = false;
+    z->rt_by_fall = false;
+    z->rt_recover_s = 0.0f;
+    z->rt_follow = -1;
+    if (keep) ESP_LOGW(PE_TAG, "zone %u thermocouple recovered; own PID resumed with the state it had before the gap", (unsigned)zi + 1u);
+    else ESP_LOGW(PE_TAG, "zone %u thermocouple recovered; own PID resumed at duty %.2f", (unsigned)zi + 1u, (double)z->rt_last_duty);
+}
+
 void ridethru_recovery_tick(const bool *sensor_ok, float dt_s)
 {
     if (s_rt_leave_shield > 0u) s_rt_leave_shield--;
@@ -632,42 +682,25 @@ void ridethru_recovery_tick(const bool *sensor_ok, float dt_s)
         if (z->active && !z->rt_active) rt_normal_tick(z, sensor_ok[zi], dt_s);
         if (!z->active || !z->rt_active) continue;
         z->rt_gap_s += dt_s;
-        if (z->rt_latched && !z->rt_solo) continue; /* a zone with no other thermocouple has nothing to follow: a flapping contact still returns to its own reading after the 30 s debounce (else each gap holds an open-loop duty for the full 100 s beside a valid reading) */
+        if (z->rt_latched && !z->rt_solo) {
+            /* M1 (test audit): a latched zone that is not the guard 4 hand-off keeps a record of how long its reading has been plausible and moving; ridethru_try_enter takes it back when no other thermocouple works. */
+            if (!z->rt_g4 && sensor_ok[zi] && isfinite(z->actual_c)) {
+                if (z->rt_recover_s <= 0.0f) { z->rt_lat_ref_c = z->actual_c; z->rt_lat_moved = false; }
+                else if (z->actual_c != z->rt_lat_ref_c) z->rt_lat_moved = true;
+                z->rt_recover_s += dt_s;
+            } else {
+                z->rt_recover_s = 0.0f;
+            }
+            continue;
+        }
+        /* a latched zone with no other thermocouple (rt_solo) has nothing to follow: a flapping contact still returns to its own reading after the 30 s debounce (else each gap holds an open-loop duty for the full 100 s beside a valid reading) */
         if (!sensor_ok[zi] || (z->rt_by_fall && !rt_near_neighbours(zi))) {
             z->rt_recover_s = 0.0f;
             continue;
         }
         z->rt_recover_s += dt_s;
         if (z->rt_recover_s < RT_RECOVER_DEBOUNCE_S) continue;
-        const bool keep = rt_keep_pid_state(zi, z);
-        if (keep) {
-            /* TCGAP rule B: the PID state is the one it had when the gap began (nothing ran it); only its derivative is re-based, on the first live reading. */
-            z->pid_sensor_outage = true;
-            s_rt_leave_mask = (uint8_t)((s_rt_leave_shield > 0u ? s_rt_leave_mask : 0u) | (1u << zi)); /* zones that return together (one cable) are all covered */
-            s_rt_leave_shield = 3u;
-        } else {
-            /* Bumpless return to the zone's own PID at the duty it was running, derivative re-based on the live reading. */
-            if (!z->monitor_only && profile_executor_zone_drives_run(zi) && z->control_mode != ZONE_CONTROL_MODE_OFF) {
-                seed_bumpless_with_ff(z, zi, z->rt_last_duty);
-                pid_reseed_derivative(&z->pid_state, z->actual_c);
-            }
-            z->pid_sensor_outage = false;
-            z->fuzzy_prev_effective_ki = z->pid_cfg.ki;
-            z->rt_gap_s = 0.0f; /* the PID state is new */
-        }
-        z->rt_gap_forget = false;
-        const bool solo = z->rt_solo;
-        z->rt_solo = false;
-        z->rt_solo_done = false;
-        if (solo) thermal_guard_reset_keep_drift(&z->guard_state); /* rule F may repeat without a limit: guard 4's clock goes on */
-        else thermal_guard_reset(&z->guard_state); /* fresh windows: the dead period must not count against guards 1-4, 7 */
-        ridethru_win_reset(&z->rt_win); /* rtct: ride-through ends: drop the window state */
-        z->rt_active = false;
-        z->rt_by_fall = false;
-        z->rt_recover_s = 0.0f;
-        z->rt_follow = -1;
-        if (keep) ESP_LOGW(PE_TAG, "zone %u thermocouple recovered; own PID resumed with the state it had before the gap", (unsigned)zi + 1u);
-        else ESP_LOGW(PE_TAG, "zone %u thermocouple recovered; own PID resumed at duty %.2f", (unsigned)zi + 1u, (double)z->rt_last_duty);
+        rt_return(zi, z);
     }
 }
 

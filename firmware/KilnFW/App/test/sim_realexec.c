@@ -605,6 +605,7 @@ static void rx_probelog(double t, int nz)
     }
 }
 
+static bool s_rx_alone_seed; static float s_rx_alone_max_left; static float s_rx_alone_at_start_left; static uint8_t s_rx_alone_at_start_lost; /* TCTWO-ALONE: s_exec.g1_alone_left_s / g1_alone_lost right after profile_executor_run() returned */
 static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float fault_at_c, rx_out_t *o)
 {
     memset(o, 0, sizeof(*o));
@@ -726,8 +727,10 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         if (wz >= 0 && wz < nz && wf > 0.0f && wf < 1.0f) { sim_kiln_inject_element_weak(&s_ps, &s_pc, wz, wf); if (s_shadow) sim_kiln_inject_element_weak(&s_ps2, &s_pc2, wz, wf); s_elem_frac[wz] = wf; printf("RX_WEAK_FRAC: zone %d element x%.2f\n", wz, (double)wf); }
     }
     char err[256] = {0};
+    if (s_rx_alone_seed) { s_exec.g1_alone_left_s = 1234.0f; s_exec.g1_alone_lost = 0x05u; s_rx_alone_seed = false; } /* TCTWO-ALONE self-check: the memory an earlier firing left (the init of this harness wipes s_exec, a real run start does not) */
     if (!profile_executor_run(0, err, sizeof(err))) { snprintf(s_refuse_text, sizeof s_refuse_text, "%s", err); printf("START REFUSED: %s\nRESULT %s START_REFUSED max_ramp %.0f: %s\n", err, row->name, (double)s_maxramp, err); s_refused = true; return false; }
     o->ran = true;
+    s_rx_alone_at_start_left = s_exec.g1_alone_left_s; s_rx_alone_at_start_lost = s_exec.g1_alone_lost; /* TCTWO-ALONE self-check: what the run start left of the last run's memory */
     printf("link handle %d, thermo bus DRDY provider %d\n", s_exec.safety != NULL, s_exec.thermo_bus && s_exec.thermo_bus->drdy_provider != NULL);
     printf("start accepted: state %d; zone 1 on J7: %d\n", (int)s_exec.state, (int)ridethru_zone_uses_j7(1));
     for (int z = 0; z < nz; z++) printf("  zone %d pid_cfg kp %.5f ki %.7f kd %.3f d_tau %.1f b %.2f range %.1f; ff model present %d\n", z, (double)s_exec.zones[z].pid_cfg.kp, (double)s_exec.zones[z].pid_cfg.ki, (double)s_exec.zones[z].pid_cfg.kd, (double)s_exec.zones[z].pid_cfg.d_filter_tau_s, (double)s_exec.zones[z].pid_cfg.b, (double)s_exec.zones[z].pid_cfg.pid_range_c, (int)s_exec.zones[z].ff_enabled);
@@ -1019,10 +1022,15 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
             if (fault == RXF_K4) for (int kz = 0; kz < nz; kz++) { if (s_shadow) sim_kiln_inject_element_weak(&s_ps2, &s_pc2, kz, 0.0f); sim_kiln_inject_element_weak(&s_ps, &s_pc, kz, 0.0f); s_elem_frac[kz] = 0.0f; }
             if (fault == RXF_WEAK) { const float wf = getenv("RX_FAULT_FRAC") ? (float)atof(getenv("RX_FAULT_FRAC")) : 0.5f; if (s_shadow) sim_kiln_inject_element_weak(&s_ps2, &s_pc2, fault_zone, wf); sim_kiln_inject_element_weak(&s_ps, &s_pc, fault_zone, wf); s_elem_frac[fault_zone] = wf; }
             /* TCGAP study (default off): a second fault at the same moment on the same zone, RX_ALSO=dead (element 0) | weld (relay welded on) */
-            if (getenv("RX_ALSO") && strcmp(getenv("RX_ALSO"), "dead") == 0) { sim_kiln_inject_element_weak(&s_ps, &s_pc, fault_zone, 0.0f); s_elem_frac[fault_zone] = 0.0f; }
-            if (getenv("RX_ALSO") && strcmp(getenv("RX_ALSO"), "weld") == 0) { sim_kiln_inject_fault(&s_ps, &s_pc, fault_zone, SIM_ZONE_FAULT_RELAY_WELDED); s_weld_zone = fault_zone; }
+            /* TCGAP-TWO (default off): RX_ALSO_ZONE=<z> puts the second fault on that zone (the working zone, while RX_OPEN_ZONES opens the others); RX_ALSO also takes frozen | detached */
+            { const int az = getenv("RX_ALSO_ZONE") ? atoi(getenv("RX_ALSO_ZONE")) : fault_zone;
+            if (getenv("RX_ALSO") && strcmp(getenv("RX_ALSO"), "dead") == 0) { sim_kiln_inject_element_weak(&s_ps, &s_pc, az, 0.0f); s_elem_frac[az] = 0.0f; }
+            if (getenv("RX_ALSO") && strcmp(getenv("RX_ALSO"), "weld") == 0) { sim_kiln_inject_fault(&s_ps, &s_pc, az, SIM_ZONE_FAULT_RELAY_WELDED); s_weld_zone = az; }
+            if (getenv("RX_ALSO") && strcmp(getenv("RX_ALSO"), "frozen") == 0) sim_kiln_inject_fault(&s_ps, &s_pc, az, SIM_ZONE_FAULT_TC_FROZEN);
+            if (getenv("RX_ALSO") && strcmp(getenv("RX_ALSO"), "detached") == 0) sim_kiln_inject_fault(&s_ps, &s_pc, az, SIM_ZONE_FAULT_TC_DETACHED); }
             printf("FAULT injected at %.0f s (%.2f h): %s zone %d at true %.0f C\n", t, t / 3600.0, rx_fault_label(fault), fault_zone, (double)s_ps.zone[fault_zone].sensor_node_c);
         }
+        if (s_exec.g1_alone_left_s > s_rx_alone_max_left) s_rx_alone_max_left = s_exec.g1_alone_left_s; /* TCTWO-ALONE self-check: the largest memory seen in the run */
         float meas_pico[NZ];
         for (int z = 0; z < nz; z++) {
             meas[z] = sim_max31856_quantize_tc(sim_kiln_reading_c(&s_ps, &s_pc, z));
@@ -1046,7 +1054,9 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
             }
             if (fault == RXF_TC_OPEN && injected && z == fault_zone && t - inj_t < s_flt_dur_s) meas[z] = NAN;
             /* TCGAP study (default off): RX_OPEN_PERIOD_S=<s> repeats the RX_FAULT_DUR open every period (a flickering contact); RX_OPEN_ZONES=<mask> opens those zones together */
-            if (fault == RXF_TC_OPEN && injected && getenv("RX_OPEN_ZONES") && ((atoi(getenv("RX_OPEN_ZONES")) >> z) & 1) && t - inj_t < s_flt_dur_s) meas[z] = NAN; /* the zones in the mask open together for RX_FAULT_DUR (the cable to the thermocouple board) */
+            if (fault == RXF_TC_OPEN && injected && getenv("RX_OPEN_ZONES") && ((atoi(getenv("RX_OPEN_ZONES")) >> z) & 1) && (getenv("RX_OPEN_PERIOD_S") ? fmod(t - inj_t, atof(getenv("RX_OPEN_PERIOD_S"))) < s_flt_dur_s : t - inj_t < s_flt_dur_s)) meas[z] = NAN; /* the zones in the mask open together for RX_FAULT_DUR (the cable to the thermocouple board); with RX_OPEN_PERIOD_S they open for that long every period */
+            if (fault == RXF_TC_OPEN && injected && getenv("RX_OPEN2")) { /* TCGAP-TWO (default off): RX_OPEN2=<zone>,<offset_s>,<dur_s>: that zone also opens from offset_s after the injection for dur_s (two gaps that overlap only partly) */
+                int oz2 = -1; double o2 = 0.0, d2 = 0.0; if (sscanf(getenv("RX_OPEN2"), "%d,%lf,%lf", &oz2, &o2, &d2) == 3 && z == oz2 && t - inj_t >= o2 && t - inj_t < o2 + d2) meas[z] = NAN; }
             if (fault == RXF_TC_OPEN && injected && getenv("RX_OPEN_PERIOD_S") && z == fault_zone && t - inj_t >= 0.0 && fmod(t - inj_t, atof(getenv("RX_OPEN_PERIOD_S"))) < s_flt_dur_s) meas[z] = NAN;
             const double drop_from = getenv("RX_DROP_AT_INJ") ? (injected ? inj_t : 1e18) : (getenv("RX_DROP_FROM_S") ? atof(getenv("RX_DROP_FROM_S")) : 600.0); /* tcgap_review2 (default off): RX_DROP_AT_INJ=1 starts the periodic drop (RX_DROP_PERIOD_S / RX_DROP_LEN_S / RX_DROP_ZONE) when the fault is injected: a frozen, sliding or detached reading behind a flickering contact */
             if (getenv("RX_DROP_PERIOD_S") && z == (getenv("RX_DROP_ZONE") ? atoi(getenv("RX_DROP_ZONE")) : 0) && t >= drop_from && fmod(t - drop_from, atof(getenv("RX_DROP_PERIOD_S"))) < (getenv("RX_DROP_LEN_S") ? atof(getenv("RX_DROP_LEN_S")) : 2.0)) meas[z] = NAN; /* LEADBACK second review (default off): a thermocouple that drops for RX_DROP_LEN_S seconds every RX_DROP_PERIOD_S seconds on zone RX_DROP_ZONE, from RX_DROP_FROM_S */
@@ -1874,6 +1884,56 @@ static int rx_selfcheck(void)
                        started && o.finished && !o.faulted && s_ntrip == 0 && s_exec.state == PROFILE_EXEC_DONE && s_exec.fault_reason[0] == '\0' && s_exec.finish_short_run && (int)s_exec.wzr.reason == nc[k].want_reason);
             rx_sc_check("noct: the end hour", o.t_end_s / 3600.0, nc[k].end_h, 0.1);
             for (int z = 0; z < NZ; z++) rx_sc_check("noct: cone error at the end (bot/mid/top)", (double)o.off_end[z], nc[k].cone[z], 0.15);
+        }
+        remove(fp);
+    }
+    /* TCTWO-ALONE (docs/sim/TCGAP_STUDY.md section 9): ownerkiln3 (variant 5, nominal bracket), cone 6, thermocouples of zones 1 and 2 lost at peak - 100 C, the real executor and guards, current sensors. The healthy kiln must not fault:
+     * lost for good, and lost 20 s in every 60 s, ends finished short (reason tclost_end naming zones 1 and 2) or finishes; a real fault of the working zone (a dead element) with the others lost is still found; one lost thermocouple changes nothing. */
+    {
+        const char *fp = "rx_selfcheck_alone.tmp";
+        static const struct { const char *tag; const char *zones; const char *period; double dur_s; const char *also; int fz; bool want_fault; bool want_tclost; float at_c; } ar[5] = {
+            {"lost for good", "6", NULL, 1.0e12, NULL, 1, false, true, 1112.79f}, {"20 s in every 60 s", "6", "60", 20.0, NULL, 1, false, false, 1112.79f},
+            {"lost for good with a dead element in zone 0", "6", NULL, 1.0e12, "dead", 1, true, false, 1112.79f}, {"one lost for good, two work", "4", NULL, 1.0e12, NULL, 2, false, false, 1112.79f},
+            {"600 s early in the ramp (700 C), then back", "6", NULL, 600.0, NULL, 1, false, false, 700.0f}};
+        for (int k = 0; k < 5; k++) {
+            FILE *ff = fopen(fp, "w");
+            if (ff) {
+                fputs("RXPLANT variant 5 ctot 22000 ct 1 maxramp 300\n"
+                      "RXZ 0 kp 0.0188502053 ki 5.47402466e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1111.6612 tau 11478.5778 dead 217.5 fzon 1 fit_t 948.5 fit_a 23.8 lsrc 2 alpha 0.000888713397 beta 4.51660163e-15 tamb 23.8 tlo 717.2 thi 948.5\n"
+                      "RXZ 1 kp 0.0092487523 ki 1.07020511e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 2724.5625 tau 28806.7905 dead 223.75 fzon 1 fit_t 948.5 fit_a 23.8 lsrc 2 alpha 0.000247938674 beta 4.96155344e-14 tamb 23.8 tlo 717.2 thi 948.5\n"
+                      "RXZ 2 kp 0.0187659103 ki 4.60982458e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1182.75581 tau 13569.5042 dead 210 fzon 1 fit_t 948.5 fit_a 23.8 lsrc 2 alpha 0.000698473275 beta 6.12461301e-14 tamb 23.8 tlo 717.2 thi 948.5\n"
+                      "RXPROF 15 cone 29 xc 29 lpc 0.604096545 planf 0.997895115 n 2 | 150 1112.79333 0 60 1212.79333 600 | h10 cone 6\n", ff);
+                fclose(ff);
+            }
+            rx_row_t row;
+            rx_out_t o;
+            memset(s_zin, 0, sizeof(s_zin));
+            s_plant_seen = false;
+            s_ntrip = 0, s_refused = false, s_maxramp = 400.0f;
+            const double dur0 = s_flt_dur_s;
+            s_flt_dur_s = ar[k].dur_s;
+            s_rx_alone_at_start_left = -1.0f; s_rx_alone_at_start_lost = 0xFFu; s_rx_alone_max_left = 0.0f;
+            s_rx_alone_seed = true; /* rx_fire leaves what an earlier firing left behind just before the run start, which must clear it */
+            _putenv("RX_KILN_MAX=1355"); _putenv("RX_MAX_H=60"); _putenv("KILN_OWNERKILN_BRACKET=nom");
+            _putenv(ar[k].zones[0] == '6' ? "RX_OPEN_ZONES=6" : "RX_OPEN_ZONES=4");
+            if (ar[k].period) _putenv("RX_OPEN_PERIOD_S=60");
+            if (ar[k].also) { _putenv("RX_ALSO=dead"); _putenv("RX_ALSO_ZONE=0"); }
+            const bool started = ff != NULL && rx_load_file(fp, 15, &row) && rx_fire(&row, RXF_TC_OPEN, ar[k].fz, ar[k].at_c, &o);
+            _putenv("RX_OPEN_ZONES="); _putenv("RX_OPEN_PERIOD_S="); _putenv("RX_ALSO="); _putenv("RX_ALSO_ZONE="); _putenv("RX_KILN_MAX="); _putenv("RX_MAX_H="); _putenv("KILN_OWNERKILN_BRACKET=");
+            s_flt_dur_s = dur0;
+            printf("selfcheck alone (%s): end %.0f s = %.3f h finished %d faulted %d finish_short %d wzr reason %d mask %u cone %+.2f %+.2f %+.2f trips %d (alone memory at the run start: %.0f s, mask %u)\n", ar[k].tag, o.t_end_s, o.t_end_s / 3600.0, (int)o.finished, (int)o.faulted,
+                   (int)s_exec.finish_short_run, (int)s_exec.wzr.reason, (unsigned)s_exec.wzr.last_mask, (double)o.off_end[0], (double)o.off_end[1], (double)o.off_end[2], s_ntrip, (double)s_rx_alone_at_start_left, (unsigned)s_rx_alone_at_start_lost);
+            rx_sc_true("alone: a run start clears the memory of the last run (the rows run one after the other in this process)", started && s_rx_alone_at_start_left == 0.0f && s_rx_alone_at_start_lost == 0u);
+            if (k == 0 || k == 1) { /* measured on this build: finished short, every zone more than 4 cones low (the copied duty is clamped at 0.50: ROADMAP LOSTTC-DUTY) */
+                static const double hr[2] = {12.157, 12.076}, cn[2][3] = {{-4.42, -4.26, -4.87}, {-4.46, -4.30, -4.92}};
+                rx_sc_check("alone: the end hour", o.t_end_s / 3600.0, hr[k], 0.1);
+                for (int z = 0; z < NZ; z++) rx_sc_check("alone: cone error at the end (bot/mid/top)", (double)o.off_end[z], cn[k][z], 0.15);
+            }
+            if (k == 4) rx_sc_true("alone: the hour of memory is armed by the loss and has run out (counted down every tick) when the run ends long after the thermocouples came back", started && s_rx_alone_max_left > 3000.0f && s_exec.g1_alone_left_s <= 0.0f && s_exec.g1_alone_lost == 0u);
+            if (ar[k].want_fault) rx_sc_true("alone: a dead element in the working zone is still found: faulted", started && o.faulted && !o.finished && (int)s_exec.wzr.reason != (int)WZR_TCLOST_END);
+            else rx_sc_true("alone: a healthy kiln with lost thermocouples does not fault", started && o.finished && !o.faulted && s_exec.fault_reason[0] == '\0');
+            if (ar[k].want_tclost) rx_sc_true("alone: lost for good ends finished short with reason tclost_end naming zones 1 and 2, heat off", started && s_exec.finish_short_run && s_exec.state == PROFILE_EXEC_DONE && (int)s_exec.wzr.reason == (int)WZR_TCLOST_END && s_exec.wzr.last_mask == 0x06u && s_ntrip == 0);
+            else if (!ar[k].want_fault && ar[k].zones[0] == '4') rx_sc_true("alone: one lost thermocouple and two working: no tclost_end", started && (int)s_exec.wzr.reason != (int)WZR_TCLOST_END);
         }
         remove(fp);
     }

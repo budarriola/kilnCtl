@@ -450,6 +450,9 @@ typedef struct {
     bool g1_no_ct;
     /* NOCTHOT H1: the peers of this zone are throttling (their running mean commanded duty is under EXEC_NOCTHOT_PEER_DUTY): the whole kiln is not at its limit, so a zone that lags is behind alone (a low-reading thermocouple, a weak element) and guard 1's current relief is refused, with or without a current clause. Default false = today's rule; the autotune evidence builder leaves it false. Only a zone without any current sample gets it (a zone with a sensor keeps today's rule: see the safety case, NOCTHOT H1). */
     bool g1_peers_low;
+    /* TCTWO-ALONE: this zone is the last one with a working thermocouple (every other driving zone is in a gap or in ride-through, short or for good) and its own 45 min history is that of a kiln near its power limit
+     * (the one-zone plateau test). There is no peer left to corroborate the relief above, so this stands in for the peer clause; the current, 600 C and "not falling" clauses stay. Default false = today's rule. */
+    bool g1_alone_ok;
     /* E3z-G2b (owner 2026-12-17, narrowed to ramps by the coordinator): true while the schedule is RAMPING (the
      * setpoint is moving; not dwelling/holding). Then guard 2's second window is exempt while the zone is more
      * than progress_band_c below setpoint (guard 1 owns it). Default false = guard 2 unchanged (dwell behaviour). */

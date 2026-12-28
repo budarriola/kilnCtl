@@ -818,6 +818,8 @@ typedef struct {
     int8_t   rt_follow;       /* zone followed last tick, -1 = none (heat off) */
     bool     rt_no_model;     /* this zone or its neighbour has no valid persisted model: heat off (option C) */
     float    rt_recover_s;    /* continuous valid-reading time toward the 30 s recovery debounce */
+    float    rt_lat_ref_c;    /* latched zone: reading when its plausible streak began (a reading that never moves is not taken back) */
+    bool     rt_lat_moved;    /* latched zone: the reading changed during the streak */
     float    rt_last_duty;    /* last ride-through duty, the bumpless re-seed target */
     float    rt_ratio;        /* cached u_ff_faulted / u_ff_neighbour, clamped */
     float    rt_ratio_sp_c;   /* the setpoint rt_ratio was computed at (NaN = never) */
@@ -1085,6 +1087,8 @@ typedef struct {
     /* E3h: per-zone delivered on-ticks (relay actually commanded on after min-on, load cap and authority) and the
      * RUNNING tick count since the last profile_executor_at_snapshot(); stretch flag of the last tick. */
     uint16_t at_on_ticks[MAX31856_CHANNEL_COUNT];
+    uint8_t g1_alone_lost;                   /* TCTWO-ALONE: the zones that were lost while one zone was alone, until the hour is over (the end notice names them)*/
+    float g1_alone_left_s;                   /* TCTWO-ALONE: seconds left of the hour after one zone alone still had a working thermocouple (0 = none): the heat the others missed shows after they are back */
     uint8_t at_held_mask;                    /* tcdrop M4: zones that read a held value since the last profile_executor_at_snapshot() */
     uint16_t at_ticks;
     bool at_stretching;
@@ -1756,6 +1760,8 @@ bool finish_short_g1_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, floa
  * as DONE (reason WZR_PLATEAU_END, finish_short, heat off, no fault) when the zone has the plateau shape (profile_executor_plateau.h). Same tick as the trip. `ct_ev` = this tick's gin.ct_evidence, `meas_c` = gin.measurement_c.
  * Must be called with s_exec.lock held. Nothing else about the trip changes: a trip that is not accepted is escalated as before. */
 bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, float meas_c);
+/* TCTWO-ALONE: zone zi is the last working one (at least one other driving zone, and every one of them invalid or in ride-through, none faulted, none handed off by guard 4) and its own history is a kiln near its limit (the one-zone plateau shape). See thermal_guard_input_t.g1_alone_ok. */
+bool exec_g1_alone_ok(uint8_t zi, float meas_c);
 /* LEADBACK round 3 (docs/sim/LEADBACK_STUDY.md Round 3): "the kiln cannot climb" is never concluded while the lead back-off withholds heat from a zone still under its setpoint. leadback_defer_end() is called by a finish-short verdict that
  * would end the firing: when the back-off is withholding (a zone with an offset of at least 1 C that reads under its setpoint) and no deferral happened in this segment yet, it latches the back-off off for the rest of the segment,
  * restarts the plateau histories and the stall window, clears `gs` (when given) and returns true: the caller does not end the firing. leadback_verdict_valid(): the zone's deferred verdict stays valid for the rest of the run (the plateau end then

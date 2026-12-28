@@ -3563,6 +3563,7 @@ function renderExec(st) {
   html += j7EndNoticeHtml(st);
   html += plateauEndNoticeHtml(st);
   html += heatworkEndNoticeHtml(st);
+  if (st.state === 'done') html += tclostEndNoticeHtml(st.weak_release, true); // TCTWO-ALONE
   html += leadCapEndNoticeHtml(st);
   html += holdHeatEndNoticeHtml(st);
   html += leadBackoffNoticeHtml(st);
@@ -3801,11 +3802,23 @@ function heatworkEndNoticeHtml(st) {
   var at = (typeof w.e === 'number' && w.e >= 0) ? ' at ' + window.kcUnit.fmt(w.e, 0, 'abs') : '';
   return '<div class="row kc-live-value">The kiln stopped climbing' + at + ' with the heaters at full power, but the firing had already collected the heat work of its cone, so it ended early as finished short instead of a fault. Heat is off. The ware is probably at its cone: check the witness cones.</div>';
 }
+// TCTWO-ALONE: the thermocouples of the other zones stopped working and the zone that still works could not reach the peak: ended as finished short, not a fault. State 'done', weak_release.reason 'tclost_end', weak_release.mask = the lost zones
+// (bit n = zone n), weak_release.zone = the zone that works, weak_release.e = its reading (C). `live` false: after a reboot (no reading, no "Heat is off").
+function tclostEndNoticeHtml(w, live) {
+  if (!w || w.reason !== 'tclost_end' || typeof w.mask !== 'number') return '';
+  var names = [];
+  for (var zi = 0; zi < 8; zi++) if (w.mask & (1 << zi)) names.push(zoneName(zi));
+  if (!names.length) return '';
+  var who = names.length === 1 ? 'The ' + names[0] + ' thermocouple stopped' : 'The ' + names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] + ' thermocouples stopped';
+  var at = (live && typeof w.e === 'number' && w.e >= 0) ? ' at ' + window.kcUnit.fmt(w.e, 0, 'abs') : '';
+  return '<div class="row kc-live-value">' + who + ' working, so the kiln was running on the rest' + (live ? '' : ' in the last firing') + ' and could not reach the peak' + at + ' with the heaters at full power. ' + (live ? 'The firing ended early as finished short instead of a fault. Heat is off.' : 'It ended early as finished short, not a fault.') + ' The zones without a thermocouple were heated without a measurement, so their ware may be under-fired or over-fired. Check the witness cones, every thermocouple (a working one that reads low looks the same), the elements and the relays (a stuck relay) before the next firing.</div>';
+}
 // FSNOTICE-REBOOT: after a reboot the executor is idle and the last run's finished-short flag comes from the stored run record: weak_release.boot_fs = {reason, mask}, only while idle, until the next run starts.
 // Same meanings as the notices above, without the zone name and temperature (a reboot does not keep them), and without "Heat is off": this is about the last firing, and by now a relay may be on again.
 function bootFinishShortNoticeHtml(st) {
   var b = st && st.weak_release && st.weak_release.boot_fs;
   if (!b || st.state !== 'idle') return '';
+  if (b.reason === 'tclost_end') return tclostEndNoticeHtml(b, false);
   if (b.reason === 'heatwork_end') return '<div class="row kc-live-value">The last firing finished short: the kiln stopped climbing with the heaters at full power, but it had already collected the heat work of its cone. The ware is probably at its cone: check the witness cones. This was not a fault.</div>';
   if (b.reason === 'overfire_end') return '<div class="row kc-live-value">The last firing finished short: it was ended because one zone already had enough heat work while the kiln was still waiting for another zone. The ware in the hotter zone is probably at its cone: check the witness cones. A thermocouple that reads low gives the same picture, and then the ware can be over-fired, so also check the thermocouples. This was not a fault.</div>';
   if (b.reason === 'slow_end') return '<div class="row kc-live-value">The last firing finished short: the kiln climbed too slowly to finish within a day. The ware is probably under-fired: check the witness cones. A thermocouple that reads low gives the same picture, and then the ware can be over-fired, so also check the thermocouples. This was not a fault.</div>';

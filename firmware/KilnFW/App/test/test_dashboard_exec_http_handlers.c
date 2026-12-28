@@ -580,9 +580,14 @@ static void test_weak_release_json(void)
     buf[o] = '\0';
     TEST_CHECK(strstr(buf, "\"reason\":\"slow_end\"") != NULL, "LEADBACK M2: reason 9 is named slow_end");
     wr.reason = 10;
+    wr.mask = 6;
     o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
     buf[o] = '\0';
-    TEST_CHECK(strstr(buf, "\"reason\":\"none\"") != NULL, "STALLEND: the first unknown code after slow_end maps to none");
+    TEST_CHECK(strstr(buf, "\"reason\":\"tclost_end\"") != NULL && strstr(buf, "\"mask\":6") != NULL, "TCTWO-ALONE: reason 10 is named tclost_end and carries the lost zones as its mask");
+    wr.reason = 11;
+    o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
+    buf[o] = '\0';
+    TEST_CHECK(strstr(buf, "\"reason\":\"none\"") != NULL, "STALLEND: the first unknown code after tclost_end maps to none");
     wr.reason = 99;
     o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
     buf[o] = '\0';

@@ -1,0 +1,4 @@
+key,plant,cone,phase,dur,rep,zone,state,detail,trip_h,trip_zone,fend_t,fend_guard,end_h,cones,peak,rt,inj,inj_t,end_s,first_trip
+ok3_6_last100_60_0_1_oz6,ok3,6,last100,60,0,1,FAULT,guard 1 (G1 heating failed),11.246,0,40484,1,11.246,-4.97/-4.76/-5.43,1110/1113/1103,011,1,40397,40484,40484 s guard 1 (G1 heating failed) zone 0
+ok3_6_last100_30_0_1_oz6,ok3,6,last100,30,0,1,FINISHED,,,,,,18.051,-0.26/+0.18/-0.84,1183/1190/1173,011,1,40397,64982,
+ok3_6_last100_120_0_1_oz6,ok3,6,last100,120,0,1,FAULT,guard 1 (G1 heating failed),11.246,0,40484,1,11.246,-4.97/-4.76/-5.43,1110/1113/1103,011,1,40397,40484,40484 s guard 1 (G1 heating failed) zone 0

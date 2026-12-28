@@ -396,6 +396,8 @@ void run_test_cooling_text(void)
                        "a FAULTED run's progress block says what happened, not 'X elapsed, Y left'");
             TEST_CHECK(strstr(c, "UI_HOME_COOL_PERIOD_TICKS") == NULL && strstr(c, "s_ticks") == NULL && strstr(c, "ui_label_set_text_if_changed(s_ui_home_cool_banner, s_text)") != NULL,
                        "no tick limit: rebuilt on every tick this runs, the label written only when its text changes (review finding 4)");
+            TEST_CHECK(strstr(h, "tclost_notice_text(false, wr.mask, fs_buf") != NULL && strstr(h, "tclost_notice_text(true, boot_mask, fs_buf") != NULL && strstr(h, "wr.reason == (uint8_t)WZR_TCLOST_END") != NULL && strstr(h, "boot_reason == (uint8_t)WZR_TCLOST_END") != NULL,
+                       "TCTWO-ALONE: the live and the after-reboot finished-short lines of reason 10 name the lost thermocouples (zone names, no scrolling)");
             const char *gate = strstr(h, "if (s_ui_home_cool_visible) {");
             TEST_CHECK(gate != NULL && call != NULL && call < gate && strstr(gate, "lv_obj_add_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN)") != NULL,
                        "the lag/finish-short/TC-noise notice is hidden only while the banner shows (it returns when the banner ends)");

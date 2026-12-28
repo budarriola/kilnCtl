@@ -863,6 +863,7 @@ static G1CT_NOINLINE bool g1ct_relief_core(float duty_s, float ct_s, float sn, f
     if (!in->peer_c || !in->peer_ok || !isfinite(in->measurement_c)) return false;
     if (!(in->measurement_c >= THERMAL_GUARD_G1CT_MIN_C)) return false; /* G-T: a thermocouple pulled out at the start never gets relief */
     if (!g1ct_slope_ok(sn, st, sy, stt, sty)) return false; /* G-F: not falling over the window */
+    if (in->g1_alone_ok) return true; /* TCTWO-ALONE: no peer is left, the zone's own plateau history stands in for it */
     bool corroborated = false;
     for (uint8_t i = 0; i < in->peer_count; i++) {
         if (i == in->peer_index_self || !in->peer_ok[i] || !isfinite(in->peer_c[i])) continue;

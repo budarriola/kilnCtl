@@ -1,0 +1,19 @@
+ok3_6_m100_oz2_60_part_o30_60                dev FAULT(guard 1 @87)         new FINISHED                   asNoGap dev=False new=True
+ok3_6_m100_oz2_60_part_o50_60                dev FAULT(guard 1 @87)         new FINISHED                   asNoGap dev=False new=True
+ok3_6_m100_oz2_60_part_o30_120               dev FAULT(guard 1 @87)         new FINISHED                   asNoGap dev=False new=True
+ok3_6_hold_oz2_60_part_o30_60                dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_hold_oz2_60_part_o50_60                dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_hold_oz2_60_part_o30_120               dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_6_m100_oz2_60_part_o30_60                dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_6_m100_oz2_60_part_o50_60                dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_6_m100_oz2_60_part_o30_120               dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_6_hold_oz2_60_part_o30_60                dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_6_hold_oz2_60_part_o50_60                dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_6_hold_oz2_60_part_o30_120               dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_6_m100_oz2_60_part_o30_60              dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_6_m100_oz2_60_part_o50_60              dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+large_6_m100_oz2_60_part_o30_120             dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+large_6_hold_oz2_60_part_o30_60              dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+large_6_hold_oz2_60_part_o50_60              dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+large_6_hold_oz2_60_part_o30_120             dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+rows 18 differ 3 new=asNoGap 13 dev=asNoGap 10

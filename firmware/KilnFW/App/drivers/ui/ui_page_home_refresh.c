@@ -126,6 +126,18 @@ static __attribute__((noinline)) float ui_home_live_kiln_mean(const profile_exec
 
 
 /* LCD-COOL: which text the lag notice picked this tick (the cooling banner yields to a standing divergence only). */
+/* TCTWO-ALONE: the finished-short line that names the zones whose thermocouples stopped working (live and after a reboot); the names are read here, the words are ui_page_home_tclost_end_text(). */
+static __attribute__((noinline)) size_t tclost_notice_text(bool boot, uint8_t lost_mask, char *out, size_t out_cap)
+{
+    char store[MAX31856_CHANNEL_COUNT][16];
+    const char *names[MAX31856_CHANNEL_COUNT];
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        store[zi][0] = '\0';
+        names[zi] = ((lost_mask & (1u << zi)) && zones_config_get_name(zi, store[zi], sizeof(store[zi])) && store[zi][0]) ? store[zi] : NULL;
+    }
+    return ui_page_home_tclost_end_text(boot, lost_mask, names, MAX31856_CHANNEL_COUNT, out, out_cap);
+}
+
 static ui_home_notice_t s_lag_pick = UI_HOME_NOTICE_LAG;
 /* LCD-COOL: why the banner opens with a lead this tick (the finish-short notice's reason, or the executor FAULTED). */
 static cooling_text_lead_t s_cool_lead = COOLING_LEAD_NONE;
@@ -521,6 +533,8 @@ void ui_home_refresh_cb(lv_timer_t *timer)
                 fs_text = ui_page_home_lead_end_text(wr.reason, fs_buf, sizeof(fs_buf)) > 0; /* HOLDCAP: the lead-cap end named no zone short: every zone had the heat work */
             } else if (fs_text && (wr.reason == (uint8_t)WZR_OVERFIRE_END || wr.reason == (uint8_t)WZR_SLOW_END)) {
                 fs_text = ui_page_home_lead_end_text(wr.reason, fs_buf, sizeof(fs_buf)) > 0; /* LEADBACK M2: not "check elements" */
+            } else if (fs_text && wr.reason == (uint8_t)WZR_TCLOST_END) {
+                fs_text = tclost_notice_text(false, wr.mask, fs_buf, sizeof(fs_buf)) > 0; /* TCTWO-ALONE: names the zones whose thermocouples stopped working */
             } else if (fs_text && (wr.reason == (uint8_t)WZR_J7_END || (wr.reason == (uint8_t)WZR_PLATEAU_END && (wr.mask & (uint8_t)(wr.mask - 1u)) == 0u))) {
                 fs_text = ui_page_home_stall_end_text(false, fs_buf, sizeof(fs_buf)) > 0; /* ONEZONE-G1 M5: one zone stopped getting hotter: elements, relay, thermocouple */
             }
@@ -528,7 +542,7 @@ void ui_home_refresh_cb(lv_timer_t *timer)
         if (!fs_text && st->state == PROFILE_EXEC_IDLE && !autotune_engine_is_active_unlocked() && !autotune_engine_allzones_active_unlocked()) { /* FSNOTICE-REBOOT: after a reboot the executor is IDLE; the last run's finished-short flag, reason and mask come from the run-state record (until the next run starts) */
             uint8_t boot_reason = 0, boot_mask = 0;
             if (run_state_boot_finish_short(&boot_reason, &boot_mask)) {
-                fs_text = ui_page_home_finish_short_boot_text(boot_reason, boot_mask, fs_buf, sizeof(fs_buf)) > 0;
+                fs_text = (boot_reason == (uint8_t)WZR_TCLOST_END ? tclost_notice_text(true, boot_mask, fs_buf, sizeof(fs_buf)) : ui_page_home_finish_short_boot_text(boot_reason, boot_mask, fs_buf, sizeof(fs_buf))) > 0;
                 /* a kiln still hot after the reboot shows the cooling banner over this strip: its first words say it, as for the live DONE run */
                 s_cool_lead = boot_reason == (uint8_t)WZR_HEATWORK_END ? COOLING_LEAD_CONE : (boot_reason >= (uint8_t)WZR_DRIFT_END ? COOLING_LEAD_SHORT : COOLING_LEAD_TARGET);
             }

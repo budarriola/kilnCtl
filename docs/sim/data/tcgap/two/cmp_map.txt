@@ -1,0 +1,299 @@
+ok3_6_m300_oz3_15                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m100_oz3_15                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m30_oz3_15                             dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_hold_oz3_15                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m300_oz3_30                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m100_oz3_30                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m30_oz3_30                             dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_hold_oz3_30                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m300_oz3_60                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m100_oz3_60                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m30_oz3_60                             dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_hold_oz3_60                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m300_oz3_120                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m100_oz3_120                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m30_oz3_120                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_hold_oz3_120                           dev FINSHORT(plateau end, guard 4 or 1) new FINSHORT(plateau end, guard 4 or 1) asNoGap dev=False new=False
+ok3_6_m300_oz3_300                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m100_oz3_300                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m30_oz3_300                            dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+ok3_6_hold_oz3_300                           dev FAULT(guard 1 @316)        new FAULT(guard 1 @316)        asNoGap dev=False new=False
+ok3_6_m300_oz3_600                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m100_oz3_600                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m30_oz3_600                            dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+ok3_6_hold_oz3_600                           dev FAULT(guard 1 @316)        new FAULT(guard 1 @316)        asNoGap dev=False new=False
+ok3_6_m300_oz5_15                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m100_oz5_15                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m30_oz5_15                             dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_hold_oz5_15                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m300_oz5_30                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m100_oz5_30                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m30_oz5_30                             dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_hold_oz5_30                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m300_oz5_60                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m100_oz5_60                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m30_oz5_60                             dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_hold_oz5_60                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m300_oz5_120                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m100_oz5_120                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m30_oz5_120                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_hold_oz5_120                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m300_oz5_300                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m100_oz5_300                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m30_oz5_300                            dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+ok3_6_hold_oz5_300                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m300_oz5_600                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m100_oz5_600                           dev FINSHORT(guard 4 drift end) new FINSHORT(guard 4 drift end) asNoGap dev=False new=False
+ok3_6_m30_oz5_600                            dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+ok3_6_hold_oz5_600                           dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+ok3_6_m300_oz6_15                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m100_oz6_15                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m30_oz6_15                             dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_hold_oz6_15                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m300_oz6_30                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m100_oz6_30                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m30_oz6_30                             dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_hold_oz6_30                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m300_oz6_60                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m100_oz6_60                            dev FAULT(guard 1 @87)         new FINISHED                   asNoGap dev=False new=True
+ok3_6_m30_oz6_60                             dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_hold_oz6_60                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m300_oz6_120                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m100_oz6_120                           dev FAULT(guard 1 @87)         new FAULT(guard 1 @115)        asNoGap dev=False new=False
+ok3_6_m30_oz6_120                            dev FAULT(guard 4 @1236)       new FAULT(guard 4 @1236)       asNoGap dev=False new=False
+ok3_6_hold_oz6_120                           dev FAULT(guard 4 @1390)       new FAULT(guard 4 @1390)       asNoGap dev=False new=False
+ok3_6_m300_oz6_300                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m100_oz6_300                           dev FAULT(guard 1 @87)         new FAULT(guard 1 @115)        asNoGap dev=False new=False
+ok3_6_m30_oz6_300                            dev FAULT(guard 4 @979)        new FAULT(guard 4 @979)        asNoGap dev=False new=False
+ok3_6_hold_oz6_300                           dev FAULT(guard 4 @1032)       new FAULT(guard 4 @1032)       asNoGap dev=False new=False
+ok3_6_m300_oz6_600                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m100_oz6_600                           dev FAULT(guard 1 @87)         new FAULT(guard 1 @115)        asNoGap dev=False new=False
+ok3_6_m30_oz6_600                            dev FAULT(guard 1 @926)        new FAULT(guard 1 @926)        asNoGap dev=False new=False
+ok3_6_hold_oz6_600                           dev FAULT(guard 4 @1028)       new FAULT(guard 4 @1028)       asNoGap dev=False new=False
+ok2_04_m100_oz3_30                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_04_hold_oz3_30                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_04_m100_oz3_60                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_04_hold_oz3_60                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_04_m100_oz3_120                          dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_04_hold_oz3_120                          dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_04_m100_oz3_600                          dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_04_hold_oz3_600                          dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+ok2_04_m100_oz6_30                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_04_hold_oz6_30                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_04_m100_oz6_60                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_04_hold_oz6_60                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_04_m100_oz6_120                          dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_04_hold_oz6_120                          dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_04_m100_oz6_600                          dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_04_hold_oz6_600                          dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+ok2_6_m100_oz3_30                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_6_hold_oz3_30                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_6_m100_oz3_60                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_6_hold_oz3_60                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_6_m100_oz3_120                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_6_hold_oz3_120                           dev FINSHORT(plateau end, guard 4 or 1) new FINSHORT(plateau end, guard 4 or 1) asNoGap dev=False new=False
+ok2_6_m100_oz3_600                           dev FAULT(guard 1 @534)        new FAULT(guard 1 @534)        asNoGap dev=False new=False
+ok2_6_hold_oz3_600                           dev FAULT(guard 1 @276)        new FAULT(guard 1 @276)        asNoGap dev=False new=False
+ok2_6_m100_oz6_30                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_6_hold_oz6_30                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_6_m100_oz6_60                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_6_hold_oz6_60                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_6_m100_oz6_120                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_6_hold_oz6_120                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_6_m100_oz6_600                           dev FAULT(guard 1 @320)        new FAULT(guard 1 @320)        asNoGap dev=False new=False
+ok2_6_hold_oz6_600                           dev FAULT(guard 1 @595)        new FAULT(guard 1 @595)        asNoGap dev=False new=False
+ok2_10_m100_oz3_30                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_10_hold_oz3_30                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_10_m100_oz3_60                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_10_hold_oz3_60                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_10_m100_oz3_120                          dev FINSHORT(plateau end, guard 4 or 1) new FINSHORT(plateau end, guard 4 or 1) asNoGap dev=False new=False
+ok2_10_hold_oz3_120                          dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_10_m100_oz3_600                          dev FAULT(guard 1 @522)        new FAULT(guard 1 @522)        asNoGap dev=False new=False
+ok2_10_hold_oz3_600                          dev FAULT(guard 1 @898)        new FAULT(guard 1 @898)        asNoGap dev=False new=False
+ok2_10_m100_oz6_30                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_10_hold_oz6_30                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_10_m100_oz6_60                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_10_hold_oz6_60                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_10_m100_oz6_120                          dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_10_hold_oz6_120                          dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_10_m100_oz6_600                          dev FAULT(guard 4 @1090)       new FAULT(guard 4 @1090)       asNoGap dev=False new=False
+ok2_10_hold_oz6_600                          dev FAULT(guard 1 @338)        new FAULT(guard 1 @338)        asNoGap dev=False new=False
+ok3_04_m100_oz3_30                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_04_hold_oz3_30                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_04_m100_oz3_60                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_04_hold_oz3_60                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_04_m100_oz3_120                          dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_04_hold_oz3_120                          dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_04_m100_oz3_600                          dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_04_hold_oz3_600                          dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_04_m100_oz6_30                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_04_hold_oz6_30                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_04_m100_oz6_60                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_04_hold_oz6_60                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_04_m100_oz6_120                          dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_04_hold_oz6_120                          dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_04_m100_oz6_600                          dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_04_hold_oz6_600                          dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+ok3_90_04_m100_oz3_30                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_90_04_hold_oz3_30                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_90_04_m100_oz3_60                        dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+ok3_90_04_hold_oz3_60                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_90_04_m100_oz3_120                       dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_90_04_hold_oz3_120                       dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_90_04_m100_oz3_600                       dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+ok3_90_04_hold_oz3_600                       dev FAULT(guard 1 @326)        new FAULT(guard 1 @326)        asNoGap dev=False new=False
+ok3_90_04_m100_oz6_30                        dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+ok3_90_04_hold_oz6_30                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_90_04_m100_oz6_60                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_90_04_hold_oz6_60                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_90_04_m100_oz6_120                       dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_90_04_hold_oz6_120                       dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_90_04_m100_oz6_600                       dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_90_04_hold_oz6_600                       dev FAULT(guard 1 @426)        new FAULT(guard 1 @426)        asNoGap dev=False new=False
+ok3_90_6_m100_oz3_30                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_90_6_hold_oz3_30                         dev FINSHORT(plateau end, guard 4 or 1) new FINSHORT(plateau end, guard 4 or 1) asNoGap dev=False new=False
+ok3_90_6_m100_oz3_60                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_90_6_hold_oz3_60                         dev FINSHORT(plateau end, guard 4 or 1) new FINSHORT(plateau end, guard 4 or 1) asNoGap dev=False new=False
+ok3_90_6_m100_oz3_120                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_90_6_hold_oz3_120                        dev FINSHORT(plateau end, guard 4 or 1) new FINSHORT(plateau end, guard 4 or 1) asNoGap dev=False new=False
+ok3_90_6_m100_oz3_600                        dev FAULT(guard 1 @362)        new FAULT(guard 1 @362)        asNoGap dev=False new=False
+ok3_90_6_hold_oz3_600                        dev FAULT(guard 1 @241)        new FAULT(guard 1 @241)        asNoGap dev=False new=False
+ok3_90_6_m100_oz6_30                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_90_6_hold_oz6_30                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_90_6_m100_oz6_60                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_90_6_hold_oz6_60                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_90_6_m100_oz6_120                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_90_6_hold_oz6_120                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_90_6_m100_oz6_600                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_90_6_hold_oz6_600                        dev FAULT(guard 1 @846)        new FAULT(guard 1 @846)        asNoGap dev=False new=False
+large_04_m100_oz3_30                         dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+large_04_hold_oz3_30                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_04_m100_oz3_60                         dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+large_04_hold_oz3_60                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_04_m100_oz3_120                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_04_hold_oz3_120                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_04_m100_oz3_600                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_04_hold_oz3_600                        dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+large_04_m100_oz6_30                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_04_hold_oz6_30                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_04_m100_oz6_60                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_04_hold_oz6_60                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_04_m100_oz6_120                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_04_hold_oz6_120                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_04_m100_oz6_600                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_04_hold_oz6_600                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_6_m100_oz3_30                          dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+large_6_hold_oz3_30                          dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_6_m100_oz3_60                          dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+large_6_hold_oz3_60                          dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_6_m100_oz3_120                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_6_hold_oz3_120                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_6_m100_oz3_600                         dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+large_6_hold_oz3_600                         dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+large_6_m100_oz6_30                          dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+large_6_hold_oz6_30                          dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_6_m100_oz6_60                          dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+large_6_hold_oz6_60                          dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_6_m100_oz6_120                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_6_hold_oz6_120                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_6_m100_oz6_600                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_6_hold_oz6_600                         dev FAULT(guard 1 @1830)       new FAULT(guard 1 @1830)       asNoGap dev=False new=False
+large_10_m100_oz3_30                         dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+large_10_hold_oz3_30                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_10_m100_oz3_60                         dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+large_10_hold_oz3_60                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_10_m100_oz3_120                        dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+large_10_hold_oz3_120                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_10_m100_oz3_600                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_10_hold_oz3_600                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_10_m100_oz6_30                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_10_hold_oz6_30                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_10_m100_oz6_60                         dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+large_10_hold_oz6_60                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_10_m100_oz6_120                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_10_hold_oz6_120                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_10_m100_oz6_600                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_10_hold_oz6_600                        dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+small_04_m100_oz3_30                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+small_04_hold_oz3_30                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+small_04_m100_oz3_60                         dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+small_04_hold_oz3_60                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+small_04_m100_oz3_120                        dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+small_04_hold_oz3_120                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+small_04_m100_oz3_600                        dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+small_04_hold_oz3_600                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+small_04_m100_oz6_30                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+small_04_hold_oz6_30                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+small_04_m100_oz6_60                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+small_04_hold_oz6_60                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+small_04_m100_oz6_120                        dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+small_04_hold_oz6_120                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+small_04_m100_oz6_600                        dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+small_04_hold_oz6_600                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_nct_04_m100_oz3_30                       dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_nct_04_hold_oz3_30                       dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_nct_04_m100_oz3_60                       dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_nct_04_hold_oz3_60                       dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_nct_04_m100_oz3_120                      dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_nct_04_hold_oz3_120                      dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_nct_04_m100_oz6_30                       dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_nct_04_hold_oz6_30                       dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_nct_04_m100_oz6_60                       dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_nct_04_hold_oz6_60                       dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_nct_04_m100_oz6_120                      dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_nct_04_hold_oz6_120                      dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_nct_6_m100_oz3_30                      dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+large_nct_6_hold_oz3_30                      dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_nct_6_m100_oz3_60                      dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+large_nct_6_hold_oz3_60                      dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_nct_6_m100_oz3_120                     dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_nct_6_hold_oz3_120                     dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_nct_6_m100_oz6_30                      dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+large_nct_6_hold_oz6_30                      dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_nct_6_m100_oz6_60                      dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+large_nct_6_hold_oz6_60                      dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_nct_6_m100_oz6_120                     dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_nct_6_hold_oz6_120                     dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_nct_6_m100_oz3_30                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_nct_6_hold_oz3_30                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_nct_6_m100_oz3_60                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_nct_6_hold_oz3_60                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_nct_6_m100_oz3_120                       dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_nct_6_hold_oz3_120                       dev FINSHORT(plateau end, guard 4 or 1) new FINSHORT(plateau end, guard 4 or 1) asNoGap dev=False new=False
+ok2_nct_6_m100_oz6_30                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_nct_6_hold_oz6_30                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_nct_6_m100_oz6_60                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_nct_6_hold_oz6_60                        dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_nct_6_m100_oz6_120                       dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_nct_6_hold_oz6_120                       dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m100_oz7_5                             dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_hold_oz7_5                             dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m100_oz7_15                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_hold_oz7_15                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_m100_oz7_30                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_6_hold_oz7_30                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_6_m100_oz7_5                             dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_6_hold_oz7_5                             dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_6_m100_oz7_15                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_6_hold_oz7_15                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_6_m100_oz7_30                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok2_6_hold_oz7_30                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_6_m100_oz7_5                           dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+large_6_hold_oz7_5                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_6_m100_oz7_15                          dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+large_6_hold_oz7_15                          dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+large_6_m100_oz7_30                          dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+large_6_hold_oz7_30                          dev FINISHED                   new FINISHED                   asNoGap dev=False new=False
+ok3_04_m100_oz7_5                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_04_hold_oz7_5                            dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_04_m100_oz7_15                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_04_hold_oz7_15                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_04_m100_oz7_30                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+ok3_04_hold_oz7_30                           dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+small_04_m100_oz7_5                          dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+small_04_hold_oz7_5                          dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+small_04_m100_oz7_15                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+small_04_hold_oz7_15                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+small_04_m100_oz7_30                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+small_04_hold_oz7_30                         dev FINISHED                   new FINISHED                   asNoGap dev=True new=True
+rows 298 differ 4 new=asNoGap 227 dev=asNoGap 226

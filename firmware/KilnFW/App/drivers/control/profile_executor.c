@@ -661,6 +661,11 @@ static GUARD3_NOINLINE void nocthot_note(thermal_guard_input_t *gin, uint8_t zi,
     gin->g1_peers_low = !held_off; /* no relief (the zone judges as on dev) when the limit is used up or the peers throttle */
 }
 
+/* TCTWO-ALONE: runs down the hour of memory after one zone was alone with a working thermocouple (its own frame keeps this off the executor task entry's stack). */
+static GUARD3_NOINLINE void g1_alone_tick(float dt_s)
+{
+    if (s_exec.g1_alone_left_s > 0.0f && (s_exec.g1_alone_left_s -= dt_s) <= 0.0f) s_exec.g1_alone_lost = 0u;
+}
 /* g3lag: fills the guard 3 context of the guard input for zone zi (its own noinline frame keeps these locals off the
  * executor task entry's stack). temp_c is the zone's raw reading; exempt[] the on/off and monitor-only zones. */
 static GUARD3_NOINLINE void guard3_fill_input(thermal_guard_input_t *gin, uint8_t zi, float temp_c, float dt_s,
@@ -673,6 +678,7 @@ static GUARD3_NOINLINE void guard3_fill_input(thermal_guard_input_t *gin, uint8_
     gin->natural_cool_rate_tail_c_per_min = exec_zone_natural_cool_rate_tail(z, temp_c, s_exec.ambient_c);
     s_exec.guard_sp_c[zi] = gin->setpoint_c; /* g1ct G-P: peers judge each other against their own effective setpoint */
     gin->peer_setpoint_c = s_exec.guard_sp_c;
+    gin->g1_alone_ok = exec_g1_alone_ok(zi, temp_c); /* TCTWO-ALONE */
     float dsum = 0.0f;
     float dmax = 0.0f; /* NOCTHOT M4: the highest peer's commanded duty (a faulted peer reads its own duty, 0 once it is off) */
     int dn = 0;
@@ -2049,6 +2055,7 @@ void executor_task_entry(void *arg)
              * comment for why. */
             coupling_filter_tick(&s_exec.zones[zi], valid, dt_s);
         }
+        g1_alone_tick(dt_s); /* TCTWO-ALONE */
 
         /* --- Config reload (TODO.md 6A.7) ----------------------------------
          * Placed after the readings are stored and before any control math:

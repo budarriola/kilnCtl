@@ -10,6 +10,11 @@ if (a < 0) throw new Error('bootFinishShortNoticeHtml not found');
 const ctx = {};
 vm.createContext(ctx);
 vm.runInContext(SRC.slice(a, SRC.indexOf('\n}\n', a) + 2), ctx);
+const t0 = SRC.indexOf('function tclostEndNoticeHtml(w, live) {');
+if (t0 < 0) throw new Error('tclostEndNoticeHtml not found');
+ctx.zoneName = (zi) => ['Bottom', 'Middle', 'Top'][zi] || ('Zone ' + zi);
+ctx.window = { kcUnit: { fmt: (v) => Math.round(v) + ' C' } };
+vm.runInContext(SRC.slice(t0, SRC.indexOf('\n}\n', t0) + 2), ctx);
 let failed = 0;
 function check(c, l) { console.log((c ? 'PASS: ' : 'FAIL: ') + l); if (!c) failed++; }
 const f = ctx.bootFinishShortNoticeHtml;
@@ -19,10 +24,20 @@ check(f(st('idle', 'plateau_end', 3)).indexOf('every zone') >= 0 && f(st('idle',
 check(f(st('idle', 'drift_end', 1)).indexOf('ended early') >= 0 && f(st('idle', 'j7_end', 1)).indexOf('ended early') >= 0, 'drift and J7 ends say ended early');
 check(f(st('idle', 'heatwork_end', 1)).indexOf('heat work of its cone') >= 0 && f(st('idle', 'heatwork_end', 1)).indexOf('Check the elements') < 0, 'a heat-work end says the cone was reached, no element advice');
 check(/enough heat work/.test(f(st('idle', 'overfire_end', 1))) && /too slowly to finish within a day/.test(f(st('idle', 'slow_end', 1))) && ['overfire_end', 'slow_end'].every((r) => !/elements/.test(f(st('idle', r, 1))) && /thermocouple that reads low/.test(f(st('idle', r, 1)))), 'LEADBACK: the over-fire and slow ends have their own words, no element advice');
-check(['none', 'equal_miss', 'backstop', 'cap', 'drift_end', 'j7_end', 'plateau_end', 'heatwork_end', 'overfire_end', 'slow_end', 'other'].every((r) => f(st('idle', r, 3)) && !/heat is off/i.test(f(st('idle', r, 3)))), 'no text says that heat is off: a relay may be on again');
+check(['none', 'equal_miss', 'backstop', 'cap', 'drift_end', 'j7_end', 'plateau_end', 'heatwork_end', 'overfire_end', 'slow_end', 'tclost_end', 'other'].every((r) => f(st('idle', r, 3)) && !/heat is off/i.test(f(st('idle', r, 3)))), 'no text says that heat is off: a relay may be on again');
 check(f(st('idle', 'other', 1)).indexOf('ended early') >= 0 && f(st('idle', 'other', 1)).indexOf('did not reach') < 0, 'a reason the page does not know says the plain ended-early line');
 check(f(st('idle', 'backstop', 0)).indexOf('every zone already had the heat work') >= 0 && f(st('idle', 'backstop', 4)).indexOf('did not reach') >= 0, 'HOLDCAP: after a reboot a lead-cap end with no zone short says the heat work was there');
 check(f(st('idle', 'drift_end', 1)).indexOf('not a fault') >= 0, 'it says it is not a fault');
+{ /* TCTWO-ALONE: the lost thermocouples are named, after a reboot and live */
+  const boot = f(st('idle', 'tclost_end', 6));
+  check(boot.indexOf('The Middle and Top thermocouples stopped working') >= 0 && boot.indexOf('in the last firing') >= 0 && boot.indexOf('not a fault') >= 0 && !/Heat is off/.test(boot) && !/\d/.test(boot.replace(/<[^>]*>/g, '')), 'tclost_end after a reboot names the lost thermocouples, says last firing, no heat off, no temperature');
+  check(f(st('idle', 'tclost_end', 2)).indexOf('The Middle thermocouple stopped working') >= 0, 'one lost thermocouple: singular');
+  check(f(st('idle', 'tclost_end', 0)) === '', 'no lost zone in the mask: no line');
+  const live = ctx.tclostEndNoticeHtml({ reason: 'tclost_end', mask: 6, zone: 0, e: 1115.2 }, true);
+  check(live.indexOf('The Middle and Top thermocouples stopped working') >= 0 && live.indexOf('Heat is off') >= 0 && live.indexOf('1115 C') >= 0 && live.indexOf('finished short instead of a fault') >= 0, 'live: names them, the reading, heat off, finished short instead of a fault');
+  check(ctx.tclostEndNoticeHtml({ reason: 'plateau_end', mask: 6 }, true) === '' && ctx.tclostEndNoticeHtml(null, true) === '', 'only the tclost_end reason');
+  check(SRC.indexOf("if (st.state === 'done') html += tclostEndNoticeHtml(st.weak_release, true);") >= 0, 'the status card shows the live line while done');
+}
 check(f(st('running', 'none')) === '' && f(st('done', 'none')) === '' && f(st('faulted', 'none')) === '', 'only while idle (the live notices cover done)');
 check(f(st('idle')) === '' && f({ state: 'idle' }) === '' && f(null) === '', 'no boot_fs, older firmware, no status: nothing');
 check(!/\d/.test(f(st('idle', 'none')).replace(/<[^>]*>/g, '')), 'no temperature in the text (a reboot keeps none)');

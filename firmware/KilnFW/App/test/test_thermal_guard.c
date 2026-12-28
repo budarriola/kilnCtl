@@ -2630,6 +2630,7 @@ typedef struct {
     float peer1_sp, peer2_sp;
     float thr_g4, thr_weld;
     bool peers_low;        /* NOCTHOT H1: the executor says the peers are throttling (thermal_guard_input_t.g1_peers_low) */
+    bool alone;            /* TCTWO-ALONE: the executor says this zone is the last one with a working thermocouple (thermal_guard_input_t.g1_alone_ok) */
     bool no_ct;            /* NOCTHOT: the executor says this zone never delivered a usable current sample (thermal_guard_input_t.g1_no_ct) */
 } g1ct_opt_t;
 
@@ -2667,6 +2668,7 @@ static int g1ct_go(const g1ct_opt_t *o, int nticks)
         in.ct_evidence = o->ct_evidence;
         in.g1_no_ct = o->no_ct;
         in.g1_peers_low = o->peers_low;
+        in.g1_alone_ok = o->alone;
         in.ct_current_a = (i <= o->ct_ticks && i >= o->ct_from) ? o->cur_a : 0.0f;
         if (thermal_guard_tick(&s, &cfg, &in)) return s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED ? i : -2;
     }
@@ -2677,6 +2679,22 @@ static void test_g1ct(void)
 {
     const g1ct_opt_t base = g1ct_base();
     g1ct_opt_t o = base;
+    /* TCTWO-ALONE: the executor says this zone is the last one with a working thermocouple and its own history is a kiln near its limit (g1_alone_ok): that stands in for the peer, the other clauses stay */
+    {
+        o = base; o.npeer = 1;
+        TEST_CHECK(g1ct_go(&o, 400) > 0, "alone control: no peer and no alone verdict: guard 1 trips");
+        o.alone = true;
+        TEST_CHECK(g1ct_go(&o, 400) == -1, "alone: a live element at the rail, no peer, the executor's alone verdict: a weak kiln, no trip");
+        o.cur_a = 0.0f;
+        TEST_CHECK(g1ct_go(&o, 400) > 0, "alone: no element current (dead element) still trips");
+        o = base; o.npeer = 1; o.alone = true; o.ct_evidence = false;
+        TEST_CHECK(g1ct_go(&o, 400) > 0, "alone: no usable current sensor still trips");
+        o = base; o.npeer = 1; o.alone = true; o.meas_c = 500.0f;
+        TEST_CHECK(g1ct_go(&o, 400) > 0, "alone: under 600 C (a thermocouple pulled out at the start) never gets the relief");
+        o = base; o.npeer = 1; o.alone = true; o.fall_per_tick = -0.2f;
+        TEST_CHECK(g1ct_go(&o, 400) > 0, "alone: a reading that falls over the window still trips");
+        o = base;
+    }
     TEST_CHECK(g1ct_go(&o, 200) == -1, "g1ct: element current present for the whole window and a peer within 35 C: a stalled zone at the rail is a weak kiln, no guard 1 trip");
     o = base; o.ct_evidence = false;
     TEST_CHECK(g1ct_go(&o, 200) > 0, "g1ct: a zone with no usable current sensor keeps today's guard 1 (trips)");
