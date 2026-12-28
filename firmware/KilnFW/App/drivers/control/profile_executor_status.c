@@ -726,7 +726,7 @@ void profile_executor_get_status(profile_exec_status_t *out)
          * the dashboard note and the adaptive-tune stretched-run exclusion). */
         out->ramp_stretch_total_s = s_exec.stretch_total_s + s_exec.arrival_wait_s;
         out->target_shortfall_c = s_exec.target_shortfall_c;
-        out->finish_short = s_exec.finish_short_run;
+        out->finish_short = pe_fs_pack(s_exec.finish_short_run, s_exec.finish_short_quiet, s_exec.finish_short_zones);
         out->ramp_dwell_credit_applied_s = s_exec.dwell_credit_applied_s;
         { /* WP7a: straight from the record, no witness_rec_snap_t local (profile_exec_status_t callers are stack-tight) */
             const witness_record_t *wr = &s_exec.witness;
@@ -1464,10 +1464,14 @@ uint32_t profile_executor_last_run_started_unix_s(uint8_t profile_id)
     if (firing_stats_cache_lookup(profile_id, &cached)) {
         return cached;
     }
-    profile_firing_run_record_t rec;
     uint32_t started_unix_s = 0;
-    if (profile_executor_get_firing_history(profile_id, &rec, 1) != 0) {
-        started_unix_s = rec.run_started_unix_s;
+    /* L12: the newest run that has a date: an undated newer run (the clock was not set) does not hide the date of an older one. HEAP, as firing_stats_load()'s other callers. */
+    profile_firing_history_blob_t *blob = heap_caps_malloc(sizeof(*blob), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (blob != NULL) {
+        if (firing_stats_load(profile_id, blob)) {
+            started_unix_s = firing_stats_newest_dated_start(blob);
+        }
+        free(blob);
     }
     firing_stats_cache_store(profile_id, started_unix_s);
     return started_unix_s;

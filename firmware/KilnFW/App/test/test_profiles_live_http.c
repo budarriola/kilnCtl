@@ -1436,6 +1436,54 @@ static void test_wp5b_live_post_carries_trims_and_content_emits_them(void)
                "clear_trims=1 zeroes the working copy's trims");
 }
 
+// M2 (review 2026-12-28): the live page posts no rule fields and the parser starts a candidate with zero rules, so a live edit used to
+// drop every on/off rule of the working copy. An edit that posts no rule fields keeps all of them; a client that posts rule fields owns the list.
+static void test_live_post_without_rule_fields_keeps_the_rules(void)
+{
+    TEST_SECTION("POST /api/profile/live -- an edit with no rule fields keeps every on/off rule of the working copy; posted rules win");
+    reset_fakes();
+    fork_for_tests(0);
+    profile_t w;
+    TEST_CHECK(live_profile_load_working(&w), "setup: working copy readable");
+    w.segment_count = 1;
+    w.segments[0].target_c = 100.0f;
+    w.on_off_rule_count = 2;
+    for (uint8_t i = 0; i < 2; i++) {
+        w.on_off_rules[i].segment_index = 0;
+        w.on_off_rules[i].zone_index = (uint8_t)(10 + i);
+        w.on_off_rules[i].enable = 1;
+        w.on_off_rules[i].phase_mask = 3;
+        w.on_off_rules[i].direction_mask = 7;
+        w.on_off_rules[i].time_stop_s = (uint16_t)(100 + i);
+    }
+    char serr[96] = "";
+    TEST_CHECK(live_profile_save_working(&w, serr, sizeof(serr)), "setup: working copy with two rules saved");
+    g_fake_slots[0] = w;
+
+    httpd_req_t req = make_req("body=ok&seg0_target=100");
+    TEST_CHECK(api_profile_live_post_handler(&req) == ESP_OK && strstr(s_resp_body, "\"ok\":true") != NULL, "an edit without rule fields is accepted");
+    profile_t after;
+    TEST_CHECK(live_profile_load_working(&after) && after.on_off_rule_count == 2, "both rules are still in the working copy");
+    TEST_CHECK(after.on_off_rules[1].zone_index == 11 && after.on_off_rules[1].time_stop_s == 101 && after.on_off_rules[0].phase_mask == 3,
+               "and they are unchanged field by field");
+
+    /* steps added (the working copy has 2 steps, the edit posts 1): a kept rule would belong to another step */
+    w.segment_count = 2;
+    w.segments[1] = w.segments[0];
+    TEST_CHECK(live_profile_save_working(&w, serr, sizeof(serr)), "setup: working copy with two steps and two rules");
+    httpd_req_t req1 = make_req("body=ok&seg0_target=100");
+    TEST_CHECK(api_profile_live_post_handler(&req1) == ESP_OK && strstr(s_resp_body, "on/off rules that belong to its steps") != NULL, "another number of steps: refused in plain words");
+    TEST_CHECK(live_profile_load_working(&after) && after.segment_count == 2 && after.on_off_rule_count == 2, "and nothing is written");
+    w.segment_count = 1;
+    memset(&w.segments[1], 0, sizeof(w.segments[1]));
+    TEST_CHECK(live_profile_save_working(&w, serr, sizeof(serr)), "setup: back to one step");
+
+    httpd_req_t req2 = make_req("body=ok&rule0_zone=10&rule0_segment=0");
+    TEST_CHECK(api_profile_live_post_handler(&req2) == ESP_OK, "an edit that posts a rule list is handled");
+    TEST_CHECK(strstr(s_resp_body, "cannot change") != NULL && live_profile_load_working(&after) && after.on_off_rule_count == 2,
+               "a posted (here: empty) rule list is not overridden by the carry: the window refuses dropping the rule of the running step, the working copy is unchanged");
+}
+
 // The edit-window rule's polarity, pinned at the handler. live_edit_check_
 // window() returns TRUE on a REFUSAL, so `if (check_window(...)) 409` is the
 // correct reading -- an inverted handler would 409 every legal edit and wave
@@ -1776,6 +1824,7 @@ int main(void)
     test_get_content_requires_a_working_copy();
     test_get_content_serves_the_working_copy();
     test_wp5b_live_post_carries_trims_and_content_emits_them();
+    test_live_post_without_rule_fields_keeps_the_rules();
     test_accept_window_violation_409();
     test_accept_inside_the_window_200();
     test_refusals_are_json_with_an_error_field();

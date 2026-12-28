@@ -1008,6 +1008,7 @@ typedef struct {
     float fs_target_min_c;
     float fs_target_max_c;
     uint32_t run_started_unix_s; /* time(NULL) at profile_executor_run(); 0 if unsynced */
+    uint32_t run_start_tick_ms;  /* L12: FreeRTOS tick (ms) at profile_executor_run(): a run that started before the clock was set is dated from this when the clock arrives */
     /* True once this run's firing stats have been persisted (or a persist
      * was attempted) -- guards against writing NVS twice for the same run
      * (once at the DONE/FAULTED tick transition, again if the operator then
@@ -1154,6 +1155,8 @@ typedef struct {
     int16_t arrival_gate_seg;
     /* EA C3: a finish-short latch was set at some point this run (status flag, C6 learning exclusion). */
     bool finish_short_run;
+    bool finish_short_quiet;     /* the peak ended with every driving zone at its planned heat work (within 0.35 cone): the flag is internal only (learning), nothing is told */
+    uint8_t finish_short_zones;  /* zones the peak-end miss names (bit n = zone n), 0 when all or not known */
     /* WP-WZ weak-zone equal-miss release (profile_executor_weak_release.h). Per run; wzr.rel_mask = zones released from the
      * ramp lock / arrival gate for the rest of the run (one release per run). */
     wzr_state_t wzr;
@@ -1199,6 +1202,7 @@ typedef struct {
     bool hold_clock_started;   /* witness peak segment: the median zone has arrived, so the hold timer runs although the arrival gate (and the guards) still wait for the laggards */
     bool resume_step;          /* PAUSEFIX: a resume is pending its first tick: the shared setpoint is stepped back to the coldest driven zone once the readings are fresh */
     bool resume_climb;         /* PAUSEFIX: the hold's setpoint is climbing back from the stepped-back value to the hold target; the hold timer waits meanwhile */
+    bool arrival_budget_out;   /* M1: the arrival gate opened because the stretch budget was spent while a zone was still outside its band (this run); a PEAK hold ending low is told as finish_short only then */
     bool arrival_gate_waited;  /* last arrival_gate_tick result (the arrival-path release clock counts only while the gate really waits) */
 
     /* PID_EXPANSION_PLAN.md sec 7.3: dwell credit -- last spend actually
@@ -1546,6 +1550,12 @@ void capture_run_snapshot(run_snapshot_buf_t *b);
  * the cache first and calling firing_stats_cache_store() itself on a miss
  * after doing the real (uncached) firing_stats_load()-based lookup. */
 bool firing_stats_cache_lookup(uint8_t profile_id, uint32_t *out_started_unix_s);
+/* L12: the clock as the run records see it: the UTC seconds, or 0 while the clock is not set (before 2020-01-01). Production reads time(NULL); a test may
+ * replace the source (NULL restores it) to start a run before the clock is set and then let the clock arrive. */
+uint32_t exec_utc_now_or_zero(void);
+void profile_executor_set_utc_source_for_test(uint32_t (*fn)(void));
+/* L12: the start time of the newest run of this profile that has a date (0 = none): an undated newer run does not hide an older date. */
+uint32_t firing_stats_newest_dated_start(const profile_firing_history_blob_t *blob);
 void firing_stats_cache_store(uint8_t profile_id, uint32_t started_unix_s);
 
 /* ---- relay/IO segment machinery + guard escalation
@@ -1963,6 +1973,7 @@ bool arrival_gate_tick(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max
 bool arrival_gate_median_arrived(const s_exec_state_t *ex);
 bool exec_witness_segment(const s_exec_state_t *ex, uint8_t seg_idx); /* the witness (cone) peak segment: also the dwell-credit suppression predicate (WP7a sec 4.6) */
 uint8_t exec_hold_clock_state(const s_exec_state_t *ex);               /* status: 0 none / not RUNNING, 1 witness hold timer stopped (stretched), 2 timer running while the gate waits for a zone */
+void arrival_gate_peak_end(s_exec_state_t *ex, bool timed_end);                        /* M1: the PEAK step's dwell ends with a driving zone outside its band: flag the run finish_short (target_shortfall_c) */
 void arrival_gate_record_short_end(s_exec_state_t *ex);                /* B2: the hold ended while the all-zones gate still waited: record the miss as the gate-open path does */
 bool exec_hold_heat_end(s_exec_state_t *ex);                          /* peakfix part H: the heat-work test alone (see profile_executor_ramp_assist.c) */
 bool exec_hold_heat_tick(s_exec_state_t *ex, float dt_s);             /* peakfix part H, once per dwelling tick: arrival latch, wall-time floor, then exec_hold_heat_end; true = this hold ends now */

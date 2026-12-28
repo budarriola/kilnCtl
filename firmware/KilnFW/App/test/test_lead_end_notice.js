@@ -46,6 +46,15 @@ check(h.indexOf('Top stayed far below its setpoint with its element on full, so 
 check(d(dw(2, 'faulted')) === '' && d(dw(2, 'running')) === '' && d(dw(2, 'idle')) === '', 'finshort: shown only when the run is done');
 check(d(dw(2, 'done', 'cap')) === '' && d(dw(-1)) === '' && d({ state: 'done' }) === '', 'finshort: other reasons, no zone, or older firmware: nothing');
 check(f(dw(2)) === '', 'finshort: the lead-end notice does not claim a drift end');
+const am = SRC.indexOf('function targetMissNoticeHtml(st) {');
+if (am < 0) throw new Error('targetMissNoticeHtml not found');
+vm.runInContext(SRC.slice(am, SRC.indexOf('\n}\n', am) + 2), ctx);
+const tm = (state, reason, fs) => ctx.targetMissNoticeHtml({ state: state, finish_short: fs, target_shortfall_c: 12.3, weak_release: { zone: -1, mask: 0, reason: reason } });
+check(/At least one zone ended the firing about .*12.* below its target temperature\. The ware may be under-fired, but the longer firing can also have made up for it/.test(tm('done', 'none', true)) && SRC.indexOf('html += targetMissNoticeHtml(st);') > 0, 'a missed target without a release reason is told on the page');
+const tz = ctx.targetMissNoticeHtml({ state: 'done', finish_short: true, finish_short_zones: 2, target_shortfall_c: 12.3, weak_release: { reason: 'none' } });
+check(/^<div class="row kc-live-value">Mid ended the firing about .*12.* below its target temperature\./.test(tz) && tz.indexOf('At least') < 0, 'only one zone missed: the page names it');
+check(/^<div class="row kc-live-value">Bot and Top did not reach their target temperature/.test(ctx.targetMissNoticeHtml({ state: 'done', finish_short: true, finish_short_zones: 5, target_shortfall_c: 0, weak_release: { reason: 'none' } })), 'two zones missed with no number: both named');
+check(tm('done', 'plateau_end', true) === '' && tm('running', 'none', true) === '' && tm('done', 'none', undefined) === '', 'only a done firing with the flag and no other reason');
 const a4 = SRC.indexOf('function j7EndNoticeHtml(st) {');
 if (a4 < 0) throw new Error('j7EndNoticeHtml not found');
 vm.runInContext(SRC.slice(a4, SRC.indexOf('\n}\n', a4) + 2), ctx);

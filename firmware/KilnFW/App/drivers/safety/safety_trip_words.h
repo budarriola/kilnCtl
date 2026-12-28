@@ -69,7 +69,7 @@ static inline const char *safety_trip_words_cause(uint8_t reason)
     case 5:  return "Safety thermocouple reading invalid past its grace period -- most often "
                      "no probe is connected to the safety processor (open circuit); can also "
                      "be a wiring fault or damaged probe";
-    case 6:  return "The ESP main controller asserted the isolated fault line -- see fault source below";
+    case 6:  return "The main controller stopped the kiln because it found a fault";
     case 7:  return "The safety link between ESP and safety processor went silent past its timeout";
     case 8:  return "E-stop input was asserted";
     case 9:  return "Chamber temperature rose faster than physically possible for this kiln";
@@ -255,7 +255,7 @@ static inline const char *safety_trip_words_remedy(uint8_t reason)
     case 4:  return "Clear the trip from the Safety page when the test is done.";
     case 5:  return "Connect a working thermocouple to the safety processor (or check its "
                      "wiring if one is already attached), then press Clear Trip.";
-    case 6:  return "Resolve the fault source named below, then press Clear Trip.";
+    case 6:  return "Fix the fault the main controller reported (the run page names it), then press Clear Trip.";
     case 7:  return "Restore the wired link between the ESP and safety processor, then press Clear Trip.";
     case 8:  return "Release the E-stop, then press Clear Trip.";
     case 9:  return "This guard ships disabled; if it ever trips, treat it as a possible runaway and check the load.";

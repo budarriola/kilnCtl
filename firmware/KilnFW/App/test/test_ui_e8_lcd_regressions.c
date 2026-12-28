@@ -63,10 +63,10 @@ void run_test_ui_e8_lcd_regressions(void)
             const char *fe = fs ? strstr(fs, "} else {") : NULL;
             TEST_CHECK(f != NULL && fz != NULL && fs != NULL && fz < fs && fe != NULL && strstr(fe, "ui_label_set_text_if_changed(s_ui_home_fire_btn_label, \"Start\")") != NULL,
                        "RUNNING/PAUSED shows Stop (a bring-up run can be stopped from the LCD), and so does an active all-zones autotune in its relay phase");
-            TEST_CHECK(strstr(h, "if (st->state == PROFILE_EXEC_RUNNING) {\n        ui_label_set_text_if_changed(s_ui_home_pause_btn_label, \"Pause\")") != NULL ||
-                           strstr(h, "if (st->state == PROFILE_EXEC_RUNNING) {\r\n        ui_label_set_text_if_changed(s_ui_home_pause_btn_label, \"Pause\")") != NULL,
+            TEST_CHECK(strstr(h, "if (pe_ok && st->state == PROFILE_EXEC_RUNNING) {\n        ui_label_set_text_if_changed(s_ui_home_pause_btn_label, \"Pause\")") != NULL ||
+                           strstr(h, "if (pe_ok && st->state == PROFILE_EXEC_RUNNING) {\r\n        ui_label_set_text_if_changed(s_ui_home_pause_btn_label, \"Pause\")") != NULL,
                        "RUNNING shows Pause");
-            TEST_CHECK(strstr(h, "ui_page_home_notice_pick(") != NULL && strstr(h, "st->state == PROFILE_EXEC_DONE && st->finish_short") != NULL,
+            TEST_CHECK(strstr(h, "ui_page_home_notice_pick(") != NULL && strstr(h, "st->state == PROFILE_EXEC_DONE && pe_fs_told(st->finish_short)") != NULL,
                        "G4CLIMB: the Home notice strip shows the finished-short line for a DONE run with the status finish_short flag (until the next run clears it)");
             TEST_CHECK(strstr(h, "ui_page_home_finish_short_text(true, true, early_end, wr.reason == (uint8_t)WZR_PLATEAU_END && (wr.mask & (uint8_t)(wr.mask - 1u)) != 0u, fs_buf") != NULL,
                        "NOCTHOT M3: the finished-short line says 'all elements' when a plateau end's release mask names more than one zone (no current sensor says which element)");
@@ -83,11 +83,11 @@ void run_test_ui_e8_lcd_regressions(void)
                 const char *e = strchr(p, '\n'); size_t n = e ? (size_t)(e - p) : strlen(p);
                 char line[512]; if (n >= sizeof(line)) n = sizeof(line) - 1; memcpy(line, p, n); line[n] = 0;
                 if ((strstr(line, "autotune") || strstr(line, "AUTOTUNE") || strstr(line, "Autotune")) && !strstr(line, "#include \"autotune_engine.h\"") &&
-                    !strstr(line, "ui_page_home_stop_offered(false, autotune_engine_allzones_active_unlocked())) {") && !strstr(line, "autotune_engine_get_warmup_hold(); /* ATCANDLE-L5 */") &&
+                    !strstr(line, "ui_page_home_stop_offered(false, autotune_engine_allzones_active_unlocked())) {") && !strstr(line, "autotune_engine_get_warmup_hold(); /* ATCANDLE-L5 */") && !strstr(line, "/* L11: an autotune shows Stop only") && !strstr(line, "PROFILE_EXEC_AT_PROFILE_ID, autotune_engine_is_active_unlocked());") &&
                     !strstr(line, "if (!fs_text && st->state == PROFILE_EXEC_IDLE && !autotune_engine_is_active_unlocked() && !autotune_engine_allzones_active_unlocked()) { /* FSNOTICE-REBOOT")) stray++;
                 p = e ? e + 1 : p + n;
             }
-            TEST_CHECK(stray == 0, "no autotune token in the Home refresh beyond the include, the one unlocked all-zones read behind the Stop offer, the same read that hides the last-firing line, and the lock-free warm-up-hold read (ATCANDLE-L5)");
+            TEST_CHECK(stray == 0, "no autotune token in the Home refresh beyond the include, the one unlocked all-zones read behind the Stop offer, the same read that hides the last-firing line, the lock-free warm-up-hold read (ATCANDLE-L5), and the L11 read that hides Pause and Edit during an autotune");
             TEST_CHECK(strstr(h, "autotune_engine_allzones_active_unlocked()") != NULL && strstr(h, "autotune_engine_allzones_active()") == NULL,
                        "the Home refresh reads the all-zones flag without taking the engine lock");
             free(h);

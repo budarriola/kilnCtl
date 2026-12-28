@@ -138,7 +138,7 @@ static void resume_run(const zone_aux_ops_t *ops, const char *body, run_scratch_
     if (sc->jr.zone != zone || sc->jr.relay != relay) {
         snprintf(reply->msg, sizeof(reply->msg),
                  "the recorded interrupted conversion is zone %u relay %u, not the zone and relay requested",
-                 (unsigned)sc->jr.zone, (unsigned)sc->jr.relay);
+                 (unsigned)sc->jr.zone + 1u, (unsigned)sc->jr.relay);
         reply->status = 409;
         return;
     }
@@ -238,7 +238,7 @@ static void run_locked(const zone_aux_ops_t *ops, const char *body, run_scratch_
         snprintf(reply->msg, sizeof(reply->msg),
                  "an earlier conversion (zone %u, relay %u, stage %u) did not finish -- send resume=1 with "
                  "relay=%u to finish it",
-                 (unsigned)sc->jr.zone, (unsigned)sc->jr.relay, (unsigned)sc->jr.stage, (unsigned)sc->jr.relay);
+                 (unsigned)sc->jr.zone + 1u, (unsigned)sc->jr.relay, (unsigned)sc->jr.stage, (unsigned)sc->jr.relay);
         reply->status = 409;
         return;
     }

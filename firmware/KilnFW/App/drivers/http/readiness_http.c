@@ -1207,7 +1207,7 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
             char detail[READINESS_DETAIL_MAX];
             snprintf(detail, sizeof(detail),
                      "zone %u to aux relay %u unfinished (stage %u of 4); resume: move_zone_to_aux=%u resume=1 relay=%u",
-                     (unsigned)jr.zone, (unsigned)jr.relay, (unsigned)jr.stage, (unsigned)jr.zone,
+                     (unsigned)jr.zone + 1u, (unsigned)jr.relay, (unsigned)jr.stage, (unsigned)jr.zone,
                      (unsigned)jr.relay);
             size_t before_o = o;
             o = append_item(json, item_cap, o, first, "zone_aux_conversion", "Zone-to-aux conversion unfinished",

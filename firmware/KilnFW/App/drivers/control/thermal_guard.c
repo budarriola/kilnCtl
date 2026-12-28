@@ -1116,7 +1116,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                     if (swing < in->relay_min_swing_c) {
                         float elapsed_min = state->progress_window_elapsed_s / 60.0f;
                         trip(state, THERMAL_GUARD_TRIP_RELAY_STALLED,
-                             "relay cycling but only %.2fC swing in %.1fmin (need >=%.2fC) -- "
+                             "relay cycling but only %.2fC swing in %.1fmin (need %.2fC): "
                              "element may be dead", (double)swing, (double)elapsed_min,
                              (double)in->relay_min_swing_c);
                         return true;
@@ -1603,7 +1603,7 @@ g1_probe_requested:
                     state->runaway_rate_elapsed_s = 0.0f;
                     if (trip_rate) {
                         trip(state, THERMAL_GUARD_TRIP_RUNAWAY,
-                             "heat commanded off %.0fs but temperature rose %.1fC (rate %.2fC/min) -- possible welded relay",
+                             "heat commanded off %.0fs but temp rose %.1fC (rate %.2fC/min): possible welded relay",
                              (double)tripped_s, (double)delta, (double)span_rate);
                         return true;
                     }
@@ -1900,15 +1900,15 @@ g1_probe_requested:
                     const float fell = -state->cool_rise_c;
                     if (state->cool_tail) {
                         trip(state, THERMAL_GUARD_TRIP_DRIFT,
-                             "heat off but temperature rose again (%.1fC in the last %.0fs): >%.0fC above setpoint", (double)state->cool_rise_c,
+                             "heat off but temp rose again (%.1fC in %.0fs): >%.0fC over setpoint", (double)state->cool_rise_c,
                              (double)state->cool_elapsed_s, (double)drift_band_c);
                     } else if (fell > 0.0f) {
                         trip(state, THERMAL_GUARD_TRIP_DRIFT,
-                             "heat off but temperature fell only %.1fC in %.0fs (needs %.1fC): >%.0fC above setpoint",
+                             "heat off but temp fell only %.1fC in %.0fs (needs %.1fC): >%.0fC over setpoint",
                              (double)fell, (double)state->cool_elapsed_s, (double)state->cool_need_c, (double)drift_band_c);
                     } else {
                         trip(state, THERMAL_GUARD_TRIP_DRIFT,
-                             "heat off but temperature is not falling: >%.0fC above setpoint for %.0fs (fell %.1fC, needs %.1fC)",
+                             "heat off, not falling: >%.0fC over setpoint for %.0fs (fell %.1fC, needs %.1fC)",
                              (double)drift_band_c, (double)state->at_setpoint_elapsed_s, (double)fell, (double)state->cool_need_c);
                     }
                 } else {
@@ -1957,7 +1957,7 @@ g1_probe_requested:
             if (state->cross_zone_elapsed_s >= period_s) {
                 trip(state, THERMAL_GUARD_TRIP_CROSS_ZONE,
                      "%.1fC differs from zone %d's %.1fC by %.1fC (>%.1fC) for %.0fs",
-                     (double)in->measurement_c, worst_peer, (double)in->peer_c[worst_peer],
+                     (double)in->measurement_c, worst_peer + 1, /* L4: counted from 1 like every other zone text */ (double)in->peer_c[worst_peer],
                      (double)worst_delta, (double)cfg->cross_zone_max_delta_c,
                      (double)state->cross_zone_elapsed_s);
                 return true;

@@ -43,8 +43,22 @@ typedef enum {
 // live DIAG under the link lock and refuses a trip that is no longer latched.
 ui_safety_clear_verdict_t ui_safety_clear_verdict(const ui_safety_view_t *view, bool has_admin);
 
-// "12s ago" / "3m05s ago" / "2h07m ago".
+// "12 s ago" / "3 min 05 s ago" / "2 h 07 min ago" (owner rule: an hour or more is hours and minutes).
 void ui_safety_format_age(uint32_t age_ms, char *buf, unsigned long buf_len);
+
+// L9: a length of time in words: "45 s", "3 min 05 s", "2 h 07 min" (never "127 min"), "3 d 7 h 32 min". Seconds are dropped from an hour on.
+void ui_format_span(uint64_t secs, char *buf, unsigned long buf_len);
+
+#include <stddef.h>
+
+// L1: why the main controller (ESP) stopped the kiln, in plain words, for a live S6a trip. The Pico only knows "the main controller asked for it";
+// the reason is the run fault the executor holds. run_faulted: the executor is in FAULTED; guard: its fault_guard (thermal_guard_trip_t).
+// "Fault: not heating." for a known guard, else "The main controller stopped the kiln." Never empty, never cut (cap >= 40 holds every text).
+size_t ui_safety_s6a_why(bool run_faulted, unsigned guard, char *out, size_t cap);
+
+// L1: the whole cause line of the Safety page for a live S6a trip: "Detected: The main controller stopped the kiln." and, only when a guard is named, its reason after it
+// ("... Fault: not heating."). Without a guard the reason is the same sentence and is never printed twice.
+size_t ui_safety_s6a_cause_line(bool run_faulted, unsigned guard, char *out, size_t cap);
 
 #ifdef __cplusplus
 }

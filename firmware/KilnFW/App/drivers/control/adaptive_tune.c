@@ -652,15 +652,17 @@ void adaptive_tune_run_end(const profile_firing_run_record_t *rec, bool clean)
     // A 1.5 KB status struct is heap, not executor-task stack. Unreadable (no memory) = not excluded.
     bool run_stretch_excluded = false;
     float run_stretch_s = 0.0f;
+    bool run_finish_short_only = false; /* excluded because the run finished short, not because it was stretched: the logged reason says which */
     if (clean) {
         profile_exec_status_t *est = (profile_exec_status_t *)persist_scratch_alloc(sizeof(*est));
         if (est) {
             profile_executor_get_status(est);
             // ramp_stretch_total_s is the sum of ramp-lock stretch and arrival-gate wait (status.c).
             run_stretch_s = est->ramp_stretch_total_s;
-            bool finish_short = est->finish_short;
+            bool finish_short = (est->finish_short & PE_FS_RUN) != 0u; /* the internal run flag, also when the user is told nothing */
             free(est);
             run_stretch_excluded = adaptive_tune_run_stretch_excluded(run_stretch_s, rec->duration_s) || finish_short;
+            run_finish_short_only = finish_short && !adaptive_tune_run_stretch_excluded(run_stretch_s, rec->duration_s);
         }
     }
     adaptive_tune_zone_plan_t *zone_plans;
@@ -708,9 +710,13 @@ void adaptive_tune_run_end(const profile_firing_run_record_t *rec, bool clean)
         } else if (!clean) {
             skip_reason = "run was faulted or stopped early -- not used as training data";
         } else if (run_stretch_excluded) {
-            snprintf(excluded_reason_buf, sizeof(excluded_reason_buf),
-                     "run stretched %.0f s (>%.0f%% of planned) -- not used as training data", (double)run_stretch_s,
-                     (double)(ADAPTIVE_TUNE_STRETCH_EXCLUDE_FRAC * 100.0f));
+            if (run_finish_short_only) {
+                snprintf(excluded_reason_buf, sizeof(excluded_reason_buf), "run finished short of its target (finish-short flag) -- not used as training data");
+            } else {
+                snprintf(excluded_reason_buf, sizeof(excluded_reason_buf),
+                         "run stretched %.0f s (>%.0f%% of planned) -- not used as training data", (double)run_stretch_s,
+                         (double)(ADAPTIVE_TUNE_STRETCH_EXCLUDE_FRAC * 100.0f));
+            }
             skip_reason = excluded_reason_buf;
         } else {
             uint32_t total = zr->stats.sample_count + zr->stats.excluded_sample_count;

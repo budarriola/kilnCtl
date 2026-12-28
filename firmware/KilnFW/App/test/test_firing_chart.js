@@ -190,7 +190,7 @@ function loadZoneSampler() {
   const st = {
     state: 'running',
     zone_mask: 0x07, // zones 0,1,2
-    total_elapsed_s: 42,
+    elapsed_s: 42,
     zones: [
       { zone: 0, duty: 0.55 },
       { zone: 1, duty: 0.10 },
@@ -237,7 +237,7 @@ function loadZoneSampler() {
   const st = {
     state: 'running',
     zone_mask: 0x07, // zones 0,1,2 -- 3 zones
-    total_elapsed_s: 10,
+    elapsed_s: 10,
     zones: [ // only zone 0 and 1 report this tick
       { zone: 0, duty: 0.90 },
       { zone: 1, duty: 0.30 },
@@ -259,7 +259,7 @@ function loadZoneSampler() {
     thermo_ready: true,
     channels: [{ channel: 1, valid: true, spi_failed: false, temp_c: 100 + t }],
   });
-  const stAt = (t) => ({ state: 'running', zone_mask: 0x03, total_elapsed_s: t, zones: [{ zone: 0, duty: 0.1 }] });
+  const stAt = (t) => ({ state: 'running', zone_mask: 0x03, elapsed_s: t, zones: [{ zone: 0, duty: 0.1 }] });
   ctx.sampleFiringZoneTemps(mk(0), stAt(0));
   ctx.sampleFiringZoneTemps(mk(1), stAt(1)); // 1s later, inside the 5s gate
   assert(ctx.firingZoneSeries[1].length === 1, 'a sample inside the decimation window is dropped');
@@ -278,7 +278,7 @@ function loadZoneSampler() {
   // this file's mask tests now cover went uncaught.
   ctx.sampleFiringZoneTemps(
     { thermo_ready: true, channels: [{ channel: 1, valid: true, spi_failed: false, temp_c: 50 }] },
-    { state: 'idle', zone_mask: 0x00, total_elapsed_s: 5, zones: [] }
+    { state: 'idle', zone_mask: 0x00, elapsed_s: 5, zones: [] }
   );
   assert(Object.keys(ctx.firingZoneSeries).length === 0, 'no state, no run: nothing is collected');
 })();

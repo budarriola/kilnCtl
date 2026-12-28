@@ -261,6 +261,14 @@ void safety_ceiling_sync_set_expected_pico_fields_source(safety_ceiling_expected
  * acting on, rather than recomputing it from scratch a second way. */
 bool safety_ceiling_sync_is_diverged(char *reason_out, size_t reason_cap);
 
+/* L14: bracket a zones save, a backup restore or a kiln configuration swap that changes the ceilings in two steps (guard_raise before the commit, apply_lower after it). While bracketed the
+ * ESP/Pico ceiling mismatch is not reported as a divergence (no alarm, nothing latched or cleared), but heat is still forced off while the two ceilings differ, as during a restore
+ * (owner decision 2026-09-28). Every begin needs an end on every path; a begin that is never ended is ignored after 30 s. Safe to nest. */
+void safety_ceiling_sync_save_begin(void);
+void safety_ceiling_sync_save_end(void);
+/* True while a bracket is open (and younger than 30 s). For tests and diagnostics. */
+bool safety_ceiling_sync_save_in_progress(void);
+
 /* 2026-09-15 review (review_divergence_check_561efa3b_2026-09-15.md, HIGH 2):
  * interim scope choice, stated explicitly -- heat-off enforcement above stays
  * scoped to abs_max_temp_c only (kiln_cfg_store_apply() does not yet push the

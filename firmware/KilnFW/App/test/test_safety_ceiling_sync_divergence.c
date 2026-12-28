@@ -60,6 +60,7 @@
 #include <string.h>
 
 #include "test_common.h"
+#include "fake_time.h"
 
 int g_test_failures = 0;
 int g_test_count = 0;
@@ -796,6 +797,56 @@ static void test_tc_type_revert_divergence_detected(void)
 //    checks.
 // Restore BY HAND and force a full rebuild before trusting green again.
 // ---------------------------------------------------------------------
+// ---------------------------------------------------------------------
+// L14: a zones save is two ceiling steps (ESP config first, then the Pico). Between them the two
+// ceilings differ for a moment; that is not a divergence. Production call order: the save brackets
+// itself with save_begin/save_end, the enforcement tick runs in between.
+// ---------------------------------------------------------------------
+static void test_no_false_divergence_while_a_save_is_in_progress(void)
+{
+    TEST_SECTION("L14: no divergence alarm and no heat-off while a zones save is in progress; "
+                 "it resumes after the save ends, and a lost end expires after 30 s");
+    test_reset_all();
+    fake_time_reset_all();
+    safety_ceiling_sync_set_disable_heat_hooks(fake_all_relays_off, fake_halt_run);
+
+    // The ESP half of a lowering save has landed; the Pico still holds the old, wider ceiling.
+    s_zone_max_temp_c[0] = 80.0f;
+    fake_pico_ceiling_set(100.0f);
+
+    safety_ceiling_sync_save_begin();
+    safety_ceiling_sync_reconcile_on_link_up(FAKE_LINK);
+    TEST_CHECK(!safety_ceiling_sync_is_diverged(NULL, 0), "no divergence latched between save begin and end");
+    TEST_CHECK(s_relays_off_calls == 1 && s_halt_run_calls == 1,
+               "heat is held off while the two ceilings differ mid-save (a relay switched on by hand must not stay on)");
+    fake_time_advance_ms(10000);
+    safety_ceiling_sync_reconcile_on_link_up(FAKE_LINK);
+    TEST_CHECK(!safety_ceiling_sync_is_diverged(NULL, 0), "still no alarm 10 s into the save");
+
+    // The save ends with the mismatch still there (the Pico write failed): the check judges it now.
+    safety_ceiling_sync_save_end();
+    safety_ceiling_sync_reconcile_on_link_up(FAKE_LINK);
+    TEST_CHECK(safety_ceiling_sync_is_diverged(NULL, 0), "a real mismatch after the save ends is latched");
+    TEST_CHECK(s_relays_off_calls >= 1 && s_halt_run_calls >= 1, "heat-off fires for a real mismatch after the save");
+
+    // A begin whose end is lost must not switch the check off for good.
+    test_reset_all();
+    fake_time_reset_all();
+    safety_ceiling_sync_set_disable_heat_hooks(fake_all_relays_off, fake_halt_run);
+    /* the latch from the part above must be gone, or the check below proves nothing: agree, tick, and require it clear */
+    s_zone_max_temp_c[0] = 80.0f;
+    fake_pico_ceiling_set(80.0f);
+    safety_ceiling_sync_reconcile_on_link_up(FAKE_LINK);
+    TEST_CHECK(!safety_ceiling_sync_is_diverged(NULL, 0), "setup: the latch is clear before the lost-end case");
+    s_zone_max_temp_c[0] = 80.0f;
+    fake_pico_ceiling_set(100.0f);
+    safety_ceiling_sync_save_begin();
+    fake_time_advance_ms(31000);
+    safety_ceiling_sync_reconcile_on_link_up(FAKE_LINK);
+    TEST_CHECK(safety_ceiling_sync_is_diverged(NULL, 0), "a save that never ended stops shielding the check after 30 s");
+    safety_ceiling_sync_save_end();
+}
+
 static void test_divergence_during_backup_restore(void)
 {
     TEST_SECTION("2026-09-28: while a backup restore is in flight, heat-off still fires on a ceiling "
@@ -946,6 +997,7 @@ int main(void)
     test_tc_type_revert_divergence_detected();
     test_stale_cache_does_not_hide_a_revert();
     test_divergence_during_backup_restore();
+    test_no_false_divergence_while_a_save_is_in_progress();
     test_reconcile_nonblocking_skips_write_while_writer_guard_held();
 
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);

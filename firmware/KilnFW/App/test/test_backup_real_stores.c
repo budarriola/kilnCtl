@@ -603,6 +603,34 @@ static void enter_scratch_dir(char *dir, size_t cap)
     if (_chdir(dir) != 0) { printf("cannot enter %s\n", dir); exit(9); }
 }
 
+/* The dump line of a kiln configuration: 1 = it is the active one, 0 = it is not, -1 = no such configuration. */
+static int row_active(const char *txt, const char *name)
+{
+    char key[80];
+    snprintf(key, sizeof(key), "kiln_cfg \"%s\" hash=", name);
+    const char *p = txt != NULL ? strstr(txt, key) : NULL;
+    if (p == NULL) return -1;
+    const char *a = strstr(p, "active=");
+    return a != NULL ? (a[7] == '1') : -1;
+}
+static int count_active(const char *txt)
+{
+    int n = 0;
+    for (const char *p = txt; p != NULL && (p = strstr(p, "active=1")) != NULL; p++) n++;
+    return n;
+}
+/* A copy of the file with every `from` replaced by `to`. */
+static char *replace_all_text(const char *src, const char *from, const char *to)
+{
+    size_t fl = strlen(from), tl = strlen(to), cnt = 0;
+    for (const char *p = src; (p = strstr(p, from)) != NULL; p += fl) cnt++;
+    char *out = (char *)malloc(strlen(src) + cnt * (tl > fl ? tl - fl : 0) + 1), *o = out;
+    const char *p = src, *q;
+    while ((q = strstr(p, from)) != NULL) { memcpy(o, p, (size_t)(q - p)); o += q - p; memcpy(o, to, tl); o += tl; p = q + fl; }
+    strcpy(o, p);
+    return out;
+}
+
 static int self_test(const char *self_arg)
 {
     char self[400];
@@ -616,8 +644,14 @@ static int self_test(const char *self_arg)
         TEST_CHECK(run(self, "fill rt_a %d rt_1.json rt_1.txt", seed) == 0, "fill and export");
         TEST_CHECK(run(self, "import rt_b rt_1.json rt_2.json rt_2.txt") == 0, "a new board restores the file");
         TEST_CHECK(compare_text("restored", "rt_1.txt", "rt_2.txt", k_skip) == 0, "every stored value is back after the restore");
+        {
+            size_t n2;
+            const char *t2 = read_file("rt_2.txt", &n2);
+            TEST_CHECK(row_active(t2, "Kiln B") == 1 && count_active(t2) == 1, "a new board: the configuration the backup had active is active after the restore, and only it");
+        }
         TEST_CHECK(run(self, "dump rt_b rt_3.json rt_3.txt") == 0, "reboot");
-        TEST_CHECK(compare_text("after reboot", "rt_2.txt", "rt_3.txt", NULL) == 0, "every restored value is still there after a reboot");
+        TEST_CHECK(compare_text("after reboot", "rt_2.txt", "rt_3.txt", k_skip) == 0, "every restored value is still there after a reboot (the write counter and the retired mirror move once the active configuration is saved at boot)");
+        { size_t n3a; TEST_CHECK(row_active(read_file("rt_3.txt", &n3a), "Kiln B") == 1, "and it is still the active configuration after a reboot"); }
         size_t n1, n3;
         char *a = read_file("rt_1.json", &n1), *b = read_file("rt_3.json", &n3);
         size_t at = 0;
@@ -646,6 +680,11 @@ static int self_test(const char *self_arg)
         line = read_file("rt_u2.txt", &nu);
         if (line != NULL && (line = strstr(line, "kiln_cfg \"Kiln B\" hash=")) != NULL) snprintf(after, sizeof(after), "%.33s", line);
         TEST_CHECK(before[0] != 0 && strcmp(before, after) == 0, "the board's own configuration is not written over with the restored zones");
+        {
+            const char *u2 = read_file("rt_u2.txt", &nu);
+            TEST_CHECK(row_active(u2, "Kiln B (2)") == 1 && row_active(u2, "Kiln B") == 0 && count_active(u2) == 1, "a board that had another configuration active: the restored one is active now, the board's own is not");
+            TEST_CHECK(u2 != NULL && strstr(u2, "normal_current[0]=1 11.25") != NULL && strstr(u2, "cone_offset[0]=1.75 n=3") != NULL, "and the restored currents and cone offsets are there without selecting anything");
+        }
         TEST_CHECK(run(self, "apply rt_u \"Kiln B (2)\" rt_u3.txt") == 0, "the user selects the restored configuration");
         const char *u3 = read_file("rt_u3.txt", &nu);
         TEST_CHECK(u3 != NULL && strstr(u3, "normal_current[0]=1 11.25") != NULL && strstr(u3, "cone_offset[0]=1.75 n=3") != NULL, "the restored currents and cone offsets stay, as the answer of the restore promises");
@@ -655,6 +694,32 @@ static int self_test(const char *self_arg)
         TEST_CHECK(run(self, "fill rt_v 0 rt_v1.json rt_v1.txt") == 0 && run(self, "import rt_w rt_v1.json rt_w2.json rt_w2.txt") == 0 && run(self, "apply rt_w \"Kiln A\" rt_w3.txt") == 0, "a new board, restored, and the user selects the OTHER configuration first (nothing active)");
         const char *w3 = read_file("rt_w3.txt", &nu);
         TEST_CHECK(w3 != NULL && strstr(w3, "normal_current[0]=1") == NULL && strstr(w3, "cone_offset[0]=0 n=0") != NULL, "that is another kiln: cleared, although nothing was active");
+    }
+    /* Zones refused, and a file that names no active configuration: the board's own choice and its content must be as the rules say. */
+    {
+        size_t nf, nr;
+        (void)system("rmdir /s /q rt_a rt_u rt_x rt_y 2>nul");
+        TEST_CHECK(run(self, "fill rt_a 0 rt_1.json rt_1.txt") == 0 && run(self, "fill rt_u 3 rt_u1.json rt_u1.txt") == 0, "setup: the backup's board and a board with its own active configuration");
+        char *good = read_file("rt_1.json", &nf);
+        char *bad = replace_all_text(good, "\"zones\":[", "\"zones\":[{\"index\":99},");
+        write_file("rt_bad.json", bad, strlen(bad));
+        TEST_CHECK(run(self, "import rt_u rt_bad.json rt_x.json rt_x.txt") != 0, "a file whose zones are refused is refused");
+        const char *x = read_file("rt_x.txt", &nr);
+        const char *u1 = read_file("rt_u1.txt", &nr);
+        TEST_CHECK(row_active(x, "Kiln B") == row_active(u1, "Kiln B") && count_active(x) == count_active(u1), "zones refused: the board's active configuration is unchanged");
+        char hb[80] = "", ha[80] = "";
+        const char *l = strstr(u1, "kiln_cfg \"Kiln B\" hash="); if (l) snprintf(hb, sizeof(hb), "%.33s", l);
+        l = strstr(x, "kiln_cfg \"Kiln B\" hash="); if (l) snprintf(ha, sizeof(ha), "%.33s", l);
+        TEST_CHECK(hb[0] != 0 && strcmp(hb, ha) == 0, "zones refused: and its content is unchanged");
+        char *noact = replace_all_text(good, "\"is_active\":true", "\"is_active\":false");
+        write_file("rt_noact.json", noact, strlen(noact));
+        TEST_CHECK(run(self, "import rt_u rt_noact.json rt_y.json rt_y.txt") == 0, "a file with no active configuration restores");
+        const char *y = read_file("rt_y.txt", &nr);
+        TEST_CHECK(count_active(y) == 0, "a file that names no active configuration: none is active afterwards");
+        l = strstr(y, "kiln_cfg \"Kiln B\" hash="); ha[0] = 0; if (l) snprintf(ha, sizeof(ha), "%.33s", l);
+        TEST_CHECK(hb[0] != 0 && strcmp(hb, ha) == 0, "and the board's own configuration is not written over with the restored zones");
+        free(bad);
+        free(noact);
     }
     /* The backup of 5fed8ab5c (the firmware on the kiln), one zone, committed as a fixture: this version restores it onto a new board,
      * says what the file did not carry, and keeps what the old firmware wrote. Nothing in it is personal (the fill is synthetic). */

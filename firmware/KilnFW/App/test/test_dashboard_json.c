@@ -1987,6 +1987,17 @@ static void test_exec_whole_document_worst_case_fits_buffer(void)
             memset(&idle, 0, sizeof idle);
             (void)dashboard_json_format_exec_status(one, sizeof one, &idle, "idle", "null", 0, "null", false, NULL, &(profile_exec_weak_release_t){0}, NULL, false, NULL, 0, 0, 0, fake_cone_label, false, 0u, 0u, NULL, NAN);
             TEST_CHECK(strstr(one, "\"autotune_active\":false,") != NULL && json_looks_complete(one), "no autotune: autotune_active is false and the document is complete");
+            TEST_CHECK(strstr(one, "finish_short") == NULL, "no missed target: the key is absent");
+            idle.finish_short = true; idle.target_shortfall_c = 12.34f;
+            (void)dashboard_json_format_exec_status(one, sizeof one, &idle, "done", "null", 0, "null", false, NULL, &(profile_exec_weak_release_t){0}, NULL, false, NULL, 0, 0, 0, fake_cone_label, false, 0u, 0u, NULL, NAN);
+            TEST_CHECK(strstr(one, "\"finish_short\":true,\"target_shortfall_c\":12.3,") != NULL && json_looks_complete(one), "a missed target is in the status document");
+            TEST_CHECK(strstr(one, "finish_short_zones") == NULL, "all zones missed or not known: no zone key");
+            idle.finish_short = pe_fs_pack(true, false, 0x05u);
+            (void)dashboard_json_format_exec_status(one, sizeof one, &idle, "done", "null", 0, "null", false, NULL, &(profile_exec_weak_release_t){0}, NULL, false, NULL, 0, 0, 0, fake_cone_label, false, 0u, 0u, NULL, NAN);
+            TEST_CHECK(strstr(one, "\"finish_short\":true,\"target_shortfall_c\":12.3,\"finish_short_zones\":5,") != NULL && json_looks_complete(one), "only some zones missed: they are named by mask");
+            idle.finish_short = pe_fs_pack(true, true, 0x01u);
+            (void)dashboard_json_format_exec_status(one, sizeof one, &idle, "done", "null", 0, "null", false, NULL, &(profile_exec_weak_release_t){0}, NULL, false, NULL, 0, 0, 0, fake_cone_label, false, 0u, 0u, NULL, NAN);
+            TEST_CHECK(strstr(one, "finish_short") == NULL && json_looks_complete(one), "the run flag is set but the planned heat work was reached: nothing is told");
         }
         { /* the page reads st.witness.hold_clock: the key must sit INSIDE the witness object of the whole document, once, before its zones[] */
             const char *pw = strstr(json, "\"witness\":{");

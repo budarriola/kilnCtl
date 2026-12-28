@@ -366,7 +366,7 @@ void ui_page_profile_builder_review_prepare(void)
         if (zname) {
             snprintf(piece, sizeof(piece), "%s%s", zlen ? ", " : "", zname);
         } else {
-            snprintf(piece, sizeof(piece), "%sZone %u", zlen ? ", " : "", (unsigned)zi);
+            snprintf(piece, sizeof(piece), "%sZone %u", zlen ? ", " : "", (unsigned)zi + 1u);
         }
         size_t piece_len = strlen(piece);
         if (zlen + piece_len < sizeof(zones_buf)) {

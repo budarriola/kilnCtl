@@ -1136,6 +1136,32 @@ static void test_c6_stretched_run_not_training_data(void)
     TEST_CHECK(adaptive_tune_zones[1].has_applied, "a lightly stretched run still trains");
 }
 
+// W-E: learning reads the RUN bit, not the "told" bit. A run that ended short but was told nothing (PE_FS_RUN | PE_FS_QUIET) is still left out of the
+// tuning; MUST GO RED if adaptive_tune_run_end() reads the told flag in place of PE_FS_RUN.
+static void test_finish_short_quiet_run_is_still_not_training_data(void)
+{
+    reset_module_state();
+    adaptive_tune_zones[1].enabled = true;
+    s_fake_zone_cfg[1].k_dc = 10.0f;
+    c6_feed_true_gain_15(1);
+    profile_firing_run_record_t rec = make_clean_record(34, 1, 900);
+    rec.duration_s = 4000;
+    s_fake_exec_finish_short = (uint8_t)(PE_FS_RUN | PE_FS_QUIET); /* ended short, the user is told nothing */
+    adaptive_tune_run_end(&rec, true);
+    TEST_CHECK(!adaptive_tune_zones[1].has_applied, "W-E: a run that ended short and was told nothing still does not train");
+    TEST_CHECK_NEAR(s_fake_zone_cfg[1].k_dc, 10.0f, 1e-6, "W-E: K_dc untouched");
+
+    reset_module_state();
+    adaptive_tune_zones[1].enabled = true;
+    s_fake_zone_cfg[1].k_dc = 10.0f;
+    c6_feed_true_gain_15(1);
+    rec = make_clean_record(35, 1, 900);
+    rec.duration_s = 4000;
+    s_fake_exec_finish_short = 0u;
+    adaptive_tune_run_end(&rec, true);
+    TEST_CHECK(adaptive_tune_zones[1].has_applied, "W-E: the same run without the flag trains (the test is not vacuous)");
+}
+
 static bool c6_marker_set(void)
 {
     hal_kv_handle_t h;

@@ -642,6 +642,10 @@ bool zones_config_get_load_fault(zones_cfg_load_fault_t *out);
  * config (review 11 LOW-3), and when a legacy copy is adopted after the latch. */
 void zones_config_load_fault_clear(void);
 
+/* L13: a zones config that a batch import (backup restore) validated and committed to RAM and flash is the board's config: mark it valid and drop the "storage was
+ * reset / failed to load" latch, as zones_post_handler() does for a page save. Without it Readiness keeps "storage was reset ... restore a backup" until a restart. */
+void zones_config_note_batch_committed(void);
+
 /* M13 ("every fault says what was detected and what to do", ROADMAP.md,
  * standing rule): the single-migration-step hazard fix (2026-09-16,
  * zones_config_persist_migrated_blob_verified() in zones_config_store.c)

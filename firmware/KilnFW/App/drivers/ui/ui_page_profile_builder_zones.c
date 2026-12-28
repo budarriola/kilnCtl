@@ -180,7 +180,7 @@ static void render_zone_chips(void)
         if (zones_config_get_name(zi, name, sizeof(name)) && name[0]) {
             snprintf(buf, sizeof(buf), "%s", name);
         } else {
-            snprintf(buf, sizeof(buf), "Zone %u", (unsigned)zi);
+            snprintf(buf, sizeof(buf), "Zone %u", (unsigned)zi + 1u);
         }
         lv_obj_t *label = lv_label_create(chip);
         lv_obj_set_style_text_color(label, UI_THEME_COLOR_TEXT_PRIMARY, 0);

@@ -434,6 +434,16 @@ static void firing_stats_build_record(profile_firing_run_record_t *rec)
     rec->profile_id = s_exec.profile_id;
     strncpy(rec->profile_name, s_exec.profile.name, sizeof(rec->profile_name) - 1);
     rec->run_started_unix_s = s_exec.run_started_unix_s;
+    if (rec->run_started_unix_s == 0u) {
+        /* L12: the run began before the clock was set. If the clock has arrived by now, count back from the ticks since the start: the run gets its date, and the
+         * profile's "last run" shows it. (The run key keeps the start-time value: s_exec.run_started_unix_s itself is not touched.) */
+        const uint32_t utc = exec_utc_now_or_zero();
+        if (utc != 0u) {
+            const uint32_t since_ms = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS) - s_exec.run_start_tick_ms;
+            const uint32_t since_s = since_ms / 1000u;
+            rec->run_started_unix_s = utc > since_s ? utc - since_s : utc;
+        }
+    }
     rec->duration_s = s_exec.total_elapsed_s;
     rec->zone_mask = s_exec.profile.zone_mask;
 
@@ -767,6 +777,20 @@ static bool caller_stack_is_external(void)
     return !hal_kv_write_safe_here();
 }
 
+uint32_t firing_stats_newest_dated_start(const profile_firing_history_blob_t *blob)
+{
+    if (blob == NULL) {
+        return 0u;
+    }
+    const uint8_t n = blob->count < PROFILE_EXECUTOR_FIRING_HISTORY_DEPTH ? blob->count : PROFILE_EXECUTOR_FIRING_HISTORY_DEPTH;
+    for (uint8_t i = 0; i < n; i++) {
+        if (blob->runs[i].run_started_unix_s != 0u) {
+            return blob->runs[i].run_started_unix_s; /* runs[0] is the newest */
+        }
+    }
+    return 0u;
+}
+
 static void firing_stats_persist_impl(const profile_firing_run_record_t *rec)
 {
     if (caller_stack_is_external()) {
@@ -853,7 +877,7 @@ static void firing_stats_persist_impl(const profile_firing_run_record_t *rec)
     // so this run is now genuinely the newest one on disk -- update the
     // last-run cache to match. See this file's "last-run-started RAM cache"
     // section above.
-    firing_stats_cache_store(rec->profile_id, rec->run_started_unix_s);
+    firing_stats_cache_store(rec->profile_id, firing_stats_newest_dated_start(blob)); /* L12: an undated newest run keeps the last date */
     free(blob);
     /* WP10: keep the run's cone-check summary beside the history entry (separate versioned file; a failure
      * here only loses the summary, never the history, and we are already on the flash worker). */
@@ -1056,6 +1080,6 @@ void capture_run_snapshot(run_snapshot_buf_t *b)
     b->snap.target_shortfall_c = s_exec.target_shortfall_c;
     b->snap.weak_mask = s_exec.wzr.rel_mask;
     b->snap.weak_reason = (uint8_t)s_exec.wzr.reason;
-    b->snap.finish_short = s_exec.finish_short_run;
+    b->snap.finish_short = s_exec.finish_short_run && !s_exec.finish_short_quiet; /* the record feeds the notice after a reboot: nothing is told for a firing that reached its heat work */
     if (s_exec.wzr.reason == WZR_PLATEAU_END || s_exec.wzr.reason == WZR_TCLOST_END) b->snap.weak_mask = s_exec.wzr.last_mask; /* FSNOTICE-REBOOT: as profile_executor_get_weak_release(): a plateau end's mask is the zones whose elements are to be checked, so the line after a reboot says "all elements" when the live one did */
 }

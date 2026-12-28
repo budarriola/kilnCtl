@@ -31,11 +31,9 @@ docs/LIVE_PROFILE_EDIT.md section 10. Mirrored here, not re-derived:
   POST /api/profile/live  (form body -- same field set profiles_parse_profile_fields()
        accepts for POST /api/profile, MINUS `id`: the live route always
        targets the implicit working slot. Note this form NEVER sends
-       rule%u_* fields -- profiles_parse_profile_fields() treats their
-       absence as on_off_rule_count=0, so a live edit unconditionally
-       erases any ON_OFF zone rules on the working copy. This is
-       pre-existing firmware/page behaviour, not something this client
-       introduces or can route around.)
+       rule%u_* fields: the board then keeps the on/off rules of the working
+       copy, and answers 409 when the profile has rules and the edit adds,
+       removes or moves steps, because a rule names its step by number.)
        name, zone_mask, seg_count, then per segment 0..seg_count-1:
        seg%u_kind (optional, default 0 = zone ramp/dwell) and either
        seg%u_target/seg%u_ramp/seg%u_dwell or

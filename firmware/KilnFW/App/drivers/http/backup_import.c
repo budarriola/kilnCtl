@@ -434,9 +434,9 @@ typedef enum {
     KILN_CFG_RESTORE_MIRROR = 1,
 } kiln_cfg_restore_mode_t;
 
-/* 144, not 128: WP9's dry-run line "update_repo <old> -> <new>" is at most
+/* 256 (L13); it was 144, not 128: WP9's dry-run line "update_repo <old> -> <new>" is at most
  * 12 + 62 + 4 + 62 = 140 characters. */
-#define KILN_CFG_PLAN_LINE_MAX 208
+#define KILN_CFG_PLAN_LINE_MAX 256 /* the "was the active kiln config" plan line is about 190 characters plus the name */
 /* 64 (was 32): worst case about 58 lines: 30 kiln_configs lines (3 per slot, MIRROR) plus topology, update_repo,
  * relay_cycles, prefs and aux lines (~8), up to 8 live zone warnings, one skipped-slot warning and up to 10
  * per-slot warnings (asserted below). A line still past the cap is counted
@@ -797,6 +797,9 @@ static void backup_restore_note_kept(size_t ord, const char *name, uint8_t kind)
 static uint8_t s_restore_warn_zone_mask;
 _Static_assert(KILN_CFG_PLAN_ZONE_WARN_MAX <= 8 * sizeof(s_restore_warn_zone_mask), "zone-warning mask too narrow: widen it (and the cast in the pass-1 zone loop) before raising the bound");
 static uint8_t s_restore_warn_slots_skipped;
+/* L13: the slot a backup marked active (KILN_CFG_NO_ACTIVE_ID = none), set by the kiln_configs commit and applied by backup_import_apply() once the zones of the same backup have landed. */
+static int32_t s_restore_active_id = KILN_CFG_NO_ACTIVE_ID;
+static bool s_restore_zones_committed; /* L13: this restore wrote live zones (not just kiln configs, profiles or nothing) */
 /* F2: bit0 max_simultaneous_relays, bit1 continue_on_zone_trip, bit2 pc_link_abort_silence_ms were NOT in the backup. */
 static uint8_t s_restore_missing_policy;
 /* Per zone index z (zc->index), bit (z * SRC_GROUP_COUNT + group): that tuning-group link pointed at a closed slot
@@ -891,6 +894,7 @@ static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t
     kiln_cfg_summary_t board[KILN_CFG_MAX_COUNT];
     uint8_t board_n = kiln_cfg_store_list(board, KILN_CFG_MAX_COUNT);
     bool board_matched[KILN_CFG_MAX_COUNT] = {0};
+    int32_t active_candidate = KILN_CFG_NO_ACTIVE_ID; /* L13: the slot the backup marked active, once it exists on this board */
     uint16_t board_schema[KILN_CFG_MAX_COUNT];
     uint32_t board_hash[KILN_CFG_MAX_COUNT];
     bool board_has_identity[KILN_CFG_MAX_COUNT];
@@ -944,8 +948,9 @@ static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t
             if (backup_names_equal_ci(board[idx_identity].name, f->name)) {
                 // Case 1: same identity, same name -- no-op.
                 if (f->is_active) {
+                    active_candidate = board[idx_identity].id;
                     kiln_cfg_plan_add(plan,
-                                     "\"%s\" was the active kiln config in the backup. Select it under Kiln configs to use it: the restored currents and cone offsets stay. Selecting a different kiln clears them.",
+                                     "\"%s\" was the active kiln config in the backup. It becomes active when the restore brings the zones, with the restored currents and cone offsets kept; selecting another kiln clears them.",
                                      board[idx_identity].name);
                 }
                 continue;
@@ -959,7 +964,7 @@ static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t
             kiln_cfg_plan_add(plan, "rename \"%s\" -> \"%s\"", board[idx_identity].name, action_name[i]);
             if (f->is_active) {
                 kiln_cfg_plan_add(plan,
-                                 "\"%s\" was the active kiln config in the backup. Select it under Kiln configs to use it: the restored currents and cone offsets stay. Selecting a different kiln clears them.",
+                                 "\"%s\" was the active kiln config in the backup. It becomes active when the restore brings the zones, with the restored currents and cone offsets kept; selecting another kiln clears them.",
                                  action_name[i]);
             }
             continue;
@@ -984,7 +989,7 @@ static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t
             board_matched[idx_name] = true;
             if (f->is_active) {
                 kiln_cfg_plan_add(plan,
-                                 "\"%s\" was the active kiln config in the backup. Select it under Kiln configs to use it: the restored currents and cone offsets stay. Selecting a different kiln clears them.",
+                                 "\"%s\" was the active kiln config in the backup. It becomes active when the restore brings the zones, with the restored currents and cone offsets kept; selecting another kiln clears them.",
                                  board[idx_name].name);
             }
             continue;
@@ -1004,7 +1009,7 @@ static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t
         // function's `action_name`/mapped-active comment above.
         if (f->is_active) {
             kiln_cfg_plan_add(plan,
-                             "\"%s\" was the active kiln config in the backup. Select it under Kiln configs to use it: the restored currents and cone offsets stay. Selecting a different kiln clears them.",
+                             "\"%s\" was the active kiln config in the backup. It becomes active when the restore brings the zones, with the restored currents and cone offsets kept; selecting another kiln clears them.",
                              action_name[i]);
         }
     }
@@ -1111,6 +1116,9 @@ static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t
             if (wrote_out) {
                 *wrote_out = true;
             }
+            if (files[i].is_active) {
+                active_candidate = action_board_id[i];
+            }
         }
     }
     for (size_t i = 0; i < file_n; i++) {
@@ -1125,6 +1133,9 @@ static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t
             }
             if (wrote_out) {
                 *wrote_out = true;
+            }
+            if (files[i].is_active) {
+                active_candidate = new_id;
             }
         }
     }
@@ -1152,6 +1163,7 @@ static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t
             }
         }
     }
+    s_restore_active_id = active_candidate;
     return true;
 }
 
@@ -1330,10 +1342,11 @@ static BACKUP_IMPORT_NOINLINE void backup_import_plan_add_warnings(kiln_cfg_plan
             if (backup_import_plan_line_class(plan->lines[j - 1]) <= backup_import_plan_line_class(plan->lines[j])) {
                 break;
             }
-            char tmp[KILN_CFG_PLAN_LINE_MAX];
-            memcpy(tmp, plan->lines[j - 1], sizeof(tmp));
-            memcpy(plan->lines[j - 1], plan->lines[j], sizeof(tmp));
-            memcpy(plan->lines[j], tmp, sizeof(tmp));
+            for (size_t b = 0; b < KILN_CFG_PLAN_LINE_MAX; b++) { /* swap in place: no line-sized temporary on the async job's stack */
+                char t = plan->lines[j - 1][b];
+                plan->lines[j - 1][b] = plan->lines[j][b];
+                plan->lines[j][b] = t;
+            }
         }
     }
 }
@@ -3976,7 +3989,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         /* The live zones are now the backup's, no longer those of the configuration this board had active: with it still active,
          * the save below would autosave them over that slot, and selecting the restored configuration would count as a change
          * of kiln and clear the restored measured currents and cone offsets. */
-        if (kiln_cfg_store_get_active_id() != KILN_CFG_NO_ACTIVE_ID &&
+        if (zone_candidate_count > 0 && kiln_cfg_store_get_active_id() != KILN_CFG_NO_ACTIVE_ID &&
             !kiln_cfg_store_set_active_id_raw(KILN_CFG_NO_ACTIVE_ID, NULL, 0)) {
             ESP_LOGW(BACKUP_TAG, "backup import: clearing the active kiln config was not saved (cleared in RAM)");
         }
@@ -4011,6 +4024,10 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
     }
     /* From here on the zones are persisted: a failure below is a partial write and must NOT put the
      * phase-1 aux disables back (the caller keys that off zones_landed_out). */
+    if (zone_candidate_count > 0) { /* a file with only a thermocouple count has no zones: it must not mark the zones configuration valid */
+        s_restore_zones_committed = true;
+        zones_config_note_batch_committed(); /* L13: the restored zones are the board's config: no "storage was reset" notice after this */
+    }
     *zones_landed_out = true;
 
     /* ---- Commit order: kiln_configs, aux phase 1 (disables), zones, update_repo, aux phase 2 (enables),
@@ -5371,6 +5388,23 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_parse_only(const char *body, co
     return ok;
 }
 
+/* L13 + backup package ruling: the restore first marks no configuration active (before the zones are saved, so the board's own configuration is not written over). When
+ * the zones of the backup landed and the file named an active configuration that is now on the board, that one is marked active here, on a new board and on a board that
+ * had another one active; marking does not clear the restored measured currents and cone offsets (only selecting another kiln does). If that fails, none is active, and the
+ * answer says so. NOINLINE so its reason buffer sits beside, not under, the deep apply chain (http_async_job stack). */
+static BACKUP_IMPORT_NOINLINE void backup_import_mark_restored_active(bool zones_landed, kiln_cfg_plan_t *plan)
+{
+    if (zones_landed && s_restore_active_id != KILN_CFG_NO_ACTIVE_ID) {
+        char act_reason[64];
+        act_reason[0] = '\0';
+        if (!kiln_cfg_store_set_active_id_raw(s_restore_active_id, act_reason, sizeof(act_reason))) {
+            ESP_LOGW(BACKUP_TAG, "backup import: could not mark the restored kiln config active: %s", act_reason);
+            (void)kiln_cfg_store_set_active_id_raw(KILN_CFG_NO_ACTIVE_ID, NULL, 0); /* never leave the board's previous choice active over restored zones */
+            kiln_cfg_plan_add(plan, "WARNING: the restored kiln config could not be made the active one, so none is active. Select it under Kiln configs; the restored currents and cone offsets stay until you select another kiln");
+        }
+    }
+}
+
 /* Wrapper: heap-allocates the two big candidate arrays (PSRAM preferred, see
  * this file's header comment above profile_candidate_t) and hands them to
  * backup_import_apply_two_pass(), which is otherwise byte-for-byte the
@@ -5467,6 +5501,8 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_apply_body(const char *body, co
     // handler replied 400 "nothing changed" while items 1..N-1 were already
     // persisted -- propagate it here exactly like every other partial-write
     // path in this function does.
+    s_restore_zones_committed = false;
+    s_restore_active_id = KILN_CFG_NO_ACTIVE_ID; /* L13: a stale pick of an earlier restore must never carry over */
     bool kiln_configs_wrote = false;
     if (!backup_import_kiln_configs(body, mode, true, ack_delete_count, ack_no_safety_processor, plan,
                                     &kiln_configs_wrote, err_msg, err_cap)) {
@@ -5524,6 +5560,7 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_apply_body(const char *body, co
     }
 
     bool zones_landed = false;
+    safety_ceiling_sync_save_begin(); /* L14: the restore raises, commits and lowers the ceilings in steps; no false divergence alarm in between */
     bool ok = backup_import_apply_two_pass(body, err_msg, err_cap, candidates, zone_candidates,
                                          timing_profile_candidates, &zones_landed, &aux_wrote, false,
                                          resolved_topo);
@@ -5549,6 +5586,7 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_apply_body(const char *body, co
      * same as the POST handler: a failure is logged, never this request's
      * own failure. */
     backup_import_track_ceiling_lower();
+    safety_ceiling_sync_save_end();
     if (!ok && !zones_landed) {
         backup_import_aux_outputs_revert_phase1(); // zones not persisted: put the phase-1 aux disables back
     }
@@ -5564,6 +5602,7 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_apply_body(const char *body, co
         *partial_write_out = true;
         return false;
     }
+    backup_import_mark_restored_active(zones_landed && s_restore_zones_committed, plan); /* L13 */
     return true;
 }
 

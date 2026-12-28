@@ -1469,7 +1469,7 @@ bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
     if (state_is_running(s_at.state)) {
         xSemaphoreGive(s_at.lock);
-        if (err_msg) snprintf(err_msg, err_cap, "autotune already running on zone %u", s_at.zone_index);
+        if (err_msg) snprintf(err_msg, err_cap, "autotune already running on zone %u", (unsigned)s_at.zone_index + 1u);
         return false;
     }
 
@@ -1487,7 +1487,7 @@ bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap
         uint8_t held_zone = s_at.external_write_reserved_zone;
         xSemaphoreGive(s_at.lock);
         if (err_msg) {
-            snprintf(err_msg, err_cap, "a gain write is in progress on zone %u", (unsigned)held_zone);
+            snprintf(err_msg, err_cap, "a gain write is in progress on zone %u", (unsigned)held_zone + 1u);
         }
         return false;
     }
@@ -1519,7 +1519,7 @@ bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap
         if (err_msg) {
             snprintf(err_msg, err_cap, "a profile is running on zone %u -- autotune cannot run on it at "
                                        "the same time",
-                     zone_index);
+                     (unsigned)zone_index + 1u);
         }
         return false;
     }
@@ -2013,7 +2013,7 @@ bool autotune_engine_run_to_target(uint8_t zone_index, float target_c, autotune_
                 snprintf(err_msg, err_cap,
                          "zone %u has no max_temp_c configured -- cannot derive a default target, specify "
                          "one explicitly",
-                         zone_index);
+                         (unsigned)zone_index + 1u);
             }
             return false;
         }

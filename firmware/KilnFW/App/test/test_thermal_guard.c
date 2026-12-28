@@ -97,6 +97,7 @@ static void g4tail_tests(void)
     int trip = g4t_run(&s, 60.0f, 1.2f / 60.0f, tail_rate, 20.0f, 360);
     TEST_CHECK(trip == 120 && s.reason == THERMAL_GUARD_TRIP_DRIFT && strstr(s.detail, "rose again"),
                "coolend: rising 1.2 C per window trips at the end of the SECOND rising window (tick 120) with the 'rose again' text");
+    TEST_CHECK(strlen(s.detail) <= 87, "L3: the 'rose again' text fits behind a 'zone N: ' lead-in inside the 96 B fault text");
     {   /* one rising window then flat, then rising again after a passing window: never two in a row */
         thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .runaway_margin_c = 1e9f, .runaway_rate_c_per_min = 1e9f};
         thermal_guard_reset(&s);
@@ -128,6 +129,7 @@ static void g4tail_tests(void)
         float r163 = thermal_guard_natural_cool_rate(163.0f, 20.0f, 0.0f), r165 = thermal_guard_natural_cool_rate(165.0f, 20.0f, 0.0f);
         TEST_CHECK(g4t_run(&s, 163.0f, 0.0f, r163, 20.0f, 180) < 0 && s.cool_tail, "coolend: no model, flat at 163 C (below the switch point): passes");
         TEST_CHECK(g4t_run(&s, 165.0f, 0.0f, r165, 20.0f, 180) == 60 && !s.cool_tail && strstr(s.detail, "not falling"), "coolend: no model, flat at 165 C (above): trips at tick 60 exactly as on dev");
+        TEST_CHECK(strlen(s.detail) <= 87, "L3: the 'not falling' text fits behind a 'zone N: ' lead-in inside the 96 B fault text");
     }
     /* with a stored model (tau 14600 s) the switch point is T - Ta = tau/300 = 48.7 C */
     {
@@ -5577,6 +5579,29 @@ void run_test_thermal_guard(void)
             TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_MAX_TEMP,
                        "monitor-only zone: guard 5 over-temperature still trips");
         }
+    }
+
+    /* L4: the cross-zone trip text counts zones from 1 like every other text a user reads: the peer at
+     * index 1 is "zone 2"; the text never says "zone 0". Production order: reset, ticks. */
+    {
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f,
+                                   .cross_zone_max_delta_c = 10.0f, .cross_zone_period_s = 30.0f};
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.measurement_c = 20.0f;
+        float peers[2] = {20.0f, 200.0f};
+        bool peer_ok[2] = {true, true};
+        in.peer_c = peers;
+        in.peer_ok = peer_ok;
+        in.peer_count = 2;
+        in.peer_index_self = 0;
+        bool tripped = false;
+        for (int i = 0; i < 200 && !tripped; i++) tripped = thermal_guard_tick(&s, &cfg, &in);
+        TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_CROSS_ZONE, "L4: a 180 C cross-zone difference trips guard 8");
+        TEST_CHECK(strstr(s.detail, "zone 2's") != NULL && strstr(s.detail, "zone 1's") == NULL && strstr(s.detail, "zone 0") == NULL,
+                   "L4: the cross-zone text names the peer counted from 1 (zone 2 for index 1)");
+        TEST_CHECK(strlen(s.detail) <= 87, "L3: the cross-zone text leaves room for the 'zone N: ' lead-in in the 96 B fault text");
     }
 
     /* Guard 8/cross-zone: an on/off zone excluded from BOTH sides -- as the

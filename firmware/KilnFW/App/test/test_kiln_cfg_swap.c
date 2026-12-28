@@ -502,9 +502,16 @@ bool safety_ceiling_sync_check_target_vs_live(SafetyLinkClass *link, float new_t
     return !s_target_vs_live_refuse;
 }
 static int s_reconcile_call_count = 0;
+// L14: the bracket the swap puts around its two ceiling steps; each reconcile records whether it ran inside one.
+static int s_save_depth = 0, s_save_begin_count = 0;
+static bool s_reconcile_in_save[16];
+void safety_ceiling_sync_save_begin(void) { s_save_depth++; s_save_begin_count++; }
+void safety_ceiling_sync_save_end(void) { if (s_save_depth > 0) s_save_depth--; }
+bool safety_ceiling_sync_save_in_progress(void) { return s_save_depth > 0; }
 void safety_ceiling_sync_reconcile_on_link_up(SafetyLinkClass *link)
 {
     (void)link;
+    if (s_reconcile_call_count < 16) s_reconcile_in_save[s_reconcile_call_count] = s_save_depth > 0;
     s_reconcile_call_count++;
 }
 static bool s_diverged = false;
@@ -654,6 +661,7 @@ static void fake_fill_rollback(kiln_cfg_swap_pending_t *p, uint8_t fill)
 
 static void reset_state(void)
 {
+    s_save_depth = 0; s_save_begin_count = 0; memset(s_reconcile_in_save, 0, sizeof(s_reconcile_in_save));
     s_import_wrong_tail = false;
     fake_kv_reset_all();
     hal_kv_init_partition(KILN_NVS_PARTITION_SWAP);
@@ -946,6 +954,27 @@ static void test_successful_apply_not_diverged_despite_zeroed_cache_crc(void)
     TEST_CHECK(safety_cfg_store_cached_crc() == 0,
                "sanity: the cache really is 0 after the swap (proves this test exercises the real coupling, "
                "not a stub that dodges it)");
+}
+
+static void test_apply_brackets_the_ceiling_steps_and_judges_after_them(void)
+{
+    // L14 for a kiln configuration swap: the raise-first and the lower-last (the first reconcile) happen inside a save bracket, so the moment the two
+    // ceilings differ is no false divergence alarm; the bracket is closed again before the last reconcile, which judges the result.
+    TEST_SECTION("L14: a kiln config swap brackets its ceiling steps and judges after the bracket is closed");
+    reset_state();
+    char reason[KILN_CFG_SWAP_REASON_MAX];
+    bool diverged = false;
+    TEST_CHECK(kiln_cfg_swap_apply(7, false, reason, sizeof(reason), &diverged), "the swap succeeds");
+    TEST_CHECK(s_save_begin_count == 1, "exactly one bracket was opened");
+    TEST_CHECK(s_save_depth == 0, "and it is closed again at the end");
+    TEST_CHECK(s_reconcile_call_count >= 2, "the lowering pass and the judging pass both ran");
+    TEST_CHECK(s_reconcile_in_save[0], "the first reconcile (the lowering) runs inside the bracket");
+    TEST_CHECK(s_reconcile_call_count >= 2 && !s_reconcile_in_save[s_reconcile_call_count - 1], "the last reconcile (the verdict) runs outside the bracket");
+    // a refused swap must not leave the bracket open
+    reset_state();
+    s_ceiling_set_should_fail = true;
+    TEST_CHECK(!kiln_cfg_swap_apply(7, false, reason, sizeof(reason), &diverged), "a swap whose ceiling raise is refused fails");
+    TEST_CHECK(s_save_depth == 0, "an early return leaves no bracket open");
 }
 
 static void test_apply_autosave_targets_incoming_slot_not_outgoing(void)
@@ -2429,6 +2458,7 @@ int main(void)
     test_legacy_v1_record_converts();
     test_legacy_v1_record_bad_crc_and_garbage_stay_unreadable();
     test_successful_apply_not_diverged_despite_zeroed_cache_crc();
+    test_apply_brackets_the_ceiling_steps_and_judges_after_them();
     test_apply_autosave_targets_incoming_slot_not_outgoing();
     test_pico_failure_leaves_esp_untouched();
     test_swap_refuses_ceiling_below_live_reading();

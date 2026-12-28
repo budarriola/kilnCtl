@@ -77,7 +77,7 @@ ota_interlock_result_t ota_interlock_check(const ota_interlock_snapshot_t *snap,
             continue;
         }
         if (zones[i].heater_commanded) {
-            set_reason(reason_out, reason_cap, "zone %u heater is commanded on", (unsigned)i);
+            set_reason(reason_out, reason_cap, "zone %u heater is commanded on", (unsigned)i + 1u);
             return OTA_INTERLOCK_REFUSED;
         }
     }

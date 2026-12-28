@@ -449,7 +449,7 @@ async function next3() {
     assert(tl.phase === 4 && tl.zoneActual[1] === 600 && tl.zoneActual[0] === 500 && tl.zoneActual[2] === 700, 'H1: the cooling tail reads the same (J7 from safety_temp_c)');
     // the old client series
     sb.firingZoneSeries = {};
-    a.sampleFiringZoneTemps(d, RUN({ zones: [{ zone: 1, actual_valid: true, actual_c: 612, tc_lag_corr_cc: 1200 }], total_elapsed_s: 100 }));
+    a.sampleFiringZoneTemps(d, RUN({ zones: [{ zone: 1, actual_valid: true, actual_c: 612, tc_lag_corr_cc: 1200 }], elapsed_s: 100 }));
     eq(JSON.stringify(Object.keys(sb.firingZoneSeries)), '["1","2"]', 'H1: the firing series are keyed by ZONE (the representative zone 0 is skipped)');
     eq(sb.firingZoneSeries[1][0].c, 600, 'H1: the J7 zone has a series with its own value');
     eq(sb.firingZoneSeries[2][0].c, 700, 'H1: Top has channel 2');

@@ -8,6 +8,7 @@
 #include "profiles_builtin.h"
 #include "profiles_http.h"
 #include "ui_page_profile_detail.h"
+#include "ui_page_home_graph.h"
 #include "ui_theme.h"
 #include "ui_topbar.h"
 #include "unit_pref.h"
@@ -97,9 +98,10 @@ static void render_page(void)
         float target_disp = unit_pref_convert(s_prof.segments[i].target_c, pref, UNIT_PREF_KIND_ABSOLUTE);
         float ramp_disp = unit_pref_convert(s_prof.segments[i].ramp_c_per_hr, pref, UNIT_PREF_KIND_RATE);
         const char *suffix = unit_pref_suffix(pref);
-        snprintf(buf, sizeof(buf), "Seg %u: %.0f%s @ %.0f%s/hr, dwell %umin", (unsigned)(i + 1),
-                 (double)target_disp, suffix, (double)ramp_disp, suffix,
-                 (unsigned)s_prof.segments[i].dwell_min);
+        char dwell[24];
+        ui_page_home_format_hm_words((uint32_t)s_prof.segments[i].dwell_min * 60u, dwell, sizeof(dwell)); /* L9: "1 h 30 min", never "90min" */
+        snprintf(buf, sizeof(buf), "Seg %u: %.0f%s @ %.0f%s/hr, dwell %s", (unsigned)(i + 1),
+                 (double)target_disp, suffix, (double)ramp_disp, suffix, dwell);
         lv_label_set_text(label, buf);
         lv_obj_center(label);
     }

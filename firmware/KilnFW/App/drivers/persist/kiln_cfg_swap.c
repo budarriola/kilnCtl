@@ -333,6 +333,16 @@ static bool clear_pending(void)
     return true;
 }
 
+/* L14: one swap runs at a time (the worker); the bracket is closed once, by whoever gets there first. */
+static bool s_swap_bracket_open = false;
+static void swap_bracket_close(void)
+{
+    if (s_swap_bracket_open) {
+        s_swap_bracket_open = false;
+        safety_ceiling_sync_save_end();
+    }
+}
+
 bool kiln_cfg_swap_zone_edits_at_risk(void)
 {
     return s_rollback_id_kept;
@@ -1122,6 +1132,10 @@ static bool kiln_cfg_swap_apply_impl(int32_t target_id, bool ack_no_safety_proce
      * already agree on content; only the cross-check failed -- it alarms
      * and leaves the pending record at ESP_DONE for boot recovery's
      * "verify then finish" path (section 4.4's ESP_DONE row) to retry. */
+    /* This first pass lowers the Pico ceiling (lower-last) inside the bracket: until it has, the two ceilings differ by design and that must not alarm. The second pass,
+     * outside the bracket, judges the result: a lowering that failed is a real divergence and is latched and alarmed exactly as before. */
+    safety_ceiling_sync_reconcile_on_link_up(link);
+    swap_bracket_close();
     safety_ceiling_sync_reconcile_on_link_up(link);
     char div_reason[KILN_CFG_SWAP_REASON_MAX];
     div_reason[0] = '\0';
@@ -1184,8 +1198,13 @@ bool kiln_cfg_swap_apply(int32_t target_id, bool ack_no_safety_processor, char *
         return set_reason(reason_out, reason_cap,
                           "out of memory staging the kiln config swap -- nothing was touched, try again");
     }
+    /* L14: the swap raises the Pico ceiling, commits the ESP side and lowers last; between the steps the two ceilings differ for a moment. That must not raise the
+     * divergence alarm (heat still goes off while they differ, as in a restore). The bracket is closed again before the final identity check (step 10), which must judge. */
+    safety_ceiling_sync_save_begin();
+    s_swap_bracket_open = true;
     bool ok = kiln_cfg_swap_apply_impl(target_id, ack_no_safety_processor, reason_out, reason_cap, out_diverged,
                                        scratch);
+    swap_bracket_close(); /* every early return of the swap lands here with the bracket still open */
     heap_caps_free(scratch);
     return ok;
 }

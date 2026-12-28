@@ -94,20 +94,19 @@ static __attribute__((noinline)) void ui_home_progress_line(const profile_exec_s
         (void)ui_page_home_fault_text(st->fault_guard, out, cap);
         return;
     }
-    bool have_finish = false;
-    int fin_h = 0, fin_m = 0;
+    char finish_clock[32];
+    finish_clock[0] = '\0';
     uint32_t utc = time_sync_utc_or_zero();
     if (left_s >= 0 && st->state != PROFILE_EXEC_DONE && utc != 0u) {
-        time_t fin = (time_t)utc + (time_t)left_s;
-        struct tm tmv;
-        if (localtime_r(&fin, &tmv) != NULL) {
-            have_finish = true;
-            fin_h = tmv.tm_hour;
-            fin_m = tmv.tm_min;
+        time_t now_t = (time_t)utc;
+        time_t fin_t = now_t + (time_t)left_s;
+        struct tm now_tm, fin_tm;
+        if (localtime_r(&now_t, &now_tm) != NULL && localtime_r(&fin_t, &fin_tm) != NULL) {
+            (void)ui_page_home_finish_clock_text(&now_tm, &fin_tm, left_s, finish_clock, sizeof(finish_clock));
         }
     }
     const bool upper = st->profile_id == PROFILE_EXEC_AT_PROFILE_ID && st->state == PROFILE_EXEC_RUNNING && autotune_engine_get_warmup_hold(); /* ATCANDLE-L5 */
-    (void)ui_page_home_progress_text_ex(elapsed_s, left_s, have_finish, fin_h, fin_m, upper, out, cap);
+    (void)ui_page_home_progress_text_ex(elapsed_s, left_s, finish_clock, upper, out, cap);
 }
 
 static __attribute__((noinline)) float ui_home_live_kiln_mean(const profile_exec_status_t *st)
@@ -343,8 +342,15 @@ void ui_home_refresh_cb(lv_timer_t *timer)
         // to suspend. See boot_button.h/.c's deletion in the same change.
         if (safety_tripped) {
             char trip_buf[96];
-            snprintf(trip_buf, sizeof(trip_buf), "SAFETY TRIP -- %s",
-                     safety_trip_words_short(ds.diag_trip_reason));
+            if (ds.diag_trip_reason == 6u) {
+                /* L1: S6a is "the main controller asked for it"; say why, from the fault the executor holds (the same words as after the trip). */
+                char why[48];
+                (void)ui_safety_s6a_why(st->state == PROFILE_EXEC_FAULTED, st->fault_guard, why, sizeof(why));
+                snprintf(trip_buf, sizeof(trip_buf), "SAFETY TRIP -- %s", why);
+            } else {
+                snprintf(trip_buf, sizeof(trip_buf), "SAFETY TRIP -- %s",
+                         safety_trip_words_short(ds.diag_trip_reason));
+            }
             ui_label_set_text_if_changed_dots(s_ui_home_trip_strip, trip_buf);
             lv_obj_remove_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN);
         } else if (ct_leak_alarm_is_active()) {
@@ -520,7 +526,7 @@ void ui_home_refresh_cb(lv_timer_t *timer)
         /* A DONE run with the finish_short flag: an early end (drift, J7 or plateau end) or only a missed target (the whole program ran). The release record is read only then (it takes the executor lock). */
         bool fs_text = false;
         s_cool_lead = COOLING_LEAD_NONE;
-        if (st->state == PROFILE_EXEC_DONE && st->finish_short) {
+        if (st->state == PROFILE_EXEC_DONE && pe_fs_told(st->finish_short)) {
             profile_exec_weak_release_t wr;
             profile_executor_get_weak_release(&wr);
             const bool early_end = ui_page_home_release_reason_is_early_end(wr.reason);
@@ -531,6 +537,14 @@ void ui_home_refresh_cb(lv_timer_t *timer)
                 s_cool_lead = COOLING_LEAD_CONE;
             } else if (fs_text && wr.reason == (uint8_t)WZR_BACKSTOP && wr.mask == 0u) {
                 fs_text = ui_page_home_lead_end_text(wr.reason, fs_buf, sizeof(fs_buf)) > 0; /* HOLDCAP: the lead-cap end named no zone short: every zone had the heat work */
+            } else if (fs_text && !early_end && wr.reason == (uint8_t)WZR_NONE && pe_fs_zones(st->finish_short) != 0u) {
+                char fs_names_store[MAX31856_CHANNEL_COUNT][16];
+                const char *fs_names[MAX31856_CHANNEL_COUNT];
+                for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+                    fs_names_store[zi][0] = '\0';
+                    fs_names[zi] = (zones_config_get_name(zi, fs_names_store[zi], sizeof(fs_names_store[zi])) && fs_names_store[zi][0]) ? fs_names_store[zi] : NULL;
+                }
+                if (ui_page_home_target_miss_text(pe_fs_zones(st->finish_short), fs_names, MAX31856_CHANNEL_COUNT, fs_buf, sizeof(fs_buf)) == 0) fs_text = false; /* only some zones missed: the line names them */
             } else if (fs_text && (wr.reason == (uint8_t)WZR_OVERFIRE_END || wr.reason == (uint8_t)WZR_SLOW_END)) {
                 fs_text = ui_page_home_lead_end_text(wr.reason, fs_buf, sizeof(fs_buf)) > 0; /* LEADBACK M2: not "check elements" */
             } else if (fs_text && wr.reason == (uint8_t)WZR_TCLOST_END) {
@@ -688,9 +702,11 @@ void ui_home_refresh_cb(lv_timer_t *timer)
                  * everywhere); a rate scales by 9/5 with no +32. */
                 unit_pref_t lag_unit = unit_pref_get();
                 const char *lag_sfx = unit_pref_suffix(lag_unit);
+                char lag_t[24];
+                ui_page_home_format_lag_span(z->ramp_lag_held_s, lag_t, sizeof(lag_t)); /* L9: a lag of hours reads "2 h 00 min", never "7200s" */
                 snprintf(notice_buf, sizeof(notice_buf),
-                         "%s lagging %lus: %ld%s/hr cmd vs %ld%s/hr actual",
-                         zones_buf[0] ? zones_buf : "Zone", (unsigned long)lroundf(z->ramp_lag_held_s),
+                         "%s lagging %s: %ld%s/hr cmd vs %ld%s/hr actual",
+                         zones_buf[0] ? zones_buf : "Zone", lag_t,
                          lroundf(unit_pref_convert(z->ramp_lag_commanded_rate_c_per_hr, lag_unit,
                                                    UNIT_PREF_KIND_RATE)),
                          lag_sfx,
@@ -1014,10 +1030,13 @@ lag_notice_done:;
      * PAUSED -- there is nothing to pause or resume in any other state.
      * No confirmation dialog, matching the web button exactly (only
      * Start/Stop confirm on either surface). */
-    if (st->state == PROFILE_EXEC_RUNNING) {
+    /* L11: an autotune shows Stop only (Pause does nothing there, and Edit has no firing to open). */
+    const bool pe_ok = ui_page_home_pause_edit_offered(st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED,
+                                                       st->profile_id == PROFILE_EXEC_AT_PROFILE_ID, autotune_engine_is_active_unlocked());
+    if (pe_ok && st->state == PROFILE_EXEC_RUNNING) {
         ui_label_set_text_if_changed(s_ui_home_pause_btn_label, "Pause");
         lv_obj_remove_flag(s_ui_home_pause_btn, LV_OBJ_FLAG_HIDDEN);
-    } else if (st->state == PROFILE_EXEC_PAUSED) {
+    } else if (pe_ok && st->state == PROFILE_EXEC_PAUSED) {
         ui_label_set_text_if_changed(s_ui_home_pause_btn_label, "Resume");
         lv_obj_remove_flag(s_ui_home_pause_btn, LV_OBJ_FLAG_HIDDEN);
     } else {
@@ -1026,10 +1045,10 @@ lag_notice_done:;
 
     /* Owner request 2026-09-28 -- Edit visible exactly when there is a
      * firing to edit, same RUNNING/PAUSED condition as Pause/Resume above. */
-    if (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED) {
+    if (pe_ok) {
         ui_label_set_text_if_changed(s_ui_home_edit_btn_label, "Edit");
         lv_obj_remove_flag(s_ui_home_edit_btn, LV_OBJ_FLAG_HIDDEN);
-    } else if (st->state != PROFILE_EXEC_FAULTED && ui_home_live_edit_decision_owed()) {
+    } else if (st->state != PROFILE_EXEC_FAULTED && st->state != PROFILE_EXEC_RUNNING && st->state != PROFILE_EXEC_PAUSED && ui_home_live_edit_decision_owed()) {
         /* A live-edited working copy is waiting for Discard / Save as /
          * Overwrite (same condition as GET /api/profile/live's
          * pending_decision). The Edit slot is reused, relabeled; its tap is

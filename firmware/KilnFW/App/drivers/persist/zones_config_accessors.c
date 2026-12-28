@@ -366,6 +366,14 @@ void zones_config_restore_snapshot_no_save(const zones_cfg_t *snapshot)
     zones_cfg_unlock();
 }
 
+void zones_config_note_batch_committed(void)
+{
+    zones_cfg_lock();
+    s_zones_config_valid = true;
+    zones_cfg_unlock();
+    zones_config_load_fault_clear();
+}
+
 /* TODO.md 8.2 "Tie it to the guards, not only the UI" -- see
  * s_zones_config_valid's comment for the exact rule. Consulted by
  * profile_executor.c/autotune_engine.c before allowing a run to start, and
@@ -3401,7 +3409,7 @@ static bool zones_config_import_blob_impl(const void *blob, size_t len, char *re
             if (zones_config_json_settings_source_chain_has_cycle(cand.zones, group, i, import_thermo_count)) {
                 if (reason_out && reason_cap) {
                     snprintf(reason_out, reason_cap,
-                             "zone %u's settings_source (group %u) forms an inheritance cycle", (unsigned)i,
+                             "zone %u's settings_source (group %u) forms an inheritance cycle", (unsigned)i + 1u,
                              (unsigned)group);
                 }
                 return false;

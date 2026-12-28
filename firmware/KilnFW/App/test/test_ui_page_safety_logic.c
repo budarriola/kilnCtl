@@ -12,7 +12,11 @@
 #include "../drivers/ui/ui_page_safety_logic.h"
 #include "../drivers/safety/safety_link.h" // SAFETY_LINK_DIAG_STATE_*, SAFETY_LINK_STALE_MS
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include "font14_text_px.h"
+#include "../drivers/safety/safety_trip_words.h"
 
 void run_test_ui_page_safety_logic(void)
 {
@@ -94,10 +98,75 @@ void run_test_ui_page_safety_logic(void)
     {
         char b[24];
         ui_safety_format_age(12000, b, sizeof(b));
-        TEST_CHECK(strcmp(b, "12s ago") == 0, "seconds");
+        TEST_CHECK(strcmp(b, "12 s ago") == 0, "seconds");
         ui_safety_format_age(185000, b, sizeof(b));
-        TEST_CHECK(strcmp(b, "3m05s ago") == 0, "minutes");
+        TEST_CHECK(strcmp(b, "3 min 05 s ago") == 0, "minutes");
         ui_safety_format_age(7620000, b, sizeof(b));
-        TEST_CHECK(strcmp(b, "2h07m ago") == 0, "hours");
+        TEST_CHECK(strcmp(b, "2 h 07 min ago") == 0, "hours");
+        ui_safety_format_age(3600000, b, sizeof(b));
+        TEST_CHECK(strcmp(b, "1 h 00 min ago") == 0, "L9: exactly an hour is hours and minutes, not 60 min");
+    }
+
+    TEST_SECTION("ui_format_span (L9): 60 minutes or more is hours and minutes, never minutes only");
+    {
+        char b[32];
+        ui_format_span(59, b, sizeof(b));
+        TEST_CHECK(strcmp(b, "59 s") == 0, "59 s");
+        ui_format_span(3599, b, sizeof(b));
+        TEST_CHECK(strcmp(b, "59 min 59 s") == 0, "just under an hour keeps minutes and seconds");
+        ui_format_span(27120, b, sizeof(b));
+        TEST_CHECK(strcmp(b, "7 h 32 min") == 0, "7 h 32 min");
+        ui_format_span(86400u + 7u * 3600u + 32u * 60u, b, sizeof(b));
+        TEST_CHECK(strcmp(b, "1 d 7 h 32 min") == 0, "a day and more");
+        int bad = 0;
+        for (uint32_t s = 0; s < 400000u; s += 37u) {
+            ui_format_span(s, b, sizeof(b));
+            const char *m = strstr(b, " min");
+            if (s >= 3600u && (m == NULL || strstr(b, " h") == NULL)) bad++;      /* an hour or more always names hours */
+            if (m != NULL) {                                                      /* the minute figure is never 60 or more */
+                const char *p = m;
+                while (p > b && p[-1] >= '0' && p[-1] <= '9') p--;
+                if (atoi(p) >= 60) bad++;
+            }
+        }
+        TEST_CHECK(bad == 0, "no length of time from 0 to 400000 s shows 60 or more minutes as minutes");
+    }
+
+    TEST_SECTION("ui_safety_s6a_cause_line (L1): the page line names the reason only when a guard is known, never the same sentence twice");
+    {
+        char l[160];
+        (void)ui_safety_s6a_cause_line(true, 0u, l, sizeof(l));
+        TEST_CHECK(strcmp(l, "Detected: The main controller stopped the kiln.") == 0, "a run fault with no guard: the sentence once");
+        (void)ui_safety_s6a_cause_line(false, 0u, l, sizeof(l));
+        TEST_CHECK(strcmp(l, "Detected: The main controller stopped the kiln.") == 0, "no run fault: the sentence once");
+        (void)ui_safety_s6a_cause_line(true, 1u, l, sizeof(l));
+        TEST_CHECK(strcmp(l, "Detected: The main controller stopped the kiln. Fault: not heating.") == 0, "a named guard: the reason follows once");
+    }
+    TEST_SECTION("ui_safety_s6a_why (L1): a live S6a trip says why, in plain words");
+    {
+        char w[64];
+        (void)ui_safety_s6a_why(true, 1u /* heating failed */, w, sizeof(w));
+        TEST_CHECK(strcmp(w, "Fault: not heating.") == 0, "a faulted run names its guard");
+        (void)ui_safety_s6a_why(true, 8u /* frozen sensor */, w, sizeof(w));
+        TEST_CHECK(strcmp(w, "Fault: sensor stuck.") == 0, "a stuck sensor");
+        (void)ui_safety_s6a_why(false, 0u, w, sizeof(w));
+        TEST_CHECK(strcmp(w, "The main controller stopped the kiln.") == 0, "no run fault: still plain words, never empty");
+        (void)ui_safety_s6a_why(true, 0u, w, sizeof(w));
+        TEST_CHECK(strcmp(w, "The main controller stopped the kiln.") == 0, "a fault with no guard named");
+        (void)ui_safety_s6a_why(true, 250u, w, sizeof(w));
+        TEST_CHECK(w[0] != '\0' && strstr(w, "Stopped by a fault") != NULL, "an unknown guard value still reads as a fault");
+        char small[12];
+        TEST_CHECK(ui_safety_s6a_why(true, 1u, small, sizeof(small)) == strlen(small), "a small buffer is cut and terminated, length honest");
+        /* Home strip: "SAFETY TRIP -- " + why must fit one 458 px line for every guard. */
+        int worst = 0;
+        for (unsigned g = 0; g <= 12u; g++) {
+            (void)ui_safety_s6a_why(true, g, w, sizeof(w));
+            char strip[96];
+            snprintf(strip, sizeof(strip), "SAFETY TRIP -- %s", w);
+            if (font14_text_px(strip) > worst) worst = font14_text_px(strip);
+        }
+        TEST_CHECK(worst > 0 && worst <= 458 - 6, "the Home strip line fits one line for every guard");
+        TEST_CHECK(strstr(safety_trip_words_cause(6), "below") == NULL && strstr(safety_trip_words_remedy(6), "below") == NULL,
+                   "L1: the S6a words do not point at a row that is not there");
     }
 }

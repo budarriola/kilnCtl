@@ -142,7 +142,7 @@ const flush = async () => { for (let i = 0; i < 20; i++) await new Promise((r) =
   {
     const t = mk({ role: 'none', answers: { '/api/zones': { reject: true }, '/api/dashboard_public': { ok: false, status: 500, body: {} } } });
     await t.sb.loadZones(); await flush();
-    assert(t.sb.zonesCache.zones.length === 0 && t.sb.zoneName(0) === 'Zone 0', 'WEBAT: with both reads failing the cards fall back to "Zone N" exactly as before');
+    assert(t.sb.zonesCache.zones.length === 0 && t.sb.zoneName(0) === 'Zone 1', 'WEBAT: with both reads failing the cards fall back to "Zone N", counted from 1');
   }
   // ---- no kiln config name, no aux
   {

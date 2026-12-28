@@ -493,11 +493,29 @@ static esp_err_t api_profile_live_post_handler(httpd_req_t *req)
     }
     bool trims_cleared = false;
     bool parsed = profiles_parse_profile_fields(body, candidate, carry, &trims_cleared, err, sizeof(err));
+    /* On/off rules: the live page has no rule editor and posts no rule* fields, and the parser starts every candidate with zero rules. An
+     * edit that posts none keeps every rule of the working copy. A client that posts rule fields owns the list ("rule0_zone=" with no value clears it). A rule names its step
+     * by number, so rules are kept only while the steps are the same ones: another number of steps, or another kind of step in a place, would tie a rule to a different step. */
+    char rule_probe[8];
+    const bool rules_posted = http_form_find_field(body, "rule0_zone", rule_probe, sizeof(rule_probe)) != -1;
+    bool rules_lost_step = false;
+    if (parsed && !rules_posted && carry->on_off_rule_count > 0) {
+        rules_lost_step = candidate->segment_count != carry->segment_count;
+        for (uint8_t i = 0; i < candidate->segment_count && i < PROFILE_MAX_SEGMENTS && !rules_lost_step; i++) rules_lost_step = candidate->segments[i].seg_kind != carry->segments[i].seg_kind;
+    }
+    if (parsed && !rules_posted) {
+        candidate->on_off_rule_count = carry->on_off_rule_count;
+        memcpy(candidate->on_off_rules, carry->on_off_rules, sizeof(candidate->on_off_rules));
+    }
     heap_caps_free(carry);
     heap_caps_free(body);
     if (!parsed) {
         heap_caps_free(candidate);
         return send_bad_request(req, err);
+    }
+    if (rules_lost_step) {
+        heap_caps_free(candidate);
+        return send_conflict(req, "this profile has on/off rules that belong to its steps, so steps cannot be added, removed or moved during the firing");
     }
 
     /* Review fix (landing pass): the warnings buffer was a 256-byte stack

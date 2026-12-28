@@ -486,7 +486,7 @@ static void build_zone_temp_row(lv_obj_t *parent, uint8_t zone_index)
     char name_buf[16];
     /* Same "no zone-name getter" gap as ui_page_home.c -- see this file's
      * header comment. */
-    snprintf(name_buf, sizeof(name_buf), "Zone %u", (unsigned)zone_index);
+    snprintf(name_buf, sizeof(name_buf), "Zone %u", (unsigned)zone_index + 1u);
     lv_label_set_text(name, name_buf);
 
     lv_obj_t *temp = lv_label_create(row);

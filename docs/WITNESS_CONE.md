@@ -350,7 +350,7 @@ side, WP3 stops and reports (sec 10).
   remains: the late zone gets LESS than the programmed hold (the hold minus its lateness after the
   median), and a firing whose arrivals are far apart lands that zone cooler, while the other zones
   land on the design. When the hold ends with the gate still waiting, the largest miss of the zones
-  below the band is written to `target_shortfall_c` (dashboard "target not reached", firing stats)
+  below the band is written to `target_shortfall_c` (firing stats, the run record, and the status answer as `target_shortfall_c` with `finish_short`; the page and the LCD tell it, see `docs/WEB_STATUS_KEYS.md`)
   and the run-level `finish_short_run` is set (status `finish_short`, the adaptive-tune exclusion);
   no per-zone finish-short latch is set. A 0-minute witness peak dwell follows the same rule: it ends
   when the median zone arrives instead of when every zone has. Too-hot restarts still add heat work

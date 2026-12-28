@@ -70,6 +70,11 @@ bool ui_page_home_stop_offered(bool exec_active, bool allzones_active)
     return exec_active || allzones_active;
 }
 
+bool ui_page_home_pause_edit_offered(bool running_or_paused, bool exec_id_is_autotune, bool autotune_engine_active)
+{
+    return running_or_paused && !exec_id_is_autotune && !autotune_engine_active;
+}
+
 ui_home_stop_action_t ui_page_home_stop_action(bool dialog_autotune, bool allzones_now, bool exec_active_now, bool exec_id_is_autotune, bool exec_faulted_now)
 {
     /* MEDIUM-1: a LIVE executor (RUNNING/PAUSED) decides first: the engine flag can still read active while a user firing that started in the engine's

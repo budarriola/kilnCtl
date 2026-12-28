@@ -11,6 +11,7 @@
 #include "esp_ota_ops.h" /* esp_ota_get_state_partition()/esp_ota_img_states_t -- not covered by hal_sysinfo, see build_firmware_statics() */
 #include "esp_partition.h"
 #include "esp_log.h" /* ESP_LOGW(TAG, ...) -- crash_ack_btn_clicked_cb() below */
+#include "ui_page_safety_logic.h" /* ui_format_span, ui_safety_format_age */
 #include "hal_time.h" /* hal_time_now_us() -- format_uptime() below, was esp_timer_get_time() */
 
 #include <string.h>
@@ -576,15 +577,7 @@ static void next_cb(lv_event_t *e)
 static void format_uptime(char *buf, size_t buf_len)
 {
     int64_t uptime_s = (int64_t)hal_time_now_us() / 1000000;
-    int64_t days = uptime_s / 86400;
-    int hours = (int)((uptime_s % 86400) / 3600);
-    int mins = (int)((uptime_s % 3600) / 60);
-    int secs = (int)(uptime_s % 60);
-    if (days > 0) {
-        snprintf(buf, buf_len, "%lldd %02d:%02d:%02d", (long long)days, hours, mins, secs);
-    } else {
-        snprintf(buf, buf_len, "%02d:%02d:%02d", hours, mins, secs);
-    }
+    ui_format_span(uptime_s < 0 ? 0u : (uint64_t)uptime_s, buf, buf_len); /* L9: "7 h 32 min", not "07:32:10" */
 }
 
 /* Trip Detail's Reason row age suffix -- 2026-09-04 P2 fix: 1cf200f's
@@ -599,14 +592,7 @@ static void format_uptime(char *buf, size_t buf_len)
  * parse at a glance than "1h00m ago". */
 static void format_trip_age(uint32_t age_ms, char *buf, size_t buf_len)
 {
-    uint32_t age_s = age_ms / 1000u;
-    if (age_s < 60u) {
-        snprintf(buf, buf_len, "%lus ago", (unsigned long)age_s);
-    } else if (age_s < 3600u) {
-        snprintf(buf, buf_len, "%lum%02lus ago", (unsigned long)(age_s / 60u), (unsigned long)(age_s % 60u));
-    } else {
-        snprintf(buf, buf_len, "%luh%02lum ago", (unsigned long)(age_s / 3600u), (unsigned long)((age_s % 3600u) / 60u));
-    }
+    ui_safety_format_age(age_ms, buf, (unsigned long)buf_len);
 }
 
 static const char *reset_reason_str(hal_reset_reason_t r)
@@ -1309,12 +1295,12 @@ static void refresh_cb(lv_timer_t *timer)
         /* FD-03: five short lines ("#12 TASK_WDT up 345s a1b2c3d"), RAM cache, no NVS read. */
         boot_history_entry_t bh[BOOT_HISTORY_RECENT];
         unsigned bn = boot_history_recent(bh);
-        char bh_buf[BOOT_HISTORY_RECENT * 36 + 24];
+        char bh_buf[BOOT_HISTORY_RECENT * 48 + 24];
         size_t bo = (size_t)snprintf(bh_buf, sizeof(bh_buf), "Last %u resets:", (unsigned)BOOT_HISTORY_RECENT);
         for (unsigned i = 0; i < bn && bo < sizeof(bh_buf); i++) {
-            char up[16];
+            char up[32];
             if (bh[i].prev_uptime_known) {
-                snprintf(up, sizeof(up), "%lus", (unsigned long)bh[i].prev_uptime_s);
+                ui_format_span((uint64_t)bh[i].prev_uptime_s, up, sizeof(up));
             } else {
                 snprintf(up, sizeof(up), "?");
             }

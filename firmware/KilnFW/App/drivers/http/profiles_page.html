@@ -517,7 +517,7 @@ function loadZones() {
     relayOwnedMask = data.relay_zone_owned_mask || 0;
     relayCount = data.relay_count || 4;
     for (var i = 0; i < data.thermo_count; i++) {
-      var zname = data.zones[i].name || ('Zone ' + i);
+      var zname = data.zones[i].name || ('Zone ' + (i + 1));
       zones.push(zname);
       zoneCeilings.push(data.zones[i].max_ramp_c_per_hr || 0);
       if (data.zones[i].zone_type === 1) {
@@ -1098,7 +1098,7 @@ function ooZoneOptionsHtml(selected) {
     html += '<option value="' + selN + '" selected data-oo-stale="1">' +
             (ooIsAuxTarget(selN)
               ? 'Aux relay ' + (selN - AUX_RULE_BASE + 1) + ' (not an enabled aux output)'
-              : 'Zone ' + selN + ' (no longer an on/off zone)') + '</option>';
+              : 'Zone ' + (selN + 1) + ' (no longer an on/off zone)') + '</option>';
   }
   if (html === '') html = '<option value="">(none)</option>';
   return html;
@@ -1252,7 +1252,7 @@ var OO_DIR_NAMES = { 1: 'heating', 2: 'cooling', 4: 'flat' };
 // Save will actually serialize -- no separate state to keep in sync.
 function ooUpdateSummary(row) {
   var zoneIdx = parseInt(row.querySelector('.oo-zone').value, 10);
-  var zoneName = 'Zone ' + zoneIdx;
+  var zoneName = 'Zone ' + (zoneIdx + 1);
   if (ooIsAuxTarget(zoneIdx)) zoneName = 'Aux relay ' + (zoneIdx - AUX_RULE_BASE + 1);
   onOffZones.forEach(function (z) { if (z.index === zoneIdx) zoneName = z.name; });
   var segIdx = parseInt(row.querySelector('.oo-segment').value, 10);
@@ -2143,7 +2143,7 @@ function copyBuiltin(p) {
   msg.textContent = 'Copying…';
   fetch('/api/profile', {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: params.join('&'),
-  }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+  }).then(function (r) { return readAnswer(r); })
     .then(function (res) {
       if (!res.ok || res.data.ok === false) {
         msg.innerHTML = '<span class="err">' + window.kcEscapeHtml(res.data.reason || res.data.error || 'copy failed') + '</span>';
@@ -2312,7 +2312,7 @@ function importBundle(profiles, msg) {
     }
     fetch('/api/profile/import', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(profiles[i]),
-    }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+    }).then(function (r) { return readAnswer(r); })
       .then(function (res) { if (res.ok && res.data.ok !== false) ok++; else fail++; })
       .catch(function () { fail++; })
       .then(function () { next(i + 1); });
@@ -2344,7 +2344,7 @@ document.getElementById('importFile').addEventListener('change', function (evt) 
     msg.textContent = 'Importing…';
     fetch('/api/profile/import', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(check.data),
-    }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+    }).then(function (r) { return readAnswer(r); })
       .then(function (res) {
         if (!res.ok || res.data.ok === false) {
           msg.innerHTML = '<span class="err">' + window.kcEscapeHtml(res.data.reason || res.data.error || 'Import failed.') + '</span>';
@@ -2429,7 +2429,7 @@ document.getElementById('saveBtn').addEventListener('click', function () {
   var savedEditSeq = kcEditSeq;
   fetch('/api/profile', {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: params.join('&'),
-  }).then(function (r) { return r.json().then(function (data) { return { ok: r.ok, data: data }; }); })
+  }).then(function (r) { return readAnswer(r); })
     .then(function (result) {
       if (result.data && result.data.error === 'profile_changed') {
         msg.innerHTML = '<span class="err">Not saved: this profile was changed or deleted elsewhere since you opened it. ' +
@@ -2459,6 +2459,22 @@ document.getElementById('saveBtn').addEventListener('click', function () {
       msg.innerHTML = '<span class="err">Save failed -- could not reach the board.</span>';
     });
 });
+
+/* Read a board answer. The board answers in JSON; when it does not (a plain-text refusal, a proxy page), say what
+   happened in plain words instead of letting the failed parse look like a lost connection. */
+function readAnswer(r) {
+  return r.text().then(function (t) {
+    var d = null;
+    try { d = JSON.parse(t); } catch (e) { d = null; }
+    if (d === null || typeof d !== 'object') {
+      var why = r.status === 413 ? 'This profile is too large for the board to accept. Remove some steps or rules and try again.'
+        : (r.ok ? 'The board answered in a way this page does not understand. Reload the list to see whether it was saved.'
+          : 'The board answered, but refused the request (HTTP ' + r.status + (t ? ': ' + String(t).slice(0, 120) : '') + ').');
+      d = { ok: false, error: why };
+    }
+    return { ok: r.ok, data: d };
+  });
+}
 
 /* Deferred: app.js is <script defer>, so window.kcUnit etc. do not exist while this inline script runs
    (the loadZones() fetch can resolve first and resetEditor() renders unit labels). */

@@ -12,6 +12,7 @@
                                    * file owns only widgets, paging and text */
 #include "ui_lcd_lock.h"
 #include "ui_page_live_decide.h"
+#include "ui_page_home_graph.h" /* ui_page_home_format_hm_words: L9 */
 #include "ui_theme.h"
 #include "ui_topbar.h"
 #include "unit_pref.h"
@@ -204,7 +205,7 @@ static void refresh(void)
         lv_label_set_text(s_pg->target_val_label, "--");
         lv_label_set_text(s_pg->ramp_val_label, "--");
     }
-    snprintf(buf, sizeof(buf), "%u min", (unsigned)seg->dwell_min);
+    ui_page_home_format_hm_words((uint32_t)seg->dwell_min * 60u, buf, sizeof(buf)); /* L9: "1 h 30 min", never "90 min" */
     lv_label_set_text(s_pg->dwell_val_label, buf);
 
     set_all_steppers(live_edit_seg_editable(p, s_pg->cur_seg, running));

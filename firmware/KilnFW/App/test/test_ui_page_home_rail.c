@@ -150,4 +150,13 @@ void run_test_ui_page_home_rail(void)
         ui_page_home_rail_format_kiln_watts(true, 0.0f, buf, sizeof(buf));
         TEST_CHECK(strcmp(buf, "0 W") == 0, "power valid, genuinely zero: shows 0 W (not hidden)");
     }
+
+    TEST_SECTION("ui_page_home_pause_edit_offered (L11): Pause and Edit are for a firing, never for an autotune");
+    {
+        TEST_CHECK(ui_page_home_pause_edit_offered(true, false, false), "a running or paused firing: Pause/Resume and Edit");
+        TEST_CHECK(!ui_page_home_pause_edit_offered(true, true, false), "the autotune pseudo-profile running in the executor: neither");
+        TEST_CHECK(!ui_page_home_pause_edit_offered(true, false, true), "the autotune engine active: neither");
+        TEST_CHECK(!ui_page_home_pause_edit_offered(false, false, false), "idle, done or faulted: neither");
+        TEST_CHECK(!ui_page_home_pause_edit_offered(false, true, true), "nothing running: neither");
+    }
 }

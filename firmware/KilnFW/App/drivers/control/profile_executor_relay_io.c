@@ -1633,6 +1633,16 @@ void exec_enter_terminal_state(profile_exec_state_t st)
     }
 }
 
+/* L3: "zone N: <guard text>" for the run fault text. The guard text can be 95 characters and a 96 byte field takes only 95, so when the zone
+ * lead-in does not fit the text is kept whole and the lead-in dropped: a fault text is never cut in the middle. */
+static void exec_fault_text(char *dst, size_t cap, unsigned zone_1based, const char *detail)
+{
+    const int n = snprintf(dst, cap, "zone %u: %s", zone_1based, detail);
+    if (n < 0 || (size_t)n >= cap) {
+        snprintf(dst, cap, "%s", detail);
+    }
+}
+
 /* Escalation policy (TODO.md 6A.6, "decide which -- see 6A.6"): guards whose
  * failure mode is severe/board-wide (a welded relay, an out-of-range
  * reading, an electrically faulted sensor) assert the GLOBAL fault source,
@@ -1684,8 +1694,7 @@ bool escalate_guard_trip(uint8_t zi, thermal_guard_trip_t reason, const char *de
             force_zone_relay_off(zi2);
         }
         exec_enter_terminal_state(PROFILE_EXEC_FAULTED);
-        strncpy(s_exec.fault_reason, detail, sizeof(s_exec.fault_reason) - 1);
-        s_exec.fault_reason[sizeof(s_exec.fault_reason) - 1] = '\0';
+        exec_fault_text(s_exec.fault_reason, sizeof(s_exec.fault_reason), (unsigned)zi + 1u, detail); /* every zone carries this text: only the lead-in says which one tripped */
         s_exec.fault_zone = (int8_t)zi;
         s_exec.fault_guard = reason;
         /* Abnormal stop: force off regardless of any segment's
@@ -1726,8 +1735,7 @@ bool escalate_guard_trip(uint8_t zi, thermal_guard_trip_t reason, const char *de
             force_zone_relay_off(zi2);
         }
         exec_enter_terminal_state(PROFILE_EXEC_FAULTED);
-        snprintf(s_exec.fault_reason, sizeof(s_exec.fault_reason),
-                "zone %u thermal guard tripped, whole firing aborted per policy: %s", (unsigned)zi + 1u, detail);
+        exec_fault_text(s_exec.fault_reason, sizeof(s_exec.fault_reason), (unsigned)zi + 1u, detail);
         s_exec.fault_zone = (int8_t)zi;
         s_exec.fault_guard = reason;
         io_segs_force_all_off(false); /* abnormal stop -- see the GLOBAL branch above */
@@ -1758,8 +1766,7 @@ bool escalate_guard_trip(uint8_t zi, thermal_guard_trip_t reason, const char *de
     }
     if (all_heaters_faulted) {
         exec_enter_terminal_state(PROFILE_EXEC_FAULTED);
-        snprintf(s_exec.fault_reason, sizeof(s_exec.fault_reason), "every active zone individually faulted; last: %s",
-                detail);
+        exec_fault_text(s_exec.fault_reason, sizeof(s_exec.fault_reason), (unsigned)zi + 1u, detail); /* L3: no long lead-in that would cut the guard text */
         s_exec.fault_guard = reason;
         io_segs_force_all_off(false); /* abnormal stop -- see the GLOBAL branch above */
         release_profile_relay_claim();
@@ -2077,7 +2084,7 @@ bool finish_short_drift_end(uint8_t zi, thermal_guard_state_t *gs)
     s_exec.wzr.reason = WZR_DRIFT_END;
     s_exec.wzr.released = true;
     s_exec.wzr.last_mask = (uint8_t)(1u << zi);
-    s_exec.finish_short_run = true; /* status finish_short, excluded from adaptive tuning */
+    s_exec.finish_short_run = true; s_exec.finish_short_quiet = false; /* an early end is always told, also after a good peak */ /* status finish_short, excluded from adaptive tuning */
     exec_enter_terminal_state(PROFILE_EXEC_DONE);
     force_all_relays_off();
     io_segs_force_all_off(false); /* an early end: no leave_on_at_end */
@@ -2205,7 +2212,7 @@ bool finish_short_g1_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, floa
     s_exec.wzr.last_mask = (uint8_t)(1u << zi);
     s_exec.wzr.rel_e = s_exec.zones[zi].actual_c; /* the dashboard notice's two temperatures (C): the zone and the safety thermocouple */
     s_exec.wzr.rel_s = s_exec.j7w.c;
-    s_exec.finish_short_run = true; /* status finish_short, excluded from adaptive tuning */
+    s_exec.finish_short_run = true; s_exec.finish_short_quiet = false; /* an early end is always told, also after a good peak */ /* status finish_short, excluded from adaptive tuning */
     exec_enter_terminal_state(PROFILE_EXEC_DONE);
     force_all_relays_off();
     io_segs_force_all_off(false); /* an early end: no leave_on_at_end */
@@ -2334,7 +2341,7 @@ bool finish_short_end_with(uint8_t zi, wzr_reason_t reason, const char *why)
     s_exec.wzr.end_z1 = (uint8_t)(zi + 1u);
     if (!goal_reached) plateau_end_widen_mask(zi); /* a sensor-less kiln: check every zone (L3); the other ends say the cone was reached or the kiln is only slow and name no element */
     s_exec.wzr.rel_e = s_exec.zones[zi].actual_c;
-    s_exec.finish_short_run = true;
+    s_exec.finish_short_run = true; s_exec.finish_short_quiet = false; /* an early end is always told, also after a good peak */
     exec_enter_terminal_state(PROFILE_EXEC_DONE);
     force_all_relays_off();
     io_segs_force_all_off(false);
@@ -2448,7 +2455,7 @@ bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev,
     s_exec.wzr.end_z1 = (uint8_t)(zi + 1u); /* NOCTHOT M1: the zone that really tripped, whatever the mask below says */
     if (!alone) plateau_end_widen_mask(zi);
     s_exec.wzr.rel_e = s_exec.zones[zi].actual_c; /* the dashboard notice's temperature (C) */
-    s_exec.finish_short_run = true; /* status finish_short, excluded from adaptive tuning */
+    s_exec.finish_short_run = true; s_exec.finish_short_quiet = false; /* an early end is always told, also after a good peak */ /* status finish_short, excluded from adaptive tuning */
     exec_enter_terminal_state(PROFILE_EXEC_DONE);
     force_all_relays_off();
     io_segs_force_all_off(false); /* an early end: no leave_on_at_end */

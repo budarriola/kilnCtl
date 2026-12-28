@@ -1436,7 +1436,7 @@ bool check_thermal_readiness_locked(const float *raw_by_zone, const bool *ok_by_
         if (10.0f * s_at.step_noise_sigma_c > 0.5f * need_c) {
             if (reason) {
                 snprintf(reason, reason_cap, "zone %u: thermocouple too noisy (%.2fC) to identify a rise of this size",
-                         (unsigned)s_at.zone_index, (double)s_at.step_noise_sigma_c);
+                         (unsigned)s_at.zone_index + 1u, (double)s_at.step_noise_sigma_c);
             }
             return false;
         }
@@ -1478,7 +1478,7 @@ bool check_thermal_readiness_locked(const float *raw_by_zone, const bool *ok_by_
             }
             if (have_slope && fabsf(slope_z) > autotune_rest_drift_limit_z(z, baseline_z_c)) {
                 if (reason) {
-                    snprintf(reason, reason_cap, "zone %u is still drifting %.4fC/s -- not settled yet", (unsigned)z,
+                    snprintf(reason, reason_cap, "zone %u is still drifting %.4fC/s -- not settled yet", (unsigned)z + 1u,
                              (double)slope_z);
                 }
                 return false;
@@ -1515,7 +1515,7 @@ bool check_thermal_readiness_locked(const float *raw_by_zone, const bool *ok_by_
                 if (reason) {
                     snprintf(reason, reason_cap,
                              "zone %u is %.1fC above the coolest zone -- not rested, let it settle",
-                             (unsigned)z, (double)spread_z);
+                             (unsigned)z + 1u, (double)spread_z);
                 }
                 return false;
             }

@@ -396,6 +396,7 @@ const uint8_t tuning_recommendations_json_end[1] = { 0 };
  * Every pre-existing test in this file ignores this counter, so it is
  * inert for them. */
 int g_probe_interlock_called = 0;
+int g_probe_interlock_in_save = 0; /* L14: how often the save's success answer was sent while a save bracket was open */
 ota_interlock_result_t ota_http_check_interlocks(bool ack_no_safety_processor, char *reason_out,
                                                  size_t reason_cap)
 {
@@ -536,6 +537,7 @@ esp_err_t httpd_resp_sendstr(httpd_req_t *r, const char *s)
 {
     (void)r;
     s_test_ok_called = true;
+    if (safety_ceiling_sync_save_in_progress()) g_probe_interlock_in_save++;
     /* Also captured into s_last_resp_body, same as httpd_resp_send() above --
      * added for zones_get_handler()'s malloc-failure 500 path (2026-08-31
      * PSRAM fix), which sends its error body via httpd_resp_sendstr(), not
@@ -2219,6 +2221,7 @@ static void test_zones_post_refused_while_async_job_busy(void)
 static void test_zones_post_save_consults_the_one_gate_once(void)
 {
     TEST_SECTION("zones_post_handler -- a save consults the one interlock gate exactly once and completes when it passes (no temperature rule)");
+    g_probe_interlock_in_save = 0;
     g_probe_interlock_called = 0;
     s_last_resp_body[0] = '\0';
     s_test_profile_status.state = PROFILE_EXEC_IDLE;
@@ -2229,6 +2232,8 @@ static void test_zones_post_save_consults_the_one_gate_once(void)
     TEST_CHECK(s_zones_cfg_rev != zcfg_rev_before, "ZR-02: the zones config was actually stored (rev advanced)");
 
     TEST_CHECK(g_probe_interlock_called == 1, "POST /api/zones consults the one interlock gate exactly once");
+    TEST_CHECK(g_probe_interlock_in_save == 1, "L14: the save is bracketed (a ceiling-divergence save window is open while the save runs)");
+    TEST_CHECK(!safety_ceiling_sync_save_in_progress(), "L14: and the bracket is closed again when the save has answered");
 }
 
 static void test_zones_post_refused_while_rollback_pending(void)

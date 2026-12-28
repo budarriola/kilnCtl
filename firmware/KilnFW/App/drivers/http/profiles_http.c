@@ -2830,7 +2830,7 @@ static bool retarget_plan(uint8_t zone, uint8_t relay, bool zone_has_tc, bool al
         }
         if (hits != 0) {
             if (have_active && active_id == id) {
-                snprintf(err, err_cap, "profile slot %u is running or paused and has a rule for zone %u", id, zone);
+                snprintf(err, err_cap, "profile slot %u is running or paused and has a rule for zone %u", id, (unsigned)zone + 1u);
                 if (counts) *counts = c;
                 return false;
             }

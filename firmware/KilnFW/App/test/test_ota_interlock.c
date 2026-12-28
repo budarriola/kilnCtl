@@ -231,7 +231,7 @@ static void test_heater_commanded(void)
     char reason[OTA_INTERLOCK_REASON_MAX] = { 0 };
     TEST_CHECK(ota_interlock_check(&snap, zones, 3, reason, sizeof(reason)) == OTA_INTERLOCK_REFUSED,
                "zone 2's heater being commanded on refuses");
-    TEST_CHECK(strstr(reason, "zone 2") != NULL, "reason names zone 2 specifically");
+    TEST_CHECK(strstr(reason, "zone 3 ") != NULL, "reason names the zone as the user counts it, from 1 (index 2 = zone 3)");
     TEST_CHECK(strstr(reason, "commanded") != NULL, "reason explains it is heater-commanded, not a generic failure");
 
     // An INACTIVE zone with a heater-commanded flag set must be ignored --

@@ -539,6 +539,11 @@ size_t dashboard_json_format_exec_status(char *json, size_t cap, const profile_e
     size_t o = (n < 0 || (size_t)n >= cap) ? cap - 1 : (size_t)n;
     /* last_run BEFORE the zones array on purpose: the zones array is the unbounded-ish one, so a verbose fault can never be what drops it. */
     if (o < cap - 1) o = dashboard_exec_append_weak_release_json(json, cap, o, wrp);
+    /* A missed target with no release reason (the whole program ran): the LCD says "Target not reached, see web page", so the page must have it. Only when set, <= 53 B. */
+    if (pe_fs_told(st->finish_short) && o < cap - 1) {
+        o = json_append_clamped(json, cap, o, "\"finish_short\":true,\"target_shortfall_c\":%.1f,", isfinite(st->target_shortfall_c) ? (double)st->target_shortfall_c : 0.0);
+        if (pe_fs_zones(st->finish_short) != 0u && o < cap - 1) o = json_append_clamped(json, cap, o, "\"finish_short_zones\":%u,", (unsigned)pe_fs_zones(st->finish_short)); /* only when some zones missed and others did not */
+    }
     if (o < cap - 1) o = append_last_run_json(json, cap, o, rec, rec_interrupted, rec_phase);
     o = append_exec_witness_zones_json(json, cap, o, st, cone_label, trim_mask, trim_why, trim_zone);
     if (o + 1 < cap) json[o++] = '}';

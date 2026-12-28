@@ -26,7 +26,7 @@ bool at_bp_start_check(const profile_exec_at_cfg_t *cfg, uint32_t zone_mask, flo
         if (!(zone_mask & (1u << zi)) || !profile_executor_zone_drives_run(zi) || !cfg->zone[zi].bootstrap) continue;
         float max_c = 0.0f;
         if (!at_bp_zone_max_c(zi, &max_c) || !boot_pi_args_ok(cfg->zone[zi].kp, max_c, ambient_c)) {
-            if (err) snprintf(err, err_cap, "autotune run: zone %u has no valid max temperature for the bootstrap PI", zi);
+            if (err) snprintf(err, err_cap, "autotune run: zone %u has no valid max temperature for the bootstrap PI", (unsigned)zi + 1u);
             return false;
         }
     }

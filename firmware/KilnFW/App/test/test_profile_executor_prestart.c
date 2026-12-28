@@ -5842,7 +5842,7 @@ static void test_run_refuses_on_off_zone_without_any_rule(void)
     bool ok = profile_executor_run(0, err, sizeof(err));
     TEST_CHECK(!ok, "an on/off zone with no rule in any segment must be refused at run start");
     TEST_CHECK(strstr(err, "on/off") != NULL, "the refusal must say the zone is typed on/off");
-    TEST_CHECK(strstr(err, "zone 1") != NULL, "the refusal must name the zone");
+    TEST_CHECK(strstr(err, "zone 2") != NULL, "the refusal must name the zone");
     TEST_CHECK(strstr(err, "make it a heater") != NULL,
                "the full remedy must fit the HTTP handler's 128 B err_msg (not truncated)");
     TEST_CHECK(s_exec.state == PROFILE_EXEC_IDLE, "a refused run must stay IDLE");
@@ -6163,7 +6163,7 @@ static void test_fault_halt_preserves_earlier_guard_trip_reason(void)
     TEST_CHECK(g_run_state_note_calls == 1, "must still record exactly once");
     TEST_CHECK(g_last_run_state_note_phase == RUN_STATE_PHASE_FAULTED, "must still be FAULTED");
     TEST_CHECK(g_last_run_state_note_snap.fault_reason != NULL &&
-               strcmp(g_last_run_state_note_snap.fault_reason, "over-temp") == 0,
+               strcmp(g_last_run_state_note_snap.fault_reason, "zone 1: over-temp") == 0,
                "the earlier guard trip's own reason must win -- 'first fault wins', same rule exec_mode_"
                "state_check()'s was_faulted guard documents");
 }
@@ -19750,6 +19750,36 @@ static void test_wzr_released_zone_dwell(void)
     TEST_CHECK(!arrival_finish_short_peer_near(&ex, 1), "no valid peer: not near");
 }
 
+/* Peak-end tests in production order: the gate waits through the hold, the budget runs out with zone 0 at open_c (so arrival_budget_out is set by the gate itself), the dwell then ends with zone 0 at end_c.
+ * seg0_c / seg1_c (0 = keep) change the step targets before the gate runs. */
+static void peak_end_setup(float open_c, float end_c, float seg0_c, float seg1_c)
+{
+    ea_make_heating_profile(&s_exec);
+    s_exec.witness_seg = WITNESS_REC_SEG_NONE;
+    if (seg0_c > 0.0f) s_exec.profile.segments[0].target_c = seg0_c;
+    if (seg1_c > 0.0f) s_exec.profile.segments[1].target_c = seg1_c;
+    s_exec.zones[0].actual_c = open_c;
+    s_exec.arrival_wait_s = arrival_budget_s(arrival_planned_lower_bound_s(s_exec.profile.segments, s_exec.profile.segment_count, s_exec.run_start_c), 100) - 1.0f;
+    (void)arrival_gate_tick(&s_exec, true, 100, 1.0f);
+    (void)arrival_gate_tick(&s_exec, true, 100, 1.0f); /* the budget is spent: the gate opens */
+    s_exec.zones[0].actual_c = end_c;
+}
+
+/* Give zone zi the heat work that reads `cones` against the plan (the cone temperature sits below the reading by the zone's offset: scale until the offset heat work is the wanted one). */
+static void peak_end_set_cones(uint8_t zi, double cones)
+{
+    double f_now = 0.0, f_goal = 0.0;
+    TEST_CHECK(exec_stall_heat_work(&s_exec, zi, &f_now, &f_goal), "setup: the profile has a cone schedule");
+    const double plan = f_goal / HOLD_HEAT_FRAC;
+    const int fc = s_exec.wzr_cones.set.firing;
+    s_exec.zones[zi].hw.f[fc] = plan;
+    s_exec.zones[zi].hw.s[fc] = plan / 1273.0;
+    TEST_CHECK(exec_stall_heat_work(&s_exec, zi, &f_now, &f_goal) && f_now > 0.0, "setup: the zone has heat work");
+    const double k = plan * exp(cones * s_exec.wzr_cones.ln_per_cone) / f_now;
+    s_exec.zones[zi].hw.f[fc] *= k;
+    s_exec.zones[zi].hw.s[fc] *= k;
+}
+
 static void test_ea_c3_arrival_gate(void)
 {
     TEST_SECTION("EA C3: arrival-gated hold -- waits until arrival, overshoot never blocks, a settled zone counts, "
@@ -19846,6 +19876,124 @@ static void test_ea_c3_arrival_gate(void)
     TEST_CHECK_NEAR(ex.target_shortfall_c, 50.0f, 1e-3f, "shortfall (target - actual) recorded when it opens");
     TEST_CHECK(ex.arrival_wait_s >= budget - 0.01f && ex.arrival_wait_s <= budget + 0.01f,
                "the opened gate spends no further budget");
+    {   /* M1 (owner ruling 2026-12-28), production order: the gate runs through the hold, the budget is spent, the PEAK dwell then ends below its target */
+        static s_exec_state_t saved_exec;
+        saved_exec = s_exec; /* restored below: ea_make_heating_profile() clears the whole state, lock included */
+        peak_end_setup(950.0f, 950.0f, 0.0f, 0.0f);
+        TEST_CHECK(!s_exec.finish_short_run, "opening the gate alone does not flag the run (the zone may still arrive during the hold)");
+        arrival_gate_peak_end(&s_exec, true); /* the dwell-done branch of profile_executor.c */
+        run_snapshot_buf_t sb;
+        capture_run_snapshot(&sb);
+        TEST_CHECK(s_exec.finish_short_run && sb.snap.finish_short && sb.snap.target_shortfall_c > 49.0f,
+                   "the peak hold ended 50 C low: finish_short and the shortfall ride the run record (read back after a reboot)");
+        TEST_CHECK_NEAR(sb.snap.target_shortfall_c, 50.0f, 1e-3f, "the number told is the miss at the end of the hold");
+        /* 50 C low when the gate opened, 20 C low at the end: the end is told, not the largest miss of the run */
+        peak_end_setup(950.0f, 980.0f, 0.0f, 0.0f);
+        arrival_gate_peak_end(&s_exec, true);
+        TEST_CHECK(s_exec.finish_short_run, "20 C low, no heat work known: told (the ramp lock never lets a hold start more than 25 C low)");
+        TEST_CHECK_NEAR(s_exec.target_shortfall_c, 20.0f, 1e-3f, "and the number is 20, not 50");
+        /* heat work known: it decides, not the temperature (0.30 cone short: not told; 0.40 cone short, also when the zone arrived late: told) */
+        for (int pass = 0; pass < 3; pass++) {
+            peak_end_setup(980.0f, pass == 2 ? 999.0f : 980.0f, 0.0f, 0.0f);
+            peak_end_set_cones(0, pass == 0 ? -0.30 : -0.40);
+            arrival_gate_peak_end(&s_exec, true);
+            TEST_CHECK_NEAR(s_exec.target_shortfall_c, pass == 2 ? 0.0f : 20.0f, 1e-3f, "the miss at the end (pass 0: not told, the gate's own 20 C stays)");
+            TEST_CHECK(s_exec.finish_short_run == (pass != 0), pass == 0 ? "20 C low but only 0.30 cone short: not told" : "0.40 cone short: told");
+        }
+        /* budget spent but only 11 C low, no heat work known: under 15 C, not flagged */
+        peak_end_setup(989.0f, 989.0f, 0.0f, 0.0f);
+        TEST_CHECK(s_exec.arrival_budget_out, "setup: the gate opened on the spent budget");
+        arrival_gate_peak_end(&s_exec, true);
+        TEST_CHECK(!s_exec.finish_short_run, "budget spent, 11 C low: under 15 C, not flagged");
+        /* the zone arrived during the hold: no flag */
+        peak_end_setup(950.0f, 999.0f, 0.0f, 0.0f);
+        arrival_gate_peak_end(&s_exec, true);
+        TEST_CHECK(!s_exec.finish_short_run, "peak hold ended inside the band: not flagged");
+        /* an EARLIER (lower) step: not told, however far it ended below */
+        peak_end_setup(550.0f, 550.0f, 600.0f, 1000.0f);
+        arrival_gate_peak_end(&s_exec, true);
+        TEST_CHECK(!s_exec.finish_short_run, "an earlier, lower step ended low: not flagged");
+        /* a cone (witness) peak is judged by heat work elsewhere: not flagged here */
+        peak_end_setup(950.0f, 950.0f, 0.0f, 0.0f);
+        s_exec.witness_seg = 0;
+        arrival_gate_peak_end(&s_exec, true);
+        TEST_CHECK(!s_exec.finish_short_run, "a cone peak ended below its temperature: not flagged here (heat work decides)");
+        /* the gate never ran out of budget (the hold simply ended low): not flagged, a healthy kiln can end a timed hold a few degrees under */
+        ea_make_heating_profile(&s_exec);
+        s_exec.witness_seg = WITNESS_REC_SEG_NONE;
+        s_exec.zones[0].actual_c = 950.0f;
+        arrival_gate_peak_end(&s_exec, true);
+        TEST_CHECK(!s_exec.finish_short_run, "no spent budget: a peak hold ending low is not flagged");
+        /* M2: one criterion for what the user sees. A stall latch flagged the run, but the zone ended with its planned heat work (0.10 cone short): told nothing, the internal flag stays for learning */
+        for (int timed = 0; timed < 2; timed++) {
+            peak_end_setup(980.0f, 980.0f, 0.0f, 0.0f);
+            s_exec.finish_short_run = true; /* what the stall latch leaves behind */
+            peak_end_set_cones(0, -0.10);
+            arrival_gate_peak_end(&s_exec, timed != 0);
+            capture_run_snapshot(&sb);
+            const uint8_t fs = pe_fs_pack(s_exec.finish_short_run, s_exec.finish_short_quiet, s_exec.finish_short_zones);
+            profile_exec_status_t pst;
+            s_exec.state = PROFILE_EXEC_DONE; /* the dwell ended the last step: the run is DONE */
+            nocur_status(&pst); /* the production status answer: the byte the page, the LCD and adaptive tuning read */
+            TEST_CHECK((pst.finish_short & PE_FS_RUN) && !pe_fs_told(pst.finish_short), "the status answer keeps the learning flag and tells nothing");
+            TEST_CHECK(s_exec.finish_short_run && (fs & PE_FS_RUN) && !pe_fs_told(fs) && !sb.snap.finish_short,
+                       timed ? "stall flag, heat work reached at a timed end: nothing told on the page, the LCD or after a reboot; the learning flag stays" : "the same when the hold ended on heat work");
+        }
+        /* no cone schedule: the same rule with 15 C. A stall latch and a zone 8 C low at the end: nothing told; 20 C low: told */
+        for (int far_low = 0; far_low < 2; far_low++) {
+            peak_end_setup(far_low ? 980.0f : 992.0f, far_low ? 980.0f : 992.0f, 0.0f, 0.0f);
+            s_exec.finish_short_run = true;
+            arrival_gate_peak_end(&s_exec, true);
+            TEST_CHECK(pe_fs_told(pe_fs_pack(s_exec.finish_short_run, s_exec.finish_short_quiet, s_exec.finish_short_zones)) == (far_low != 0),
+                       far_low ? "no cone schedule, 20 C low: told" : "no cone schedule, stall flag, 8 C low: told nothing");
+        }
+        /* a cone peak: the hold ended through the median rule with a zone 20 C low that has its heat work (0.10 cone short): told nothing; 0.40 cone short: told */
+        for (int short_cones = 0; short_cones < 2; short_cones++) {
+            peak_end_setup(980.0f, 980.0f, 0.0f, 0.0f);
+            s_exec.witness_seg = 0;
+            peak_end_set_cones(0, short_cones ? -0.40 : -0.10);
+            arrival_gate_peak_end(&s_exec, true); /* the order of the dwell-done branch */
+            arrival_gate_record_short_end(&s_exec);
+            TEST_CHECK(s_exec.finish_short_run && pe_fs_told(pe_fs_pack(s_exec.finish_short_run, s_exec.finish_short_quiet, s_exec.finish_short_zones)) == (short_cones != 0),
+                       short_cones ? "cone peak, 0.40 cone short: told" : "cone peak, planned heat work reached: told nothing, learning flag set");
+        }
+        /* a good peak, then the kiln stops climbing in a later step: that early end is told on the LCD and after a reboot */
+        peak_end_setup(980.0f, 980.0f, 0.0f, 0.0f);
+        peak_end_set_cones(0, -0.10);
+        arrival_gate_peak_end(&s_exec, true);
+        s_exec.state = PROFILE_EXEC_RUNNING;
+        TEST_CHECK(finish_short_stall_end(0, false), "setup: the stall ends the run early");
+        capture_run_snapshot(&sb);
+        TEST_CHECK(pe_fs_told(pe_fs_pack(s_exec.finish_short_run, s_exec.finish_short_quiet, s_exec.finish_short_zones)) && sb.snap.finish_short,
+                   "an early end after a good peak is told");
+        /* the same flag with a zone 0.40 cone short is told, with the miss at the end */
+        peak_end_setup(980.0f, 980.0f, 0.0f, 0.0f);
+        s_exec.finish_short_run = true;
+        peak_end_set_cones(0, -0.40);
+        arrival_gate_peak_end(&s_exec, true);
+        TEST_CHECK(pe_fs_told(pe_fs_pack(s_exec.finish_short_run, s_exec.finish_short_quiet, s_exec.finish_short_zones)), "0.40 cone short: told");
+        /* a second driving zone that reached it: the first is named; both short: nobody named (all) */
+        peak_end_setup(980.0f, 980.0f, 0.0f, 0.0f);
+        ea_add_peer(&s_exec, 999.0f);
+        peak_end_set_cones(0, -0.40);
+        arrival_gate_peak_end(&s_exec, true);
+        TEST_CHECK(s_exec.finish_short_run && s_exec.finish_short_zones == 0x01u, "only zone 0 missed: the notice names it");
+        peak_end_setup(980.0f, 980.0f, 0.0f, 0.0f);
+        ea_add_peer(&s_exec, 960.0f);
+        peak_end_set_cones(0, -0.40);
+        arrival_gate_peak_end(&s_exec, true);
+        TEST_CHECK(s_exec.finish_short_run && s_exec.finish_short_zones == 0u, "both driving zones missed: no zone is named");
+        s_exec = saved_exec;
+        /* the one production call: on every dwell end (timed or not), and before the segment index moves on */
+        char *text = profile_executor_c_read_source();
+        char *code = text ? pe_strip_c_comments(text) : NULL;
+        free(text);
+        const char *p_done = code ? strstr(code, "const bool timed_end = dwell_done;") : NULL;
+        const char *p_end = p_done ? strstr(p_done, "arrival_gate_peak_end(&s_exec, timed_end);") : NULL;
+        const char *p_adv = p_done ? strstr(p_done, "weak_release_advance_segment(&s_exec") : NULL;
+        TEST_CHECK(p_end && p_adv && p_end < p_adv, "the dwell-done branch asks for the peak-end miss before it advances the segment");
+        free(code);
+    }
     ea_make_heating_profile(&ex);
     ex.zones[0].actual_c = 950.0f;
     TEST_CHECK(!arrival_gate_tick(&ex, true, 0, 1.0f), "stretch_max_pct 0 means a zero budget: opens at once");
@@ -20990,6 +21138,95 @@ static void test_firing_stats_persist_stores_the_cone_check_summary(void)
     TEST_CHECK(profile_executor_get_firing_history(4, out, PROFILE_EXECUTOR_FIRING_HISTORY_DEPTH) >= 1u, "the history entry itself was still written");
     TEST_CHECK(firing_stats_erase(4) == ESP_OK && !witness_run_store_get(4, 1800000500u, &got), "erasing the profile's history removes its stored cone-check summaries too");
     s_exec.witness.tc_seen = false;
+}
+
+static uint32_t s_l12_utc;
+static uint32_t l12_utc_source(void) { return s_l12_utc; }
+
+static void test_firing_stats_undated_run_gets_its_date_and_last_run_keeps_one(void)
+{
+    TEST_SECTION("L12: a run that began before the clock was set gets its date from the clock when it "
+                 "arrives; an undated newest run never wipes the profile's last-run date");
+    fs_fresh_mounted();
+    s_exec.lock = xSemaphoreCreateMutex();
+
+    /* The run began with no clock (start stamp 0). 90 s later the clock arrives: the record counts back. */
+    memset(&s_exec.profile, 0, sizeof(s_exec.profile));
+    strncpy(s_exec.profile.name, "NoClockStart", sizeof(s_exec.profile.name) - 1);
+    s_exec.profile_id = 8;
+    s_exec.run_started_unix_s = 0u;
+    s_exec.run_start_tick_ms = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS) - 90000u;
+    s_exec.profile.zone_mask = 0x01;
+    profile_executor_set_utc_source_for_test(l12_utc_source);
+    s_l12_utc = 0u;
+    profile_firing_run_record_t rec;
+    firing_stats_build_record(&rec);
+    TEST_CHECK(rec.run_started_unix_s == 0u, "the clock is still not set: the record stays undated (no invented date)");
+    s_l12_utc = 1800000000u;
+    firing_stats_build_record(&rec);
+    TEST_CHECK(rec.run_started_unix_s >= 1800000000u - 91u && rec.run_started_unix_s <= 1800000000u - 89u,
+               "the clock arrived: the record gets the date counted back to the run's start (90 s ago)");
+    TEST_CHECK(s_exec.run_started_unix_s == 0u, "the run key itself is untouched (it stays stable for the cone-check summary)");
+
+    /* The last-run date of the profile: an undated newest run keeps the previous run's date. */
+    profile_firing_run_record_t old_run;
+    memset(&old_run, 0, sizeof(old_run));
+    old_run.profile_id = 9;
+    strncpy(old_run.profile_name, "KeepDate", sizeof(old_run.profile_name) - 1);
+    old_run.run_started_unix_s = 1700000000u;
+    old_run.duration_s = 100;
+    old_run.zone_mask = 0x01;
+    firing_stats_persist(&old_run);
+    old_run.run_started_unix_s = 0u;
+    firing_stats_persist(&old_run);
+    TEST_CHECK(profile_executor_last_run_started_unix_s(9) == 1700000000u,
+               "an undated newest run keeps the last dated run's date as the profile's last run");
+    profile_executor_set_utc_source_for_test(NULL);
+    fake_kv_reset_all();
+}
+
+/* The same through production calls only: start with no clock, the clock arrives (and is then corrected), the run ends, the history and the last-run date are read. */
+static void test_firing_date_when_the_clock_arrives_during_the_run(void)
+{
+    TEST_SECTION("L12 in production order: run() without a clock, clock set twice, halt(), history read back");
+    profile_t p;
+    memset(&p, 0, sizeof(p));
+    p.zone_mask = 0x01;
+    p.segment_count = 1;
+    p.segments[0] = zone_ramp_seg(600.0f, 100.0f, 10);
+    warm_start_test_setup(&p, 50.0f);
+    fs_fresh_mounted();
+    profile_executor_set_utc_source_for_test(l12_utc_source);
+    s_l12_utc = 0u; /* no clock yet */
+    char err[160] = {0};
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "the run starts without a clock");
+    g_test_stub_tick += pdMS_TO_TICKS(60u * 1000u);
+    s_l12_utc = 1700000060u; /* set once, wrong */
+    g_test_stub_tick += pdMS_TO_TICKS(30u * 1000u);
+    s_l12_utc = 1800000090u; /* set again, right */
+    profile_executor_halt();
+    profile_firing_run_record_t out[PROFILE_EXECUTOR_FIRING_HISTORY_DEPTH];
+    memset(out, 0, sizeof(out));
+    TEST_CHECK(profile_executor_get_firing_history(0, out, PROFILE_EXECUTOR_FIRING_HISTORY_DEPTH) >= 1u, "the ended run is in the history");
+    TEST_CHECK(out[0].run_started_unix_s >= 1799999999u && out[0].run_started_unix_s <= 1800000001u, "dated 90 s before its end, by the last clock setting");
+    TEST_CHECK(profile_executor_last_run_started_unix_s(0) == out[0].run_started_unix_s, "and the profile list shows the same date");
+    profile_executor_set_utc_source_for_test(NULL);
+    fake_kv_reset_all();
+}
+
+static void test_exec_fault_text_is_never_cut(void)
+{
+    TEST_SECTION("L3/L4: the run's fault text counts zones from 1 and is never cut mid-text: "
+                 "it falls back to the detail alone when the lead-in does not fit");
+    char buf[sizeof(((profile_exec_status_t *)0)->fault_reason)];
+    exec_fault_text(buf, sizeof(buf), 2u, "heat off, not falling: 30C over setpoint");
+    TEST_CHECK(strcmp(buf, "zone 2: heat off, not falling: 30C over setpoint") == 0, "short detail: lead-in with zone counted from 1");
+    char longd[sizeof(buf)];
+    memset(longd, 'x', sizeof(longd) - 1);
+    longd[sizeof(longd) - 6] = '\0'; /* 90 chars: fits alone, not behind the 8 char lead-in */
+    exec_fault_text(buf, sizeof(buf), 1u, longd);
+    TEST_CHECK(strcmp(buf, longd) == 0, "a detail that does not fit behind the lead-in is kept whole, not cut");
+    TEST_CHECK(strlen(buf) < sizeof(buf), "and it still fits the field");
 }
 
 static void test_firing_stats_persist_load_round_trip_and_ring_depth(void)
@@ -27300,6 +27537,9 @@ void run_test_profile_executor_prestart(void)
     test_firing_stats_persist_hops_from_psram_stack();
     test_firing_stats_persist_load_round_trip_and_ring_depth();
     test_firing_stats_persist_stores_the_cone_check_summary();
+    test_firing_stats_undated_run_gets_its_date_and_last_run_keeps_one();
+    test_firing_date_when_the_clock_arrives_during_the_run();
+    test_exec_fault_text_is_never_cut();
     test_firing_stats_load_migrates_known_old_size_blob();
     test_firing_stats_load_discards_unknown_size_blob();
     test_firing_stats_persist_skips_write_when_load_fails();

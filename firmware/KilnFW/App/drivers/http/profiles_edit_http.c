@@ -557,8 +557,17 @@ esp_err_t profile_post_handler(httpd_req_t *req)
         return system_mode_gate_http_send_refusal(
             req, "a backup restore or configuration change is in progress -- retry when it finishes");
     }
-    if (req->content_len <= 0 || req->content_len > PROFILE_BODY_MAX) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body missing or too large");
+    if (req->content_len > PROFILE_BODY_MAX) {
+        /* JSON, not httpd's plain-text error page: the page reads every answer as JSON and used to show a
+         * plain-text refusal as "could not reach the board". */
+        httpd_resp_set_status(req, "413 Payload Too Large");
+        httpd_resp_set_type(req, "application/json");
+        return httpd_resp_sendstr(
+            req, "{\"ok\":false,\"error\":\"profile_too_large\",\"reason\":\"This profile is too large for the "
+                 "board to accept. Remove some steps or rules, or shorten the name, and try again.\"}");
+    }
+    if (req->content_len <= 0) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body missing");
         return ESP_OK;
     }
 

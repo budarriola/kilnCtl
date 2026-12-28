@@ -96,6 +96,10 @@ bool ui_page_home_rail_text_changed(const char *current, const char *next);
  * the relay phase the executor is IDLE, yet the run still heats. */
 bool ui_page_home_stop_offered(bool exec_active, bool allzones_active);
 
+/* L11: Pause/Resume and Edit are offered for a firing that is RUNNING or PAUSED, and never for an autotune (the executor runs it as the autotune pseudo-profile, or the
+ * engine is active): Pause does nothing there and Edit opens "No firing is running." Stop stays. */
+bool ui_page_home_pause_edit_offered(bool running_or_paused, bool exec_id_is_autotune, bool autotune_engine_active);
+
 typedef enum {
     UI_HOME_STOP_RUN_ENDED = 0, /* no run is active any more: nothing to stop (a halt would only dismiss a fault or a finished run the dialog did not name) */
     UI_HOME_STOP_RUN_CHANGED,   /* positive evidence of a DIFFERENT run (an autotune dialog against a user firing, a firing dialog against an autotune) */

@@ -460,6 +460,28 @@ static void test_store_unreadable_save_refusal_is_409_with_remedy(void)
     snprintf(s_save_fail_msg, sizeof(s_save_fail_msg), "stub refusal");
 }
 
+static void test_import_body_cap_fits_a_maximal_export(void)
+{
+    TEST_SECTION("import_post_handler -- a file larger than the old 4096 cap (hand-edited, pretty-printed; a maximal export is about 3.3 kB) is "
+                 "accepted; one over the cap is a 413 JSON refusal in plain words (F4, test audit 2026-12-27)");
+    reset_state();
+    static char big[9000]; /* fixed, not the cap macro: a smaller cap must fail the assertion, not overrun */
+    const char *base = MAKE_BODY("30");
+    size_t bl = strlen(base);
+    memset(big, ' ', sizeof(big));
+    memcpy(big, base, bl); /* valid JSON followed by blanks: only the length is under test */
+    big[4500] = '\0';
+    TEST_CHECK(run_import(big) == ESP_OK && s_save_called && strstr(s_response, "\"ok\":true") != NULL,
+               "a 4500-byte import (past the old 4096 cap) is accepted and saved");
+    reset_state();
+    memset(big, ' ', sizeof(big));
+    memcpy(big, base, bl);
+    big[PROFILE_IMPORT_BODY_MAX + 1] = '\0';
+    TEST_CHECK(run_import(big) == ESP_OK && !s_save_called && s_response_status == 413 &&
+                   strstr(s_response, "\"error\":\"profile_too_large\"") != NULL && strstr(s_response, "too large") != NULL,
+               "a body one byte over the cap is a 413 JSON refusal naming the cause, nothing saved");
+}
+
 static void test_import_fenced_during_restore(void)
 {
     TEST_SECTION("import_post_handler -- refused (409 sender) while a backup restore is in flight (LOW-3)");
@@ -541,6 +563,7 @@ int main(void)
     TEST_SECTION("profile_export_import");
     test_store_unreadable_save_refusal_is_409_with_remedy();
     test_import_fenced_during_restore();
+    test_import_body_cap_fits_a_maximal_export();
     test_aux_target_byte_round_trips_through_import();
 
     test_valid_dwell_min_is_accepted();

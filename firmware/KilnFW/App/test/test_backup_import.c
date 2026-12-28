@@ -1178,6 +1178,16 @@ void safety_ceiling_sync_apply_lower(SafetyLinkClass *link, const float *new_max
     }
 }
 
+/* L14 / L13: backup_import.c brackets the apply with the save-in-progress mark and tells the zones
+ * module a batch committed. Both real bodies live in modules not linked here; the fakes count calls so
+ * the import's pairing and its commit note are pinned. */
+static int g_save_begin_calls;
+static int g_save_end_calls;
+static int g_batch_committed_calls;
+void safety_ceiling_sync_save_begin(void) { g_save_begin_calls++; }
+void safety_ceiling_sync_save_end(void) { g_save_end_calls++; }
+void zones_config_note_batch_committed(void) { g_batch_committed_calls++; }
+
 /* 2026-09-16 config-backup round-trip gap closure: backup_import.c
  * (#included above) now calls safety_cfg_write_apply_pairs() to push the
  * backup's safety_i_normal_a values back onto the Pico through the EXISTING
@@ -3784,6 +3794,23 @@ static void test_ot01_backup_zero_topology_on_configured_board(void)
     test_stub_zones_set_thermo_count(0); /* never configured */
     err[0] = '\0';
     TEST_CHECK(test_backup_import_apply(body, err, sizeof(err)), "never-configured board accepts it");
+    test_stub_zones_set_thermo_count(3);
+}
+
+/* Backup-package LOW: a file that only sets the board's topology (a never-configured board, thermo_count 3, no zones) has no zones: it must not mark the zones configuration valid. */
+static void test_topology_only_restore_does_not_mark_zones_valid(void)
+{
+    TEST_SECTION("backup_import_apply -- a topology-only file (no zone entries) does not note a zones commit");
+    static const char body[] =
+        "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],\"zones\":[]}";
+    char err[200] = "";
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(0); /* never configured: the restore sets the topology */
+    g_batch_committed_calls = 0;
+    const int t0 = g_topology_set_calls;
+    TEST_CHECK(test_backup_import_apply(body, err, sizeof(err)), "the topology-only file restores onto a never-configured board");
+    TEST_CHECK(g_topology_set_calls > t0, "the topology was applied");
+    TEST_CHECK(g_batch_committed_calls == 0, "but with no zones in the file the zones configuration is not marked valid");
     test_stub_zones_set_thermo_count(3);
 }
 
@@ -6580,6 +6607,92 @@ static void test_kiln_configs_restore_create_leaves_autosave_targeting_the_prior
               "slot A's identity now matches the live state actually captured by the autosave, proving the "
               "autosave really ran (not a silent no-op) against the RIGHT slot");
 
+    free(pkg_json);
+    free(body);
+}
+
+// L13: after a factory reset the board has NO active kiln config. A backup whose zones land and whose
+// kiln config is marked active then makes that slot active again, and the zones module is told a batch
+// committed (so the "storage was reset" notice clears without a restart). With the board already holding
+// an active slot (the test above) or with no zones in the backup, nothing is marked.
+static void test_kiln_configs_restore_marks_active_only_on_a_reset_board_with_zones(void)
+{
+    TEST_SECTION("L13: a restore into a board with no active kiln config, zones landing, marks the "
+                 "backup's active slot active and notes the zones commit; no zones, no mark");
+    reset_stub_state();
+    TEST_CHECK(hal_kv_init_partition("kiln_nvs") == HAL_OK, "setup: kiln_nvs partition is up");
+    test_stub_kiln_cfg_export_content_toggle_byte0();
+    test_stub_kiln_cfg_export_content_ensure_zone();
+    int32_t id_b = -1;
+    char reason[160] = {0};
+    TEST_CHECK(kiln_cfg_store_save_current("Temp For Export", -1, &id_b, reason, sizeof(reason)),
+               "setup: source slot saved");
+    char *pkg_json = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN);
+    char *body = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN + 400);
+    TEST_CHECK(pkg_json != NULL && body != NULL, "test scratch alloc");
+    if (!pkg_json || !body) {
+        free(pkg_json);
+        free(body);
+        return;
+    }
+    size_t pkg_len = 0;
+    TEST_CHECK(kiln_cfg_store_export_package_json(id_b, pkg_json, KILN_CFG_EXPORT_JSON_MAX_LEN, &pkg_len, reason,
+                                                  sizeof(reason)),
+               "setup: the source slot exports a real package");
+    /* A reset board: no active slot, and the source slot gone so the restore CREATEs. */
+    (void)kiln_cfg_store_set_active_id_raw(KILN_CFG_NO_ACTIVE_ID, reason, sizeof(reason));
+    TEST_CHECK(kiln_cfg_store_delete(id_b, true, reason, sizeof(reason)), "setup: source slot removed");
+    char *name_field = strstr(pkg_json, "\"name\":\"Temp For Export\"");
+    TEST_CHECK(name_field != NULL, "found the name field to rename");
+    if (name_field) {
+        memcpy(name_field, "\"name\":\"Restored Slot  \"", strlen("\"name\":\"Restored Slot  \""));
+    }
+
+    /* Backup WITHOUT zones: the active mark is not applied. */
+    snprintf(body, KILN_CFG_EXPORT_JSON_MAX_LEN + 400,
+             "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],\"zones\":[],"
+             "\"kiln_configs\":[{\"is_active\":true,\"package\":%s}]}",
+             pkg_json);
+    char err[160] = {0};
+    g_batch_committed_calls = 0;
+    TEST_CHECK(test_backup_import_apply(body, err, sizeof(err)), "the restore without zones succeeds");
+    TEST_CHECK(kiln_cfg_store_get_active_id() == KILN_CFG_NO_ACTIVE_ID,
+               "no zones landed: the restored slot is NOT made active");
+    TEST_CHECK(g_batch_committed_calls == 0, "no zones landed: no zones commit is noted");
+
+    /* Same backup WITH zones: the restored slot is active and the commit is noted. The slot now
+     * matches by identity (Case 1), which is the path a second restore of the same backup takes. */
+    snprintf(body, KILN_CFG_EXPORT_JSON_MAX_LEN + 400,
+             "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],"
+             "\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0}],"
+             "\"kiln_configs\":[{\"is_active\":true,\"package\":%s}]}",
+             pkg_json);
+    err[0] = '\0';
+    int begins = g_save_begin_calls, ends = g_save_end_calls;
+    TEST_CHECK(test_backup_import_apply(body, err, sizeof(err)), "the restore with zones succeeds");
+    TEST_CHECK(kiln_cfg_store_get_active_id() != KILN_CFG_NO_ACTIVE_ID,
+               "zones landed on a board with no active slot: the backup's active slot is active again");
+    TEST_CHECK(g_batch_committed_calls >= 1, "the zones commit is noted (clears the storage-reset notice)");
+    TEST_CHECK(g_save_begin_calls == begins + 1 && g_save_end_calls == ends + 1,
+               "the import brackets itself with exactly one save begin and one end");
+    /* A board that already has an active choice: the restore marks the backup's configuration active at the end, and the owner's own configuration stays as it was. */
+    int32_t id_other = -1;
+    TEST_CHECK(kiln_cfg_store_save_current("Other Active", -1, &id_other, reason, sizeof(reason)), "setup: the owner's own slot is saved");
+    TEST_CHECK(kiln_cfg_store_set_active_id_raw(id_other, reason, sizeof(reason)), "setup: and made the active one");
+    int32_t id_restored = -1;
+    for (int32_t k = 0; k < 64; k++) {
+        char nm[KILN_CFG_NAME_MAX_LEN + 1];
+        if (k != id_other && kiln_cfg_store_get_name(k, nm, sizeof(nm)) && strncmp(nm, "Restored Slot", 13) == 0) { id_restored = k; break; }
+    }
+    TEST_CHECK(id_restored >= 0, "setup: found the slot the first restore created");
+    if (id_restored >= 0) TEST_CHECK(kiln_cfg_store_delete(id_restored, true, reason, sizeof(reason)), "setup: restored slot removed so the next restore creates it again");
+    err[0] = '\0';
+    TEST_CHECK(test_backup_import_apply(body, err, sizeof(err)), "the restore onto a board with an active slot succeeds");
+    {
+        char nm[KILN_CFG_NAME_MAX_LEN + 1] = "";
+        (void)kiln_cfg_store_get_name(kiln_cfg_store_get_active_id(), nm, sizeof(nm));
+        TEST_CHECK(strncmp(nm, "Restored Slot", 13) == 0, "the backup's active configuration is active at the end, also over another active one");
+    }
     free(pkg_json);
     free(body);
 }
@@ -10599,6 +10712,7 @@ void run_test_backup_import(void)
     test_ot01_refusal_leaves_empty_plan();
     test_ot01_mirror_skipped_name_pass_before_active_pass();
     test_ot01_backup_zero_topology_on_configured_board();
+    test_topology_only_restore_does_not_mark_zones_valid();
     test_backup_relay_only_topology_mismatch_accepted();
     test_ot01_backup_restore_normalises_j7_tc_links();
     test_ot01_backup_normaliser_change_alone_is_saved();
@@ -10661,6 +10775,7 @@ void run_test_backup_import(void)
     test_kiln_configs_pre_v28_package_restore_matches_identity();
     test_kiln_configs_malformed_entry_refuses_whole_restore();
     test_kiln_configs_restore_create_leaves_autosave_targeting_the_prior_active_slot();
+    test_kiln_configs_restore_marks_active_only_on_a_reset_board_with_zones();
     test_export_emits_live_pico_tc_type_not_stale_esp_cache();
     test_export_round_trips_through_import_to_identical_config();
     test_ct_normals_and_new_fields_round_trip_through_export_import();

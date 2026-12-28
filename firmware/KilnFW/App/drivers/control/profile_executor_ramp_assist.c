@@ -845,9 +845,10 @@ HC_NOINLINE uint8_t exec_hold_clock_state(const s_exec_state_t *ex)
 /* B2, MED-3: a hold that ends through the median rule while the all-zones gate still waits would never reach arrival_gate_tick's gate-open write. Record the largest miss over
  * the driving zones outside the band into target_shortfall_c (dashboard note, firing stats) and set finish_short_run (run-level flag: status finish_short, adaptive-tune exclusion).
  * No per-zone latch (zones[].finish_short feeds guard 1 relief and later segments) is set here. */
-void arrival_gate_record_short_end(s_exec_state_t *ex)
+/* Largest miss (C) below the arrival reference over the driving zones that sit outside their band, 0 when none. */
+static float arrival_outside_band_max_c(const s_exec_state_t *ex)
 {
-    if (ex->segment_index >= ex->profile.segment_count) return;
+    if (ex->segment_index >= ex->profile.segment_count) return 0.0f;
     const float seg_target_c = ex->profile.segments[ex->segment_index].target_c;
     float shortfall_c = 0.0f;
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
@@ -857,10 +858,67 @@ void arrival_gate_record_short_end(s_exec_state_t *ex)
         const float target_c = exec_zone_arrival_ref_c(z, seg_target_c);
         if (!isnan(z->actual_c) && z->actual_c < target_c - band_c && target_c - z->actual_c > shortfall_c) shortfall_c = target_c - z->actual_c;
     }
+    return shortfall_c;
+}
+
+void arrival_gate_record_short_end(s_exec_state_t *ex)
+{
+    if (ex->segment_index >= ex->profile.segment_count) return;
+    const float shortfall_c = arrival_outside_band_max_c(ex);
     if (shortfall_c > 0.0f) {
         if (shortfall_c > ex->target_shortfall_c) ex->target_shortfall_c = shortfall_c;
         ex->finish_short_run = true;
     }
+}
+
+#define EXEC_PEAK_MISS_MIN_C 15.0f  /* no cone schedule: a peak hold that ends this far (or more) below its target is told as a miss (the ramp lock keeps a zone within 25 C of the setpoint, so 25 would never be told) */
+#define EXEC_PEAK_MISS_CONES (-0.35) /* cone schedule: told when a zone is this much short of the plan's heat work, whatever its temperature */
+
+/* True when the running segment holds the highest target of the program (the last such segment on a tie). */
+static bool exec_segment_is_peak(const s_exec_state_t *ex)
+{
+    if (ex->segment_index >= ex->profile.segment_count) return false;
+    const float t = ex->profile.segments[ex->segment_index].target_c;
+    for (uint8_t i = 0; i < ex->profile.segment_count; i++) {
+        if (ex->profile.segments[i].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP) continue;
+        if (ex->profile.segments[i].target_c > t || (ex->profile.segments[i].target_c == t && i > ex->segment_index)) return false;
+    }
+    return true;
+}
+
+/* Owner ruling 2026-12-28 (M1): the stretch budget ran out (arrival_budget_out), so the dwell of the PEAK step was counted while a zone was still low. When that dwell ends and a driving
+ * zone is short, flag the run (status finish_short: web notice, LCD "Target not reached", run record after a reboot). Decided at the END of the hold; earlier steps are not told. With a
+ * cone schedule the heat work decides, whatever the temperature (a zone 25 C under after a slow climb can sit at its cone; one that arrives late in the hold can be a cone short), else
+ * the temperature. Tells only.
+ * A witness peak has its own rules. target_shortfall_c becomes the miss at this end, not the largest one of the run (which is taken when the gate opens, or on an earlier step).
+ * One criterion for everything the user sees: a firing whose driving zones all reached the planned heat work (within 0.35 cone) is told nothing (finish_short_quiet), whichever internal flag is set; the flags for learning stay. */
+void arrival_gate_peak_end(s_exec_state_t *ex, bool timed_end)
+{
+    if (!exec_segment_is_peak(ex)) return;
+    const bool cone_peak = exec_witness_segment(ex, ex->segment_index); /* its misses are flagged by its own rules (record_short_end, lead rule); the "nothing to tell" judgement below is the same */
+    const float seg_target_c = ex->profile.segments[ex->segment_index].target_c;
+    uint8_t driving = 0u, missed = 0u;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        const zone_runtime_t *z = &ex->zones[zi];
+        if (!z->active || z->faulted || z->rt_active || !profile_executor_zone_drives_run(zi) || isnan(z->actual_c)) continue;
+        driving |= (uint8_t)(1u << zi);
+        double f_now = 0.0, f_goal = 0.0;
+        if (exec_stall_heat_work(ex, zi, &f_now, &f_goal) && f_now > 0.0 && ex->wzr_cones.ln_per_cone > 0.0) {
+            if (log(f_now * HOLD_HEAT_FRAC / f_goal) / ex->wzr_cones.ln_per_cone <= EXEC_PEAK_MISS_CONES) missed |= (uint8_t)(1u << zi);
+        } else {
+            const float band_c = (z->guard_cfg.progress_band_c > 0.0f) ? z->guard_cfg.progress_band_c : 3.0f;
+            const float miss_c = exec_zone_arrival_ref_c(z, seg_target_c) - z->actual_c;
+            if (miss_c > band_c && miss_c >= EXEC_PEAK_MISS_MIN_C) missed |= (uint8_t)(1u << zi);
+        }
+    }
+    if (!cone_peak && timed_end && ex->arrival_budget_out && missed != 0u) {
+        ex->finish_short_run = true;
+        ex->finish_short_quiet = false;
+        ex->finish_short_zones = (missed != driving) ? missed : 0u; /* named only when some zones missed and others did not */
+    } else if (driving != 0u && missed == 0u) {
+        ex->finish_short_quiet = true; /* no zone missed (0.35 cone, or 15 C without a cone schedule): whatever internal flag is set, the user is told nothing */
+    }
+    if (ex->finish_short_run && !ex->finish_short_quiet) ex->target_shortfall_c = arrival_outside_band_max_c(ex);
 }
 
 bool arrival_gate_tick(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max_pct, float dt_s)
@@ -947,8 +1005,9 @@ bool arrival_gate_tick(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max
             ex->stretch_by_segment_s[ex->segment_index] += dt_s;
         }
         ex->arrival_wait_s += dt_s;
-    } else if (shortfall_c > ex->target_shortfall_c) {
-        ex->target_shortfall_c = shortfall_c;
+    } else {
+        if (shortfall_c > ex->target_shortfall_c) ex->target_shortfall_c = shortfall_c;
+        if (!all_ok && shortfall_c > 0.0f) ex->arrival_budget_out = true; /* opened by the spent budget, not by arrival or a stall */
     }
     return wait;
 }

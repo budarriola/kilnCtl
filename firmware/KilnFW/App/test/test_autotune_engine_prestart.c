@@ -6167,8 +6167,8 @@ static void test_a0b_spread_limit_is_5c_not_15_percent_of_the_span(void)
     s_stub_extra_ch_ok[1] = true;
     s_stub_extra_ch_temp_c[1] = 35.5f; /* spread 5.5 C; the old limit at this zone was max(3, 15% of 44.5) = 6.7 C */
     force_settling_transition_tick();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 1") != NULL,
-               "a 5.5 C spread is over max(5 C, 10 sigma) at quantum-level noise: refused, naming zone 1");
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 2") != NULL,
+               "a 5.5 C spread is over max(5 C, 10 sigma) at quantum-level noise: refused, naming zone 2");
     start_settling_run(/*max_temp_c=*/80.0f, /*step_duty=*/0.5f);
     s_stub_ch0_temp_c = 30.0f;
     s_stub_extra_ch_mask = (1u << 1);
@@ -8076,7 +8076,7 @@ static void test_readiness_refuses_the_real_hot_three_zone_spread(void)
 
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED,
               "min_rise(67.8, 80.0) floors at 3.0C -- nowhere near the real 32C spread -- must refuse");
-    TEST_CHECK(strstr(s_at.abort_reason, "zone 0") != NULL, "the refusal must name the hot zone (0)");
+    TEST_CHECK(strstr(s_at.abort_reason, "zone 1") != NULL, "the refusal must name the hot zone (1)");
 }
 
 static void test_readiness_blocks_on_a_hot_neighbour_zone(void)
@@ -8093,8 +8093,8 @@ static void test_readiness_blocks_on_a_hot_neighbour_zone(void)
 
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "a hot neighbour zone must refuse the SETTLING->"
                                                        "STEPPING transition, not silently proceed");
-    TEST_CHECK(strstr(s_at.abort_reason, "zone 1") != NULL,
-              "the refusal must name the OFFENDING zone (1), not just the zone under test (0)");
+    TEST_CHECK(strstr(s_at.abort_reason, "zone 2") != NULL,
+              "the refusal must name the OFFENDING zone (2), not just the zone under test (1)");
 }
 
 static void test_readiness_reads_peers_through_their_out_of_order_masks(void)
@@ -8115,8 +8115,8 @@ static void test_readiness_reads_peers_through_their_out_of_order_masks(void)
     memset(s_stub_peer_mask, 0, sizeof(s_stub_peer_mask));
 
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "a hot peer behind an out-of-order mask must still refuse");
-    TEST_CHECK(strstr(s_at.abort_reason, "zone 2") != NULL && strstr(s_at.abort_reason, "zone 1") == NULL,
-               "the refusal names zone 2 (the zone whose MASK names the hot channel), not zone 1 (channel == zone)");
+    TEST_CHECK(strstr(s_at.abort_reason, "zone 3") != NULL && strstr(s_at.abort_reason, "zone 2") == NULL,
+               "the refusal names zone 3 (the zone whose MASK names the hot channel), not zone 2 (channel == zone)");
 }
 
 static void test_readiness_ignores_channels_past_thermo_count(void)
@@ -8164,7 +8164,7 @@ static void test_readiness_blocks_on_a_drifting_zone_with_no_neighbours_at_all(v
 
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "a zone still drifting through SETTLING must "
                                                        "refuse even with no neighbours to compare against");
-    TEST_CHECK(strstr(s_at.abort_reason, "zone 0") != NULL, "the refusal must name the drifting zone");
+    TEST_CHECK(strstr(s_at.abort_reason, "zone 1") != NULL, "the refusal must name the drifting zone");
 }
 
 static void test_readiness_missing_cj_has_no_effect_on_the_check_at_all(void)

@@ -173,24 +173,17 @@ const STATUS_ASSIST_OFF = { ramp_assist_enabled: false };
 }
 
 // ---------------------------------------------------------------------------
-// Group 1b (ELEMENT_AGING_PLAN C2): shortfall and stretch text.
+// Group 1b (ELEMENT_AGING_PLAN C2): stretch text.
 // ---------------------------------------------------------------------------
 {
   const { ctx, lagBannerEl } = makeContext();
-  const SHORT = Object.assign({}, ONE_ZONE_LAG, { target_shortfall_c: 12.34 });
-  vm.runInContext('renderLagBanner(SHORT, STATUS_ASSIST_ON)', Object.assign(ctx, { SHORT, STATUS_ASSIST_ON }));
+  const WITH_FIELDS = Object.assign({}, ONE_ZONE_LAG, { finish_short: true, target_shortfall_c: 12.34 }); // the board now sends both; the banner must not print them
+  vm.runInContext('renderLagBanner(WITH_FIELDS, STATUS_ASSIST_ON)', Object.assign(ctx, { WITH_FIELDS, STATUS_ASSIST_ON }));
   const html = lagBannerEl.innerHTML;
-  assert(html.indexOf('Target not reached by 12.3') !== -1, 'shortfall: shows "Target not reached by 12.3"');
   assert(html.indexOf('Stretching: +2 min 25 s') !== -1, 'stretch: shows "Stretching: +2 min 25 s"');
-}
-{
-  const { ctx, lagBannerEl } = makeContext();
-  vm.runInContext('renderLagBanner(ONE_ZONE_LAG, STATUS_ASSIST_ON)', Object.assign(ctx, { ONE_ZONE_LAG, STATUS_ASSIST_ON }));
-  assert(lagBannerEl.innerHTML.indexOf('Target not reached') === -1, 'shortfall field absent: nothing rendered');
-  const { ctx: c2, lagBannerEl: e2 } = makeContext();
-  const ZERO = Object.assign({}, ONE_ZONE_LAG, { target_shortfall_c: 0 });
-  vm.runInContext('renderLagBanner(ZERO, STATUS_ASSIST_ON)', Object.assign(c2, { ZERO, STATUS_ASSIST_ON }));
-  assert(e2.innerHTML.indexOf('Target not reached') === -1, 'shortfall 0: nothing rendered');
+  // The board sends no target_shortfall_c in the status; the banner has no "Target not reached" line (a finished-short end
+  // is told by the finish-short notices). Pins that the dead branch stays gone.
+  assert(html.indexOf('Target not reached') === -1, 'no shortfall line in the lag banner');
 }
 
 // Group 1c: hold_clock 2 (cone hold timer running, a zone late) must not say the hold is stretched.

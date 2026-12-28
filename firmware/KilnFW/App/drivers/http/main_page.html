@@ -2061,7 +2061,7 @@ function drawFreezingRef(g, yTemp, minV, maxV) {
 // Shared by the exec card and the previous-run banner (both name zones by
 // bit position, zones.relay_mask-style, per zones_http.h).
 function zoneName(zi) {
-  var raw = (zonesCache.zones[zi] && zonesCache.zones[zi].name) || ('Zone ' + zi);
+  var raw = (zonesCache.zones[zi] && zonesCache.zones[zi].name) || ('Zone ' + (Number(zi) + 1));
   return window.kcEscapeHtml(raw);
 }
 
@@ -3565,6 +3565,7 @@ function renderExec(st) {
   html += heatworkEndNoticeHtml(st);
   if (st.state === 'done') html += tclostEndNoticeHtml(st.weak_release, true); // TCTWO-ALONE
   html += leadCapEndNoticeHtml(st);
+  html += targetMissNoticeHtml(st);
   html += holdHeatEndNoticeHtml(st);
   html += leadBackoffNoticeHtml(st);
   html += leadbackDeferNoticeHtml(st);
@@ -3839,6 +3840,18 @@ function leadCapEndNoticeHtml(st) {
   if (w.reason === 'overfire_end') return '<div class="row kc-live-value">The firing was ended' + at + ' because one zone already had enough heat work while the kiln was still waiting for ' + zoneName(w.zone) + '. It ended early as finished short instead of a fault. Heat is off. The ware in the hotter zone is probably at its cone: check the witness cones. A thermocouple that reads low gives the same picture, and then the ware can be over-fired, so also check the thermocouples.</div>';
   return '<div class="row kc-live-value">The kiln climbs too slowly to finish within a day, so the firing was ended' + at + ' as finished short instead of a fault. Heat is off. ' + zoneName(w.zone) + ' was the slowest zone. The ware is probably under-fired: check the witness cones. A thermocouple that reads low gives the same picture, and then the ware can be over-fired, so also check the thermocouples.</div>';
 }
+// A zone missed its target at the end (status finish_short with no release reason: the whole program ran, or the stretch budget ran out on the peak step): every other finish-short notice needs a reason. The LCD line for it is "Target not reached, see web page".
+function targetMissNoticeHtml(st) {
+  if (!st || st.state !== 'done' || st.finish_short !== true) return '';
+  if (st.weak_release && st.weak_release.reason && st.weak_release.reason !== 'none') return '';
+  var miss = (typeof st.target_shortfall_c === 'number' && st.target_shortfall_c > 0) ? window.kcUnit.fmt(st.target_shortfall_c, 0, 'delta') : '';
+  var named = [];
+  if (typeof st.finish_short_zones === 'number') { for (var b = 0; b < 3; b++) { if (st.finish_short_zones & (1 << b)) named.push(zoneName(b)); } } // only some zones missed: name them
+  var who = named.length ? named.join(' and ') : '';
+  var head = who ? (miss ? who + ' ended' + ' the firing about ' + miss + ' below its target temperature.' : who + (named.length > 1 ? ' did not reach their target temperature during the firing.' : ' did not reach its target temperature during the firing.'))
+                 : (miss ? 'At least one zone ended the firing about ' + miss + ' below its target temperature.' : 'A zone did not reach its target temperature during the firing.');
+  return '<div class="row kc-live-value">' + head + ' The ware may be under-fired, but the longer firing can also have made up for it: check the witness cones, the elements and the thermocouples. This is not a fault.</div>';
+}
 // Peak hold ended on heat work (docs/sim/PEAKWAIT_STUDY.md): weak_release.hold_heat_end_s seconds after every zone had reached the peak, the coldest zone had the planned heat work.
 function holdHeatEndNoticeHtml(st) {
   var w = st && st.weak_release;
@@ -3910,12 +3923,8 @@ function renderLagBanner(st, data) {
   // below would contradict that, so state 2 says what is happening instead (the same sentence as the run card's).
   var holdRunning = holdClockState(st) === 2;
   if (holdRunning) stretchNote = ' ' + HOLD_RUNNING_TEXT;
-  // ELEMENT_AGING_PLAN C2/C3: executor field target_shortfall_c (C) when the stretch cap was hit and a
-  // target was still not reached. Absent or <= 0 renders nothing (older firmware, or no shortfall).
-  var shortfallNote = '';
-  if (st && typeof st.target_shortfall_c === 'number' && st.target_shortfall_c > 0) {
-    shortfallNote = ' Target not reached by ' + window.kcUnit.fmt(st.target_shortfall_c, 1, 'delta') + '.';
-  }
+  // No "target not reached by X" line in this banner: a miss at the end is told by the end notices (weak_release reasons, short_c per zone,
+  // boot_fs) and, with no release reason, by targetMissNoticeHtml() from the status fields finish_short and target_shortfall_c.
   var deadNote = stallDeadZoneNotice();
   var catchUp = 'the schedule is being stretched to give ' + (items.length > 1 ? 'these zones' : 'this zone') + ' time to catch up before the next target.';
   var holdNote = holdRunning ? (deadNote ? '' : 'This is not a fault.')
@@ -3924,7 +3933,7 @@ function renderLagBanner(st, data) {
   el.innerHTML = '<div class="banner lag"><h3>Kiln is falling behind schedule</h3>' +
     (deadNote ? '<div class="row"><span>' + deadNote + '</span></div>' : '') +
     '<div class="row"><span>' + items.join('; ') + '</span></div>' +
-    '<div class="note">' + holdNote + stretchNote + shortfallNote + '</div></div>';
+    '<div class="note">' + holdNote + stretchNote + '</div></div>';
 }
 
 // If a start attempt fails, decide whether it failed because the BOARD
@@ -6575,7 +6584,7 @@ var wasFiringActive = false;
 
 // Called from poll()'s consolidated /api/status + /api/profile_exec handler
 // (2s cadence, both already fetched together -- see poll()'s own comment)
-// with that tick's channel data and exec status. total_elapsed_s comes
+// with that tick's channel data and exec status. elapsed_s (the executor's total_elapsed_s) comes
 // straight from st (profile_exec_status_t's own real-seconds-since-start
 // field, see profile_executor.h) -- unlike the autotune case, no client-
 // clock interpolation is needed here because BOTH endpoints this function
@@ -6584,7 +6593,7 @@ function sampleFiringZoneTemps(data, st) {
   if (!st || !isFiringActive(st.state)) return;
   if (!data || !data.thermo_ready || !data.channels) return;
   var repZone = zoneMaskLowestBit(st.zone_mask);
-  var t = st.total_elapsed_s || 0;
+  var t = st.elapsed_s || 0;
   for (var zi = 0; zi < HISTORY_ZONE_COUNT; zi++) { // by zone through its thermo_mask (zoneActualC), never channel N as zone N
     if (zi === repZone) continue;
     var v = zoneActualC(zi, st, data);
@@ -7402,7 +7411,7 @@ function poll() {
       sampleAutotuneZoneTemps(data);
       // Same, generalised to a running/paused PROFILE FIRING (see
       // sampleFiringZoneTemps's own header comment) -- a no-op whenever no
-      // firing is actively running. Needs `st` (zone_mask, total_elapsed_s,
+      // firing is actively running. Needs `st` (zone_mask, elapsed_s,
       // per-zone duty) alongside `data` (channel temps), both already in
       // hand from this same Promise.all tick.
       sampleFiringZoneTemps(data, st);

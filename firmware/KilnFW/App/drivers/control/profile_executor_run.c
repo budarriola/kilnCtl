@@ -258,6 +258,22 @@ static uint8_t exec_witness_boot_seed(void) { return 0x5A; }
 #include "hal_sysinfo.h"
 static uint8_t exec_witness_boot_seed(void) { return (uint8_t)hal_sysinfo_random_u32(); }
 #endif
+/* L12: the UTC clock the run records use. time(NULL) before SNTP reads as a small epoch offset (ESP-IDF boots the RTC near 0), not a plausible date: anything
+ * before 2020-01-01 UTC (1577836800) is "not set" and reads 0, never a misleading fake date. A test may swap the source. */
+static uint32_t (*s_utc_source)(void);
+uint32_t exec_utc_now_or_zero(void)
+{
+    if (s_utc_source != NULL) {
+        return s_utc_source();
+    }
+    const time_t now = time(NULL);
+    return (now >= (time_t)1577836800) ? (uint32_t)now : 0u;
+}
+void profile_executor_set_utc_source_for_test(uint32_t (*fn)(void))
+{
+    s_utc_source = fn;
+}
+
 /* WP7a (docs/WITNESS_CONE.md sec 3.6, 7): out-of-line so profile_executor_run()'s frame (bx_flash_worker budget) does not grow.
  * Caller holds s_exec.lock and has passed EVERY refusal: it runs at the RUNNING commit, so a refused start neither wipes the previous
  * record (L7) nor spends the boot-interrupted latch. A fresh witness record; no segment named, so credit is not suppressed until witness
@@ -1022,7 +1038,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
                 snprintf(err_msg, err_cap,
                          "zone %u has no absolute temperature ceiling configured (max_temp_c is 0) -- "
                          "set Max Temp (C) for this zone in Settings > Zones before firing it",
-                         missing_zone);
+                         (unsigned)missing_zone + 1u);
             }
             return false;
         }
@@ -1106,6 +1122,9 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     s_exec.finish_short_run = false;
     s_exec.g1_alone_left_s = 0.0f; /* TCTWO-ALONE */
     s_exec.g1_alone_lost = 0u;
+    s_exec.finish_short_quiet = false;
+    s_exec.finish_short_zones = 0u;
+    s_exec.arrival_budget_out = false;
     memset(&s_exec.j7w, 0, sizeof(s_exec.j7w)); /* onezone1a: the J7 rise window starts empty in every run */
     wzr_reset(&s_exec.wzr); /* WP-WZ: per-run release state; the cone-set cache is keyed on the schedule */
     memset(&s_exec.wzr_cones, 0, sizeof(s_exec.wzr_cones));
@@ -1185,14 +1204,8 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     s_exec.fs_target_min_c = NAN;
     s_exec.fs_target_max_c = NAN;
     s_exec.fs_persisted = false;
-    {
-        time_t now = time(NULL);
-        /* time(NULL) before SNTP sync reads as a small epoch offset (ESP-IDF
-         * boots the RTC near 0), not a plausible 2020s+ date -- treat
-         * anything before 2020-01-01 UTC (1577836800) as "unsynced" and
-         * store 0 rather than a misleadingly precise-looking fake date. */
-        s_exec.run_started_unix_s = (now >= (time_t)1577836800) ? (uint32_t)now : 0u;
-    }
+    s_exec.run_started_unix_s = exec_utc_now_or_zero(); /* 0 = the clock is not set yet; the record is dated later (firing_stats_build_record) */
+    s_exec.run_start_tick_ms = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
 
     /* Sampled BEFORE the per-zone config read below, not after (TODO.md
      * 6A.7): zones_http.c's writers don't take s_exec.lock, so an edit
@@ -1397,7 +1410,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
             snprintf(err_msg, err_cap,
                      "zone %u is typed on/off but no on/off rule in this profile targets it: "
                      "add one, drop it from the mask, or make it a heater",
-                     (unsigned)zi);
+                     (unsigned)zi + 1u);
         }
         ESP_LOGW(PE_TAG, "refusing run: on/off zone %u has no on/off rule in any of %u segment(s)",
                  zi, (unsigned)p.segment_count);
@@ -1755,7 +1768,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
                 }
                 snprintf(err_msg, err_cap, "zone %u has an autotune run active -- it cannot run at the "
                                            "same time as a profile (TODO.md 6A.5)",
-                         conflict_zone);
+                         (unsigned)conflict_zone + 1u);
             }
             return false;
         }

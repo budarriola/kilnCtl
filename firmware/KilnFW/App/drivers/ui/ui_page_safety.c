@@ -1,6 +1,7 @@
 #include "ui_page_safety.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "esp_err.h"
@@ -11,6 +12,8 @@
 #include "lcd_auth_state.h"
 #include "safety_link.h"
 #include "safety_trip_words.h"
+#include "persist_scratch.h"
+#include "profile_executor.h"
 #include "ui_lcd_lock.h"
 #include "ui_page_safety_logic.h"
 #include "ui_theme.h"
@@ -184,6 +187,19 @@ static void refresh_cb(lv_timer_t *t)
                                                ds.trip_deciding_threshold, ds.trip_current_a,
                                                ds.trip_context_age_100ms, buf + (sizeof(k_detected) - 1u),
                                                buf_len - (sizeof(k_detected) - 1u));
+        if (view.tripped_live && ds.trip_reason == 6u) {
+            /* L1: S6a only says the main controller asked for the stop; the reason is the run fault the executor holds. */
+            profile_exec_status_t *st = persist_scratch_alloc(sizeof(*st));
+            bool faulted = false;
+            unsigned guard = 0u;
+            if (st != NULL) {
+                profile_executor_get_status(st);
+                faulted = st->state == PROFILE_EXEC_FAULTED;
+                guard = st->fault_guard;
+                free(st);
+            }
+            (void)ui_safety_s6a_cause_line(faulted, guard, buf, buf_len); /* the reason is added only when a guard is named (never the same sentence twice) */
+        }
         ui_label_set_text_if_changed_dots(s_cause_label, buf);
 
         snprintf(buf, buf_len, "To clear: %s", safety_trip_words_remedy(ds.trip_reason));

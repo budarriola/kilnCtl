@@ -509,7 +509,7 @@ function buildContext(rules, onOffZones, segmentCount) {
   assert(/Aux relay 3 \(not an enabled aux output\)/.test(staleAux) && /data-oo-stale="1"/.test(staleAux) &&
     staleAux.indexOf('Zone 10') === -1,
     'a stale aux rule target is labelled as an aux relay (still flagged stale), never as Zone N');
-  assert(/Zone 6 \(no longer an on\/off zone\)/.test(sb.ooZoneOptionsHtml(6)),
+  assert(/Zone 7 \(no longer an on\/off zone\)/.test(sb.ooZoneOptionsHtml(6)),
     'a stale zone target keeps the zone wording');
 
 })();

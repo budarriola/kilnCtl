@@ -23,6 +23,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <time.h>
 
 #include "profile_feasibility.h"
 
@@ -359,6 +360,7 @@ size_t ui_page_home_pause_reason_text(const char *reason, char *out, size_t out_
  *    all_zones true (NOCTHOT M3: a plateau end of a kiln without current sensors, the release mask names more than one zone): "Finished short, heat off. Check all elements+thermocouples" (no zone is singled out; 58 chars, the strip width).
  *  - early_end false (the whole program ran but a zone missed its target by more than its band, arrival gate shortfall): "Target not reached, see web page".
  * Writes into out and returns the length; 0 (out empty) when state_done or finish_short is false. At most ~58 chars, no scrolling. Same words as the web notices. */
+size_t ui_page_home_target_miss_text(uint8_t zone_mask, const char *const *names, size_t name_count, char *out, size_t out_cap); /* a missed target that only some zones had: names them, at most 58 chars */
 size_t ui_page_home_finish_short_text(bool state_done, bool finish_short, bool early_end, bool all_zones, char *out, size_t out_cap);
 
 /* FSNOTICE-REBOOT: the same line for the last run after a reboot (the executor is IDLE, the run-state record says the last run finished short): the stored release reason and zone mask pick
@@ -444,18 +446,22 @@ void ui_page_home_format_hmm(uint32_t seconds, char *out, size_t out_cap);
 
 /* "3 h 43 min" / "8 h 08 min" / "5 min": hours and minutes, never minutes-only above an hour. Rounded to nearest minute. */
 void ui_page_home_format_hm_words(uint32_t seconds, char *out, size_t out_cap);
+/* L9: how long a zone has lagged, for the Home notice: "45 s" under a minute, else the h / min words ("2 h 00 min"), never "7200s". */
+void ui_page_home_format_lag_span(float seconds, char *out, size_t out_cap);
 
-/* "1:36 AM" (12-hour, no leading zero on the hour); hour24 0..23, minute 0..59. */
-void ui_page_home_format_clock12(int hour24, int minute, char *out, size_t out_cap);
+/* L10: the finish time for the progress line: "10:43 AM" on the same day, "Tue 10:43 AM" on another day (12-hour clock), "Sun 3 Jan" more than 5 days
+ * ahead (cooling_text_clock: the same words as the cooling banner). now/fin: the local broken-down times of now and of now + remaining_s. "" when
+ * remaining_s < 0 or either time is NULL. Returns the length written. */
+size_t ui_page_home_finish_clock_text(const struct tm *now, const struct tm *fin, int64_t remaining_s, char *out, size_t out_cap);
 
-/* Progress line: "3 h 43 min elapsed, 8 h 08 min left" plus ", done about 1:36 AM" when have_finish. remaining_s < 0 =
- * unknown (line ends after "elapsed"). Returns the length written. */
-size_t ui_page_home_progress_text(uint32_t elapsed_s, int64_t remaining_s, bool have_finish, int finish_h24,
-                                  int finish_min, char *out, size_t out_cap);
+/* L9: a plan length for a small label: "45:00" under an hour, "7 h 32 min" from an hour (never "452:00"). Rounded to the minute from an hour. */
+void ui_page_home_format_plan_time(uint32_t seconds, char *out, size_t out_cap);
 
-/* ATCANDLE-L5: the same with may_end_sooner true while the autotune's candle warm-up hold may still end early: "3 h 43 min elapsed, 1 h 05 min left, 1:36 AM, maybe sooner". Not a bound: the later phases
- * are counted at their expected length. */
-size_t ui_page_home_progress_text_ex(uint32_t elapsed_s, int64_t remaining_s, bool have_finish, int finish_h24, int finish_min, bool may_end_sooner, char *out, size_t out_cap);
+/* Progress line: "3 h 43 min elapsed, 8 h 08 min left" plus ", done about <finish_clock>" when finish_clock is a non-empty string (see ui_page_home_finish_clock_text).
+ * remaining_s < 0 = unknown (line ends after "elapsed"). Returns the length written.
+ * ATCANDLE-L5: may_end_sooner true while the autotune's candle warm-up hold may still end early: "3 h 43 min elapsed, 1 h 05 min left, 1:36 AM, maybe sooner". Not a bound: the
+ * later phases are counted at their expected length. */
+size_t ui_page_home_progress_text_ex(uint32_t elapsed_s, int64_t remaining_s, const char *finish_clock, bool may_end_sooner, char *out, size_t out_cap);
 
 /* Kiln average of the zones in mask with a finite reading (drop-outs are skipped, never counted as 0); NAN when none. */
 float ui_page_home_kiln_mean(const float *vals, uint8_t mask, size_t nz);

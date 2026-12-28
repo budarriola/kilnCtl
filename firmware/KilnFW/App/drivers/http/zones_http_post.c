@@ -1006,7 +1006,9 @@ static ZONES_POST_NOINLINE esp_err_t zones_post_apply(httpd_req_t *req, char *bo
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "out of memory");
         return ESP_OK;
     }
+    safety_ceiling_sync_save_begin(); /* L14: no false ceiling-divergence alarm between the raise and the lower of this save */
     esp_err_t r = zones_post_apply_body(req, body, tmp);
+    safety_ceiling_sync_save_end();
     free(tmp);
     return r;
 }

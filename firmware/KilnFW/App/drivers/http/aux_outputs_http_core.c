@@ -137,7 +137,7 @@ static void core_set_locked(const aux_http_ops_t *ops, const char *body, aux_htt
         !ops->zone_has_tc((uint8_t)(e.tc_zone_plus1 - 1u))) {
         char m[AUX_HTTP_MSG_MAX];
         snprintf(m, sizeof(m), "zone %u has no thermocouple; follow temperature of zone needs one",
-                 (unsigned)(e.tc_zone_plus1 - 1u));
+                 (unsigned)e.tc_zone_plus1);
         reply_set(reply, 409, m);
         return;
     }

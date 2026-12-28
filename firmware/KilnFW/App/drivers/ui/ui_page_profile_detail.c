@@ -368,7 +368,7 @@ static void refresh_plan_chart(const profile_t *prof)
     lv_obj_remove_flag(s_plan_peak_label, LV_OBJ_FLAG_HIDDEN);
 
     char time_buf[16];
-    ui_page_home_format_mmss((uint32_t)lroundf(horizon_s), time_buf, sizeof(time_buf));
+    ui_page_home_format_plan_time((uint32_t)lroundf(horizon_s), time_buf, sizeof(time_buf)); /* L9: "7 h 32 min", never "452:00" */
     lv_label_set_text(s_plan_time_label, time_buf);
     lv_obj_remove_flag(s_plan_time_label, LV_OBJ_FLAG_HIDDEN);
 }
@@ -527,7 +527,7 @@ static void start_btn_gated_cb(void *user_data)
         if (zname) {
             snprintf(piece, sizeof(piece), "%s%s", zlen ? ", " : "", zname);
         } else {
-            snprintf(piece, sizeof(piece), "%sZone %u", zlen ? ", " : "", (unsigned)zi);
+            snprintf(piece, sizeof(piece), "%sZone %u", zlen ? ", " : "", (unsigned)zi + 1u);
         }
         size_t piece_len = strlen(piece);
         if (zlen + piece_len < sizeof(zones_buf)) {

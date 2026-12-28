@@ -28,11 +28,11 @@
 static const char *TAG = "profiles_export_http";
 
 /* Request body cap for the JSON import -- generous vs. profile_post_handler's
- * PROFILE_BODY_MAX (2048, form-encoded and compact): JSON with field names
+ * PROFILE_BODY_MAX (6144, form-encoded and compact): JSON with field names
  * spelled out on every one of up to 12 segments is verbose. Sized the same
  * way profiles_catalog_http.c sizes its export buffer (192B/segment,
  * rounded up) plus headroom for the top-level name/zone_mask keys. */
-#define PROFILE_IMPORT_BODY_MAX 4096
+#define PROFILE_IMPORT_BODY_MAX 8192
 
 /* ---- GET /api/profile/export?id=N ---------------------------------------- */
 
@@ -181,8 +181,15 @@ static esp_err_t import_post_handler(httpd_req_t *req)
         return system_mode_gate_http_send_refusal(
             req, "a backup restore or configuration change is in progress -- retry when it finishes");
     }
-    if (req->content_len <= 0 || req->content_len > PROFILE_IMPORT_BODY_MAX) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body missing or too large");
+    if (req->content_len > PROFILE_IMPORT_BODY_MAX) {
+        httpd_resp_set_status(req, "413 Payload Too Large");
+        httpd_resp_set_type(req, "application/json");
+        return httpd_resp_sendstr(
+            req, "{\"ok\":false,\"error\":\"profile_too_large\",\"reason\":\"This file is too large for the board "
+                 "to accept as one profile.\"}");
+    }
+    if (req->content_len <= 0) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body missing");
         return ESP_OK;
     }
 

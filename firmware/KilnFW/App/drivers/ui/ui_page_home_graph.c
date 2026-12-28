@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <ctype.h>
 
 #include "profile_history_search.h"
 #include "cooling_text.h"
@@ -428,6 +429,20 @@ size_t ui_page_home_ct_silent_text(uint8_t zone_mask, const char *const *names, 
     return strlen(out);
 }
 
+size_t ui_page_home_target_miss_text(uint8_t zone_mask, const char *const *names, size_t name_count, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    out[0] = '\0';
+    char list[64];
+    if (notice_zone_list(zone_mask, names, name_count, list, sizeof(list)) == 0) {
+        return 0;
+    }
+    snprintf(out, out_cap, "Target not reached: %.34s. See web page", list);
+    return strlen(out);
+}
+
 size_t ui_page_home_finish_short_text(bool state_done, bool finish_short, bool early_end, bool all_zones, char *out, size_t out_cap)
 {
     if (out == NULL || out_cap == 0) {
@@ -566,23 +581,39 @@ void ui_page_home_format_hm_words(uint32_t seconds, char *out, size_t out_cap)
     }
 }
 
-void ui_page_home_format_clock12(int hour24, int minute, char *out, size_t out_cap)
+void ui_page_home_format_lag_span(float seconds, char *out, size_t out_cap)
 {
-    int h = hour24 % 12;
-    if (h == 0) {
-        h = 12;
+    if (!(seconds >= 60.0f)) {
+        snprintf(out, out_cap, "%lu s", (unsigned long)lroundf(seconds > 0.0f ? seconds : 0.0f));
+    } else {
+        ui_page_home_format_hm_words((uint32_t)lroundf(seconds), out, out_cap);
     }
-    snprintf(out, out_cap, "%d:%02d %s", h, minute, (hour24 % 24) < 12 ? "AM" : "PM");
 }
 
-size_t ui_page_home_progress_text(uint32_t elapsed_s, int64_t remaining_s, bool have_finish, int finish_h24,
-                                  int finish_min, char *out, size_t out_cap)
+size_t ui_page_home_finish_clock_text(const struct tm *now, const struct tm *fin, int64_t remaining_s, char *out, size_t out_cap)
 {
-    return ui_page_home_progress_text_ex(elapsed_s, remaining_s, have_finish, finish_h24, finish_min, false, out, out_cap);
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    out[0] = '\0';
+    if (now == NULL || fin == NULL || remaining_s < 0) {
+        return 0;
+    }
+    cooling_text_clock_t c;
+    cooling_text_make_clock(now, fin, remaining_s > (int64_t)UINT32_MAX ? UINT32_MAX : (uint32_t)remaining_s, &c);
+    return cooling_text_clock(&c, out, out_cap);
 }
 
-size_t ui_page_home_progress_text_ex(uint32_t elapsed_s, int64_t remaining_s, bool have_finish, int finish_h24,
-                                     int finish_min, bool may_end_sooner, char *out, size_t out_cap)
+void ui_page_home_format_plan_time(uint32_t seconds, char *out, size_t out_cap)
+{
+    if (seconds < 3600u) {
+        ui_page_home_format_mmss(seconds, out, out_cap);
+    } else {
+        ui_page_home_format_hm_words(seconds, out, out_cap);
+    }
+}
+
+size_t ui_page_home_progress_text_ex(uint32_t elapsed_s, int64_t remaining_s, const char *finish_clock, bool may_end_sooner, char *out, size_t out_cap)
 {
     if (out == NULL || out_cap == 0) {
         return 0;
@@ -595,10 +626,8 @@ size_t ui_page_home_progress_text_ex(uint32_t elapsed_s, int64_t remaining_s, bo
     } else {
         char r[24];
         ui_page_home_format_hm_words((uint32_t)remaining_s, r, sizeof(r));
-        if (have_finish) {
-            char c[16];
-            ui_page_home_format_clock12(finish_h24, finish_min, c, sizeof(c));
-            n = may_end_sooner ? snprintf(out, out_cap, "%s elapsed, %s left, %s, maybe sooner", e, r, c) : snprintf(out, out_cap, "%s elapsed, %s left, done about %s", e, r, c);
+        if (finish_clock != NULL && finish_clock[0] != '\0') {
+            n = may_end_sooner ? snprintf(out, out_cap, isalpha((unsigned char)finish_clock[0]) ? "%s elapsed, %s left, %s or sooner" : "%s elapsed, %s left, %s, maybe sooner", e, r, finish_clock) : snprintf(out, out_cap, isalpha((unsigned char)finish_clock[0]) ? "%s elapsed, %s left, done %s" : "%s elapsed, %s left, done about %s", e, r, finish_clock); /* a day-named finish drops "about": the line must stay on one 464 px row */
         } else {
             n = snprintf(out, out_cap, may_end_sooner ? "%s elapsed, %s left, maybe less" : "%s elapsed, %s left", e, r);
         }

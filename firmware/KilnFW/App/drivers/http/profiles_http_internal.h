@@ -156,9 +156,11 @@ extern const char *PROFILES_TAG;
 #define PROFILE_DWELL_MIN_MAX 1440u /* 24h */
 #define PROFILE_RAMP_WARN_FRACTION 0.8f
 
-/* application/x-www-form-urlencoded whole-profile submit body cap --
- * profiles_edit_http.c's profile_post_handler() is the only reader. */
-#define PROFILE_BODY_MAX 2048
+/* application/x-www-form-urlencoded whole-profile submit body cap (profile_post_handler, live edit). The body is
+ * read into PSRAM. The real page posts about 2.2-2.4 kB at both maxima (12 segments, 8 rules); a worst-case encoding
+ * (long decimals, a 15-character name all percent-encoded) measures 2.7 kB, so the old 2048 refused a profile the page
+ * lets a user build. 6144 leaves room for the I/O step fields. test_profiles_http pins the maxima. */
+#define PROFILE_BODY_MAX 6144
 
 /* Per-on/off-rule JSON object byte budget, shared by every writer that
  * builds one of these objects into a fixed-capacity buffer

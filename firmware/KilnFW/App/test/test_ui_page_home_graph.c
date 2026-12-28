@@ -11,6 +11,8 @@
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
+#include <time.h>
+#include "font14_text_px.h"
 
 /* TEST_CHECK_NEAR passes on a NaN (every comparison with NaN is false); these new checks must see a finite value. */
 #define CHECK_FIN_NEAR(x, want, tol, msg) TEST_CHECK(isfinite((x)) && fabsf((x) - (want)) <= (tol), msg)
@@ -518,6 +520,11 @@ void run_test_ui_page_home_graph(void)
     TEST_SECTION("ui_page_home_graph: finish_short_text and notice choice");
     {
         char b[96];
+        {
+            const char *nm[3] = {"Bottom", NULL, "Top"};
+            TEST_CHECK(ui_page_home_target_miss_text(0x05u, nm, 3, b, sizeof(b)) > 0 && strstr(b, "Bottom, Top") != NULL && strstr(b, "Target not reached") != NULL && strlen(b) <= 58, "only some zones missed: the line names them, within the strip");
+            TEST_CHECK(ui_page_home_target_miss_text(0x02u, nm, 3, b, sizeof(b)) > 0 && strstr(b, "Zone 2") != NULL && ui_page_home_target_miss_text(0u, nm, 3, b, sizeof(b)) == 0, "an unnamed zone reads Zone n; no zone: no text");
+        }
         TEST_CHECK(ui_page_home_finish_short_text(true, true, true, false, b, sizeof(b)) > 0 && strstr(b, "Finished short") != NULL && strstr(b, "heat off") != NULL && strstr(b, "thermocouples") != NULL && strlen(b) <= 58, "DONE, finish_short, early end: the finished-short line names elements and thermocouples, at most 58 chars (the strip width)");
         TEST_CHECK(ui_page_home_finish_short_text(true, true, true, true, b, sizeof(b)) > 0 && strstr(b, "Finished short") != NULL && strstr(b, "heat off") != NULL && strstr(b, "all elements") != NULL && strstr(b, "thermocouples") != NULL && strlen(b) <= 58,
                    "NOCTHOT M3/M1: an early end whose notice mask names several zones: 'Check all elements+thermocouples', no single zone, within the strip's width (58 chars)"); 
@@ -740,31 +747,66 @@ void run_test_ui_page_home_graph(void)
         TEST_CHECK(strcmp(b, "2 h 00 min") == 0, "a whole hour keeps its minutes");
         ui_page_home_format_hm_words(300, b, sizeof(b));
         TEST_CHECK(strcmp(b, "5 min") == 0, "under an hour is minutes only");
-        ui_page_home_format_clock12(1, 36, b, sizeof(b));
-        TEST_CHECK(strcmp(b, "1:36 AM") == 0, "1:36 AM");
-        ui_page_home_format_clock12(0, 5, b, sizeof(b));
-        TEST_CHECK(strcmp(b, "12:05 AM") == 0, "midnight is 12 AM");
-        ui_page_home_format_clock12(12, 0, b, sizeof(b));
-        TEST_CHECK(strcmp(b, "12:00 PM") == 0, "noon is 12 PM");
-        ui_page_home_format_clock12(23, 59, b, sizeof(b));
-        TEST_CHECK(strcmp(b, "11:59 PM") == 0, "11:59 PM");
         char t[96];
-        ui_page_home_progress_text(3u * 3600u + 43u * 60u, 8 * 3600 + 8 * 60, false, 0, 0, t, sizeof(t));
+        ui_page_home_progress_text_ex(3u * 3600u + 43u * 60u, 8 * 3600 + 8 * 60, "", false, t, sizeof(t));
         TEST_CHECK(strcmp(t, "3 h 43 min elapsed, 8 h 08 min left") == 0, "progress line without a clock");
-        ui_page_home_progress_text(3u * 3600u + 43u * 60u, 8 * 3600 + 8 * 60, true, 1, 36, t, sizeof(t));
+        ui_page_home_progress_text_ex(3u * 3600u + 43u * 60u, 8 * 3600 + 8 * 60, "1:36 AM", false, t, sizeof(t));
         TEST_CHECK(strcmp(t, "3 h 43 min elapsed, 8 h 08 min left, done about 1:36 AM") == 0, "progress line with the finish time");
-        TEST_CHECK(strlen(t) * 7 < 440, "longest progress line fits 480 px at about 7 px a glyph");
-        ui_page_home_progress_text(600, -1, true, 1, 36, t, sizeof(t));
+        ui_page_home_progress_text_ex(600, -1, "1:36 AM", false, t, sizeof(t));
         TEST_CHECK(strcmp(t, "10 min elapsed") == 0, "unknown remaining: elapsed only, no finish time");
-        ui_page_home_progress_text_ex(3u * 3600u + 43u * 60u, 8 * 3600 + 8 * 60, true, 1, 36, true, t, sizeof(t));
+        ui_page_home_progress_text_ex(3u * 3600u + 43u * 60u, 8 * 3600 + 8 * 60, "1:36 AM", true, t, sizeof(t));
         TEST_CHECK(strcmp(t, "3 h 43 min elapsed, 8 h 08 min left, 1:36 AM, maybe sooner") == 0 && strlen(t) <= 66, "ATCANDLE-L5: the hold may end early: maybe sooner, no promise of a latest time");
-        ui_page_home_progress_text_ex(3u * 3600u + 43u * 60u, 8 * 3600 + 8 * 60, false, 0, 0, true, t, sizeof(t));
+        ui_page_home_progress_text_ex(3u * 3600u + 43u * 60u, 8 * 3600 + 8 * 60, NULL, true, t, sizeof(t));
         TEST_CHECK(strcmp(t, "3 h 43 min elapsed, 8 h 08 min left, maybe less") == 0, "ATCANDLE-L5: maybe less, without a clock");
-        ui_page_home_progress_text_ex(600, -1, true, 1, 36, true, t, sizeof(t));
+        ui_page_home_progress_text_ex(600, -1, "1:36 AM", true, t, sizeof(t));
         TEST_CHECK(strcmp(t, "10 min elapsed") == 0, "ATCANDLE-L5: unknown remaining stays elapsed only");
         char tiny[8];
-        ui_page_home_progress_text(3600, 3600, true, 1, 1, tiny, sizeof(tiny));
+        ui_page_home_progress_text_ex(3600, 3600, "1:01 AM", false, tiny, sizeof(tiny));
         TEST_CHECK(strlen(tiny) == 7, "small buffer truncates, stays terminated");
+    }
+
+    TEST_SECTION("ui_page_home_graph: L10 finish time names the day when it is not today; L9 plan time in hours and minutes");
+    {
+        /* Local broken-down times built field by field, so the test does not depend on the machine's time zone (production: localtime_r of now and now + left). */
+        struct tm now_tm, fin_tm;
+        memset(&now_tm, 0, sizeof(now_tm));
+        now_tm.tm_year = 126; now_tm.tm_mon = 11; now_tm.tm_mday = 28; now_tm.tm_hour = 9; now_tm.tm_min = 5; now_tm.tm_wday = 1; now_tm.tm_yday = 361; /* Mon 28 Dec 2026, 9:05 */
+        char c[32], t[96];
+        fin_tm = now_tm; fin_tm.tm_hour = 17; fin_tm.tm_min = 40;
+        ui_page_home_finish_clock_text(&now_tm, &fin_tm, 8 * 3600 + 35 * 60, c, sizeof(c));
+        TEST_CHECK(strcmp(c, "5:40 PM") == 0, "same day: the clock alone");
+        fin_tm = now_tm; fin_tm.tm_mday = 29; fin_tm.tm_yday = 362; fin_tm.tm_wday = 2; fin_tm.tm_hour = 10; fin_tm.tm_min = 43;
+        ui_page_home_finish_clock_text(&now_tm, &fin_tm, 25 * 3600 + 38 * 60, c, sizeof(c));
+        TEST_CHECK(strcmp(c, "Tue 10:43 AM") == 0, "L10: tomorrow names the day");
+        fin_tm = now_tm; fin_tm.tm_mday = 29; fin_tm.tm_yday = 362; fin_tm.tm_wday = 2; fin_tm.tm_hour = 0; fin_tm.tm_min = 5;
+        ui_page_home_finish_clock_text(&now_tm, &fin_tm, 15 * 3600, c, sizeof(c));
+        TEST_CHECK(strcmp(c, "Tue 12:05 AM") == 0, "L10: after midnight is another day, 12-hour clock");
+        fin_tm = now_tm; fin_tm.tm_year = 127; fin_tm.tm_mon = 0; fin_tm.tm_mday = 5; fin_tm.tm_yday = 4; fin_tm.tm_wday = 2;
+        ui_page_home_finish_clock_text(&now_tm, &fin_tm, 189 * 3600, c, sizeof(c));
+        TEST_CHECK(strcmp(c, "Tue 5 Jan") == 0, "L10: more than 5 days ahead names the date, never a bare clock");
+        TEST_CHECK(ui_page_home_finish_clock_text(&now_tm, &fin_tm, -1, c, sizeof(c)) == 0 && c[0] == '\0', "unknown remaining: no clock");
+        TEST_CHECK(ui_page_home_finish_clock_text(NULL, &fin_tm, 10, c, sizeof(c)) == 0 && c[0] == '\0', "no clock set: no time");
+        /* The longest lines the Home progress label can show must fit its width (464 px page content, 3 px padding each side, 6 px margin), kerning not counted. */
+        ui_page_home_progress_text_ex(47u * 3600u + 59u * 60u, 47 * 3600 + 59 * 60, "Wed 12:59 AM", false, t, sizeof(t));
+        TEST_CHECK(font14_text_px(t) <= 464 - 6 - 6, "L10: the longest progress line with a weekday fits one line");
+        ui_page_home_progress_text_ex(47u * 3600u + 59u * 60u, 47 * 3600 + 59 * 60, "Wed 28 Dec", false, t, sizeof(t));
+        TEST_CHECK(font14_text_px(t) <= 464 - 6 - 6, "L10: the longest progress line with a date fits one line");
+        ui_page_home_progress_text_ex(3u * 3600u, 25 * 3600, "Tue 10:43 AM", false, t, sizeof(t));
+        TEST_CHECK(strcmp(t, "3 h 00 min elapsed, 25 h 00 min left, done Tue 10:43 AM") == 0, "L10: a day-named finish reads \"done Tue 10:43 AM\"");
+        ui_page_home_progress_text_ex(3u * 3600u + 43u * 60u, 13 * 3600 + 8 * 60, "Wed 12:36 AM", true, t, sizeof(t));
+        TEST_CHECK(font14_text_px(t) <= 464 - 6 - 6, "L10: an autotune that ends after midnight and may end sooner fits one line");
+        ui_page_home_format_lag_span(45.0f, c, sizeof(c));
+        TEST_CHECK(strcmp(c, "45 s") == 0, "L9: a lag under a minute keeps seconds");
+        ui_page_home_format_lag_span(7200.0f, c, sizeof(c));
+        TEST_CHECK(strcmp(c, "2 h 00 min") == 0, "L9: a lag of 7200 s reads 2 h 00 min, never 7200s");
+        ui_page_home_format_lag_span(5400.0f, c, sizeof(c));
+        TEST_CHECK(strcmp(c, "1 h 30 min") == 0, "L9: a lag of 90 min reads 1 h 30 min");
+        ui_page_home_format_plan_time(45u * 60u, c, sizeof(c));
+        TEST_CHECK(strcmp(c, "45:00") == 0, "L9: under an hour keeps M:SS");
+        ui_page_home_format_plan_time(452u * 60u, c, sizeof(c));
+        TEST_CHECK(strcmp(c, "7 h 32 min") == 0, "L9: 452 minutes is 7 h 32 min, never 452:00");
+        ui_page_home_format_plan_time(3600u, c, sizeof(c));
+        TEST_CHECK(strcmp(c, "1 h 00 min") == 0, "L9: exactly an hour");
     }
 
     TEST_SECTION("ui_page_home_graph: kiln average with drop-outs, one zone, none valid");

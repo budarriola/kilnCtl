@@ -1373,11 +1373,11 @@ void zone_sweep_run_all_zones(uint8_t zones_total, const zone_sweep_zone_deps_t 
                 out->state = ZONE_SWEEP_ABORTED;
                 return;
             case ZONE_SWEEP_ZONE_CEILING_HIT:
-                snprintf(out->reason, sizeof(out->reason), "zone %u reached its temperature ceiling", zi);
+                snprintf(out->reason, sizeof(out->reason), "zone %u reached its temperature ceiling", (unsigned)zi + 1u);
                 out->state = ZONE_SWEEP_FAILED;
                 return;
             case ZONE_SWEEP_ZONE_LINK_LOST:
-                snprintf(out->reason, sizeof(out->reason), "safety link dropped during zone %u", zi);
+                snprintf(out->reason, sizeof(out->reason), "safety link dropped during zone %u", (unsigned)zi + 1u);
                 out->state = ZONE_SWEEP_FAILED;
                 return;
             case ZONE_SWEEP_ZONE_TRIP_LATCHED:
@@ -1385,12 +1385,12 @@ void zone_sweep_run_all_zones(uint8_t zones_total, const zone_sweep_zone_deps_t 
                  * contactor independently of anything this ESP does -- but the
                  * sweep must not grind on for the rest of the dwell, or refuse
                  * every later zone at the energize step without saying why. */
-                snprintf(out->reason, sizeof(out->reason), "safety trip latched during zone %u", zi);
+                snprintf(out->reason, sizeof(out->reason), "safety trip latched during zone %u", (unsigned)zi + 1u);
                 out->state = ZONE_SWEEP_FAILED;
                 return;
             case ZONE_SWEEP_ZONE_TEMP_LOST:
                 /* N1: the ceiling abort went blind -- see zone_sweep_run_one_zone()'s comment. */
-                snprintf(out->reason, sizeof(out->reason), "zone %u lost its temperature reading mid-sweep", zi);
+                snprintf(out->reason, sizeof(out->reason), "zone %u lost its temperature reading mid-sweep", (unsigned)zi + 1u);
                 out->state = ZONE_SWEEP_FAILED;
                 return;
             case ZONE_SWEEP_ZONE_ENERGIZE_REFUSED:
@@ -1425,12 +1425,12 @@ void zone_sweep_run_all_zones(uint8_t zones_total, const zone_sweep_zone_deps_t 
                  * decode only for genuine ERR_SAFETY. */
                 if (refused_result == KILN_IO_OWNER_RELAY_ERR_CRASH_UNACK) {
                     snprintf(out->reason, sizeof(out->reason),
-                             "zone %u energize refused: unacknowledged crash report", zi);
+                             "zone %u energize refused: unacknowledged crash report", (unsigned)zi + 1u);
                 } else if (refused_result == KILN_IO_OWNER_RELAY_ERR_UPDATING) {
                     snprintf(out->reason, sizeof(out->reason),
-                             "zone %u energize refused: firmware update in progress", zi);
+                             "zone %u energize refused: firmware update in progress", (unsigned)zi + 1u);
                 } else if (refused_result == KILN_IO_OWNER_RELAY_ERR_TIMEOUT) {
-                    snprintf(out->reason, sizeof(out->reason), "zone %u energize failed: safety relay K4 did not close", zi);
+                    snprintf(out->reason, sizeof(out->reason), "zone %u energize failed: safety relay K4 did not close", (unsigned)zi + 1u);
                 } else if (refused_result == KILN_IO_OWNER_RELAY_ERR_RUNNING) {
                     /* docs/SYSTEM_MODE_GATE.md review, 2026-09-25: not
                      * expected in practice -- relay_authority_heat_sweep_claim_
@@ -1443,7 +1443,7 @@ void zone_sweep_run_all_zones(uint8_t zones_total, const zone_sweep_zone_deps_t 
                      * "sources 0x00" for the same reason ERR_UPDATING/
                      * ERR_CRASH_UNACK do. */
                     snprintf(out->reason, sizeof(out->reason),
-                             "zone %u energize refused: firing/autotune/restore active", zi);
+                             "zone %u energize refused: firing/autotune/restore active", (unsigned)zi + 1u);
                 } else {
                     char src_words[160];
                     safety_fault_source_words(refused_sources, src_words, sizeof(src_words));
@@ -1452,7 +1452,7 @@ void zone_sweep_run_all_zones(uint8_t zones_total, const zone_sweep_zone_deps_t 
                     if (comma != NULL) {
                         *comma = '\0';
                     }
-                    snprintf(out->reason, sizeof(out->reason), "zone %u energize refused: %.16s%s", zi, src_words,
+                    snprintf(out->reason, sizeof(out->reason), "zone %u energize refused: %.16s%s", (unsigned)zi + 1u, src_words,
                              more ? " (+more)" : "");
                 }
                 out->state = ZONE_SWEEP_FAILED;

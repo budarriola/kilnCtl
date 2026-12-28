@@ -354,6 +354,13 @@ typedef struct {
 #define PE_TC_FALL_MASK 0x0Fu    /* tc_fall_mask: the dropout episodes (zone bits 0 to 2) */
 #define PE_TC_NOISE_BIT0 0x10u   /* tc_fall_mask: TCNOISE, bit 4 + zone */
 #define PE_TC_NOISE_MASK 0x70u
+#define PE_FS_RUN 0x01u
+#define PE_FS_QUIET 0x10u
+#define PE_FS_ZONE_SHIFT 1u
+#define PE_FS_ZONE_MASK 0x0Eu
+static inline uint8_t pe_fs_pack(bool run, bool quiet, uint8_t zones) { return run ? (uint8_t)(PE_FS_RUN | (quiet ? PE_FS_QUIET : 0u) | ((zones & 7u) << PE_FS_ZONE_SHIFT)) : 0u; }
+static inline bool pe_fs_told(uint8_t fs) { return (fs & PE_FS_RUN) != 0u && (fs & PE_FS_QUIET) == 0u; }
+static inline uint8_t pe_fs_zones(uint8_t fs) { return (uint8_t)((fs & PE_FS_ZONE_MASK) >> PE_FS_ZONE_SHIFT); }
 typedef struct {
     profile_exec_state_t state;
     uint8_t  profile_id;
@@ -372,7 +379,7 @@ typedef struct {
     uint8_t  ramp_lock_lagging_mask; /* which zone(s) are the reason, if ramp_lock_held */
     /* EA C3 finish-short (owner 2026-11-19): a stalled zone finished a hold short with guard 1's rise demand
      * lifted for the rest of that dwell. Per run; the run is excluded from C6 learning. */
-    bool     finish_short;
+    uint8_t  finish_short;     /* PE_FS_RUN: the internal run flag (learning exclusion); PE_FS_QUIET: planned heat work reached, tell nothing; bits 1-3: zones named in the notice (0 = all / unknown). Read with pe_fs_told / pe_fs_zones */
 
     /* PID_EXPANSION_PLAN.md sec 7.2: auto-stretch INSTRUMENTATION -- how
      * much of segment_elapsed_s/target_c's real-world advance has been

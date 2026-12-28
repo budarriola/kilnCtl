@@ -2101,7 +2101,7 @@ static void zone_sweep_check_nameplate_all(void)
         if (r != ZONE_NAMEPLATE_CHECK_OK) {
             checked++;
             if (note[0] == '\0') {
-                snprintf(note, sizeof(note), "zone %u: %.70s", (unsigned)zi, zone_nameplate_check_str(r));
+                snprintf(note, sizeof(note), "zone %u: %.70s", (unsigned)zi + 1u, zone_nameplate_check_str(r));
             }
         }
     }

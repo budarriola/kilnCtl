@@ -4376,6 +4376,23 @@ static void test_wp5b_parser_trims(void)
     TEST_CHECK(p.on_off_rule_count == 0 && p.segment_count == 2 && p.segments[2].target_c == 0.0f &&
                    p.on_off_rules[0].temp_source == 0 && p.on_off_rules[PROFILE_MAX_ON_OFF_RULES - 1].invert == 0,
                "every field is written explicitly: unused segments and rules are zero, not poison");
+    /* The live edit (profiles_live_http.c) keeps the working copy's on/off rules unless the body carries rule fields; these are the two cases with the REAL parser (WEB-FIELDS review 2): a posted list wins, an empty one clears */
+    {
+        char rbody[320];
+        char probe[8];
+        snprintf(rbody, sizeof(rbody), "%s&rule0_zone=10&rule0_segment=1", two);
+        memset(&p, 0xA5, sizeof(p));
+        TEST_CHECK(profiles_parse_profile_fields(rbody, &p, &stored, &cleared, err, sizeof(err)) && p.on_off_rule_count == 1 && p.on_off_rules[0].zone_index == 10 && p.on_off_rules[0].segment_index == 1 &&
+                       http_form_find_field(rbody, "rule0_zone", probe, sizeof(probe)) != -1,
+                   "a body with a rule list: the real parser reads it, and the live handler sees it as posted");
+        snprintf(rbody, sizeof(rbody), "%s&rule0_zone=", two);
+        memset(&p, 0xA5, sizeof(p));
+        TEST_CHECK(profiles_parse_profile_fields(rbody, &p, &stored, &cleared, err, sizeof(err)) && p.on_off_rule_count == 0 && http_form_find_field(rbody, "rule0_zone", probe, sizeof(probe)) != -1,
+                   "an empty rule list: the real parser yields no rules, and the live handler sees it as posted (so it clears)");
+        memset(&p, 0xA5, sizeof(p));
+        TEST_CHECK(profiles_parse_profile_fields(two, &p, &stored, &cleared, err, sizeof(err)) && p.on_off_rule_count == 0 && http_form_find_field(two, "rule0_zone", probe, sizeof(probe)) == -1,
+                   "no rule field: no rules from the real parser and not posted, so the live handler keeps the working copy's");
+    }
     char body[320];
     snprintf(body, sizeof(body), "%s&clear_trims=1", two);
     memset(&p, 0xA5, sizeof(p));
@@ -6141,6 +6158,58 @@ static void test_profile_post_handler_allows_builtin_name(void)
               "a save naming itself after a builtin's code must succeed, not be refused as a 400 collision");
 }
 
+/* F4 (test audit 2026-12-27): a profile with 12 segments and 8 on/off rules -- both maxima of the page -- could not be saved:
+ * PROFILE_BODY_MAX was 2048 and the real page posts 2.2-2.4 kB, so the handler answered a plain-text 400 that the page showed as
+ * "could not reach the board". Posts the worst case (long decimals as the page's own converted fields produce, every rule field, a name of 15 characters all percent-encoded) through the real handler and store, and
+ * pins the too-large refusal as JSON with a plain reason. */
+static void test_profile_post_handler_saves_both_page_maxima(void)
+{
+    TEST_SECTION("profile_post_handler() -- 12 segments + 8 rules (both page maxima), worst-case encoding, saves; "
+                 "a body over the cap is a JSON refusal with plain words");
+    memset(&s_profiles, 0, sizeof(s_profiles));
+    pcfg_reset_all();
+    g_stub_aux[3].enabled = true;
+    static char body[8192]; /* fixed, not the cap macro: a smaller cap must fail the assertions, not overrun */
+    size_t o = 0;
+    o += (size_t)snprintf(body + o, sizeof(body) - o, "id=-1&name=");
+    for (int i = 0; i < PROFILE_NAME_MAX_LEN; i++) {
+        o += (size_t)snprintf(body + o, sizeof(body) - o, "%%%02X", 'A' + i); /* all 15 characters percent-encoded */
+    }
+    o += (size_t)snprintf(body + o, sizeof(body) - o, "&zone_mask=1&seg_count=%d", PROFILE_MAX_SEGMENTS);
+    for (int i = 0; i < PROFILE_MAX_SEGMENTS; i++) {
+        o += (size_t)snprintf(body + o, sizeof(body) - o,
+                              "&seg%d_kind=0&seg%d_target=1093.3333333333333&seg%d_ramp=100.00000000000001&seg%d_dwell=1440", i, i, i, i);
+    }
+    for (int i = 0; i < PROFILE_MAX_ON_OFF_RULES; i++) {
+        o += (size_t)snprintf(body + o, sizeof(body) - o,
+                              "&rule%d_zone=11&rule%d_segment=%d&rule%d_enable=1&rule%d_phase=3&rule%d_direction=7"
+                              "&rule%d_temp_source=0&rule%d_temp_cmp=0&rule%d_temp_c=0"
+                              "&rule%d_time_start_s=60000&rule%d_time_stop_s=65535&rule%d_invert=1",
+                              i, i, i, i, i, i, i, i, i, i, i, i);
+    }
+    TEST_CHECK(o > 2353 && o < PROFILE_BODY_MAX, "the worst-case body is larger than the old 2048 cap and fits the cap");
+    TEST_CHECK(run_profile_post(body) == ESP_OK, "the handler replies");
+    TEST_CHECK(strstr(s_resp_capture, "\"ok\":true") != NULL, "the maximal profile is saved (ok true)");
+    TEST_CHECK(profiles_slot_used(0), "slot 0 holds the saved profile");
+    TEST_CHECK(s_profiles.profiles[0].segment_count == PROFILE_MAX_SEGMENTS &&
+                   s_profiles.profiles[0].on_off_rule_count == PROFILE_MAX_ON_OFF_RULES,
+              "all 12 segments and all 8 rules are stored");
+
+    /* A body over the cap: refused up front, as JSON naming the cause, nothing stored. */
+    memset(&s_profiles, 0, sizeof(s_profiles));
+    httpd_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.content_len = PROFILE_BODY_MAX + 1;
+    s_last_err_code = 0;
+    s_last_sendstr[0] = '\0';
+    s_last_status_str[0] = '\0';
+    (void)profile_post_handler(&req);
+    TEST_CHECK(strstr(s_last_status_str, "413") != NULL && strstr(s_last_sendstr, "\"error\":\"profile_too_large\"") != NULL &&
+                   strstr(s_last_sendstr, "too large") != NULL && !profiles_slot_used(0),
+              "an over-cap body is a 413 JSON refusal in plain words, nothing stored");
+    memset(g_stub_aux, 0, sizeof(g_stub_aux));
+}
+
 static void test_profiles_list_marks_exceeds_ceiling(void)
 {
     TEST_SECTION("profiles_list_get_handler -- a saved over-ceiling profile is marked "
@@ -6851,8 +6920,9 @@ static void test_fuzz_profile_post_hostile(void)
     memset(&req, 0, sizeof(req));
     req.content_len = 100 * 1024 * 1024;
     s_last_err_code = 0;
+    s_last_status_str[0] = '\0';
     (void)profile_post_handler(&req);
-    TEST_CHECK(s_last_err_code == 400 || s_last_err_code == 413, "100 MB Content-Length refused up front");
+    TEST_CHECK(s_last_err_code == 400 || strstr(s_last_status_str, "413") != NULL, "100 MB Content-Length refused up front");
 }
 
 // HTTP body fuzz part 3: delete / builtin hide / builtin restore / favorite.
@@ -7255,6 +7325,7 @@ void run_test_profiles_http(void)
     test_profile_post_handler_collision_response_escapes_quote_in_name();
     test_profile_post_handler_collision_response_escapes_newline_in_name();
     test_profile_post_handler_allows_builtin_name();
+    test_profile_post_handler_saves_both_page_maxima();
     test_aux_rule_checks_hold_on_every_entry_point();
     test_retarget_commit_success();
     test_retarget_plan_refusals();

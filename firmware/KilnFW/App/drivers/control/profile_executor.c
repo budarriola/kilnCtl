@@ -134,7 +134,7 @@ uint32_t exec_mode_state_check(char *out_first_violation, size_t out_cap)
     if (s_exec.state == PROFILE_EXEC_IDLE) {
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
             if (s_exec.zones[zi].active) {
-                EXEC_MODE_VIOLATION("rule 4: zone %u active while state==IDLE", (unsigned)zi);
+                EXEC_MODE_VIOLATION("rule 4: zone %u active while state==IDLE", (unsigned)zi + 1u);
             }
         }
     }
@@ -154,7 +154,7 @@ uint32_t exec_mode_state_check(char *out_first_violation, size_t out_cap)
     if (autotune_driving && (s_exec.state == PROFILE_EXEC_RUNNING || s_exec.state == PROFILE_EXEC_PAUSED) &&
         at.zone_index < MAX31856_CHANNEL_COUNT && s_exec.zones[at.zone_index].active) {
         EXEC_MODE_VIOLATION("rule 1: zone %u active in a %s profile run AND autotune state=%d driving it",
-                            (unsigned)at.zone_index,
+                            (unsigned)at.zone_index + 1u,
                             s_exec.state == PROFILE_EXEC_RUNNING ? "RUNNING" : "PAUSED", (int)at.state);
     }
 
@@ -179,12 +179,12 @@ uint32_t exec_mode_state_check(char *out_first_violation, size_t out_cap)
         if (z->cooling_limited && z->control_mode != ZONE_CONTROL_MODE_PID &&
             z->control_mode != ZONE_CONTROL_MODE_PID_FUZZY) {
             EXEC_MODE_VIOLATION("rule 2: zone %u cooling_limited==true but control_mode=%d (not PID/PID_FUZZY)",
-                                (unsigned)zi, (int)z->control_mode);
+                                (unsigned)zi + 1u, (int)z->control_mode);
         }
 
         /* Rule 3: a faulted zone's relay must never read commanded on. */
         if (z->faulted && z->relay_commanded_on) {
-            EXEC_MODE_VIOLATION("rule 3: zone %u faulted==true but relay_commanded_on==true", (unsigned)zi);
+            EXEC_MODE_VIOLATION("rule 3: zone %u faulted==true but relay_commanded_on==true", (unsigned)zi + 1u);
         }
     }
 
@@ -2435,6 +2435,7 @@ void executor_task_entry(void *arg)
                 bool target_reached = ramp_assist_dwell_target_reached(&s_exec);
                 bool dwell_done = exec_dwell_done(dwell_too_hot, timer_wait, s_exec.segment_elapsed_s, nominal_s,
                                                   credited_threshold_s, target_reached);
+                const bool timed_end = dwell_done; /* ended by time / credit / arrival: not by heat work or the engine, which are not a miss */
                 bool wzr_end = false; /* weaktop: this dwell ends because the weak-release heating end fired */
                 if (!dwell_done && exec_hold_heat_tick(&s_exec, dt_s)) dwell_done = true; /* peakfix part H: the coldest driving zone has the planned heat work (time end stays the upper bound) */
                 if (s_exec.at_end_hold_req) { /* E3h: the engine ends this hold */
@@ -2442,6 +2443,7 @@ void executor_task_entry(void *arg)
                     dwell_done = true;
                 }
                 if (dwell_done) {
+                    arrival_gate_peak_end(&s_exec, timed_end); /* M1: a miss at the end of the peak hold is told (web, LCD, boot notice); a peak with the planned heat work is told nothing */
                     weak_release_advance_segment(&s_exec, wzr_end, arrival_wait && !timer_wait); /* B2 median-rule short end, or the weaktop lead-rule end (own reason in weak_release); segment_index++ */
                     if (s_exec.segment_index >= s_exec.profile.segment_count) {
                         exec_enter_terminal_state(PROFILE_EXEC_DONE);
