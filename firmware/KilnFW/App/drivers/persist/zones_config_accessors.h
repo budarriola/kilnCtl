@@ -2080,6 +2080,10 @@ typedef enum {
     /* M-C: the loaded zone config has two zones on one relay (legal before B1, so it loads). A sweep would energize
      * "a zone's relays" that another zone shares, and its attribution would be meaningless. */
     ZONE_SWEEP_REFUSE_ZONE_RELAY_OVERLAP,
+    /* Danger mode is open (leaving it commands all relays off, in the middle of a sampling window) or a firmware
+     * update is running. Read after the sweep claim is published, like the two rules above. */
+    ZONE_SWEEP_REFUSE_DANGER_MODE,
+    ZONE_SWEEP_REFUSE_UPDATE,
 } zone_sweep_refusal_t;
 
 /* Human-readable reason for a zone_sweep_refusal_t -- used by the HTTP

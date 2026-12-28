@@ -94,6 +94,10 @@ bool cgcg_cfg_snap_equal(const cgcg_cfg_snap_t *a, const cgcg_cfg_snap_t *b);
 /* True when the relay shadow has a bit set that this run did not command (a manual write or another owner got in). */
 bool cgcg_unexpected_relays(uint8_t relay_shadow, uint8_t expected_mask);
 
+/* True when a relay this run commanded on is no longer on in the shadow: something switched it off mid-measurement
+ * (danger mode, a stop, a relays-off command). The measurement is then not a normal current and is never stored. */
+bool cgcg_relays_dropped(uint8_t relay_shadow, uint8_t expected_mask);
+
 /* Dead-man: true when no status poll has arrived for more than limit_ms (wrap-safe). */
 bool cgcg_poll_stale(uint32_t now_ms, uint32_t last_poll_ms, uint32_t limit_ms);
 

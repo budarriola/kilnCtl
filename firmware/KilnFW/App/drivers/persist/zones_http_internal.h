@@ -456,6 +456,10 @@ typedef struct {
     bool (*abort_requested)(void *ctx);
     void (*delay_poll)(void *ctx);
     void *ctx;
+    /* Optional (NULL = never dropped). True when a relay of `relay_mask` that this zone commanded on is no longer
+     * on: something (danger mode, a stop, a relays-off command) switched it off mid-window, so the readings are not
+     * a normal current and must never be stored. */
+    bool (*relays_dropped)(void *ctx, uint8_t relay_mask);
 } zone_sweep_zone_deps_t;
 
 typedef struct {
@@ -621,6 +625,7 @@ void zone_sweep_hw_sample_channels(void *ctx, float *out_a);
 bool zone_sweep_hw_link_up(void *ctx);
 bool zone_sweep_hw_trip_latched(void *ctx);
 bool zone_sweep_hw_abort_requested(void *ctx);
+bool zone_sweep_hw_relays_dropped(void *ctx, uint8_t relay_mask);
 void zone_sweep_hw_delay_poll(void *ctx);
 
 #endif /* ZONES_HTTP_INTERNAL_H */

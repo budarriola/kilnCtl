@@ -189,6 +189,13 @@ void run_test_ct_guided_cal_glue(void)
         TEST_CHECK(!cgcg_unexpected_relays(0xF0u, 0x00u), "bits above the four relays are not relays");
     }
     {
+        TEST_CHECK(!cgcg_relays_dropped(0x00u, 0x00u), "nothing expected on: nothing dropped");
+        TEST_CHECK(!cgcg_relays_dropped(0x02u, 0x02u), "the commanded relay is still on");
+        TEST_CHECK(cgcg_relays_dropped(0x00u, 0x02u), "the commanded relay was switched off");
+        TEST_CHECK(cgcg_relays_dropped(0x01u, 0x03u), "one of two commanded relays was switched off");
+        TEST_CHECK(!cgcg_relays_dropped(0x0Fu, 0x03u), "extra relays on are the other check's business");
+    }
+    {
         TEST_CHECK(!cgcg_poll_stale(20000u, 10000u, 15000u), "poll 10 s ago is fresh");
         TEST_CHECK(!cgcg_poll_stale(25000u, 10000u, 15000u), "exactly at the limit is fresh");
         TEST_CHECK(cgcg_poll_stale(25001u, 10000u, 15000u), "past the limit is stale");

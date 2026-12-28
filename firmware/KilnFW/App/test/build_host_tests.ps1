@@ -1681,7 +1681,7 @@ try {
             "`"$(Join-Path $testDir 'test_ota_http.c')`" " +
             "`"$(Join-Path $testDir 'unit_pref_fake.c')`" " +
             "`"$(Join-Path $driversDir 'net/ota_auth.c')`" `"$(Join-Path $driversDir 'net/ota_interlock.c')`" " +
-            "`"$(Join-Path $driversDir 'persist/ota_record.c')`" `"$(Join-Path $driversDir 'http/ota_http_util.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/ota_record.c')`" `"$(Join-Path $driversDir 'update/update_semver.c')`" `"$(Join-Path $driversDir 'http/ota_http_util.c')`" " +
             "`"$(Join-Path $driversDir 'persist/legacy_default_nvs.c')`" " +
             # PICO_AUTO_UPDATE.md G1: ota_http_pico.c (#included into
             # test_ota_http.c above) now records what it staged, so a later
@@ -1768,7 +1768,7 @@ try {
             "`"$(Join-Path $testDir 'test_ota_http_refusals.c')`" " +
             "`"$(Join-Path $testDir 'unit_pref_fake.c')`" " +
             "`"$(Join-Path $driversDir 'net/ota_auth.c')`" `"$(Join-Path $driversDir 'net/ota_interlock.c')`" " +
-            "`"$(Join-Path $driversDir 'persist/ota_record.c')`" `"$(Join-Path $driversDir 'http/ota_http_util.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/ota_record.c')`" `"$(Join-Path $driversDir 'update/update_semver.c')`" `"$(Join-Path $driversDir 'http/ota_http_util.c')`" " +
             "`"$(Join-Path $driversDir 'persist/legacy_default_nvs.c')`" " +
             # PICO_AUTO_UPDATE.md G1: ota_http_pico.c (#included into
             # test_ota_http.c above) now records what it staged, so a later

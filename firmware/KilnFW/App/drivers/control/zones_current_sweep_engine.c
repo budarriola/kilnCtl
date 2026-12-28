@@ -734,6 +734,10 @@ const char *zone_sweep_refusal_str(zone_sweep_refusal_t r)
         return "two zones are assigned the same relay -- fix it on the zones page before sweeping";
     case ZONE_SWEEP_REFUSE_FACTORY_RESET:
         return "a factory reset is in progress -- the controller reboots when it finishes";
+    case ZONE_SWEEP_REFUSE_DANGER_MODE:
+        return "danger mode is open on the diagnostics page -- close it before starting";
+    case ZONE_SWEEP_REFUSE_UPDATE:
+        return "a firmware update is running; wait for it to finish before starting";
     default: return "unknown refusal";
     }
 }
@@ -968,6 +972,7 @@ typedef enum {
     ZONE_SWEEP_ZONE_CEILING_HIT,
     ZONE_SWEEP_ZONE_LINK_LOST,
     ZONE_SWEEP_ZONE_TRIP_LATCHED,     /* N10: a safety trip latched mid-zone */
+    ZONE_SWEEP_ZONE_RELAYS_DROPPED,   /* the zone's relays were switched off mid-window by someone else */
     ZONE_SWEEP_ZONE_TEMP_LOST,        /* N1: the ceiling abort went blind -- ZONE_SWEEP_TEMP_LOST_POLLS
                                         * consecutive polls with no usable thermocouple reading */
     ZONE_SWEEP_ZONE_ENERGIZE_REFUSED, /* B1: the owner refused the ON write (owned/safety/updating/io) */
@@ -1071,6 +1076,13 @@ static zone_sweep_zone_outcome_t zone_sweep_run_one_zone(uint8_t zi, uint8_t rel
 
         if (deps->trip_latched(deps->ctx)) {
             outcome = ZONE_SWEEP_ZONE_TRIP_LATCHED;
+            break;
+        }
+
+        /* Relays forced off mid-window (danger mode, a stop, any relays-off command): later readings are the idle
+         * current, not a normal current. Nothing of this zone is stored (outcome != OK). */
+        if (deps->relays_dropped && deps->relays_dropped(deps->ctx, relay_mask)) {
+            outcome = ZONE_SWEEP_ZONE_RELAYS_DROPPED;
             break;
         }
 
@@ -1292,6 +1304,20 @@ bool zone_sweep_hw_trip_latched(void *ctx)
     return st.fault_asserted || (st.diag_ever_received && st.diag_state == SAFETY_LINK_DIAG_STATE_TRIPPED);
 }
 
+bool zone_sweep_hw_relays_dropped(void *ctx, uint8_t relay_mask)
+{
+    (void)ctx;
+    if (s_hw_io && (kiln_io_get_relay_shadow(s_hw_io) & relay_mask) != relay_mask) {
+        return true;
+    }
+    /* The other half of the heat path: K4 was confirmed closed at energize. A short safety processor restart (inside
+     * the link-up window) or a stray enable=false opens it with no trip and no change in the relay shadow. */
+    safety_link_status_t st;
+    memset(&st, 0, sizeof(st));
+    return s_hw_safety && safety_link_get_status(s_hw_safety, &st) == ESP_OK && st.link_up &&
+           (st.flags & SAFETY_FLAG_RELAY) == 0u;
+}
+
 bool zone_sweep_hw_abort_requested(void *ctx)
 {
     (void)ctx;
@@ -1386,6 +1412,10 @@ void zone_sweep_run_all_zones(uint8_t zones_total, const zone_sweep_zone_deps_t 
                  * sweep must not grind on for the rest of the dwell, or refuse
                  * every later zone at the energize step without saying why. */
                 snprintf(out->reason, sizeof(out->reason), "safety trip latched during zone %u", (unsigned)zi + 1u);
+                out->state = ZONE_SWEEP_FAILED;
+                return;
+            case ZONE_SWEEP_ZONE_RELAYS_DROPPED:
+                snprintf(out->reason, sizeof(out->reason), "zone %u relays were switched off during the measurement", zi);
                 out->state = ZONE_SWEEP_FAILED;
                 return;
             case ZONE_SWEEP_ZONE_TEMP_LOST:

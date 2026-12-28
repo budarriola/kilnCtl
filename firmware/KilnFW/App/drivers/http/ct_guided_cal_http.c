@@ -311,8 +311,9 @@ static esp_err_t post_handler(httpd_req_t *req)
         int zone = -1;
         char zt[8] = {0};
         if (http_form_find_field(body, "zone", zt, sizeof(zt)) >= 0) {
-            zone = (int)strtol(zt, NULL, 10);
-            if (zone < 0 || zone > 7) {
+            char *zend = NULL;
+            zone = (int)strtol(zt, &zend, 10);
+            if (zend == zt || *zend != '\0' || zone < 0 || zone > 7) {
                 return refuse(req, "400 Bad Request", "zone out of range");
             }
         }

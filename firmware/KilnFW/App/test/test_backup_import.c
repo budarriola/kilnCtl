@@ -2989,6 +2989,16 @@ static void test_group_a_prefs_bool_exact(void)
     TEST_CHECK(backup_prefs_bool("false,", &b) && !b, "false accepted");
 }
 
+static void test_kiln_cfg_json_field_bool_exact(void)
+{
+    TEST_SECTION("kiln_cfg_json_field_bool -- exact true/false only (is_active, enabled)");
+    bool b = false;
+    TEST_CHECK(!kiln_cfg_json_field_bool("{\"is_active\": trueXYZ}", "is_active", &b), "trueXYZ is not true");
+    TEST_CHECK(!kiln_cfg_json_field_bool("{\"enabled\":falsey}", "enabled", &b), "falsey is not false");
+    TEST_CHECK(kiln_cfg_json_field_bool("{\"is_active\": true}", "is_active", &b) && b, "true accepted");
+    TEST_CHECK(kiln_cfg_json_field_bool("{\"enabled\":false,\"x\":1}", "enabled", &b) && !b, "false accepted");
+}
+
 static const char *s_hdr_dry = NULL, *s_hdr_mode = NULL, *s_hdr_ack = NULL;
 static bool s_hdr_dry_trunc = false, s_hdr_mode_trunc = false, s_hdr_ack_trunc = false;
 extern esp_err_t (*g_test_get_hdr_hook)(const char *field, char *val, size_t val_size);
@@ -10681,6 +10691,7 @@ void run_test_backup_import(void)
     test_malformed_body_writes_nothing();
     test_group_a_pass1_range_checks();
     test_group_a_prefs_bool_exact();
+    test_kiln_cfg_json_field_bool_exact();
     test_group_a_header_fail_closed();
     test_backup_import_post_refusals_drain_unread_body();
     test_wrong_kind_refused();

@@ -509,6 +509,14 @@ static void kiln_cfg_plan_add(kiln_cfg_plan_t *plan, const char *fmt, ...)
     plan->count++;
 }
 
+/* v points into raw JSON, so the literal is followed by a delimiter, never more
+ * identifier characters ("trueXYZ" is not true). */
+static bool backup_prefs_literal(const char *v, const char *lit)
+{
+    size_t n = strlen(lit);
+    return strncmp(v, lit, n) == 0 && !isalnum((unsigned char)v[n]) && v[n] != '_';
+}
+
 static bool kiln_cfg_json_field_bool(const char *obj, const char *key, bool *out)
 {
     const char *v = backup_json_obj_find(obj, key);
@@ -516,11 +524,11 @@ static bool kiln_cfg_json_field_bool(const char *obj, const char *key, bool *out
         return false;
     }
     v = backup_json_skip_ws(v);
-    if (strncmp(v, "true", 4) == 0) {
+    if (backup_prefs_literal(v, "true")) {
         *out = true;
         return true;
     }
-    if (strncmp(v, "false", 5) == 0) {
+    if (backup_prefs_literal(v, "false")) {
         *out = false;
         return true;
     }
@@ -4417,14 +4425,6 @@ static bool backup_prefs_int(const char *v, double lo, double hi, double *out)
     }
     *out = d;
     return true;
-}
-
-/* v points into raw JSON, so the literal is followed by a delimiter, never more
- * identifier characters ("trueXYZ" is not true). */
-static bool backup_prefs_literal(const char *v, const char *lit)
-{
-    size_t n = strlen(lit);
-    return strncmp(v, lit, n) == 0 && !isalnum((unsigned char)v[n]) && v[n] != '_';
 }
 
 static bool backup_prefs_bool(const char *v, bool *out)

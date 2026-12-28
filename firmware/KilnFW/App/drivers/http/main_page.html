@@ -153,6 +153,13 @@
   .exec-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: var(--ui-radius);
                padding: 0.7em 1em; margin-top: 0.5em; }
   .exec-card .row { display: flex; justify-content: space-between; margin-bottom: 0.3em; }
+  /* Phone width: a long value (the Done card's "Run quality" line) wrapped under its own label and overlapped it.
+     Let a row wrap, keep the value right-aligned, and let long words break. Desktop is unchanged. */
+  @media (max-width: 480px) {
+    .exec-card .row { flex-wrap: wrap; gap: 0 0.8em; }
+    .exec-card .row > span { min-width: 0; overflow-wrap: anywhere; }
+    .exec-card .row > span:last-child { margin-left: auto; text-align: right; }
+  }
   .exec-state { font-weight: bold; text-transform: capitalize; }
   .exec-state.state-faulted { color: var(--bad); }
   .exec-state.state-running { color: var(--ok); }

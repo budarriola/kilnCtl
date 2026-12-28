@@ -1194,6 +1194,16 @@ static bool s_test_backup_restore_in_flight = false;
 // (the Dekker order backup_import_job() relies on), not merely that it
 // refuses.
 static bool s_test_restore_probe_saw_sweep_active = false;
+static bool s_test_danger_open;
+bool danger_mode_blocks_start(void) { return s_test_danger_open; }
+static bool s_test_update_blocks_heat;
+bool ota_http_heat_blocked_by_update(char *reason_out, size_t reason_cap)
+{
+    if (s_test_update_blocks_heat && reason_out && reason_cap) {
+        snprintf(reason_out, reason_cap, "a firmware update is running");
+    }
+    return s_test_update_blocks_heat;
+}
 bool backup_import_restore_in_flight(void)
 {
     s_test_restore_probe_saw_sweep_active = zones_current_sweep_is_active();
@@ -12258,6 +12268,7 @@ typedef struct {
     int ceiling_hit_at_poll;    /* -1 = never */
     int link_lost_at_poll;      /* -1 = never */
     int trip_latched_at_poll;   /* -1 = never (N10) */
+    int relays_dropped_at_poll; /* -1 = never; the relays read as switched off from this poll onward */
     int invalid_temp_from_poll; /* -1 = never; read_temp reports !valid from this poll onward (N1) */
     int invalid_temp_only_at_poll; /* -1 = never; read_temp reports !valid on EXACTLY this one poll (N1) */
     int poll_count;
@@ -12283,6 +12294,7 @@ static void fake_sweep_ctx_reset(fake_sweep_ctx_t *c)
     c->ceiling_hit_at_poll = -1;
     c->link_lost_at_poll = -1;
     c->trip_latched_at_poll = -1;
+    c->relays_dropped_at_poll = -1;
     c->invalid_temp_from_poll = -1;
     c->invalid_temp_only_at_poll = -1;
     c->energize_result = KILN_IO_OWNER_RELAY_OK;
@@ -12370,6 +12382,13 @@ static bool fake_sweep_abort_requested(void *ctx)
     return false;
 }
 
+static bool fake_sweep_relays_dropped(void *ctx, uint8_t relay_mask)
+{
+    (void)relay_mask;
+    fake_sweep_ctx_t *c = (fake_sweep_ctx_t *)ctx;
+    return c->relays_dropped_at_poll >= 0 && c->poll_count >= c->relays_dropped_at_poll;
+}
+
 static void fake_sweep_delay_poll(void *ctx)
 {
     /* Advances the fake clock -- the real deps->delay_poll() actually sleeps
@@ -12388,6 +12407,7 @@ static const zone_sweep_zone_deps_t s_fake_sweep_deps = {
     .abort_requested = fake_sweep_abort_requested,
     .delay_poll = fake_sweep_delay_poll,
     .ctx = NULL, /* set per-test */
+    .relays_dropped = fake_sweep_relays_dropped,
 };
 
 static void test_zone_sweep_hw_bindings_route_through_owner(void)
@@ -12732,6 +12752,61 @@ static void test_zone_sweep_run_one_zone_link_loss_forces_off(void)
 
     TEST_CHECK(outcome == ZONE_SWEEP_ZONE_LINK_LOST, "the safety link drops mid-poll -> LINK_LOST");
     TEST_CHECK(strcmp(ctx.call_log, "on,off") == 0, "the link-loss exit is also a choke-point exit: on, then off");
+}
+
+static void test_zone_sweep_run_one_zone_relays_dropped_stores_nothing(void)
+{
+    // Danger mode, a stop or any relays-off command can switch the relays off in the middle of the measuring
+    // window. The readings after that are the idle current: the zone must end without an average, and the sweep
+    // must report it as failed, not as a (too low) normal current.
+    fake_sweep_ctx_t ctx;
+    fake_sweep_ctx_reset(&ctx);
+    ctx.relays_dropped_at_poll = 3;
+    ctx.sample_value = 20.0f;
+    zone_sweep_zone_deps_t deps = s_fake_sweep_deps;
+    deps.ctx = &ctx;
+
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.zones[0].max_temp_c = 500.0f;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
+
+    float avg = NAN;
+    float per_ch[ZONE_CT_CHANNEL_COUNT];
+    zone_sweep_zone_outcome_t outcome = zone_sweep_run_one_zone(0, 0x01, &deps, &avg, per_ch, NULL, NULL);
+
+    TEST_CHECK(outcome == ZONE_SWEEP_ZONE_RELAYS_DROPPED, "relays switched off mid-window -> RELAYS_DROPPED");
+    TEST_CHECK(isnan(avg), "no average current is reported for a zone whose relays were switched off");
+    TEST_CHECK(isnan(per_ch[0]), "no per-channel average either");
+    TEST_CHECK(strcmp(ctx.call_log, "on,off") == 0, "the exit is a choke-point exit: on, then off");
+}
+
+static void test_zone_sweep_relays_dropped_hw_binding(void)
+{
+    static kiln_io_t io;
+    memset(&io, 0, sizeof(io));
+    zones_http_set_hw(&io, NULL, NULL);
+    s_test_relay_shadow = 0x03;
+    TEST_CHECK(!zone_sweep_hw_relays_dropped(NULL, 0x03), "both commanded relays on: not dropped");
+    s_test_relay_shadow = 0x01;
+    TEST_CHECK(zone_sweep_hw_relays_dropped(NULL, 0x03), "one of two commanded relays off: dropped");
+    s_test_relay_shadow = 0x00;
+    TEST_CHECK(zone_sweep_hw_relays_dropped(NULL, 0x01), "all off: dropped");
+
+    // K4 opened by the safety processor (short restart, enable=false): the relay shadow does not change.
+    s_test_relay_shadow = 0x03;
+    s_hw_safety = (SafetyLinkClass *)1;
+    memset(&s_test_safety_status, 0, sizeof(s_test_safety_status));
+    s_test_safety_link_up = true;
+    s_test_safety_status.flags = SAFETY_FLAG_RELAY;
+    TEST_CHECK(!zone_sweep_hw_relays_dropped(NULL, 0x03), "relays on and K4 closed: not dropped");
+    s_test_safety_status.flags = 0;
+    TEST_CHECK(zone_sweep_hw_relays_dropped(NULL, 0x03), "relays on but K4 open: dropped");
+    s_test_safety_link_up = false;
+    TEST_CHECK(!zone_sweep_hw_relays_dropped(NULL, 0x03), "link down is the link check's business, not this one's");
+    s_hw_safety = NULL;
+    s_test_relay_shadow = 0;
+    zones_http_set_hw(NULL, NULL, NULL);
 }
 
 static void test_zone_sweep_run_one_zone_energize_refused_is_a_choke_point_exit_too(void)
@@ -15176,6 +15251,22 @@ static void test_zones_current_sweep_start_wired_refusals(void)
               "N9: any relay already on (per kiln_io_get_relay_shadow()) -> the real start function refuses, "
               "so a foreign load can never ride along on the sweep's measurement");
     s_test_relay_shadow = 0;
+
+    // Danger mode and a firmware update refuse a sweep like they refuse a firing: leaving danger mode commands all
+    // relays off in the middle of a sampling window, and the refused start gives its claims back.
+    for (int which = 0; which < 2; which++) {
+        reset_sweep_state_for_test();
+        s_zones_config_valid = true;
+        s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
+        s_test_danger_open = (which == 0);
+        s_test_update_blocks_heat = (which == 1);
+        TEST_CHECK(zones_current_sweep_start() != ZONE_SWEEP_REFUSE_OK,
+                   which == 0 ? "danger mode open -> the real start function refuses"
+                              : "a firmware update running -> the real start function refuses");
+        TEST_CHECK(!s_sweep.active, "a refused start leaves the sweep inactive");
+        s_test_danger_open = false;
+        s_test_update_blocks_heat = false;
+    }
 
     // Now clear every refusal reason -- OK, and starts (xTaskCreate() stub
     // succeeds without ever running the task body, per stubs/freertos/task.h).
@@ -18707,6 +18798,8 @@ void run_test_zones_http(void)
     test_zone_sweep_run_one_zone_abort_mid_run_still_forces_off();
     test_zone_sweep_run_one_zone_ceiling_hit_forces_off();
     test_zone_sweep_run_one_zone_link_loss_forces_off();
+    test_zone_sweep_run_one_zone_relays_dropped_stores_nothing();
+    test_zone_sweep_relays_dropped_hw_binding();
     test_zone_sweep_run_one_zone_energize_refused_is_a_choke_point_exit_too();
     test_zone_sweep_run_one_zone_reports_refused_result_for_crash_unack();
     test_zone_sweep_run_one_zone_temp_lost_forces_off();

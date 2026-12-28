@@ -14,6 +14,8 @@
 
 #include "backup_restore_state.h"
 #include "ct_guided_cal_engine.h"
+#include "danger_mode.h"
+#include "ota_state.h" /* ota_http_heat_blocked_by_update() */
 #include "heat_enable.h"
 #include "kiln_io.h"
 #include "kilnlink/kilnlink_param.h"
@@ -235,6 +237,11 @@ const char *ctg_gate(void)
         if (cgcg_unexpected_relays(kiln_io_get_relay_shadow(s_hw_io), expected)) {
             return "a relay changed outside this calibration";
         }
+        /* The other direction: a relay this run switched on was switched off again (danger mode, a stop, a
+         * relays-off command). The measurement is then idle current, so it must end and store nothing. */
+        if (cgcg_relays_dropped(kiln_io_get_relay_shadow(s_hw_io), expected)) {
+            return "the relays were switched off during the measurement; nothing was saved";
+        }
     }
     cgcg_cfg_snap_t now;
     ctg_cfg_snapshot(&now);
@@ -405,6 +412,14 @@ esp_err_t ctg_start_preflight(httpd_req_t *req, bool *refused)
     if (backup_import_restore_in_flight() || relay_authority_reset_in_flight()) {
         ctg_start_abort();
         return ctg_refuse(req, "409 Conflict", "a restore or factory reset is in progress");
+    }
+    if (danger_mode_blocks_start()) {
+        ctg_start_abort();
+        return ctg_refuse(req, "409 Conflict", "danger mode is open on the diagnostics page; close it first");
+    }
+    if (ota_http_heat_blocked_by_update(NULL, 0)) {
+        ctg_start_abort();
+        return ctg_refuse(req, "409 Conflict", "a firmware update is running; wait for it to finish");
     }
     /* Snapshot BEFORE the engine start: its start runs the gate synchronously, which compares s_cfg_start against the
      * live config (kiln 2026-11-29: a snapshot taken after refused every start). The view starts relays-off. */

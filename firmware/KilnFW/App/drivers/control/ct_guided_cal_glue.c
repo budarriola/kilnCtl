@@ -128,3 +128,9 @@ bool cgcg_unexpected_relays(uint8_t relay_shadow, uint8_t expected_mask)
 {
     return (relay_shadow & 0x0Fu & (uint8_t)~expected_mask) != 0u;
 }
+
+bool cgcg_relays_dropped(uint8_t relay_shadow, uint8_t expected_mask)
+{
+    uint8_t want = (uint8_t)(expected_mask & 0x0Fu);
+    return (relay_shadow & want) != want;
+}

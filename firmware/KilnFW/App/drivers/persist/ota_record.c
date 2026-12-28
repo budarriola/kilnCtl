@@ -8,6 +8,7 @@
 #include "hal_esp_common.h"
 #include "hal_kv.h"
 #include "nvs_key_check.h"
+#include "update_semver.h"
 /* ESP_ERR_NVS_NOT_FOUND only -- no nvs_*()/nvs_flash_*() function call in
  * this file reaches NVS directly any more (see hal_kv_* below). Reinstated
  * per ota_record.h's doc contract: ota_record_load()'s "no record yet" case
@@ -192,6 +193,15 @@ ota_version_cmp_t ota_version_compare(const char *version_before, const char *ve
     }
 
     if (strcmp(b.tag, a.tag) != 0) {
+        // Release tags have one order, the updater's (v1.0.0-pre.3 is older than v1.0.0). A tag that is not a
+        // semantic version keeps the rule by its numbers below.
+        update_semver_t sb, sa;
+        if (update_semver_parse(b.tag, &sb) && update_semver_parse(a.tag, &sa)) {
+            const int c = update_semver_compare(&sa, &sb);
+            if (c != 0) {
+                return c < 0 ? OTA_VERSION_CMP_OLDER : OTA_VERSION_CMP_NEWER;
+            }
+        }
         // Different tags: order by the tag's own numbers only (a commit
         // count is relative to its own tag, so it says nothing across tags).
         if (b.n_nums == 0 || a.n_nums == 0) {

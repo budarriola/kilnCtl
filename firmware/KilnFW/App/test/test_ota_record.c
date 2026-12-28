@@ -165,6 +165,17 @@ static void test_compare_real_describe_shapes(void)
                "truncated -dirty suffix is stripped");
 }
 
+/* Release tags: a prerelease is older than its release (semver), so pre.3 to the release is an upgrade. */
+static void test_compare_release_tags(void)
+{
+    TEST_SECTION("ota_version_compare -- prerelease tags order before their release");
+    TEST_CHECK(ota_version_compare("v1.0.0-pre.3", "v1.0.0") == OTA_VERSION_CMP_NEWER,
+               "pre.3 to the release is an upgrade");
+    TEST_CHECK(ota_version_compare("v1.0.0", "v1.0.0-pre.3") == OTA_VERSION_CMP_OLDER,
+               "release back to pre.3 is a downgrade");
+    TEST_CHECK(ota_version_compare("v1.0.0-pre.3", "v1.0.0-pre.12") == OTA_VERSION_CMP_NEWER, "pre.3 to pre.12");
+}
+
 static void test_fill_sets_is_downgrade_for_a_real_downgrade(void)
 {
     TEST_SECTION("ota_record_fill -- is_downgrade/version_compare_known wired from ota_version_compare");
@@ -211,6 +222,7 @@ void run_test_ota_record(void)
     test_compare_detects_upgrade_and_same();
     test_compare_unknown_on_unparseable_or_empty();
     test_compare_real_describe_shapes();
+    test_compare_release_tags();
     test_fill_sets_is_downgrade_for_a_real_downgrade();
     test_fill_never_flags_an_upgrade_as_a_downgrade();
     test_fill_is_downgrade_unknown_for_pico_blank_versions();

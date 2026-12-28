@@ -1379,7 +1379,7 @@ static esp_err_t danger_start_post_handler(httpd_req_t *req)
          * same manual-status pattern crash_report_ack_post_handler() above
          * already uses for its own 409. */
         httpd_resp_set_status(req, "409 Conflict");
-        httpd_resp_sendstr(req, "refused -- a firing is currently running or paused");
+        httpd_resp_sendstr(req, "refused -- a firing, an autotune or a current measurement is active");
         return ESP_OK;
     }
 

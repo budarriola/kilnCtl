@@ -298,6 +298,58 @@ static void check_gcal_live_conflict_and_heater_watch(void)
     }
 }
 
+static void check_gcal_zone_field_is_strict(void)
+{
+    TEST_SECTION("Guided CT cal: zone=2x is refused like ch=1x (the whole field must be a number)");
+    char *fn = body_of("http/ct_guided_cal_http.c", "static esp_err_t post_handler(");
+    TEST_CHECK(fn != NULL, "could not locate post_handler body");
+    if (fn) {
+        TEST_CHECK(strstr(fn, "strtol(zt, &zend, 10)") != NULL && strstr(fn, "*zend != '\\0'") != NULL,
+                   "the zone field is parsed with an end check");
+        free(fn);
+    }
+}
+
+static void check_sweep_task_wires_relays_dropped(void)
+{
+    TEST_SECTION("Current sweep: the real task wires the relays-dropped check into its zone dependencies");
+    char *fn = body_of("control/zones_current_sweep_task.c", "static void zone_sweep_task(");
+    TEST_CHECK(fn != NULL, "could not locate zone_sweep_task body");
+    if (fn) {
+        TEST_CHECK(strstr(fn, ".relays_dropped = zone_sweep_hw_relays_dropped") != NULL,
+                   "zone_sweep_task must pass relays_dropped, or a forced-off measurement would be stored");
+        free(fn);
+    }
+}
+
+static void check_gcal_gate_sees_dropped_relays(void)
+{
+    TEST_SECTION("Guided CT cal: the gate ends the run when a commanded relay is switched off mid-measurement");
+    char *fn = body_of("http/ct_guided_cal_common.c", "const char *ctg_gate(");
+    TEST_CHECK(fn != NULL, "could not locate ctg_gate body");
+    if (fn) {
+        TEST_CHECK(strstr(fn, "cgcg_relays_dropped(kiln_io_get_relay_shadow(s_hw_io), expected)") != NULL,
+                   "ctg_gate must refuse when a relay the run commanded on is off in the shadow");
+        free(fn);
+    }
+}
+
+static void check_gcal_start_refuses_danger_mode_and_update(void)
+{
+    TEST_SECTION("Guided CT cal: start refuses while danger mode is open or an update runs");
+    char *fn = body_of("http/ct_guided_cal_common.c", "esp_err_t ctg_start_preflight(");
+    TEST_CHECK(fn != NULL, "could not locate ctg_start_preflight body");
+    if (fn) {
+        const char *claim = strstr(fn, "relay_authority_heat_sweep_claim_begin()");
+        const char *dm = strstr(fn, "danger_mode_blocks_start()");
+        TEST_CHECK(claim != NULL && dm != NULL && claim < dm,
+                   "danger mode is read AFTER the claim is published (so one of the two sides refuses)");
+        TEST_CHECK(strstr(fn, "ota_http_heat_blocked_by_update(") != NULL, "an update running refuses the start");
+        TEST_CHECK(strstr(fn, "close it first") != NULL, "the refusal tells the user what to do");
+        free(fn);
+    }
+}
+
 static void check_gcal_snapshot_before_start(void)
 {
     TEST_SECTION("Guided CT cal: config snapshot taken before the engine start runs the gate");
@@ -428,6 +480,10 @@ void run_test_lowlink_wiring(void)
 {
     check_ct_setup_glue_contract();
     check_gcal_snapshot_before_start();
+    check_gcal_gate_sees_dropped_relays();
+    check_sweep_task_wires_relays_dropped();
+    check_gcal_zone_field_is_strict();
+    check_gcal_start_refuses_danger_mode_and_update();
     check_gcal_live_conflict_and_heater_watch();
     check_estop_update_standdown();
     check_lcd_kiln_nvs();

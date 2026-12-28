@@ -1013,17 +1013,7 @@ lag_notice_done:;
      * (elapsed/remaining time) that used to live in this space are both
      * GONE, not just hidden -- see this function's/ui_page_home_build()'s
      * removed state_card/progress_row for what used to be here.
-     *
-     * KNOWN TRADE-OFF, flagged rather than silently dropped: the safety-trip
-     * banner this replaces was the one place a live safety trip pre-empted
-     * this page's display (ROADMAP.md "safety processor faults should stop
-     * firing and the GUI should reflect that, on both the LCD and web page").
-     * profile_executor.c's watchdog still independently faults/latches any
-     * RUNNING run on a trip -- the firing itself still stops -- but the LCD
-     * home page no longer calls that out visually; ui_page_safety.c (Menu ->
-     * Safety Processor) is now the only LCD surface that shows it. Confirm
-     * this trade-off is intended before relying on the home page alone to
-     * notice a trip. */
+     * (The home page has its own trip strip, so a live safety trip is shown here too.) */
 
     /* Merged fire button -- label and color follow the same st->state this
      * function already polled above. Running/Paused reads "Stop" in the

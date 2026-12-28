@@ -31,6 +31,8 @@
 #include "readiness_http.h" /* readiness_ct_attribution_fact_t -- pure inline header */
 #include "stack_margin.h"
 #include "dram_watch.h"
+#include "danger_mode.h"
+#include "ota_state.h" /* ota_http_heat_blocked_by_update() */
 #include "tc_reading_hold.h" /* tcdrop M3: reset the hold bank at a sweep start */
 
 /* Bounded settle after the sweep forces relays off, before the CT-map commit: the Pico refuses a
@@ -2143,6 +2145,7 @@ static void zone_sweep_task(void *arg)
         .abort_requested = zone_sweep_hw_abort_requested,
         .delay_poll = zone_sweep_hw_delay_poll,
         .ctx = NULL,
+        .relays_dropped = zone_sweep_hw_relays_dropped,
     };
     static const zone_sweep_all_hooks_t hw_hooks = {
         .relay_mask_for_zone = zone_sweep_task_relay_mask_for_zone,
@@ -2769,6 +2772,15 @@ zone_sweep_refusal_t zones_current_sweep_start(void)
         s_sweep.active = false;
         relay_authority_heat_sweep_claim_end();
         return ZONE_SWEEP_REFUSE_FACTORY_RESET;
+    }
+
+    /* Danger mode and an update, the second looks a firing and an autotune also take after their claim.
+     * danger_mode_request_start() opens its window and THEN reads the claim published above, so one side refuses. */
+    const bool danger_open = danger_mode_blocks_start();
+    if (danger_open || ota_http_heat_blocked_by_update(NULL, 0)) {
+        s_sweep.active = false;
+        relay_authority_heat_sweep_claim_end();
+        return danger_open ? ZONE_SWEEP_REFUSE_DANGER_MODE : ZONE_SWEEP_REFUSE_UPDATE;
     }
 
     /* Single-flight against every other Pico safety-config writer
