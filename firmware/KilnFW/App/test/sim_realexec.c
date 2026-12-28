@@ -609,6 +609,21 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
     s_exec.thermo_bus = getenv("RX_NODRDY") ? &g_stub_nodrdy_bus : &g_stub_drdy_bus;
     /* the kiln's own limit: as the hand mirror, a plan at or above 1295 C is run with the zone ceiling above its peak */
     rx_configure_zones(nz, peak >= 1295.0f ? peak + 30.0f : (getenv("RX_KILN_MAX") ? (float)atof(getenv("RX_KILN_MAX")) : 1300.0f)); /* RX_KILN_MAX (kilnmodel round 6a, default unset = 1300): the owner device max_temp_c 1355 */
+    if (getenv("RX_NORAMP") == NULL && !ramp_assist_cfg_enabled()) { printf("RAMP ASSIST OFF without RX_NORAMP: the harness binary is broken, refused\n"); return false; } /* CONE04-UNDER: a binary with the ramp assist off silently gave under-fire rows (an unclosed comment swallowed its enable line) */
+    if (getenv("RX_TRUTH_COUPLING")) { /* COUPLING-G4 (study switch, default off): the plant's own coupling, printed and the firing goes on. c_ij = (reading_i - amb) / (reading_j - amb) with only zone j heated (steady state) so that zone j reads the level: the fraction of zone j's own rise zone i gets, the unit of RX_COUPLING. */
+        static const float lv[3] = {400.0f, 900.0f, 1200.0f};
+        for (int q = 0; q < 3; q++) {
+            printf("TRUTHCOUP level %.0f C:", (double)lv[q]);
+            for (int j = 0; j < s_pc.zone_count; j++) {
+                float lo = 0.0f, hi = 1.0f, d[3] = {0, 0, 0}, rd[3] = {0, 0, 0};
+                for (int it = 0; it < 30; it++) { const float m = 0.5f * (lo + hi); d[0] = d[1] = d[2] = 0.0f; d[j] = m; if (!sim_kiln_steady_state(&s_pc, NULL, d, NULL, rd)) break; if (rd[j] < lv[q]) lo = m; else hi = m; }
+                d[0] = d[1] = d[2] = 0.0f; d[j] = 0.5f * (lo + hi); (void)sim_kiln_steady_state(&s_pc, NULL, d, NULL, rd);
+                printf(" | heat %d (duty %.3f, reads %.0f):", j, (double)d[j], (double)rd[j]);
+                for (int i = 0; i < s_pc.zone_count; i++) if (i != j) printf(" c[%d][%d] %.4f", i, j, (double)((rd[i] - s_pc.zone[0].plant.ambient_c) / (rd[j] - s_pc.zone[0].plant.ambient_c)));
+            }
+            printf("\n");
+        }
+    }
     g_test_stub_tick = 0;
     fake_time_reset_all();
     float meas[NZ];

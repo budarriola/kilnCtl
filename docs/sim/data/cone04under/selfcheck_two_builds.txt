@@ -1,0 +1,4 @@
+== build
+sim_realexec selfcheck: all passed (0 failed)
+== build_x
+sim_realexec selfcheck: FAILED (59 failed)

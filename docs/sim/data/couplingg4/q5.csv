@@ -1,0 +1,21 @@
+plant,cone,pct,ct,coupling,mode,extra,state,detail,trip_h,trip_zone,end_h,cones
+ok3_L,6,100,1,0.09,col,,FINISHED,,,,18.058,-0.26/+0.18/-0.84
+ok3_L,6,100,1,0.11,col,,FINISHED,,,,18.063,-0.26/+0.18/-0.85
+ok3_L,6,100,1,0.115,col,,FINISHED,,,,18.081,-0.26/+0.18/-0.85
+ok3_L,6,100,1,0.125,col,,FINISHED,,,,18.092,-0.26/+0.18/-0.84
+ok3_L,6,100,1,0.13,col,,FINISHED,,,,18.096,-0.26/+0.18/-0.85
+ok3_L,6,100,1,0.14,col,,FINISHED,,,,18.050,-0.26/+0.18/-0.85
+ok3_L,6,100,1,0.16,col,,FINISHED,,,,18.098,-0.26/+0.18/-0.85
+ok3_L,6,95,1,0.09,col,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,24.032,-0.60/-0.17/-1.10
+ok3_L,6,95,1,0.11,col,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,24.307,-0.47/-0.03/-0.97
+ok3_L,6,95,1,0.115,col,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,24.356,-0.47/-0.03/-0.97
+ok3_L,6,95,1,0.125,col,,FINSHORT,"guard 4 drift end (finished short, no trip)",,,23.893,-0.48/-0.04/-0.98
+ok3_L,6,95,1,0.13,col,,FINSHORT,"guard 4 drift end (finished short, no trip)",,,23.741,-0.66/-0.22/-1.15
+ok3_L,6,95,1,0.14,col,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,23.951,-0.43/+0.02/-0.93
+ok3_L,6,95,1,0.16,col,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,23.996,-0.47/-0.03/-0.97
+ok3,6,100,1,0.04,col,,FINISHED,,,,19.584,-0.23/+0.15/-0.81
+ok3,6,100,1,0.06,col,,FINISHED,,,,19.639,-0.23/+0.15/-0.81
+ok3,6,100,1,0.08,col,,FINISHED,,,,19.735,-0.23/+0.15/-0.81
+ok3,6,100,1,0.11,col,,FINISHED,,,,19.829,-0.23/+0.15/-0.81
+ok3,6,100,1,0.12,col,,FINISHED,,,,19.712,-0.23/+0.15/-0.81
+ok3,6,100,1,0.13,col,,FINISHED,,,,19.757,-0.23/+0.15/-0.81

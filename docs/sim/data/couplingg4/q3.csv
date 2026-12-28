@@ -1,0 +1,86 @@
+plant,cone,pct,ct,coupling,mode,extra,state,detail,trip_h,trip_zone,end_h,cones
+ok3,04,100,1,0.05,col,,FINISHED,,,,11.768,-0.03/-0.02/-0.19
+ok3,04,100,1,0.10,col,,FINISHED,,,,11.934,-0.04/-0.03/-0.19
+ok3,04,100,1,0.12,col,,FINISHED,,,,11.831,-0.04/-0.03/-0.19
+ok3,04,100,1,0.15,col,,FINISHED,,,,12.475,+0.22/+0.21/+0.07
+ok3,04,100,1,0.20,col,,FINISHED,,,,11.955,-0.04/-0.04/-0.19
+ok3,6,100,1,0.05,col,,FINISHED,,,,19.681,-0.23/+0.15/-0.81
+ok3,6,100,1,0.10,col,,FINISHED,,,,19.771,-0.23/+0.15/-0.81
+ok3,6,100,1,0.12,col,,FINISHED,,,,19.712,-0.23/+0.15/-0.81
+ok3,6,100,1,0.15,col,,FINISHED,,,,19.724,-0.23/+0.15/-0.81
+ok3,6,100,1,0.20,col,,FINISHED,,,,19.837,-0.23/+0.15/-0.80
+ok3,10,100,1,0.05,col,,FINISHED,,,,37.729,-0.39/+0.21/-1.31
+ok3,10,100,1,0.10,col,,FINISHED,,,,37.753,-0.39/+0.21/-1.31
+ok3,10,100,1,0.12,col,,FINISHED,,,,37.905,-0.39/+0.21/-1.31
+ok3,10,100,1,0.15,col,,FINISHED,,,,37.986,-0.39/+0.21/-1.31
+ok3,10,100,1,0.20,col,,FINISHED,,,,38.022,-0.39/+0.21/-1.31
+ok2,04,100,1,0.05,col,,FINISHED,,,,11.313,-0.07/+0.02/-0.01
+ok2,04,100,1,0.10,col,,FINISHED,,,,11.411,-0.07/+0.02/-0.01
+ok2,04,100,1,0.12,col,,FINISHED,,,,11.418,-0.07/+0.02/-0.01
+ok2,04,100,1,0.15,col,,FINISHED,,,,11.441,-0.07/+0.02/-0.01
+ok2,04,100,1,0.20,col,,FINISHED,,,,11.554,-0.07/+0.02/-0.01
+ok2,6,100,1,0.05,col,,FINISHED,,,,13.973,-0.06/+0.11/-0.07
+ok2,6,100,1,0.10,col,,FINISHED,,,,13.998,-0.06/+0.11/-0.07
+ok2,6,100,1,0.12,col,,FINISHED,,,,13.946,-0.06/+0.11/-0.07
+ok2,6,100,1,0.15,col,,FINISHED,,,,13.877,-0.06/+0.11/-0.07
+ok2,6,100,1,0.20,col,,FINISHED,,,,13.938,-0.06/+0.11/-0.07
+ok2,10,100,1,0.05,col,,FINISHED,,,,33.065,-0.02/+0.19/-0.07
+ok2,10,100,1,0.10,col,,FINISHED,,,,33.083,-0.02/+0.19/-0.07
+ok2,10,100,1,0.12,col,,FINISHED,,,,33.109,-0.02/+0.19/-0.07
+ok2,10,100,1,0.15,col,,FINISHED,,,,33.091,-0.02/+0.19/-0.07
+ok2,10,100,1,0.20,col,,FINISHED,,,,33.106,-0.02/+0.19/-0.07
+large,04,100,1,0.05,col,,FINISHED,,,,10.648,+0.20/+0.21/+0.21
+large,04,100,1,0.10,col,,FINISHED,,,,11.054,+0.16/+0.17/+0.17
+large,04,100,1,0.12,col,,FINISHED,,,,10.577,+0.13/+0.14/+0.14
+large,04,100,1,0.15,col,,FINISHED,,,,10.558,+0.12/+0.13/+0.12
+large,04,100,1,0.20,col,,FINISHED,,,,11.095,+0.11/+0.11/+0.11
+large,6,100,1,0.05,col,,FINISHED,,,,10.784,+0.43/+0.44/+0.43
+large,6,100,1,0.10,col,,FINISHED,,,,10.823,+0.26/+0.27/+0.27
+large,6,100,1,0.12,col,,FINISHED,,,,10.285,+0.18/+0.19/+0.18
+large,6,100,1,0.15,col,,FINISHED,,,,10.324,+0.14/+0.15/+0.13
+large,6,100,1,0.20,col,,FINISHED,,,,10.387,+0.15/+0.17/+0.16
+large,10,100,1,0.05,col,,FINISHED,,,,15.619,+0.45/+0.45/+0.46
+large,10,100,1,0.10,col,,FINISHED,,,,15.558,+0.30/+0.31/+0.30
+large,10,100,1,0.12,col,,FINISHED,,,,15.562,+0.30/+0.31/+0.30
+large,10,100,1,0.15,col,,FINISHED,,,,15.481,+0.03/+0.03/+0.03
+large,10,100,1,0.20,col,,FINISHED,,,,15.586,+0.24/+0.25/+0.25
+small,04,100,1,0.05,col,,FINISHED,,,,9.904,+0.04/+0.04/+0.04
+small,04,100,1,0.10,col,,FINISHED,,,,9.887,+0.04/+0.04/+0.04
+small,04,100,1,0.12,col,,FINISHED,,,,9.871,+0.04/+0.04/+0.04
+small,04,100,1,0.15,col,,FINISHED,,,,9.869,+0.04/+0.04/+0.04
+small,04,100,1,0.20,col,,FINISHED,,,,9.836,+0.04/+0.04/+0.04
+small,6,100,1,0.05,col,,FINISHED,,,,9.171,+0.07/+0.07/+0.07
+small,6,100,1,0.10,col,,FINISHED,,,,9.173,+0.07/+0.07/+0.07
+small,6,100,1,0.12,col,,FINISHED,,,,9.161,+0.07/+0.07/+0.07
+small,6,100,1,0.15,col,,FINISHED,,,,9.161,+0.07/+0.07/+0.07
+small,6,100,1,0.20,col,,FINISHED,,,,9.117,-0.01/-0.01/-0.01
+small,10,100,1,0.05,col,,FINISHED,,,,14.755,+0.09/+0.08/+0.08
+small,10,100,1,0.10,col,,FINISHED,,,,14.723,+0.08/+0.09/+0.09
+small,10,100,1,0.12,col,,FINISHED,,,,14.668,-0.01/-0.02/-0.02
+small,10,100,1,0.15,col,,FINISHED,,,,14.695,-0.02/-0.02/-0.02
+small,10,100,1,0.20,col,,FINISHED,,,,14.651,-0.06/-0.06/-0.06
+ok3,04,100,1,0.05,row,,FINISHED,,,,12.546,+0.21/+0.19/+0.06
+ok3,04,100,1,0.10,row,,FINISHED,,,,12.873,+0.09/+0.06/-0.06
+ok3,04,100,1,0.12,row,,FINISHED,,,,12.855,+0.02/-0.01/-0.13
+ok3,04,100,1,0.15,row,,FINISHED,,,,15.012,+0.10/-0.01/-0.03
+ok3,04,100,1,0.20,row,,FINISHED,,,,18.055,-0.04/-0.17/-0.17
+ok3,6,100,1,0.05,row,,FINISHED,,,,20.219,-0.23/+0.15/-0.80
+ok3,6,100,1,0.10,row,,FINISHED,,,,21.103,-0.23/+0.14/-0.80
+ok3,6,100,1,0.12,row,,FINISHED,,,,21.511,-0.22/+0.14/-0.79
+ok3,6,100,1,0.15,row,,FINISHED,,,,21.780,-0.22/+0.14/-0.79
+ok3,6,100,1,0.20,row,,FINSHORT,"guard 4 drift end (finished short, no trip)",,,28.198,-1.87/-1.56/-2.37
+ok3,10,100,1,0.05,row,,FINISHED,,,,38.296,-0.39/+0.21/-1.31
+ok3,10,100,1,0.10,row,,FINISHED,,,,39.392,-0.39/+0.21/-1.31
+ok3,10,100,1,0.12,row,,FINSHORT,"guard 4 drift end (finished short, no trip)",,,44.334,-7.77/-7.53/-8.43
+ok3,10,100,1,0.15,row,,FINSHORT,"guard 4 drift end (finished short, no trip)",,,46.312,-8.06/-7.83/-8.71
+ok3,10,100,1,0.20,row,,FINSHORT,"guard 4 drift end (finished short, no trip)",,,46.208,-7.97/-7.72/-8.61
+ok3,10,90,1,0.05,col,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,33.846,-7.28/-6.45/-7.93
+ok3,10,90,1,0.10,col,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,33.968,-7.29/-6.45/-7.93
+ok3,10,90,1,0.12,col,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,34.118,-7.29/-6.45/-7.93
+ok3,10,90,1,0.15,col,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,34.238,-7.28/-6.44/-7.92
+ok3,10,90,1,0.20,col,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,34.390,-7.29/-6.45/-7.93
+ok2,10,90,1,0.05,col,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,27.763,-7.02/-6.74/-6.99
+ok2,10,90,1,0.10,col,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,27.763,-7.03/-6.75/-7.00
+ok2,10,90,1,0.12,col,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,27.666,-7.05/-6.77/-7.02
+ok2,10,90,1,0.15,col,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,27.643,-7.06/-6.79/-7.03
+ok2,10,90,1,0.20,col,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,27.556,-7.07/-6.80/-7.04

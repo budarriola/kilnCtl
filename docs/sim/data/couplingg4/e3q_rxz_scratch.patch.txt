@@ -1,0 +1,16 @@
+diff --git a/firmware/KilnFW/App/test/sim_autotune_e3q.c b/firmware/KilnFW/App/test/sim_autotune_e3q.c
+index 924207359..cdbf0509d 100644
+--- a/firmware/KilnFW/App/test/sim_autotune_e3q.c
++++ b/firmware/KilnFW/App/test/sim_autotune_e3q.c
+@@ -1258,6 +1258,11 @@ static void e3q_run_preset(const e3q_preset_t *ps, int nseeds, bool fire, bool t
+         sfe_zone_t zm[SFE_MAX_ZONES], zo[SFE_MAX_ZONES];
+         e3q_zones_from_result(&o, s_nz, zm);
+         e3q_zones_from_oracle(&orc, zo);
++        if (getenv("KILN_E3Q_RXZ")) { /* COUPLING-G4 scratch: the stored result as sim_realexec input */
++            printf("RXPLANT variant 0 ctot 0 ct 1 maxramp 300\n");
++            for (int zq = 0; zq < s_nz; zq++) { const zone_cfg_t *f = &s_fake_zc[zq]; printf("RXZ %d kp %.9g ki %.9g kd 0 dtau 30 b 1 range 25 derive 1 ffon %d k %.9g tau %.9g dead %.9g fzon %d fit_t %.9g fit_a %.9g lsrc %d alpha %.9g beta %.9g tamb %.9g tlo %.9g thi %.9g\n", zq, (double)zm[zq].pid.kp, (double)zm[zq].pid.ki, (int)zm[zq].ff_enabled, (double)zm[zq].ff_k_dc, (double)zm[zq].ff_tau_s, (double)zm[zq].ff_dead_time_s, (int)s_fake_zc_on, (double)f->model_fit_temp_c, (double)f->model_fit_ambient_c, (int)f->loss_source, (double)f->loss_alpha, (double)f->loss_beta, (double)f->loss_t_amb_c, (double)f->loss_t_lo_c, (double)f->loss_t_hi_c); }
++            printf("RXEND t_test %.1f\n", (double)o.t_test_c);
++        }
+         e3q_fire_t fm, fo;
+         zone_cfg_t fzm[E3Q_NZ];
+         const bool fz_on = s_fake_zc_on; /* E3y MED-7: the loss model Accept stores, carried into the M1 firing's feed-forward */

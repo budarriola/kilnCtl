@@ -1,0 +1,38 @@
+# sim_tube_study (docs/sim/TUBE_LAG_STUDY.md)
+tau(T) schedule points: 50 C -> 437 s, 1105 C -> 20 s
+
+## g12study: CT shadow detector, false fires over every firing of this run (0 firings, 0 zone-seconds of usable on-time)
+
+| N (usable on-seconds) | 5 | 10 | 15 | 20 | 30 | 45 | 60 |
+|---|---|---|---|---|---|---|---|
+| false fires | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+## owner_real rehearsal (wizard settings only: tube tau 60, no stored model)
+
+### variant ownerkiln3: q_w 1750 W
+  u_cp = 0.638 0.227 0.504 at 21872 s
+  T_test 948.5 (T* 917.5, true hold max 0.885) dwell 11400 s K_i err 0.105 w_i err 0.117 k' 0.0000 0.0000 0.0000
+  owner: ticks=54694 (15.2 h) state=5 flags=0x801010E cp_tick=21871 peak=953 tau_climb=34641 s est_cp=19880 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/18279/21872/30789/43589/0/54694 reason="dwell measured at T_test on its last 60 min (stationary, u_inf converged): K_i and w_i"
+autotune: state 5 (DONE) flags 0x801010E, ended at 54694 s (15.19 h), T_test 948 C, dwell 11400 s, peak 953 C, reason "dwell measured at T_test on its last 60 min (stationary, u_inf converged): K_i and w_i"
+  start estimate autotune_az_estimate_s(19, T_test, wizard max ramp) = 10.21 h; actual 15.19 h; est - actual -4.99 h
+  FAIL C:\wt\coupg4_jbscar\firmware\KilnFW\App\test\sim_tube_study.c:3693: owner_real: the all-zones autotune finishes inside 11.5 h with the relay stage reached and gains kept on every zone
+  FAIL C:\wt\coupg4_jbscar\firmware\KilnFW\App\test\sim_tube_study.c:3694: owner_real: the start estimate is not short by more than 30 min nor long by more than 1.5 h
+  phases: RAMP@1s HOLD@18281s CLIMB@21874s SETTLE@30791s DWELL@43591s; checkpoint tick 21871, relay ticks 0; the engine's own estimate at the start 12.1 h (cap 16 h), at the end of the run 4776 s remaining
+  first responses own-relay->+1C bottom/mid/top 337 / 153 / 186 s (raw 377 / 205 / 232); k' x1e3 54.956 / 118.991 / 89.253; max duty-pinned stretch 7640 s
+  result zone 0 (bottom): kind 2 flags 0x80002 K 1068 C tau 10307 s L 682 s (ff_l 230, l_meas 377) Kp 0.0185 Ti 3092 s alpha 0.000897 beta 1.63e-14
+  result zone 1 (middle): kind 2 flags 0x00002 K 3698 C tau 41828 s L 686 s (ff_l 232, l_meas 205) Kp 0.0071 Ti 12548 s alpha nan beta nan
+  result zone 2 (top): kind 2 flags 0x80002 K 1063 C tau 11366 s L 667 s (ff_l 227, l_meas 232) Kp 0.0193 Ti 3410 s alpha 0.000438 beta 2.1e-13
+  detail zone 0: kprime 0.104 ku nan tu nan tan_l 682 l_use 170 shadow kp nan ti nan kp*span 17.1
+  detail zone 1: kprime 0.0884 ku nan tu nan tan_l 686 l_use 172 shadow kp nan ti nan kp*span 6.6
+  detail zone 2: kprime 0.0935 ku nan tu nan tan_l 667 l_use 167 shadow kp nan ti nan kp*span 17.9
+  hold duty zone 0: 1200 C model 1.132 / true 0.990; 1285 C model 1.228 / true 1.500;
+  hold duty zone 1: 1200 C model nan / true 0.978; 1285 C model nan / true 1.500;
+  hold duty zone 2: 1200 C model 1.501 / true 1.500; 1285 C model 1.786 / true 1.500;
+  guard trips during the autotune (count mode; ESP+Pico): 0
+RXGAINS ok kinds 2/2/2
+RXPLANT variant 5 ctot 22000 ct 1 maxramp 300
+RXZ 0 kp 0.0185198244 ki 5.98968563e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1068.33765 tau 10306.5088 dead 230.492859 fzon 1 fit_t 948.5 fit_a 23.2000008 lsrc 2 alpha 0.000896891579 beta 1.63171936e-14 tamb 23.2000008 tlo 717.174988 thi 948.5
+RXZ 1 kp 0.00709728524 ki 5.65598498e-07 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 3698.073 tau 41827.582 dead 231.519806 fzon 1 fit_t 948.5 fit_a 23.2000008 lsrc 0 alpha 0 beta 0 tamb 0 tlo 0 thi 0
+RXZ 2 kp 0.0193306431 ki 5.66898689e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1063.12659 tau 11366.3125 dead 226.625839 fzon 1 fit_t 948.5 fit_a 23.2000008 lsrc 2 alpha 0.000438030576 beta 2.09515768e-13 tamb 23.2000008 tlo 717.174988 thi 948.5
+
+done (4 harness checks, 2 failed)

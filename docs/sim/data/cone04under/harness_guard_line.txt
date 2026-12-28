@@ -1,0 +1,1 @@
+    if (getenv("RX_NORAMP") == NULL && !ramp_assist_cfg_enabled()) { printf("RAMP ASSIST OFF without RX_NORAMP: the harness binary is broken, refused\n"); return false; } /* CONE04-UNDER scratch guard */

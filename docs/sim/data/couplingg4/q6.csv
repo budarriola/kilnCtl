@@ -1,0 +1,6 @@
+plant,cone,pct,ct,coupling,mode,extra,state,detail,trip_h,trip_zone,end_h,cones
+ok3_L,10,100,1,0.105,col,,FINISHED,,,,30.861,-0.39/+0.22/-1.31
+ok3_L,10,100,1,0.11,col,,FINISHED,,,,30.851,-0.39/+0.22/-1.31
+ok3_L,10,100,1,0.115,col,,FAULT,guard 4 (G4 drift),17.784,2,17.784,-8.07/-7.53/-8.79
+ok3_L,10,100,1,0.12,row,,FINISHED,,,,32.134,-0.38/+0.22/-1.31
+ok3_L,10,100,1,0.20,row,,FINISHED,,,,33.434,-0.38/+0.22/-1.30
