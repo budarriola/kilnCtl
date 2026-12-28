@@ -27,11 +27,11 @@ Not exercisable via a plain local mutation, by design: `check_01_kilnfw_pushed_b
 
 ## Counts
 
-Gate rows: 222.
+Gate rows: 223.
 
 | Status | Rows |
 |---|---|
-| NEGATIVE-TESTED | 210 |
+| NEGATIVE-TESTED | 211 |
 | PARTIAL | 0 |
 | REVIEWED, NOT MUTATED | 12 |
 | NOT AUDITED | 0 |
@@ -54,6 +54,7 @@ Maintenance: when `tools/check_gate_negative_test_table.ps1` fails, a discovered
 | `firmware/KilnFW/App/test/check_01_kilnfw_pushed_build.ps1` | NEGATIVE-TESTED | 2026-10-09 (this file) | driven locally by pointing `origin` at a scratch bare repo via env-only `GIT_CONFIG_COUNT/KEY_0/VALUE_0` `url.<bare>.insteadOf https://github.com/budarriola/kilnCtl.git` (no repo config touched) whose `main` was origin/dev 6076535a plus a commit prepending `#error "NEGTEST deliberate compile break"` to `firmware/KilnFW/App/drivers/bridge/uart_bridge_ext.c`; ran the check directly (a real idf.py build in `C:\wt\checkbuild_origin_kilnfw`, no negtest.ps1 since the check builds a fetched ref, not the working tree) | exit 1, `error: #error "NEGTEST deliberate compile break"` then `FAILED: origin/main does not build -- idf.py build failed (exit 2) against origin/main commit 61e7c2ed`; also 09-16e genuine -Werror=format-truncation FAIL. The RED run had no same-session baseline: its baseline PASS comes from the existing stamp/earlier runs. Baseline since re-run for real (2026-10-09, review 10 LOW-3): the check itself reset `checkbuild_origin_kilnfw` to origin/main and printed `PASS: origin/main (commit 129586d4fd82f4fb34e9960b9f329855f292520c) builds KilnFW target cleanly. [built]`, exit 0. Side effect: shared `checkbuild_origin_kilnfw` was left at the broken commit until the next real run's `reset --hard`; `refs/remotes/origin/main` was briefly the scratch sha and was re-fetched |
 | `firmware/KilnFW/App/test/check_all_task_stack_budgets.ps1` | NEGATIVE-TESTED | 2026-10-09 (this file) | `tools\negtest.ps1 -Command "powershell -File ...check_all_task_stack_budgets.ps1 -ElfPath <fresh KilnCtrl.elf built by build_kilnfw_start at origin/dev 6076535a>"`, mutation `uart_bridge_ext.c`: `#define BX_WORKER_STACK 10240` -> `2048` (ELF not rebuilt; the check reads the declared size from source and the walk from the ELF) | baseline PASS (exit 0, 33 INDETERMINATE, none over budget); mutation CAUGHT (exit 1): `FAIL: honest free is negative (-2060 B)` ... `1 of 33 tasks over budget: bx_flash_worker`; real tree unchanged |
 | `firmware/KilnFW/App/test/check_approach_rate_cap_mirror_drift.ps1` | NEGATIVE-TESTED | 09-16 | production divisor 3600.0f changed to 1800.0f in the real cap loop | RED, both fragments shown; hand-restored; PASS |
+| `firmware/KilnFW/App/test/check_backup_field_coverage.ps1` | NEGATIVE-TESTED | negtest 2026-12-28 (`-Preset check`) | backup_export.c: exported key `coil_power_w` renamed to `coil_power_x` | CAUGHT (exit 1, BACKUP FIELD COVERAGE CHECK: FAILED); baseline PASS; real tree unchanged |
 | `firmware/KilnFW/App/test/check_boot_guard_reset_reachability.ps1` | NEGATIVE-TESTED | rest-10-08 | added a boot_guard_reset_counter() call in boot_guard.c | RED; hand-restored; PASS |
 | `firmware/KilnFW/App/test/check_cfg_convert_field_mirror_drift.ps1` | NEGATIVE-TESTED | rest-10-08 | BACKUP_FORMAT_VERSION 5 to 6 | RED; hand-restored; PASS |
 | `firmware/KilnFW/App/test/check_cfg_fs_tie_break.ps1` | NEGATIVE-TESTED | rest-10-08 | > to >= in firing_stats_cfg_fs.c | RED; hand-restored; PASS |

@@ -92,6 +92,9 @@ ALLOWED_FILES = {
     "firmware/KilnFW/App/drivers/http/backup_export.c",
     "firmware/KilnFW/App/drivers/http/backup_import.c",
     "firmware/KilnFW/App/test/test_backup_import.c",
+    # 2026-12-28 (backup against the real stores): test_backup_real_stores.c fills the field with random nonzero watts and
+    # compares it after an export and a restore. It does no arithmetic with it and never reads 0.0f as a zero-watt coil.
+    "firmware/KilnFW/App/test/test_backup_real_stores.c",
     # 2026-09-24 (b9a01fd0, zones blob golden test): ZF(coil_power_w) fills
     # the field with a distinct float via the same generic ZBG_F macro used
     # for every other float field in zone_cfg_t, to pin the struct's
