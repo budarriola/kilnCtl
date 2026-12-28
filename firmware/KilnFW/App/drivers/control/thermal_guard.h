@@ -359,6 +359,7 @@ typedef struct {
     float other_zones_duty;
     float full_power_rate_c_per_min;
     /* G3PLANRISE: another guarded, heat-driven zone follows the same plan (the executor sets it; false = no plan allowance, the default for every other caller; a one-zone kiln has nothing else that heats the zone with its heater off). */
+    bool  g3_one_zone; /* G3CATCH: the only zone being fired (no other guarded zone), not an autotune run: guard 3 may excuse a cold reading that is still catching up its tube */
     bool  g3_neighbours;
     /* g4cool 2026-12-20: this zone's natural cooling rate with the heat off AT ITS CURRENT TEMPERATURE,
      * 60 x (T - Tamb) / tau (same K/tau/ambient model as full_power_rate_c_per_min), 0 = no model.
@@ -592,6 +593,10 @@ typedef struct {
     float runaway_baseline_c;
     float g3_allow_c;                  /* G3PLANRISE: the plan's own rise since the heat-off window began (each tick capped at GUARD3_PLAN_RATE_CAP_C_PER_HR), accumulated for every zone with neighbours; applied by the margin per its rules */
     float g3_cond_s;                   /* G3EARLY: seconds of this heat-off window with fresh element current at or above the absolute floor ct_g4_threshold_a (after GUARD3_CT_WAIT_S); sustained GUARD3_CT_SUSTAIN_S (60 s, as the current path) it is conduction and removes the allowance */
+    float g3_nbr_heat_c;               /* G3OWNRES: heat the driven neighbours could have delivered to this zone since its heat-off (C): sum of coupling x neighbour mean duty x this zone's full-power rate x dt */
+    float g3c_bin_c[16];               /* G3CATCH: mean reading of each equal slice of this heat-off window; when full, pairs are merged and the slice length doubles */
+    float g3c_bin_s, g3c_sum, g3c_cnt, g3c_t; /* G3CATCH: slice length, running sum, ticks and time of the open slice */
+    uint8_t g3c_n;                     /* G3CATCH: closed slices */
     float g3_nbr_duty_s;               /* G3EARLY: the other zones' commanded duty summed over this heat-off window (duty x seconds; divide by off_window_elapsed_s for the window mean) */
     float g3_sp_max_c;                 /* G3PLANRISE: highest setpoint seen since the window began (only a new maximum adds to g3_allow_c) */
     float runaway_baseline_lead_c; /* lead_c when runaway_baseline_c was taken */

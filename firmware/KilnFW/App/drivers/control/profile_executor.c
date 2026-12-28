@@ -687,6 +687,7 @@ static GUARD3_NOINLINE void guard3_fill_input(thermal_guard_input_t *gin, uint8_
         if (!s_exec.zones[zj].faulted) dn_plan++;
     }
     gin->other_zones_duty = dn > 0 ? dsum / (float)dn : 0.0f;
+    gin->g3_one_zone = dn == 0 && !s_exec.at_run; /* G3CATCH */
     gin->g3_neighbours = dn_plan > 0 && !s_exec.at_run; /* G3PLANRISE: not in an autotune run (its ramp follows the wizard maximum) */
     /* rtct: while the forced CT window holds the relay off the heater decision is not relay-on time (the hold is decided later this tick, after this fill) */
     guard3_ct_apply(&s_g3, gin, zi, z->heater_state.relay_on && !ridethru_window_open(z), z->relay_commanded_on, dt_s);

@@ -1,0 +1,5 @@
+plant,cone,pct,start,ct,seed,noise,extra,state,guard,trip_s,trip_zone,end_h,cones,msg
+ok3_at,6,100,18,0,-,-,G3O_C=0.4;G3O_CAP=12;G3O_FRAC=0.75,FINISHED,,,,19.454,-0.24/+0.15/-0.81,
+ok3_at,6,95,18,0,-,-,G3O_C=0.4;G3O_CAP=12;G3O_FRAC=0.75,FINISHED,,,,22.002,-0.32/+0.20/-0.86,
+ok3_at,6,100,28,0,-,-,G3O_C=0.4;G3O_CAP=12;G3O_FRAC=0.75,FINISHED,,,,19.356,-0.24/+0.15/-0.81,
+ok3_L,6,100,18,0,-,-,G3O_C=0.4;G3O_CAP=12;G3O_FRAC=0.75,FINISHED,,,,18.121,-0.26/+0.18/-0.84,

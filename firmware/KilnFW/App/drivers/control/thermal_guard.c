@@ -38,6 +38,13 @@
 #define GUARD3_NEIGHBOUR_DUTY 0.3f
 #define GUARD3_NEIGHBOUR_DUTY_MODEL 0.1f /* G3EARLY: for a zone WITH a model (its own full-power rate is known) the neighbours count as driving from this mean duty (the rate must then exceed half that rate to be a weld) */
 #define GUARD3_FULL_RATE_FRAC 0.5f
+#define GUARD3_NBR_HEAT_COUPLE 0.4f /* G3OWNRES: share of a neighbour's commanded heat (in this zone's own full-power rate) counted as able to reach a heat-off zone */
+#define GUARD3_NBR_HEAT_CAP_C 12.0f /* G3OWNRES: most the neighbour heat adds to the margin */
+#define GUARD3_NBR_HEAT_FRAC 0.75f /* G3OWNRES: only while the window's mean rise is under this share of the zone's full-power rate */
+#define GUARD3_NBR_HEAT_COLD_C 200.0f /* G3OWNRES: only when the reading at heat-off was under this (the tube lag is large only cold) */
+#define GUARD3_CATCH_EXTRA_C 20.0f /* G3CATCH: most a one-zone kiln's cold catch-up adds to the margin */
+#define GUARD3_CATCH_KEEP 0.9f /* G3CATCH: the second half of the heat-off window must rise slower than this share of the first half (a weld rises steadily or faster) */
+#define GUARD3_CATCH_BIN_S 30.0f
 #define GUARD3_NOPROOF_OVER_FRAC 0.75f /* G3EARLY: without the sensor's proof the plan's rise carries a zone with a model only up to this share of the margin above the plan (15 C at the default 20 C) */
 /* CT reading fall time after the relay opens. Owner observed about 10 s. Measured chain (read 2026-12-19): the front end is a
  * rectified peak envelope with a 1.0 s decay (SaftyFW current_sense.c: R77||C57, tau 1.0 s, so ~3 s to 5 %), then the
@@ -204,17 +211,57 @@ static bool guard3_plan_allowed(const thermal_guard_input_t *in)
     return !in->no_setpoint && in->g3_neighbours && isfinite(in->setpoint_c);
 }
 
+/* G3CATCH: a reading in a tube goes on rising after a heat pulse although the node already falls; that rise slows down from the start, a weld's does not. */
+static void guard3_catch_reset(thermal_guard_state_t *state)
+{
+    state->g3c_bin_s = GUARD3_CATCH_BIN_S;
+    state->g3c_sum = state->g3c_cnt = state->g3c_t = 0.0f;
+    state->g3c_n = 0u;
+}
+
+static void guard3_catch_tick(thermal_guard_state_t *state, const thermal_guard_input_t *in)
+{
+    if (!in->reading_held && isfinite(in->measurement_c)) {
+        state->g3c_sum += in->measurement_c;
+        state->g3c_cnt += 1.0f;
+    }
+    state->g3c_t += in->dt_s;
+    if (state->g3c_t < state->g3c_bin_s || !(state->g3c_cnt > 0.0f)) return;
+    if (state->g3c_n >= 16u) {
+        for (int i = 0; i < 8; i++) state->g3c_bin_c[i] = 0.5f * (state->g3c_bin_c[2 * i] + state->g3c_bin_c[2 * i + 1]);
+        state->g3c_n = 8u;
+        state->g3c_bin_s *= 2.0f;
+        return; /* the open slice goes on to the new length */
+    }
+    state->g3c_bin_c[state->g3c_n++] = state->g3c_sum / state->g3c_cnt;
+    state->g3c_sum = state->g3c_cnt = state->g3c_t = 0.0f;
+}
+
+static bool guard3_catching_up(const thermal_guard_state_t *state)
+{
+    if (state->g3c_n < 4u) return false;
+    const int e = state->g3c_n - 1, m = e / 2;
+    const float r1 = (state->g3c_bin_c[m] - state->g3c_bin_c[0]) / (float)m;
+    const float r2 = (state->g3c_bin_c[e] - state->g3c_bin_c[m]) / (float)(e - m);
+    return r1 > 0.0f && r2 < GUARD3_CATCH_KEEP * r1;
+}
+
 static void guard3_plan_start(thermal_guard_state_t *state, const thermal_guard_input_t *in)
 {
     state->g3_allow_c = 0.0f;
     state->g3_nbr_duty_s = 0.0f;
+    state->g3_nbr_heat_c = 0.0f;
     state->g3_cond_s = 0.0f;
     state->g3_sp_max_c = in->setpoint_c;
+    guard3_catch_reset(state);
 }
 
 static void guard3_plan_tick(thermal_guard_state_t *state, const thermal_guard_input_t *in)
 {
-    if (isfinite(in->other_zones_duty) && in->other_zones_duty > 0.0f) state->g3_nbr_duty_s += in->other_zones_duty * in->dt_s;
+    if (isfinite(in->other_zones_duty) && in->other_zones_duty > 0.0f) {
+        state->g3_nbr_duty_s += in->other_zones_duty * in->dt_s;
+        if (in->full_power_rate_c_per_min > 0.0f) state->g3_nbr_heat_c += GUARD3_NBR_HEAT_COUPLE * in->other_zones_duty * in->full_power_rate_c_per_min / 60.0f * in->dt_s;
+    }
     if (!guard3_plan_allowed(in)) {
         /* A zone that must not have an allowance loses it. A momentary gap (setpoint not finite for a tick, the last neighbour dropped out) only stops
          * it from growing: the rise the plan already asked for in this window stays allowed, or a healthy zone far into its plan would trip on that tick. */
@@ -409,6 +456,7 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state)
     state->runaway_baseline_c = 0.0f;
     state->g3_allow_c = 0.0f;
     state->g3_nbr_duty_s = 0.0f;
+    state->g3_nbr_heat_c = 0.0f;
     state->g3_cond_s = 0.0f;
     state->g3_sp_max_c = 0.0f;
     state->runaway_baseline_lead_c = 0.0f;
@@ -1383,6 +1431,7 @@ g1_probe_requested:
         } else {
             state->off_window_elapsed_s += in->dt_s;
             guard3_plan_tick(state, in);
+            if (in->g3_one_zone) guard3_catch_tick(state, in);
             if (guard3_ct_step(state, in)) return true;
             float delta = in->measurement_c - state->runaway_baseline_c;
             float runaway_rate_cfg = effective_f(cfg->runaway_rate_c_per_min, RUNAWAY_RATE_C_PER_MIN);
@@ -1436,7 +1485,17 @@ g1_probe_requested:
             if (model_allow_c < 0.0f || !((widen_now || g3_nbr_explains) && !cond)) model_allow_c = 0.0f;
             const float plan_allow_c = in->full_power_rate_c_per_min > 0.0f ? model_allow_c : state->g3_allow_c;
             const float plan_allow_rate_c = (!(in->full_power_rate_c_per_min > 0.0f) || widen_now) ? state->g3_allow_c : 0.0f; /* the rate path: the sensor proof only (its neighbour test is rate_blocked) */
-            if (state->off_window_elapsed_s >= off_settle_s && delta - plan_allow_c > runaway_margin_cfg) {
+            /* G3OWNRES: a cold zone (reading at heat-off under GUARD3_NBR_HEAT_COLD_C: the tube's lag is large only cold, so its reading is still catching up the node after an end zone's own heat dropped
+             * under the minimum on-time) whose driven neighbours explain a rise under GUARD3_NBR_HEAT_FRAC of its full-power rate gets the heat they could have delivered (at most GUARD3_NBR_HEAT_CAP_C) on the margin.
+             * Model needed (own full-power rate), neighbours driving, no usable current sensor (a zone whose sensor reads keeps the sensor's verdict, whatever it reads); hot zones and no-model zones are judged as before. */
+            float nbr_heat_c = 0.0f;
+            if (in->full_power_rate_c_per_min > 0.0f && in->g3_neighbours && state->runaway_baseline_c < GUARD3_NBR_HEAT_COLD_C && !cond && !in->ct_evidence && state->off_window_elapsed_s > 0.0f &&
+                state->g3_nbr_duty_s >= GUARD3_NEIGHBOUR_DUTY_MODEL * state->off_window_elapsed_s &&
+                delta * 60.0f < GUARD3_NBR_HEAT_FRAC * in->full_power_rate_c_per_min * state->off_window_elapsed_s) {
+                nbr_heat_c = state->g3_nbr_heat_c < GUARD3_NBR_HEAT_CAP_C ? state->g3_nbr_heat_c : GUARD3_NBR_HEAT_CAP_C;
+            }
+            if (in->g3_one_zone && state->runaway_baseline_c < GUARD3_NBR_HEAT_COLD_C && !cond && !in->ct_evidence && guard3_catching_up(state)) nbr_heat_c = GUARD3_CATCH_EXTRA_C;
+            if (state->off_window_elapsed_s >= off_settle_s && delta - plan_allow_c - nbr_heat_c > runaway_margin_cfg) {
                 trip(state, THERMAL_GUARD_TRIP_RUNAWAY,
                      "heat commanded off %.0fs but temperature rose %.1fC -- possible welded relay",
                      (double)state->off_window_elapsed_s, (double)delta);
@@ -1470,8 +1529,11 @@ g1_probe_requested:
                                    (state->runaway_span_n >= 2 && state->runaway_span_coupled[1]);
                     bool rate_blocked = in->ct_evidence && in->ct_veto;
                     if (coupled) {
+                        /* G3SPAN: the same 180 s slope the verdict uses (one 60 s difference moves by the whole reading noise: 3 C of noise alone reached half the full-power rate) */
+                        const float cpl_rate = state->runaway_span_n >= 2 ? (in->measurement_c - state->runaway_span_base_c[1]) * 60.0f /
+                                                   (state->runaway_rate_elapsed_s + state->runaway_span_dur_s[0] + state->runaway_span_dur_s[1]) : rate;
                         rate_blocked = rate_blocked || !(in->full_power_rate_c_per_min > 0.0f &&
-                                                         rate > GUARD3_FULL_RATE_FRAC * in->full_power_rate_c_per_min);
+                                                         cpl_rate > GUARD3_FULL_RATE_FRAC * in->full_power_rate_c_per_min);
                     }
                     /* G3NOISE: the verdict is the slope over the last three windows (180 s), judged at each window close; reading noise of N C peak to peak
                      * moves one 60 s difference by up to N C/min but a 180 s span by N/3 C/min. First verdict at the third close. */

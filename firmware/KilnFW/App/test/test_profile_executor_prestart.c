@@ -13367,6 +13367,21 @@ static bool g3pr_neighbours(int a0, int a1, int a2, bool f1, bool exempt1, bool 
     s_exec.at_run = false;
     return gin.g3_neighbours;
 }
+/* G3CATCH: g3_one_zone only for a zone with no other active guarded (not exempt) zone, never in an autotune run. */
+static bool g3pr_one_zone(int a1, bool exempt1, bool at_run, bool f1)
+{
+    g3_wiring_reset();
+    for (int z = 0; z < 3; z++) { s_exec.zones[z].active = z == 0 || (z == 1 && a1 != 0); s_exec.zones[z].duty = 0.0f; s_exec.zones[z].faulted = z == 1 && f1; }
+    s_exec.at_run = at_run;
+    bool exempt[MAX31856_CHANNEL_COUNT] = { false };
+    exempt[1] = exempt1;
+    thermal_guard_input_t gin;
+    memset(&gin, 0, sizeof(gin));
+    guard3_ct_refresh();
+    guard3_fill_input(&gin, 0, 100.0f, 1.0f, exempt);
+    s_exec.at_run = false;
+    return gin.g3_one_zone;
+}
 static void test_g3planrise_neighbours_wiring(void)
 {
     TEST_SECTION("G3PLANRISE: guard3_fill_input hands guard 3 g3_neighbours only for a driven, unfaulted, guarded neighbour outside an autotune run");
@@ -13377,6 +13392,11 @@ static void test_g3planrise_neighbours_wiring(void)
     TEST_CHECK(!g3pr_neighbours(1, 1, 0, true, false, false, 0.5f), "the only neighbour is faulted: not set");
     TEST_CHECK(!g3pr_neighbours(1, 1, 0, false, false, true, 0.5f), "an autotune run (at_run): not set");
     TEST_CHECK(g3pr_neighbours(1, 1, 1, true, false, false, 0.5f), "a faulted neighbour next to a healthy one: set");
+    TEST_CHECK(g3pr_one_zone(0, false, false, false), "G3CATCH: no other active zone: g3_one_zone set");
+    TEST_CHECK(!g3pr_one_zone(1, false, false, false), "G3CATCH: another active zone: not set");
+    TEST_CHECK(g3pr_one_zone(1, true, false, false), "G3CATCH: the only other zone is on/off or monitor-only (exempt: no coupled heat, as for g3_neighbours): set");
+    TEST_CHECK(!g3pr_one_zone(0, false, true, false), "G3CATCH: an autotune run (at_run): not set");
+    TEST_CHECK(!g3pr_one_zone(1, false, false, true), "G3CATCH: another active zone that is faulted: not set (its stored heat still reaches this zone, the kiln is not a one-zone kiln)");
     g3_wiring_done();
 }
 static void test_g4ct_executor_evidence(void)

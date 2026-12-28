@@ -2886,6 +2886,7 @@ typedef struct {
     float sp0_c;              /* > 0: the setpoint at the start of the window (the reading always starts at 400 C) */
     int xt_on, xt_period;     /* xt_period > 0: cur_a flows only on the first xt_on ticks of every xt_period ticks (pickup from a neighbour's pulses), 0 A otherwise */
     float dt_s;               /* > 0: tick length, else 10 s */
+    float start_c;            /* > 0: the reading at the start of the window (default 400 C) */
     bool keep_after_restart;  /* with restart_at: the neighbours keep driving and the sensor has no evidence after the restart (a new window with only the neighbour explanation) */
 } g3e_case_t;
 static int g3e_run(const g3e_case_t *c)
@@ -2896,7 +2897,7 @@ static int g3e_run(const g3e_case_t *c)
     thermal_guard_reset(&s);
     thermal_guard_input_t in = base_input();
     in.setpoint_c = c->sp0_c > 0.0f ? c->sp0_c : 400.0f;
-    in.measurement_c = 400.0f;
+    in.measurement_c = c->start_c > 0.0f ? c->start_c : 400.0f;
     if (c->dt_s > 0.0f) in.dt_s = c->dt_s;
     in.commanded_duty = 0.0f;
     in.g3_neighbours = c->nb;
@@ -3130,6 +3131,108 @@ static void test_g3early(void)
     { g3e_case_t c = r; c.read_per_tick_c = 0.5f; const int t = g3e_run(&c); TEST_CHECK(t >= 0 && t < 120, "G3EARLY neighbours rate: a 3 C/min rise (over half the full-power rate) trips with the neighbours driving"); }
 }
 
+/* G3OWNRES, production order: window 1 (heat off, `w1` ticks, cold, neighbours at 0.25), one heat-on tick, then window 2 with the same neighbours and the same rise (the reading is never reset). Returns the trip tick or -1. */
+static int g3own_two_windows(int w1, float rise_per_tick_c)
+{
+    thermal_guard_state_t s;
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.0f, .off_settle_s = 30.0f, .drift_hysteresis_c = 1000.0f, .runaway_rate_c_per_min = 1.0e9f, .runaway_margin_c = 20.0f};
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    in.setpoint_c = 400.0f;
+    in.measurement_c = 100.0f;
+    in.g3_neighbours = true;
+    in.other_zones_duty = 0.25f;
+    in.full_power_rate_c_per_min = 5.4f;
+    for (int i = 0; i < 400; i++) {
+        in.commanded_duty = (w1 > 0 && i == w1) ? 0.5f : 0.0f;
+        in.measurement_c += rise_per_tick_c;
+        if (thermal_guard_tick(&s, &cfg, &in)) return s.reason == THERMAL_GUARD_TRIP_RUNAWAY ? i : G3PR_OTHER_TRIP;
+    }
+    return -1;
+}
+
+/* G3OWNRES: a COLD zone with a model whose driven neighbours explain a rise under 0.75 of its full-power rate gets the heat they could have delivered (0.4 x neighbour duty x full-power rate, at most 12 C) on the margin.
+ * 10 s ticks, margin 20 C, no sensor, frozen setpoint (no plan allowance), full-power rate 5.4 C/min, neighbours at 0.5: the rise 0.5 C a tick = 3 C/min (over half, under 0.75 of the rate).
+ * Heat 0.18 C a tick: 0.5 t - 0.18 t > 20 -> tick 63; without the rule 0.5 t > 20 -> tick 40. Controls: every condition removed on its own gives tick 40 (or 23 for a fast rise). */
+static void test_g3ownres(void)
+{
+    TEST_SECTION("G3OWNRES: neighbour heat on the margin of a cold zone with a model (reading at heat-off under 200 C, driven neighbours, rise under 0.75 of the full-power rate, at most 12 C)");
+    const g3e_case_t a = {.fpr = 5.4f, .nb = true, .nbr_duty = 0.5f, .read_per_tick_c = 0.5f, .ticks = 400, .margin_path = true, .start_c = 100.0f};
+    { const int t = g3e_run(&a); TEST_CHECK(t >= 60 && t <= 67, "G3OWNRES: cold zone, neighbours at 0.5, 3 C/min rise: the neighbour heat lifts the 20 C margin (trips at tick 63, not 40)"); }
+    { g3e_case_t c = a; c.start_c = 250.0f; const int t = g3e_run(&c); TEST_CHECK(t >= 38 && t <= 42, "G3OWNRES: the same zone starting at 250 C (over the 200 C limit) keeps the 20 C margin (tick 40)"); }
+    { g3e_case_t c = a; c.start_c = 199.0f; const int t = g3e_run(&c); TEST_CHECK(t >= 60 && t <= 67, "G3OWNRES: 199.5 C at the start of the window is still cold"); }
+    { g3e_case_t c = a; c.start_c = 199.6f; const int t = g3e_run(&c); TEST_CHECK(t >= 38 && t <= 42, "G3OWNRES: 200.1 C at the start of the window is not cold"); }
+    { g3e_case_t c = a; c.fpr = 0.0f; const int t = g3e_run(&c); TEST_CHECK(t >= 38 && t <= 42, "G3OWNRES: a zone with no model gets none (tick 40)"); }
+    { g3e_case_t c = a; c.nb = false; const int t = g3e_run(&c); TEST_CHECK(t >= 38 && t <= 42, "G3OWNRES: a one-zone kiln (no neighbours) gets none (tick 40)"); }
+    { g3e_case_t c = a; c.nbr_duty = 0.05f; const int t = g3e_run(&c); TEST_CHECK(t >= 38 && t <= 42, "G3OWNRES: neighbours under 0.1 mean duty give none (tick 40)"); }
+    { g3e_case_t c = a; c.read_per_tick_c = 0.9f; const int t = g3e_run(&c); TEST_CHECK(t >= 21 && t <= 25, "G3OWNRES: a 5.4 C/min rise (over 0.75 of the full-power rate) gets none: trips at tick 23"); }
+    { g3e_case_t c = a; c.ct_open = true; c.cur_a = 2.0f; const int t = g3e_run(&c); TEST_CHECK(t >= 38 && t <= 42, "G3OWNRES: conduction (2.0 A with the relay off, sustained) removes the neighbour heat (tick 40)"); }
+    { g3e_case_t c = a; c.read_per_tick_c = 0.3f; const int t = g3e_run(&c); TEST_CHECK(t >= 104 && t <= 110, "G3OWNRES: the heat is capped at 12 C: a 1.8 C/min rise trips at tick 107 (without the cap at 200+, without the rule at 67)"); }
+    { g3e_case_t c = a; c.ct_open = true; c.cur_a = 0.0f; const int t = g3e_run(&c); TEST_CHECK(t >= 38 && t <= 42, "G3OWNRES: a zone with a usable current sensor (reads 0 A, never seen live) keeps the plain margin: no neighbour heat (tick 40)"); }
+    /* the sum is cleared at the start of each heat-off window (production order: one cold window, one heat-on tick, a second cold window with the same neighbours). Neighbours at 0.25 (0.09 C a tick), the reading rises 0.5 C a tick
+     * (3 C/min, over half, under 0.75 of 5.4 C/min). Fresh window: 0.41 t > 20 -> 49 ticks into the window; with the first window's 2.7 C kept: 55. */
+    { const int t = g3own_two_windows(30, 0.5f); TEST_CHECK(t >= 30 + 1 + 47 && t <= 30 + 1 + 50, "G3OWNRES: a second heat-off window starts its neighbour heat sum at zero (trip 49 ticks into the second window, not 55)"); }
+    { const int t = g3own_two_windows(0, 0.5f); TEST_CHECK(t >= 1 + 47 && t <= 1 + 50, "G3OWNRES control: the same window with no earlier window trips at the same tick count"); }
+}
+
+/* G3CATCH: a one-zone kiln whose heat went off with a tubed reading 35 C behind the node: the reading rises 35 x (1 - exp(-t/400 s)) and never trips; the same start with a weld (steady rise)
+ * trips on the same tick as with the rule off. G3SPAN: a coupled zone rising 1.2 C/min (under half its 5.3 C/min) with 3 C p-p noise never trips the rate path; a 3.2 C/min weld with the same noise does. */
+static int g3catch_run(bool one_zone, float catch_c, float weld_per_tick_c, float start_c, int ticks, bool sensor)
+{
+    thermal_guard_state_t s;
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .off_settle_s = 120.0f, .drift_hysteresis_c = 1000.0f, .runaway_rate_c_per_min = 1.0e9f, .runaway_margin_c = 20.0f};
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    in.setpoint_c = 90.0f;
+    in.g3_one_zone = one_zone;
+    in.ct_evidence = sensor; /* a usable current sensor reading 0 A, never seen live: no proof either way */
+    in.ct_current_a = 0.0f;
+    in.ct_g4_threshold_a = 1.5f;
+    in.ct_weld_threshold_a = 3.8f;
+    for (int i = 0; i < ticks; i++) {
+        in.measurement_c = start_c + catch_c * (1.0f - expf(-(float)i * 10.0f / 400.0f)) + weld_per_tick_c * (float)i;
+        if (thermal_guard_tick(&s, &cfg, &in)) return s.reason == THERMAL_GUARD_TRIP_RUNAWAY ? i : -2;
+    }
+    return -1;
+}
+
+static int g3span_trips(float rise_c_per_min, int ticks)
+{
+    int trips = 0;
+    for (uint32_t seed = 1; seed <= 20u; seed++) {
+        uint32_t r = seed * 2654435761u;
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .off_settle_s = 120.0f, .drift_hysteresis_c = 1000.0f, .runaway_rate_c_per_min = 1.0f, .runaway_margin_c = 5000.0f};
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.dt_s = 1.0f;
+        in.setpoint_c = 90.0f;
+        in.g3_neighbours = true;
+        in.other_zones_duty = 0.3f;
+        in.full_power_rate_c_per_min = 5.3f;
+        for (int i = 0; i < ticks; i++) {
+            r = r * 1664525u + 1013904223u;
+            in.measurement_c = 40.0f + rise_c_per_min * (float)i / 60.0f + 3.0f * ((float)(r >> 16) / 65535.0f - 0.5f);
+            if (thermal_guard_tick(&s, &cfg, &in)) { trips++; break; }
+        }
+    }
+    return trips;
+}
+
+static void test_g3catch_span(void)
+{
+    TEST_SECTION("G3CATCH / G3SPAN: cold catch-up of a one-zone kiln, and the rate path's neighbour test under reading noise");
+    TEST_CHECK(g3catch_run(true, 35.0f, 0.0f, 75.0f, 720, false) == -1, "G3CATCH: a one-zone kiln's reading catching up 35 C after the heat went off never trips");
+    { const int t = g3catch_run(false, 35.0f, 0.0f, 75.0f, 720, false); TEST_CHECK(t >= 33 && t <= 36, "G3CATCH: the same rise in a zone without the flag (neighbours, or an autotune run) trips at 20 C"); }
+    { const int t = g3catch_run(true, 35.0f, 0.0f, 250.0f, 720, false); TEST_CHECK(t >= 33 && t <= 36, "G3CATCH: from 250 C (over the 200 C limit) it trips at 20 C"); }
+    { const int t = g3catch_run(true, 0.0f, 0.6f, 75.0f, 720, false), u = g3catch_run(false, 0.0f, 0.6f, 75.0f, 720, false); TEST_CHECK(t == u && t >= 33 && t <= 35, "G3CATCH: a weld (steady 3.6 C/min) trips on the same tick with and without the rule"); }
+    { const int t = g3catch_run(true, 0.0f, 0.3f, 75.0f, 720, false), u = g3catch_run(false, 0.0f, 0.3f, 75.0f, 720, false); TEST_CHECK(t == u && t >= 66 && t <= 68, "G3CATCH: a slow weld (steady 1.8 C/min, trips after 670 s: the 30 s slices were merged to 60 s) trips on the same tick with and without the rule"); }
+    { const int t = g3catch_run(true, 35.0f, 0.0f, 75.0f, 720, true); TEST_CHECK(t >= 33 && t <= 36, "G3CATCH: a one-zone kiln with a usable current sensor keeps its verdict: the same rise trips at 20 C"); }
+    { const int t = g3catch_run(true, 60.0f, 0.0f, 75.0f, 720, false); TEST_CHECK(t > 36 && t <= 50, "G3CATCH: the extra is bounded: a rise over 40 C trips"); }
+    TEST_CHECK(g3span_trips(1.2f, 3600) == 0, "G3SPAN: 1.2 C/min with 3 C p-p noise under driven neighbours: no trip in 1 h, 20 seeds");
+    TEST_CHECK(g3span_trips(3.2f, 1800) == 20, "G3SPAN: 3.2 C/min (over half the full-power rate) with the same noise: all 20 seeds trip");
+}
+
 void run_test_thermal_guard(void)
 {
     TEST_SECTION("thermal_guard");
@@ -3160,6 +3263,8 @@ void run_test_thermal_guard(void)
     test_g3planrise_new_maxima();
     test_g3planrise_gap();
     test_g3early();
+    test_g3ownres();
+    test_g3catch_span();
     test_g3noise_span();
     test_tcdrop_low4_margin_baseline_not_taken_on_held_tick();
     g3gate_tests();
