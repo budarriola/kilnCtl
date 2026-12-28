@@ -27,11 +27,11 @@ Not exercisable via a plain local mutation, by design: `check_01_kilnfw_pushed_b
 
 ## Counts
 
-Gate rows: 223.
+Gate rows: 224.
 
 | Status | Rows |
 |---|---|
-| NEGATIVE-TESTED | 211 |
+| NEGATIVE-TESTED | 212 |
 | PARTIAL | 0 |
 | REVIEWED, NOT MUTATED | 12 |
 | NOT AUDITED | 0 |
@@ -55,6 +55,7 @@ Maintenance: when `tools/check_gate_negative_test_table.ps1` fails, a discovered
 | `firmware/KilnFW/App/test/check_all_task_stack_budgets.ps1` | NEGATIVE-TESTED | 2026-10-09 (this file) | `tools\negtest.ps1 -Command "powershell -File ...check_all_task_stack_budgets.ps1 -ElfPath <fresh KilnCtrl.elf built by build_kilnfw_start at origin/dev 6076535a>"`, mutation `uart_bridge_ext.c`: `#define BX_WORKER_STACK 10240` -> `2048` (ELF not rebuilt; the check reads the declared size from source and the walk from the ELF) | baseline PASS (exit 0, 33 INDETERMINATE, none over budget); mutation CAUGHT (exit 1): `FAIL: honest free is negative (-2060 B)` ... `1 of 33 tasks over budget: bx_flash_worker`; real tree unchanged |
 | `firmware/KilnFW/App/test/check_approach_rate_cap_mirror_drift.ps1` | NEGATIVE-TESTED | 09-16 | production divisor 3600.0f changed to 1800.0f in the real cap loop | RED, both fragments shown; hand-restored; PASS |
 | `firmware/KilnFW/App/test/check_backup_field_coverage.ps1` | NEGATIVE-TESTED | negtest 2026-12-28 (`-Preset check`) | backup_export.c: exported key `coil_power_w` renamed to `coil_power_x` | CAUGHT (exit 1, BACKUP FIELD COVERAGE CHECK: FAILED); baseline PASS; real tree unchanged |
+| `tools/check_web_json_keys.ps1` | NEGATIVE-TESTED | 12-28 (`tools\negtest.ps1 -Preset check`) | (1) the key `finish_short` that `main_page.html` reads renamed to `finish_shortx` in `dashboard_json.c` and `profiles_live_witness_http.c`; (2) the ALLOW entry `assumed_load` removed from the check | (1) CAUGHT (`FAIL: page reads 'finish_short' (main_page.html): no C source writes this name`); (2) CAUGHT (`FAIL: page reads 'assumed_load' (zones_page.html): no C source writes this name`); baseline PASS; real tree unchanged |
 | `firmware/KilnFW/App/test/check_boot_guard_reset_reachability.ps1` | NEGATIVE-TESTED | rest-10-08 | added a boot_guard_reset_counter() call in boot_guard.c | RED; hand-restored; PASS |
 | `firmware/KilnFW/App/test/check_cfg_convert_field_mirror_drift.ps1` | NEGATIVE-TESTED | rest-10-08 | BACKUP_FORMAT_VERSION 5 to 6 | RED; hand-restored; PASS |
 | `firmware/KilnFW/App/test/check_cfg_fs_tie_break.ps1` | NEGATIVE-TESTED | rest-10-08 | > to >= in firing_stats_cfg_fs.c | RED; hand-restored; PASS |
