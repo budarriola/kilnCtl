@@ -3,13 +3,13 @@
 #define RX_PIN_C6H10_C1 0.00
 #define RX_PIN_C6H10_C2 0.00
 #define RX_PIN_BRN_H 6.059
-#define RX_PIN_BRN_C0 (-1.21)
+#define RX_PIN_BRN_C0 (-0.76) /* INTBAND 2026-12-27: was -1.21 (no model: the integral is kept now) */
 #define RX_PIN_BRN_C1 (-0.45)
 #define RX_PIN_BRN_C2 (-0.46)
-#define RX_PIN_BRS_H 10.043
-#define RX_PIN_BRS_C0 (-0.40)
-#define RX_PIN_BRS_C1 (-0.47)
-#define RX_PIN_BRS_C2 (-0.37)
+#define RX_PIN_BRS_H 7.177 /* INTBAND 2026-12-27: was 10.043, cones -0.40 -0.47 -0.37: the plan outruns this kiln, the weak-zone end rule now ends earlier (lead cap) with the bottom and top zones further short; see docs/sim/INTBAND_STUDY.md */
+#define RX_PIN_BRS_C0 (-0.86)
+#define RX_PIN_BRS_C1 (-0.38)
+#define RX_PIN_BRS_C2 (-0.70)
 #define RX_PIN_DEAD_T 14434.0
 // sim_realexec -- fires a profile on the simulated kiln plant by running the REAL profile executor, tick by tick.
 // docs/sim/REALEXEC_HARNESS.md.
@@ -144,8 +144,8 @@ typedef struct {
 } rx_zin_t;
 static rx_zin_t s_zin[NZ];
 static sim_owner_real_t s_variant = SIM_OWNER_REAL_NOMINAL;
-static float s_ctot_x_sc = 1.0f;
 static float s_ctot = 0.0f; /* 0 = the preset's own c_tot (22000); the x1.5 plants pass 33000, as KILN_TUBE_CTOT does */
+static float s_fh_c = 0.0f, s_fh_max = -1000.0f; static double s_fh_over5_s = 0.0, s_fh_over10_s = 0.0, s_fh_over20_s = 0.0; /* RX_FH_C, see the tick loop */
 static float s_maxramp = 300.0f; /* the zone max_ramp_c_per_hr a wizard-configured kiln stores: there is NO default, the user types it (setup_wizard_page.html:2961-2964, 0 = NOT SET refuses a start); 300 is the owner kiln (docs/AUTOTUNE_ALL_ZONES.md:1607). RXPLANT maxramp or RX_MAX_RAMP overrides */
 static bool s_plant_seen = false;
 static bool s_refused = false; /* the last rx_fire ended at the start gate (a result, not an error) */
@@ -624,7 +624,6 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
     if (nz == 1) p.zones = 1;
     if (getenv("RX_PWR_X")) for (int zi = 0; zi < 3; zi++) p.power_w[zi] *= (float)atof(getenv("RX_PWR_X")); /* onezone study: all elements at this fraction of their power (aged elements), from the start */
     if (s_ctot > 0.0f) p.c_tot_j_per_c = s_ctot;
-    p.c_tot_j_per_c *= s_ctot_x_sc; /* finshort: the self-check's pinned guard 4 finish-short row (1.0 everywhere else) */
     if (getenv("RX_CTOT_X")) p.c_tot_j_per_c *= (float)atof(getenv("RX_CTOT_X")); /* capg4 study (sim only): thermal mass times this factor, after the variant and RX_FILE value */
     if (getenv("RX_PRESET")) { /* PAUSEG4 (as the g3nomodel scratch harness): a named sim_kiln preset instead of the owner plant */
         if (!sim_kiln_preset_by_name(getenv("RX_PRESET"), &s_pc)) { printf("preset %s failed\n", getenv("RX_PRESET")); return false; }
@@ -659,13 +658,14 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         sim_kiln_reset(&s_ps2, &s_pc2);
         s_ps2.rng ^= 0x9e3779b9u;
     }
+    s_fh_c = getenv("RX_FH_C") ? (float)atof(getenv("RX_FH_C")) : 0.0f; s_fh_max = -1000.0f; s_fh_over5_s = s_fh_over10_s = s_fh_over20_s = 0.0;
     if (getenv("RX_SEED")) s_ps.rng = (uint32_t)strtoul(getenv("RX_SEED"), NULL, 0); /* capg4 study (sim only): reading-noise seed, default 0x1234567 */
     if (getenv("RX_START_C")) { /* capg4 study (sim only): every plant node starts at this temperature instead of the ambient */
         const float sc = (float)atof(getenv("RX_START_C"));
         for (int i = 0; i < nz; i++) {
             sim_plant_state_t *ps = &s_ps.zone[i];
             ps->element_c = ps->sensor_c = ps->dist_src_prev = ps->tube_wall_c = ps->tube_bead_c = ps->load_c = ps->sensor_node_c = sc;
-            for (int k = 0; k < SIM_PLANT_DELAY_MAX_STEPS; k++) ps->delay_ring[k] = sc;
+            for (int k = 0; k < SIM_PLANT_DELAY_MAX_STEPS; k++) ps->delay_ring[k] = sc; ps->delay_len = SIM_PLANT_DELAY_MAX_STEPS, ps->delay_head = 0; /* INTBAND: a hot start has a full delay history; with delay_len 0 the plant reads the AMBIENT for the first delay seconds (sim_plant.c: delayed_c = ambient while the ring fills) */
             for (int k = 0; k < SIM_PLANT_DIST_MAX; k++) ps->dist_c[k] = sc;
         }
         if (s_pc.ok4.on) for (int i = 0; i < SIM_OK4_N; i++) s_ps.ok4_t[i] = sc; /* STALLEND: the ownerkiln plant's own nodes (face, mass, walls) start at the same temperature */
@@ -958,6 +958,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         for (int z = 0; z < nz; z++) {
             const float s = s_ps.zone[z].sensor_node_c;
             if (s > o->peak_s[z]) o->peak_s[z] = s;
+            if (s_fh_c > 0.0f && s_exec.dwelling && fabsf(s_exec.target_c - s_fh_c) < 0.5f) { if (s - s_fh_c > s_fh_max) s_fh_max = s - s_fh_c; if (s - s_fh_c > 5.0f && z == 0) s_fh_over5_s += 1.0; if (s - s_fh_c > 10.0f && z == 0) s_fh_over10_s += 1.0; if (s - s_fh_c > 20.0f && z == 0) s_fh_over20_s += 1.0; } /* INTBAND round 3: RX_FH_C=<C> first-hold overshoot: the hottest true zone temperature above the hold, and the seconds zone 0 spent more than 5 / 10 / 20 C over */
             if (s_pc.ok4.on && s_ps.zone[z].load_c > o->peak_m[z]) o->peak_m[z] = s_ps.zone[z].load_c;
             heatwork_accumulate(&hw[z], s, true, 1.0f, true);
             if (s > tail_pk - 100.0f) tail_peaked[z] = true;
@@ -1254,6 +1255,8 @@ static void rx_report(const rx_row_t *row, const rx_out_t *o)
     printf("G1PROBE %s starts %d\n", row->name, g1_probe_starts);
     printf("FSTOLD %s run %d quiet %d told %d zones %u shortfall %.1f\n", row->name, (int)s_exec.finish_short_run, (int)s_exec.finish_short_quiet, (int)(s_exec.finish_short_run && !s_exec.finish_short_quiet), (unsigned)s_exec.finish_short_zones, (double)s_exec.target_shortfall_c); /* WEB-FIELDS round 3: what the user is told */
     printf("RESULT %s hours %.3f cone_bot_mid_top %+.2f %+.2f %+.2f peakS %.0f %.0f %.0f trips %d\n", row->name, o->t_hold_end_s / 3600.0, o->off_end[0], o->off_end[1], o->off_end[2], (double)o->peak_s[0], (double)o->peak_s[1], (double)o->peak_s[2], s_ntrip);
+    if (s_fh_c > 0.0f) printf("FH hold %.0f max_over %.1f over5_s %.0f over10_s %.0f over20_s %.0f\n", (double)s_fh_c, (double)s_fh_max, s_fh_over5_s, s_fh_over10_s, s_fh_over20_s);
+    printf("G4FOLLOW_COUNTS calls %d hits %d\n", g4follow_calls, g4follow_hits); /* INTBAND: the call-site counters, to choose self-check rows by what they reach */
     if (s_pc.ok4.one_zone) printf("ONEZ_SECTIONS true face node bot/mid/top: cone_end %+.2f %+.2f %+.2f peakS %.0f %.0f %.0f C; the one thermocouple is section %d (0 bottom 1 mid 2 top); executor zones %d, plant zone_count %d\n", o->sec_end[0], o->sec_end[1], o->sec_end[2], (double)o->sec_peak[0], (double)o->sec_peak[1], (double)o->sec_peak[2], s_pc.ok4.tc_node, (int)g_stub_thermo_count, s_pc.zone_count); /* the executor's own zone count (zones_config_get_thermo_count) */
     if (s_pc.ok4.on) printf("PEAK_NODES ownerkiln: peak true and the cone heat work in this run use the SENSOR node = the hot FACE node (elements plus air), peak %.0f %.0f %.0f C; the internal mass (the ware) peaked at %.0f %.0f %.0f C\n", (double)o->peak_s[0], (double)o->peak_s[1], (double)o->peak_s[2], (double)o->peak_m[0], (double)o->peak_m[1], (double)o->peak_m[2]);
     printf("WZR reason %d (1 equal miss, 2 lead cap, 3 hold-back cap) E %.3f S %.3f held %.0f s n_rel %d mask %x\n", (int)s_exec.wzr.reason, (double)s_exec.wzr.rel_e, (double)s_exec.wzr.rel_s, (double)s_exec.wzr.rel_held_s, (int)s_exec.wzr.n_rel, (unsigned)s_exec.wzr.rel_mask);
@@ -1451,16 +1454,17 @@ static int rx_selfcheck(void)
         {"brtf6nom", false, 400.0f, RX_PIN_BRN_H,    {RX_PIN_BRN_C0,    RX_PIN_BRN_C1,    RX_PIN_BRN_C2},    0, 0.0},
         {"brtf6slow",false, 400.0f, RX_PIN_BRS_H,    {RX_PIN_BRS_C0,    RX_PIN_BRS_C1,    RX_PIN_BRS_C2},    0, 0.0},
         {"dead600",  true,  300.0f, 0.0,             {0, 0, 0},                                              1, RX_PIN_DEAD_T},
-        {"brtf6slow",false, 400.0f, 0.0,             {0, 0, 0},                                              9, 34525.0}, /* finshort: thermal mass x1.1, guard 4 drift end after a release: finished short at the same second dev faults (docs/sim/CAPG4_STUDY.md) */
+        {"brtf6slow",false, 400.0f, 0.0,             {0, 0, 0},                                              9, 24108.0}, /* finshort: guard 4 drift end after a release (zone 0 slides 0.6 C/min from 1000 C, no model): finished short (docs/sim/CAPG4_STUDY.md; INTBAND_STUDY.md section 5: chosen without the legacy range) */
     };
     for (unsigned k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
         rx_row_t row;
         rx_out_t o;
         s_ntrip = 0, s_refused = false, s_maxramp = rows[k].ramp_ceiling;
         s_variant = (sim_owner_real_t)0;
-        s_ctot_x_sc = rows[k].guard == 9 ? 1.1f : 1.0f;
-        if (!rx_make_phase1(rows[k].id, &row) || !rx_fire(&row, rows[k].dead ? RXF_DEAD_ELEMENT : RXF_NONE, 2, 600.0f, &o)) { printf("  FAIL %s did not start\n", rows[k].id); s_sc_fail++; continue; }
-        s_ctot_x_sc = 1.0f;
+        if (rows[k].guard == 9) _putenv("RX_SLIDE_CPM=0.6"); /* finshort: zone 0's reading slides 0.6 C/min from 1000 C */
+        const bool fired = rx_make_phase1(rows[k].id, &row) && (rows[k].guard == 9 ? rx_fire(&row, RXF_SLIDE, 0, 1000.0f, &o) : rx_fire(&row, rows[k].dead ? RXF_DEAD_ELEMENT : RXF_NONE, 2, 600.0f, &o));
+        if (rows[k].guard == 9) _putenv("RX_SLIDE_CPM=");
+        if (!fired) { printf("  FAIL %s did not start\n", rows[k].id); s_sc_fail++; continue; }
         printf("selfcheck %s: end %.0f s hold end %.3f h finished %d faulted %d cone %+.2f %+.2f %+.2f trips %d end reason %d finish_short %d\n", rows[k].id, o.t_end_s, o.t_hold_end_s / 3600.0, (int)o.finished, (int)o.faulted, o.off_end[0], o.off_end[1], o.off_end[2], s_ntrip, (int)s_exec.wzr.reason, (int)s_exec.finish_short_run);
         rx_sc_true("executor reads exactly the published reading every second (no delay, zones 0 and 2)", o.read_mismatch == 0);
         printf("  first relay-on seconds %.0f %.0f %.0f\n", o.first_on_s[0], o.first_on_s[1], o.first_on_s[2]);
@@ -1476,9 +1480,9 @@ static int rx_selfcheck(void)
             for (int z = 0; z < NZ; z++) rx_sc_check("cone error (bot/mid/top)", o.off_end[z], rows[k].cone[z], 0.05);
         } else if (rows[k].guard == 9) {
             rx_sc_true("finshort: ends DONE (finished, not faulted), reason drift_end, no trip recorded, no run fault, heat off", o.finished && !o.faulted && (int)s_exec.wzr.reason == 4 && s_ntrip == 0 && s_exec.state == PROFILE_EXEC_DONE && s_exec.fault_reason[0] == '\0' && !s_exec.zones[0].relay_commanded_on && !s_exec.zones[1].relay_commanded_on && !s_exec.zones[2].relay_commanded_on);
-            rx_sc_check("finshort: end second (the same second dev ends it as a guard 4 fault)", o.t_end_s, rows[k].trip_s, 20.0);
+            rx_sc_check("finshort: end second (the guard 4 drift end, finished short)", o.t_end_s, rows[k].trip_s, 20.0);
             rx_sc_true("finshort: the run-state breadcrumb on the end tick says DONE, not FAULTED (done_now read under the lock)", g_last_run_state_note_phase == RUN_STATE_PHASE_DONE);
-            rx_sc_true("finshort: the tripping zone is the top zone", s_exec.wzr.last_mask == 4u);
+            rx_sc_true("finshort: the tripping zone is the bottom zone", s_exec.wzr.last_mask == 1u);
         } else {
             const double t = rx_sc_first_trip_s(true, rows[k].guard);
             rx_sc_true("run fault by the pinned guard", o.faulted && t > 0.0);
@@ -1507,7 +1511,31 @@ static int rx_selfcheck(void)
             for (int z = 0; z < NZ; z++) rx_sc_check("paused c6h10: cone error equals the unpaused firing's (bot/mid/top)", o.off_end[z], z == 0 ? RX_PIN_C6H10_C0 : z == 1 ? RX_PIN_C6H10_C1 : RX_PIN_C6H10_C2, 0.05);
         }
     }
-    /* g4follow: pins the production call site (g4follow_try in the guard-trip branch of the executor tick) and the model requirement end to end. brtf6slow, zone 0 reading sliding down 0.3 C/min from
+    /* INTBAND (docs/sim/INTBAND_STUDY.md): no stored model, Kp 0.02 Ti 900 (rx_make_phase1's gains). Before the fix a 30 s pause at 800 C made the firing 17.43 h instead of 9.13 h (the ramp lock held the zone at
+     * the 25 C range edge and every crossing cleared the integral); a start at 1000 C took 10.55 h instead of 2.86 h (and the sim read the ambient for the first 12 s: that harness fault is fixed above). */
+    {
+        static const struct { const char *name; const char *env; double hours; double cone; } ib[] = {
+            { "30 s pause at 800 C", "RX_PAUSE_S=30", 9.139, 0.03 },
+            { "start at 1000 C", "RX_START_C=1000", 2.856, -0.02 },
+        };
+        for (int i = 0; i < 2; i++) {
+            rx_row_t row;
+            rx_out_t o;
+            _putenv(ib[i].env);
+            if (i == 0) _putenv("RX_PAUSE_AT_C=800");
+            s_ntrip = 0, s_refused = false, s_maxramp = 300.0f;
+            s_variant = (sim_owner_real_t)0;
+            const bool ok = rx_make_phase1("c6h10", &row) && rx_fire(&row, RXF_NONE, 2, 600.0f, &o);
+            _putenv(i == 0 ? "RX_PAUSE_S=" : "RX_START_C=");
+            _putenv("RX_PAUSE_AT_C=");
+            if (!ok) { printf("  FAIL intband %s did not start\n", ib[i].name); s_sc_fail++; continue; }
+            printf("selfcheck intband c6h10 no model, %s: end %.0f s hold end %.3f h finished %d faulted %d cone %+.2f %+.2f %+.2f trips %d\n", ib[i].name, o.t_end_s, o.t_hold_end_s / 3600.0, (int)o.finished, (int)o.faulted, o.off_end[0], o.off_end[1], o.off_end[2], s_ntrip);
+            rx_sc_true("intband: finishes, no trip, no fault", o.finished && !o.faulted && s_ntrip == 0);
+            rx_sc_check("intband: hours (end of hold)", o.t_hold_end_s / 3600.0, ib[i].hours, 0.05);
+            for (int z = 0; z < NZ; z++) rx_sc_check("intband: cone error (bot/mid/top)", o.off_end[z], ib[i].cone, 0.10);
+        }
+    }
+    /* g4follow: pins the production call site (g4follow_try in the guard-trip branch of the executor tick) and the model requirement end to end. brtf6slow, zone 2 reading sliding down 0.3 C/min from
      * 1000 C: guard 4 trips at the rail. The built-in rows carry no stored model, so ride-through could give the zone no heat: g4follow_try is called (a call site that is removed or short-circuited
      * leaves the counter at 0) and refuses. The run then ends at the second dev ends it (33861 s): before G4CLIMB as the guard 4 fault, now as finished short through the plateau end (reason 6: the slid reading
      * is flat at the plateau, no current sensor is in this row, the shape test passes; the heat-off second is the same). The hand-off itself is pinned by test_g4follow_try (unit) with models. */
@@ -1517,17 +1545,17 @@ static int rx_selfcheck(void)
         s_ntrip = 0, s_refused = false, s_maxramp = 400.0f;
         s_variant = (sim_owner_real_t)0;
         g4follow_hits = 0, g4follow_zone = -1, g4follow_calls = 0;
-        const bool started = rx_make_phase1("brtf6slow", &row) && rx_fire(&row, RXF_SLIDE, 0, 1000.0f, &o);
+        const bool started = rx_make_phase1("brtf6slow", &row) && rx_fire(&row, RXF_SLIDE, 2, 1000.0f, &o);
         printf("selfcheck g4follow: end %.0f s finished %d faulted %d calls %d hand-offs %d end reason %d finish_short %d\n", o.t_end_s, (int)o.finished, (int)o.faulted, g4follow_calls, g4follow_hits, (int)s_exec.wzr.reason, (int)s_exec.finish_short_run);
         rx_sc_true("g4follow: the slide row started", started);
         rx_sc_true("g4follow: the guard 4 drift trip reaches g4follow_try through the executor tick (call site pinned)", started && g4follow_calls == 1);
         rx_sc_true("g4follow: no stored model, no hand-off", started && g4follow_hits == 0);
         rx_sc_true("g4follow: the run ends finished short through the plateau end (G4CLIMB), no fault", started && o.finished && !o.faulted && (int)s_exec.wzr.reason == 6 && s_exec.finish_short_run);
-        rx_sc_check("g4follow: end second (dev's guard 4 fault second)", o.t_end_s, 33861.0, 20.0);
+        rx_sc_check("g4follow: end second (INTBAND: no model, the integral is kept, the plateau end comes at 29996 s; dev ended it at 33861 s)", o.t_end_s, 29996.0, 20.0);
     }
     /* g4follow rule E: the weak-element hand-off end to end (the study's weak row, section 10/11). brtf6slow, zone 2's element drops to 0.6 of its power at 1000 C: its own on-current is 0.6 of its peers'
      * (8.4 A against 14 A), so rule E allows the hand-off at the guard 4 drift trip. Ride-through gets the stored models of the brtf6slow plant's autotune (R_2_22000, written to a scratch file and loaded
-     * through the g4opt hook, the trunk keeps its own). Pins the study numbers: hand-off of zone 2 at 19915 s, run DONE at 30637 s, no run fault. */
+     * through the g4opt hook, the trunk keeps its own). INTBAND: from 1000 C the weak element now ends in guard 1 earlier (next block); the hand-off row starts the fault at 1150 C (hand-off of zone 2 at 23405 s, run DONE at 26513 s, no run fault). */
     {
         rx_row_t row;
         rx_out_t o;
@@ -1535,15 +1563,34 @@ static int rx_selfcheck(void)
         s_variant = (sim_owner_real_t)0;
         g4follow_hits = 0, g4follow_zone = -1, g4follow_calls = 0;
         const bool loaded = rx_sc_load_rtmodel();
-        _putenv("RX_FAULT_FRAC=0.6"); /* the study's weak row: the element at 0.6 of its power from 1000 C */
-        const bool started = loaded && rx_make_phase1("brtf6slow", &row) && rx_fire(&row, RXF_WEAK, 2, 1000.0f, &o);
+        _putenv("RX_FAULT_FRAC=0.6"); /* the element at 0.6 of its power from 1150 C */
+        const bool started = loaded && rx_make_phase1("brtf6slow", &row) && rx_fire(&row, RXF_WEAK, 2, 1150.0f, &o);
         _putenv("RX_FAULT_FRAC=");
         g4opt_rt_hook = NULL;
         printf("selfcheck g4follow weak element: end %.0f s finished %d faulted %d calls %d hand-offs %d zone %d\n", o.t_end_s, (int)o.finished, (int)o.faulted, g4follow_calls, g4follow_hits, g4follow_zone);
         rx_sc_true("g4follow weak element: the row started", started);
         rx_sc_true("g4follow weak element: rule E hands the weak zone to a peer (one hand-off, zone 2)", started && g4follow_hits == 1 && g4follow_zone == 2);
         rx_sc_true("g4follow weak element: the firing ends DONE, not faulted by guard 4", started && o.finished && !o.faulted);
-        rx_sc_check("g4follow weak element: end second (section 10: DONE at 30637 s)", o.t_end_s, 30637.0, 20.0);
+        rx_sc_check("g4follow weak element: end second (DONE)", o.t_end_s, 26513.0, 20.0);
+    }
+    /* INTBAND (ruled): the same weak element (0.6 of its power) from 1000 C. Without a model the integral is kept, so the zone climbs on and the heating failure shows first: guard 1 at 17734 s, a real fault found 36 minutes
+     * before dev's guard 4 drift trip (19915 s). The pin keeps the ruling visible. */
+    {
+        rx_row_t row;
+        rx_out_t o;
+        s_ntrip = 0, s_refused = false, s_maxramp = 400.0f;
+        s_variant = (sim_owner_real_t)0;
+        g4follow_hits = 0, g4follow_zone = -1, g4follow_calls = 0;
+        const bool loaded = rx_sc_load_rtmodel();
+        _putenv("RX_FAULT_FRAC=0.6");
+        const bool started = loaded && rx_make_phase1("brtf6slow", &row) && rx_fire(&row, RXF_WEAK, 2, 1000.0f, &o);
+        _putenv("RX_FAULT_FRAC=");
+        g4opt_rt_hook = NULL;
+        const double t1 = rx_sc_first_trip_s(true, 1);
+        printf("selfcheck weak element from 1000 C: end %.0f s finished %d faulted %d first guard 1 fault %.0f s\n", o.t_end_s, (int)o.finished, (int)o.faulted, t1);
+        rx_sc_true("weak element from 1000 C: the row started", started);
+        rx_sc_true("weak element from 1000 C: the firing ends in a guard 1 fault (heating failed), not a drift trip", started && o.faulted && !o.finished && t1 > 0.0 && g4follow_hits == 0);
+        rx_sc_check("weak element from 1000 C: guard 1 fault second (dev: guard 4 at 19915 s)", t1, 17734.0, 20.0);
     }
     /* g4follow rule E: the veto. Same stored models, but a healthy element with a false-low reading (zone 1's reading slides down from 1000 C): the zone draws as much current as its peers, so rule E
      * refuses the hand-off at the guard 4 drift trip (it would be called once, with the models in place, and without rule E it would hand the zone off) and the run ends in the guard 4 fault as on dev. */
@@ -1554,7 +1601,7 @@ static int rx_selfcheck(void)
         s_variant = (sim_owner_real_t)0;
         g4follow_hits = 0, g4follow_zone = -1, g4follow_calls = 0;
         const bool loaded = rx_sc_load_rtmodel();
-        _putenv("RX_SLIDE_CPM=0.6"); /* brtf6slow z1 slide 0.6 from 1000 C: option C over-fires this row to +1.93 cone, dev faults it at 26021 s */
+        _putenv("RX_SLIDE_CPM=0.6"); /* brtf6slow z1 slide 0.6 from 1000 C: option C over-fires this row to +1.93 cone, dev faults it at 26021 s, INTBAND 25751 s */
         const bool started = loaded && rx_make_phase1("brtf6slow", &row) && rx_fire(&row, RXF_SLIDE, 1, 1000.0f, &o);
         _putenv("RX_SLIDE_CPM=");
         g4opt_rt_hook = NULL;
@@ -1563,11 +1610,11 @@ static int rx_selfcheck(void)
         rx_sc_true("g4follow veto: the slide row started", started);
         rx_sc_true("g4follow veto: the drift trip reaches g4follow_try and rule E refuses (same current as the peers)", started && g4follow_calls >= 1 && g4follow_hits == 0);
         rx_sc_true("g4follow veto: the run ends in the guard 4 fault dev gives", started && o.faulted && !o.finished && t4 > 0.0);
-        rx_sc_check("g4follow veto: fault second (dev's, section 9 A1 row)", t4, 26021.0, 20.0);
+        rx_sc_check("g4follow veto: fault second (section 9 A1 row; dev 26021 s, INTBAND 25751 s)", t4, 25751.0, 20.0);
     }
-    /* g4follow rule E, the second veto (coordinator ruling H1, 2026-12-24): a CORRECTLY SIZED small element (zone 2 element at 0.7 of the others' power AND its heat loss at 0.7, so it is healthy and balanced) with a
-     * false-low reading (slide 0.3 C/min from 900 C), no nameplates (the wizard-only fallback): its current is 0.7 of its peers', above the 0.65 fallback threshold, so rule E refuses and the run ends in the
-     * guard 4 fault dev gives (g4f3b_correct_A1.csv: fault at 42832 s). The old 0.85 would have handed this zone off. */
+    /* g4follow rule E, the second veto (coordinator ruling H1, 2026-12-24): a CORRECTLY SIZED small element (zone 1 element at 0.7 of the others' power AND its heat loss at 0.7, so it is healthy and balanced) with a
+     * false-low reading (slide 0.6 C/min from 1000 C; INTBAND: the old row, zone 2 at 0.3 C/min from 900 C, now ends finished short), no nameplates (the wizard-only fallback): its current is 0.7 of its peers', above the 0.65 fallback threshold, so rule E refuses and the run ends in the
+     * guard 4 fault (dev, old row: g4f3b_correct_A1.csv, 42832 s). The old 0.85 would have handed this zone off. */
     {
         rx_row_t row;
         rx_out_t o;
@@ -1575,11 +1622,11 @@ static int rx_selfcheck(void)
         s_variant = (sim_owner_real_t)0;
         g4follow_hits = 0, g4follow_zone = -1, g4follow_calls = 0;
         const bool loaded = rx_sc_load_rtmodel();
-        _putenv("RX_SLIDE_CPM=0.3");
+        _putenv("RX_SLIDE_CPM=0.6");
         _putenv("RX_WEAK_FRAC=0.7");
         _putenv("RX_WEAK_LOSS=0.7");
-        _putenv("RX_WEAK_ZONE=2");
-        const bool started = loaded && rx_make_phase1("brtf6slow", &row) && rx_fire(&row, RXF_SLIDE, 2, 900.0f, &o);
+        _putenv("RX_WEAK_ZONE=1");
+        const bool started = loaded && rx_make_phase1("brtf6slow", &row) && rx_fire(&row, RXF_SLIDE, 1, 1000.0f, &o);
         _putenv("RX_SLIDE_CPM=");
         _putenv("RX_WEAK_FRAC=");
         _putenv("RX_WEAK_LOSS=");
@@ -1590,7 +1637,7 @@ static int rx_selfcheck(void)
         rx_sc_true("g4follow small element veto: the row started", started);
         rx_sc_true("g4follow small element veto: the drift trip reaches g4follow_try and rule E refuses (0.7 of the peers' current, no nameplates, over 0.65)", started && g4follow_calls >= 1 && g4follow_hits == 0);
         rx_sc_true("g4follow small element veto: the run ends in the guard 4 fault dev gives", started && o.faulted && !o.finished && t4 > 0.0);
-        rx_sc_check("g4follow small element veto: fault second (dev's, g4f3b_correct_A1.csv)", t4, 42832.0, 20.0);
+        rx_sc_check("g4follow small element veto: fault second", t4, 25057.0, 20.0);
     }
     /* the start gate: BRTF6 plans a 316 C/h ramp; a kiln whose wizard max ramp is 300 refuses it, with this text */
     {

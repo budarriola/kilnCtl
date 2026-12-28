@@ -119,6 +119,13 @@ float pid_update_terms(pid_state_t *state, const pid_cfg_t *cfg, float setpoint,
     return pid_update_terms_ex(state, cfg, setpoint, measurement, dt_s, ff_u, ff_hold, out_terms, false, 0.0f);
 }
 
+/* INTBAND: the most holding power (0..1) a zone without a heating model is believed to need at this temperature. */
+static float keep_power_level(float temp_c)
+{
+    const float x = temp_c <= 0.0f ? 0.0f : (temp_c >= PID_KEEP_FULL_C ? 1.0f : temp_c / PID_KEEP_FULL_C);
+    return x * x;
+}
+
 float pid_update_terms_ex(pid_state_t *state, const pid_cfg_t *cfg, float setpoint, float measurement,
                           float dt_s, float ff_u, float ff_hold, pid_terms_t *out_terms, bool hold_schedule,
                           float freeze_min_rate_c_per_min)
@@ -157,7 +164,28 @@ float pid_update_terms_ex(pid_state_t *state, const pid_cfg_t *cfg, float setpoi
          * re-enter the range with it and overdrive. Cold-start state is what
          * the loop is built to enter from (see the initialized branch). Both
          * paired states are cleared together (reset-one-side class). */
-        state->integral = 0.0f;
+        /* INTBAND: without a heating model the integral IS the loop's only knowledge of the holding power, and the ramp lock holds the
+         * setpoint at this range edge, so clearing it on every crossing left the zone at kp * range for hours. Such a zone
+         * (keep_integral) keeps it while it is BELOW the setpoint. Close to the edge the integral also follows the full output the zone
+         * really gets (back-calculation, it stops where P + I = full at the edge); farther below it stands still, so a long climb winds
+         * nothing up. Above the setpoint (a cooling segment) it is cleared as before. */
+        if (!(cfg->keep_integral && error > 0.0f)) {
+            state->integral = 0.0f;
+        } else if (cfg->ki > 0.0f) {
+            /* The holding power of any kiln is small when it is cold: full output seen during a fast climb to a low hold (candling, 90 to 400 C) is climb power,
+             * and an integral that learned it overshoots the hold by 20 to 33 C. Both limits (the kept integral and the level the follow aims at) are a share of full output
+             * that follows (T / PID_KEEP_FULL_C)^2, and the share is 1 from PID_KEEP_FULL_C up. The square: a kiln's heat loss grows faster than linearly with temperature
+             * (conduction about T, radiation about T^4); T^2 sits between them and stays well above the power the simulated kilns need at 90 to 400 C. 800 C: the knee the second review chose among 600 C, 600 / 1000 C and 800 C: limits that are full from 600 C
+             * bring back rows that end 7 cones short, and 600 / 1000 C leaves a 15 C overshoot at the low holds (docs/sim/INTBAND_STUDY.md section 9). The limit is a continuous function
+             * of the reading: it moves smoothly in a pause and with a borrowed reading, and a momentary thermocouple gap does not call the PID at all, so the integral stands (the last reading stands). */
+            const float level = keep_power_level(measurement);
+            const float keep_max = level / cfg->ki;
+            if (state->integral > keep_max) state->integral = keep_max;
+            if (error <= cfg->pid_range_c + PID_KEEP_FOLLOW_BAND_C) {
+                const float gap = (1.0f - cfg->kp * cfg->pid_range_c) * level - cfg->ki * (float)state->integral;
+                if (gap > 0.0f) state->integral += dt_s / (PID_KEEP_FOLLOW_TAU_S + dt_s) * gap / cfg->ki;
+            }
+        }
         state->d_filtered = 0.0f;
         state->close_rate_f = 0.0f;
         state->prev_sp_valid = false;

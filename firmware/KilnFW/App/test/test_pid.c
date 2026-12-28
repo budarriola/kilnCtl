@@ -88,6 +88,56 @@ void run_test_pid(void)
         TEST_CHECK(u <= 0.0f + 1e-6f, "CL-04: re-entry does not overdrive from a stale integral");
     }
 
+    /* INTBAND: keep_integral (a zone without a heating model). More than pid_range_c below the setpoint the output is full as before, the integral is not
+     * cleared; within PID_KEEP_FOLLOW_BAND_C of the edge it follows the full output, farther below it stands still; above the setpoint it is cleared (CL-04). */
+    {
+        pid_cfg_t cfg = {.kp = 0.02f, .ki = 0.02f / 900.0f, .kd = 0.0f, .d_filter_tau_s = 1.0f, .b = 1.0f, .pid_range_c = 25.0f, .keep_integral = true};
+        pid_state_t s;
+        pid_reset(&s);
+        for (int i = 0; i < 1000; i++) (void)pid_update(&s, &cfg, 1000.0f, 990.0f, 1.0f, 0.0f, 0.0f);
+        const float built = s.integral;
+        TEST_CHECK_NEAR(pid_update(&s, &cfg, 1000.0f, 900.0f, 1.0f, 0.0f, 0.0f), 1.0f, 1e-6, "INTBAND: 100 C below is full on");
+        for (int i = 0; i < 20000; i++) (void)pid_update(&s, &cfg, 1000.0f, 900.0f, 1.0f, 0.0f, 0.0f);
+        TEST_CHECK(s.integral == built, "INTBAND: far below the range the integral stands still (kept, no wind-up on a long climb)");
+        TEST_CHECK_NEAR(pid_update(&s, &cfg, 1000.0f, 970.0f, 1.0f, 0.0f, 0.0f), 1.0f, 1e-6, "INTBAND: 30 C below is full on");
+        TEST_CHECK(s.integral > built, "INTBAND: at the range edge the integral follows the full output");
+        for (int i = 0; i < 20000; i++) (void)pid_update(&s, &cfg, 1000.0f, 970.0f, 1.0f, 0.0f, 0.0f);
+        TEST_CHECK_NEAR(cfg.ki * s.integral, 0.5f, 1e-3, "INTBAND: and stops where P + I is full output at the edge (1 - 0.02 x 25), never more");
+        (void)pid_update(&s, &cfg, 1000.0f, 1030.0f, 1.0f, 0.0f, 0.0f);
+        TEST_CHECK_NEAR(s.integral, 0.0f, 1e-6, "INTBAND: 30 C above the setpoint clears it (CL-04, a cooling segment)");
+        /* A low hold (candling, 120 C) after a fast climb: neither the integral wound up in range nor the follow may carry climb power into the hold. */
+        for (int i = 0; i < 20000; i++) (void)pid_update(&s, &cfg, 140.0f, 120.0f, 1.0f, 0.0f, 0.0f);
+        TEST_CHECK(cfg.ki * s.integral > 0.3f, "INTBAND: the climb wound the integral up in range");
+        (void)pid_update(&s, &cfg, 150.0f, 120.0f, 1.0f, 0.0f, 0.0f);
+        TEST_CHECK_NEAR(cfg.ki * s.integral, 0.0225f, 1e-3, "INTBAND: at 120 C the kept integral is at most (120/800)^2 of full output");
+        pid_reset(&s);
+        for (int i = 0; i < 20000; i++) (void)pid_update(&s, &cfg, 150.0f, 120.0f, 1.0f, 0.0f, 0.0f);
+        TEST_CHECK_NEAR(cfg.ki * s.integral, 0.01125f, 1e-4, "INTBAND: and the follow at 120 C stops at (120/800)^2 of its edge value");
+        /* The limit is a continuous function of the reading (a pause cools the zone, a borrowed reading moves it): cooling from 800 to 600 C, the kept integral falls by at most
+         * 0.5 C worth of the (T / 800)^2 curve per step and never rises. */
+        pid_reset(&s);
+        for (int i = 0; i < 20000; i++) (void)pid_update(&s, &cfg, 810.0f, 800.0f, 1.0f, 0.0f, 0.0f); /* wound up in range */
+        (void)pid_update(&s, &cfg, 880.0f, 800.0f, 1.0f, 0.0f, 0.0f);
+        float prev = cfg.ki * s.integral;
+        bool smooth = prev > 0.7f; /* in range the loop holds P + I at most full output */
+        for (float T = 799.5f; T >= 600.0f; T -= 0.5f) {
+            (void)pid_update(&s, &cfg, T + 80.0f, T, 1.0f, 0.0f, 0.0f);
+            const float cur = cfg.ki * s.integral;
+            if (!(cur <= prev + 1e-6f && prev - cur < 0.0030f)) smooth = false;
+            prev = cur;
+        }
+        TEST_CHECK(smooth, "INTBAND: cooling from 800 to 600 C the kept integral is limited to (T / 800)^2 in steps under 0.003 of full output, never up");
+        TEST_CHECK_NEAR(prev, 0.5625f, 2e-3, "INTBAND: and ends at (600/800)^2 of full output");
+        cfg.kp = 0.05f; /* P alone is over full output at the edge */
+        pid_reset(&s);
+        for (int i = 0; i < 1000; i++) (void)pid_update(&s, &cfg, 1000.0f, 970.0f, 1.0f, 0.0f, 0.0f);
+        TEST_CHECK_NEAR(s.integral, 0.0f, 1e-6, "INTBAND: P at full output at the edge: nothing to follow, never negative");
+        cfg.kp = 0.02f, cfg.keep_integral = false;
+        for (int i = 0; i < 100; i++) (void)pid_update(&s, &cfg, 1000.0f, 990.0f, 1.0f, 0.0f, 0.0f);
+        (void)pid_update(&s, &cfg, 1000.0f, 970.0f, 1.0f, 0.0f, 0.0f);
+        TEST_CHECK_NEAR(s.integral, 0.0f, 1e-6, "INTBAND: keep_integral false (a model zone, an autotune run) clears on both sides as before");
+    }
+
     /* Conditional-integration anti-windup: saturating error should not let
      * the integral run away to a huge number while output is pinned. */
     {

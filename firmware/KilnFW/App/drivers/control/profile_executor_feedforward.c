@@ -133,6 +133,7 @@ bool zone_load_model(uint8_t zi)
 static void zone_refresh_pid_range(zone_runtime_t *z, float setpoint_c)
 {
     if (s_exec.at_run || z->range_pinned) return;
+    z->pid_cfg.keep_integral = !z->ff_enabled; /* INTBAND: every call, not only when the range inputs changed (pid_cfg is rebuilt at each start, the range cache is zeroed with the zones) */
     const float k_e = z->ff_enabled ? z->ff_k_dc : -1.0f, t_e = z->ff_enabled ? z->ff_tau_s : -1.0f, l_e = z->ff_enabled ? z->ff_dead_time_s : -1.0f;
     const float win_ms = (float)z->heater_cfg.window_ms;
     if (z->range_sp_c == setpoint_c && z->range_k_dc == k_e && z->range_tau_s == t_e && z->range_l_s == l_e && z->range_win_ms == win_ms && z->pid_cfg.pid_range_c == z->range_out_c) return; /* unchanged, nothing overwrote it */

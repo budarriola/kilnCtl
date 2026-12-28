@@ -534,7 +534,9 @@ bool profile_executor_resume(void)
         if (z->active && !z->faulted &&
             (z->control_mode == ZONE_CONTROL_MODE_PID || z->control_mode == ZONE_CONTROL_MODE_PID_FUZZY) &&
             z->actual_valid) {
+            const float i0 = z->pid_state.integral;
             seed_bumpless_with_ff(z, zi, 0.0f);
+            if (!z->ff_enabled && z->pid_state.integral < i0) z->pid_state.integral = i0; /* INTBAND: no model, so no feedforward to come back at: the integral is the zone's holding power and survives the pause */
             z->fuzzy_prev_effective_ki = z->pid_cfg.ki; /* see reload_zone_config()'s same reasoning */
         }
         /* AUDIT_CONTROL_EXECUTOR MED-1: the guards were not ticked while PAUSED and the kiln may have

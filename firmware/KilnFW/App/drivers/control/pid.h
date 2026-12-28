@@ -77,6 +77,7 @@ typedef struct {
                            * than a printer's PWM. */
     float b;               /* setpoint weight on the P term, 0..1; 1.0 = classic PID */
     float pid_range_c;     /* outside this from setpoint: full on/off, no PID math */
+    bool keep_integral;    /* INTBAND: a zone without a heating model: the integral is kept, not cleared, while the zone is more than pid_range_c BELOW the setpoint (see pid.c). false = cleared on both sides */
 } pid_cfg_t;
 
 typedef struct {
@@ -101,6 +102,9 @@ typedef struct {
 
 /* E3z-F3 held-schedule freeze: the integral is frozen only while the gap is actually closing: closing rate -(d error/dt) >= ENTER x need to engage, stays frozen until it falls below EXIT x need, need = max(freeze_min_rate_c_per_min, error / PID_FREEZE_CLOSE_MIN); the caller passes the thermal guard slow-climb requirement as freeze_min_rate_c_per_min, so the freeze is never what makes a zone climb slower than the guard demands. */
 #define PID_CLOSE_RATE_TAU_S 60.0f
+#define PID_KEEP_FOLLOW_BAND_C 15.0f /* INTBAND: keep_integral zones: up to this far beyond pid_range_c the integral follows the full output */
+#define PID_KEEP_FULL_C 800.0f /* INTBAND: below this temperature the kept integral, and what it follows, are at most (T / this)^2 of full output */
+#define PID_KEEP_FOLLOW_TAU_S 900.0f /* INTBAND: with this time constant */
 #define PID_FREEZE_CLOSE_MIN 60.0f
 #define PID_FREEZE_ENTER_MARGIN 1.5f /* margin over guard 1's sanity rate: the freeze never steers a zone onto the guard boundary */
 #define PID_FREEZE_EXIT_MARGIN 1.25f

@@ -1120,6 +1120,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     s_exec.stretch_total_s = 0.0f;
     s_exec.arrival_wait_s = 0.0f;
     s_exec.arrival_gate_seg = -1;
+    s_exec.arrival_gate_waited = false; /* INTBAND LOW-1: the last gate result of the previous firing must not carry into this one */
     s_exec.finish_short_run = false;
     s_exec.g1_alone_left_s = 0.0f; /* TCTWO-ALONE */
     s_exec.g1_alone_lost = 0u;
@@ -1458,7 +1459,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
         z->pid_cfg = (pid_cfg_t){
             .kp = kp, .ki = ki, .kd = kd,
             .d_filter_tau_s = PID_D_FILTER_TAU_S, .b = PID_SETPOINT_WEIGHT_B,
-            .pid_range_c = PID_FUNCTIONAL_RANGE_C,
+            .pid_range_c = PID_FUNCTIONAL_RANGE_C, /* keep_integral: zone_refresh_pid_range() */
         };
         if (at_run && at_cfg != NULL) {
             /* E3g (Q7): bootstrap gains and the wide range, RAM only; reload_zone_config() never replaces them. */

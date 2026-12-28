@@ -6541,6 +6541,99 @@ static void test_warm_start_cold_kiln_is_a_regression_noop(void)
     profile_executor_halt();
 }
 
+// INTBAND: a zone without a heating model has no feedforward, so its PID integral is its holding power. It survives the zone falling out of its PID range and it
+// survives a pause; a zone with a model is cleared as before. Production order: real start, real refresh, real pause, real resume.
+static void test_intband_no_model_zone_keeps_its_integral(void)
+{
+    TEST_SECTION("INTBAND -- without a model the integral is the holding power: kept below the range and over a pause; with a model both clear it");
+    for (int with_model = 0; with_model < 2; with_model++) {
+        profile_t p;
+        memset(&p, 0, sizeof(p));
+        p.zone_mask = 0x01;
+        p.segment_count = 2;
+        p.segments[0] = zone_ramp_seg(200.0f, 100.0f, 0);
+        p.segments[1] = zone_ramp_seg(600.0f, 100.0f, 10);
+        warm_start_test_setup(&p, 50.0f);
+        char err[128] = {0};
+        TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "a well-formed run starts");
+        zone_runtime_t *z = &s_exec.zones[0];
+        TEST_CHECK(!z->ff_enabled, "setup: no stored model");
+        if (with_model) z->ff_enabled = true, z->ff_k_dc = 1500.0f, z->ff_tau_s = 15000.0f, z->ff_dead_time_s = 80.0f;
+        z->pid_cfg.kp = 0.02f, z->pid_cfg.ki = 0.02f / 900.0f;
+        zone_refresh_pid_range(z, 800.0f);
+        TEST_CHECK(z->pid_cfg.keep_integral == !with_model, "only the zone without a model keeps its integral below the range");
+        for (int t = 0; t < 1500; t++) (void)pid_update(&z->pid_state, &z->pid_cfg, 800.0f, 790.0f, 1.0f, 0.0f, 0.0f);
+        const float built = z->pid_state.integral;
+        TEST_CHECK(built > 0.0f, "setup: the loop built an integral 10 C below the setpoint");
+        z->actual_valid = true;
+        z->actual_c = z->actual_cal_c = 50.0f;
+        TEST_CHECK(profile_executor_pause(), "the real pause");
+        TEST_CHECK(profile_executor_resume(), "the real resume");
+        if (with_model) TEST_CHECK(z->pid_state.integral < built, "with a model the resume restarts from the feedforward (unchanged)");
+        else TEST_CHECK(z->pid_state.integral == built, "without a model the integral survives the pause");
+        profile_executor_halt();
+    }
+}
+
+// LOW-1 (test audit 2026-12-27): arrival_gate_waited of one firing must not carry into the next. Firing 1 is started through the real start and the real
+// arrival gate leaves its flag set; the firing is halted and firing 2 started through the real start again. Nothing is cleared by hand in between
+// (warm_start_test_setup() would memset the state and hide it, so it is called once, before firing 1).
+static void test_intband_arrival_gate_waited_is_clear_at_the_next_start(void)
+{
+    TEST_SECTION("LOW-1 -- the arrival gate's last result of one firing does not survive into the next firing");
+    profile_t p;
+    memset(&p, 0, sizeof(p));
+    p.zone_mask = 0x01;
+    p.segment_count = 2;
+    p.segments[0] = zone_ramp_seg(200.0f, 100.0f, 0);
+    p.segments[1] = zone_ramp_seg(600.0f, 100.0f, 10);
+    warm_start_test_setup(&p, 50.0f);
+    char err[128] = {0};
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "firing 1 starts");
+    s_exec.zones[0].duty = 1.0f;
+    (void)arrival_gate_tick(&s_exec, true, 100, 1.0f);
+    TEST_CHECK(s_exec.arrival_gate_waited, "setup: the real arrival gate left its waiting flag set in firing 1 (the zone is 150 C short of the segment target)");
+    profile_executor_halt();
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "firing 2 starts through the real start, no state cleared by hand");
+    TEST_CHECK(!s_exec.arrival_gate_waited, "the flag is clear at the start of firing 2");
+    profile_executor_halt();
+}
+
+// MEDIUM (review 2): the flag follows the model of the NEXT firing. Firing 1 has no model (the flag is set), the firing ends, a model is saved between the firings
+// (an autotune result), firing 2 starts through the real start: its zone must run with the model's rules, not the flag of firing 1 (the range cache is zeroed with the zones at every start, so a flag set only when the range inputs changed is an equivalent mutant of this code).
+static void test_intband_model_saved_between_firings_clears_the_flag(void)
+{
+    TEST_SECTION("INTBAND -- a model saved between two firings: the second firing does not keep the flag of the first");
+    profile_t p;
+    memset(&p, 0, sizeof(p));
+    p.zone_mask = 0x01;
+    p.segment_count = 2;
+    p.segments[0] = zone_ramp_seg(200.0f, 100.0f, 0);
+    p.segments[1] = zone_ramp_seg(600.0f, 100.0f, 10);
+    warm_start_test_setup(&p, 50.0f);
+    char err[128] = {0};
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "firing 1 starts without a model");
+    zone_refresh_ff_model_at(0, 600.0f); /* the per-tick call */
+    TEST_CHECK(s_exec.zones[0].pid_cfg.keep_integral, "setup: firing 1 keeps its integral (no model)");
+    profile_executor_halt();
+    /* firing 1b, still no model: the start rebuilds pid_cfg (flag clear), the first tick sets it again (the range cache itself is zeroed with the zones at every start) */
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "firing 1b starts, still without a model");
+    zone_refresh_ff_model_at(0, 600.0f); /* the per-tick call */
+    TEST_CHECK(s_exec.zones[0].pid_cfg.keep_integral, "firing 1b: the flag is set although the range inputs are unchanged since firing 1");
+    profile_executor_halt();
+    g_stub_model_k_dc[0] = 1500.0f, g_stub_model_tau_s[0] = 15000.0f, g_stub_model_dead_s[0] = 80.0f; /* saved between the firings */
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "firing 2 starts through the real start");
+    TEST_CHECK(s_exec.zones[0].ff_enabled, "setup: firing 2 loaded the saved model");
+    zone_refresh_ff_model_at(0, 600.0f); /* the per-tick call */
+    TEST_CHECK(!s_exec.zones[0].pid_cfg.keep_integral, "firing 2 has a model: the flag is cleared");
+    profile_executor_halt();
+    g_stub_model_k_dc[0] = g_stub_model_tau_s[0] = g_stub_model_dead_s[0] = 0.0f;
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "firing 3 starts after the model was cleared");
+    zone_refresh_ff_model_at(0, 600.0f); /* the per-tick call */
+    TEST_CHECK(s_exec.zones[0].pid_cfg.keep_integral, "firing 3 has no model again: the flag is set");
+    profile_executor_halt();
+}
+
 // Decision 70 (owner 2026-12-16): a firing may not START with a faulted zone thermocouple (OPEN, out of range, MAX31856 fault, SPI failure,
 // NaN, stale), and a zone latched "thermocouple suspect" blocks the start with a reason naming the zone. Every start path (web, LCD, benchproto)
 // funnels through profile_executor_run(); only the START is gated, never a running firing.
@@ -27625,6 +27718,9 @@ void run_test_profile_executor_prestart(void)
     // friends above assume the opposite (fresh process state) and must run
     // first.
     test_warm_start_cold_kiln_is_a_regression_noop();
+    test_intband_no_model_zone_keeps_its_integral();
+    test_intband_arrival_gate_waited_is_clear_at_the_next_start();
+    test_intband_model_saved_between_firings_clears_the_flag();
     test_baseline_read_runs_outside_the_lock();
     test_d70_start_refused_with_faulted_thermocouple();
     test_d70_suspect_latch_blocks_start_and_run_end_notes();
