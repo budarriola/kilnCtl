@@ -41,6 +41,8 @@ extern "C" {
 #define PLATEAU_PEER_FLOOR_C (-3.0f)      /* C10G4: even a shared fall may not be steeper than this per 10 minutes (a thermocouple pulled or detached falls faster; a common cause that big is not a plateau) */
 #define PLATEAU_PEER_STOP_SHARE 0.5f      /* C10G4: an abrupt stop is shared when the peers' climb fell by at least this share of the zone's own fall */
 #define PLATEAU_PEER_OWN_MAX_CLIMB_C 2.5f /* C10G4 M1: the peer rule is offered only when none of the zone's own four 10 minute climbs exceeds this (the kiln was already near its ceiling); a weakened element that still showed a climb above this is a fault, not a shared sag */
+#define PLATEAU_ONEZONE_DECAY_FLOOR_C 8.0f   /* ONEZONE-G1: on a kiln with no other driving zone the abrupt-stop clause judges only climbs above this (C per 10 min; 1.0 elsewhere). A kiln at its power limit climbs 2 to 7 C per 10 min and then stops;
+                                               a thermocouple that sticks, a sliding one (3 C/min) or a quarter-power element stops from a climb of 8 C and more, or falls, and keeps the fault (ONEZONE_G1_STUDY section 3) */
 #define PLATEAU_ONCUR_MAX_AGE_S 3.0f      /* the current rule, see plateau_current_ok */
 
 typedef struct {
@@ -81,7 +83,7 @@ static inline void plateau_hist_tick(plateau_hist_t *h, float meas_c, float dt_s
  *   (a) each of the zone's last two climbs is at most PLATEAU_PEER_WORSE_C below the peers' and at least PLATEAU_PEER_FLOOR_C, and
  *   (b) every abrupt stop it shows is shared: the peers' climb fell by at least PLATEAU_PEER_STOP_SHARE of what the zone's fell.
  * The heat-proven, 600 C, still-climbing and history clauses are never relaxed. No peers: exactly the old test. */
-static inline bool plateau_shape_ok_peers(const plateau_hist_t *h, float meas_c, const float *peer_climb_c)
+static inline bool plateau_shape_ok_floor(const plateau_hist_t *h, float meas_c, const float *peer_climb_c, float decay_floor_c)
 {
     if (h == NULL || !isfinite(meas_c) || meas_c < PLATEAU_MIN_C) return false;
     if (h->n < PLATEAU_BUCKETS || h->best_climb_c < PLATEAU_PROVEN_CLIMB_C) return false;
@@ -91,7 +93,7 @@ static inline bool plateau_shape_ok_peers(const plateau_hist_t *h, float meas_c,
     const bool own_fall_ok = !(climb[3] < PLATEAU_FALL_LIMIT_C || climb[2] < PLATEAU_FALL_LIMIT_C);
     bool own_stop_ok = true;
     for (unsigned k = 0; k < 3u; k++) {
-        if (climb[k] > PLATEAU_DECAY_FLOOR_C && climb[k + 1u] < PLATEAU_DECAY_MIN_RATIO * climb[k]) own_stop_ok = false;
+        if (climb[k] > decay_floor_c && climb[k + 1u] < PLATEAU_DECAY_MIN_RATIO * climb[k]) own_stop_ok = false;
     }
     if (own_fall_ok && own_stop_ok) return true;
     if (peer_climb_c == NULL) return false;
@@ -104,10 +106,15 @@ static inline bool plateau_shape_ok_peers(const plateau_hist_t *h, float meas_c,
     }
     for (unsigned k = 0; k < 3u; k++) {
         if (!isfinite(peer_climb_c[k]) || !isfinite(peer_climb_c[k + 1u])) return false;
-        if (climb[k] > PLATEAU_DECAY_FLOOR_C && climb[k + 1u] < PLATEAU_DECAY_MIN_RATIO * climb[k] &&
+        if (climb[k] > decay_floor_c && climb[k + 1u] < PLATEAU_DECAY_MIN_RATIO * climb[k] &&
             !((peer_climb_c[k] - peer_climb_c[k + 1u]) >= PLATEAU_PEER_STOP_SHARE * (climb[k] - climb[k + 1u]))) return false;
     }
     return true;
+}
+
+static inline bool plateau_shape_ok_peers(const plateau_hist_t *h, float meas_c, const float *peer_climb_c)
+{
+    return plateau_shape_ok_floor(h, meas_c, peer_climb_c, PLATEAU_DECAY_FLOOR_C);
 }
 
 static inline bool plateau_shape_ok(const plateau_hist_t *h, float meas_c)

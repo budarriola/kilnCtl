@@ -725,8 +725,15 @@ static void tcn_step(sim_kiln_state_t *s, const sim_kiln_cfg_t *cfg, const float
         if (ramp > 0.0f) g_tcn.age_s += dt_s;
         const float frac = g_tcn.age_s >= g_tcn.decay_s ? 1.0f : g_tcn.age_s / g_tcn.decay_s;
         const float h = g_tcn.h0 + (g_tcn.h1 - g_tcn.h0) * frac;
+        s->tcn_edge_now = (on != s->tcn_prev_on[z]);
         if (on != s->tcn_prev_on[z]) { s->tcn_edges++; g_tcn.scale = 0.75f + 0.5f * tcn_unit(s); s->tcn_prev_on[z] = on; }
-        s->tcn_x[z] = on ? h * g_tcn.scale * ramp : 0.0f;
+        float tgt = on ? h * g_tcn.scale * ramp : 0.0f;
+        /* ONEZONE-G1 review: KILN_TCNOISE_UNEVEN=f (0 < f < 1): the step UP reaches only f of its size in the first second (the rest the next second); -f: the step DOWN does (uneven edges as the owner's kiln shows) */
+        { static float uneven = 2.0f; if (uneven > 1.5f) { const char *u = getenv("KILN_TCNOISE_UNEVEN"); uneven = u && *u ? (float)atof(u) : 0.0f; }
+          static int pend = 0; static float pend_tgt = 0.0f;
+          if (pend) { pend = 0; tgt = pend_tgt; }
+          else if (uneven != 0.0f && s->tcn_edge_now) { const bool slow = (uneven > 0.0f) == on; if (slow) { pend = 1; pend_tgt = tgt; tgt = s->tcn_x[z] + (tgt - s->tcn_x[z]) * fabsf(uneven); } } }
+        s->tcn_x[z] = tgt;
         return;
     }
     if (on != s->tcn_prev_on[z]) {

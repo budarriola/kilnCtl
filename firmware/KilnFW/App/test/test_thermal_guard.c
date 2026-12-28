@@ -2929,6 +2929,145 @@ static int g3e_run(const g3e_case_t *c)
     return -1;
 }
 
+/* ONEZONE-G1 (B): one-tick reading jumps of THERMAL_GUARD_G1_EDGE_C to THERMAL_GUARD_G1_EDGE_MAX_C (a heater edge stepping the thermocouple) are summed over the guard 1 window and taken out of its rise; the sheath lead earns no
+ * credit within THERMAL_GUARD_G1_EDGE_MEMORY_S of one. Window 300 s, need 2.5 C (0.5 C/min), one tick per second, the reading ramps `ramp_c` over the window. The reading steps by `step_c` (signed) at tick 290 and back
+ * at tick `back_tick` (0 = never); `lead_end_c` is the lead from tick 295 on (0 before). Returns the trip tick or -1. */
+static int g1_edge_run(float ramp_c, float step_c, int back_tick, float lead_end_c, int ticks)
+{
+    thermal_guard_state_t s;
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .wrong_dir_rate_c_per_min = 0.3f, .progress_window_s = 300.0f};
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    in.dt_s = 1.0f;
+    in.setpoint_c = 1100.0f;
+    in.commanded_duty = 1.0f;
+    in.duty_rail = 1.0f;
+    for (int i = 1; i <= ticks; i++) {
+        const bool stepped = i >= 290 && (back_tick == 0 || i < back_tick);
+        in.measurement_c = 1000.0f + (ramp_c / 300.0f) * (float)i + (stepped ? step_c : 0.0f);
+        in.lead_c = (i >= 295) ? lead_end_c : 0.0f;
+        if (thermal_guard_tick(&s, &cfg, &in)) return i;
+    }
+    return -1;
+}
+
+/* ONEZONE-G1 (B): a REAL stall (the kiln flat, 0.3 C rise over the window) with a heater edge every 40 s stepping the reading by 8 C: the steps are taken out and the stall is found within one window (not hidden, not later than 40 s). */
+static int g1_edge_stall_run(float step_c, int ticks)
+{
+    thermal_guard_state_t s;
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .wrong_dir_rate_c_per_min = 0.3f, .progress_window_s = 300.0f};
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    in.dt_s = 1.0f;
+    in.setpoint_c = 1100.0f;
+    in.commanded_duty = 1.0f;
+    in.duty_rail = 1.0f;
+    for (int i = 1; i <= ticks; i++) {
+        in.measurement_c = 1000.0f + (0.3f / 300.0f) * (float)i + (((i / 40) % 2) != 0 ? step_c : 0.0f);
+        if (thermal_guard_tick(&s, &cfg, &in)) return i;
+    }
+    return -1;
+}
+
+/* ONEZONE-G1 (B), uneven edges as the owner's kiln shows: every 20 s the heater switches; one way the reading moves the whole step in one tick, the other way `split` of it in one tick and the rest in the next, so with 0.8 and 4.4 C only one
+ * way reaches THERMAL_GUARD_G1_EDGE_C. `up_whole`: the step up is the whole one. The kiln itself climbs `ramp_c` in each 300 s; the setpoint is `sp_c`. Returns the trip tick or -1. */
+static int g1_edge_uneven_run(float step_c, bool up_whole, float split, float ramp_c, float sp_c, int ticks, float noise_c)
+{
+    thermal_guard_state_t s;
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .wrong_dir_rate_c_per_min = 0.3f, .progress_window_s = 300.0f};
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    in.dt_s = 1.0f;
+    in.setpoint_c = sp_c;
+    in.commanded_duty = 1.0f;
+    in.duty_rail = 1.0f;
+    uint32_t lcg = 12345u;
+    for (int i = 1; i <= ticks; i++) {
+        const bool up = ((i / 20) % 2) == 0;
+        lcg = lcg * 1664525u + 1013904223u; /* noise: uniform, `noise_c` peak to peak, every reading */
+        float level = up ? step_c : 0.0f;
+        if (i % 20 == 0 && i >= 20 && up != up_whole) level = up ? split * step_c : (1.0f - split) * step_c;
+        in.measurement_c = 1000.0f + (ramp_c / 300.0f) * (float)i + level + noise_c * ((float)((lcg >> 8) & 0xFFFF) / 65536.0f - 0.5f);
+        if (thermal_guard_tick(&s, &cfg, &in)) return i;
+    }
+    return -1;
+}
+
+/* ONEZONE-G1 (B): a detached or pulled thermocouple whose reading falls by 6 C every second (under the 30 C per second limit of a heater edge) from 1000 C to 700 C, heater commanded: every fall counts as a jump, but only the largest single step is ever given back, so
+ * guard 1 still trips at its first close (a sum given back as rise hid it: the review's large1z row) */
+static int g1_detach_run(float fall_c_per_s, int ticks)
+{
+    thermal_guard_state_t s;
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .wrong_dir_rate_c_per_min = 0.3f, .progress_window_s = 300.0f};
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    in.dt_s = 1.0f;
+    in.setpoint_c = 1100.0f;
+    in.commanded_duty = 1.0f;
+    in.duty_rail = 1.0f;
+    for (int i = 1; i <= ticks; i++) {
+        in.measurement_c = 1000.0f - fall_c_per_s * (float)(i < 50 ? i : 50);
+        if (thermal_guard_tick(&s, &cfg, &in)) return i;
+    }
+    return -1;
+}
+
+/* ONEZONE-G1 (B): a thermocouple that drops once by `drop_c` and then stays (stuck or detached, not a heater edge: heater edges come in pairs), the setpoint 1.8 C over the reading before the drop; `noise_c` peak to peak on every reading. Returns the trip tick or -1. */
+static int g1_drop_run(float drop_c, float noise_c, int ticks, float early_pair_c)
+{
+    thermal_guard_state_t s;
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .wrong_dir_rate_c_per_min = 0.3f, .progress_window_s = 300.0f};
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    in.dt_s = 1.0f;
+    in.setpoint_c = 1056.8f;
+    in.commanded_duty = 1.0f;
+    in.duty_rail = 1.0f;
+    uint32_t lcg = 777u;
+    for (int i = 1; i <= ticks; i++) {
+        lcg = lcg * 1664525u + 1013904223u;
+        in.measurement_c = 1055.0f - (i >= 100 ? drop_c : 0.0f) + ((i == 2 || i == 3) ? early_pair_c : 0.0f) + noise_c * ((float)((lcg >> 8) & 0xFFFF) / 65536.0f - 0.5f);
+        if (thermal_guard_tick(&s, &cfg, &in)) return i;
+    }
+    return -1;
+}
+
+static void test_g1_edge_steps(void)
+{
+    TEST_SECTION("ONEZONE-G1: a heater edge's step is not the kiln's rise (guard 1 window)");
+    const int t_stall = g1_edge_run(0.5f, 0.0f, 0, 0.0f, 600); /* the tick the plain 0.5 C stall trips (the close of the first window) */
+    TEST_CHECK(t_stall > 0 && t_stall <= 310, "precondition: a plain stall (0.5 C rise in 300 s, no edge) trips at the first window close");
+    TEST_CHECK(g1_edge_run(4.5f, -3.9f, 0, 0.0f, 600) == t_stall, "a 3.9 C step down (under the edge size) 10 s before the close: raw rise 0.6 C (0.12 C/min, under the 0.2 relief): trips as before");
+    TEST_CHECK(g1_edge_run(4.5f, -4.1f, 0, 0.0f, 600) == -1, "a 4.1 C step down: raw rise 0.4 C, the step is taken out of the rise (4.5 C): no trip");
+    TEST_CHECK(g1_edge_run(4.5f, -15.0f, 0, 0.0f, 600) == -1, "a 15 C step down (raw rise -10.5 C): the window is judged on the kiln's 4.5 C, and the next window starts on the new level: no trip");
+    TEST_CHECK(g1_edge_run(0.5f, -8.0f, 0, 0.0f, 600) == t_stall, "a real stall (0.5 C rise) with an 8 C step down in the window: the step is taken out, the 0.5 C rise still trips at the first close");
+    TEST_CHECK(g1_edge_run(6.0f, -35.0f, 0, 0.0f, 600) == t_stall, "a 35 C jump (a pulled or detached thermocouple, above the edge limit) is NOT taken out: trips at the first close");
+    TEST_CHECK(g1_edge_run(5.0f, -5.0f, 291, -4.4f, 600) == -1, "a 5 C step down and back (net 0) 10 s before the close, lead -4.4 C at the close: the lead earns no credit (raw rise 5 C): no trip");
+    {   const int t8 = g1_edge_stall_run(8.0f, 900), t0 = g1_edge_stall_run(0.0f, 900);
+        TEST_CHECK(t0 > 0 && t8 > 0 && t8 <= t0 + 300, "a real stall with a heater edge every 40 s (8 C steps) is still found, at most one window after the same stall without steps");
+    }
+    TEST_CHECK(g1_edge_uneven_run(4.4f, true, 0.8f, 6.0f, 1100.0f, 3000, 0.0f) == -1, "uneven edges (4.4 C up in one tick, down in two): a kiln that climbs 1.2 C/min does not trip");
+    TEST_CHECK(g1_edge_uneven_run(4.4f, false, 0.8f, 6.0f, 1100.0f, 3000, 0.0f) == -1, "uneven edges (4.4 C down in one tick, up in two): a kiln that climbs 1.2 C/min does not trip");
+    {   const int tu = g1_edge_uneven_run(4.4f, true, 0.8f, 0.3f, 1100.0f, 3000, 0.0f), td = g1_edge_uneven_run(4.4f, false, 0.8f, 0.3f, 1100.0f, 3000, 0.0f);
+        TEST_CHECK(tu > 0 && tu <= 610 && td > 0 && td <= 610, "uneven edges on a real stall (0.3 C in 300 s): found within two windows, the steps of one direction do not add up to a rise");
+    }
+    /* arrival (review M1): while heater edges come in both directions the arrival band is judged on the window's best reading, never by more than the smaller of the last two steps. A kiln 3.3 C under at its heater-on reading, 3 C of noise: arrived (dev trips at 485) */
+    TEST_CHECK(g1_edge_uneven_run(4.0f, true, 1.0f, 0.0f, 1007.3f, 1500, 3.0f) == -1, "heater edges and 3 C of noise, the best reading of the window within the band: the kiln has arrived, no trip");
+    TEST_CHECK(g1_edge_uneven_run(4.0f, true, 1.0f, 0.0f, 1012.0f, 1500, 3.0f) == 301 && g1_edge_uneven_run(8.0f, true, 1.0f, 0.0f, 1016.0f, 1500, 3.0f) == 301, "the same edges and noise on a kiln 8 C under that does not move: the first window trips");
+    /* a single drop of the reading (a stuck or detached thermocouple, no pair of edges): the arrival allowance never covers it (regression found on the review's stuck-near-the-ceiling rows) */
+    TEST_CHECK(g1_drop_run(8.4f, 0.0f, 900, 0.0f) > 0 && g1_drop_run(8.4f, 3.0f, 900, 0.0f) > 0, "one 8.4 C drop of the reading, then flat 10 C under the target (with and without 3 C of noise): trips, the drop is not given back as arrival");
+    TEST_CHECK(g1_drop_run(8.4f, 0.0f, 900, 8.0f) == 301, "a pair of 8 C edges at ticks 2 and 4, then one 8.4 C drop at tick 100 (the edge memory of 90 s has run out): the old step sizes give nothing back, trips at the first window close (700 when the sizes outlive their memory)");
+    TEST_CHECK(g1_edge_run(5.0f, 0.0f, 0, -4.4f, 600) == t_stall, "the same lead -4.4 C without an edge: compensated rise 0.6 C trips as before");
+    /* noise together with steps (the sheet the author skipped): 3 C peak to peak on every reading. The kiln climbing 1.2 C/min (6 C per window) with steps of 4 C (even) or 4.4 C (uneven, step up in two ticks) no longer trips on the sampling
+     * luck of the two window ends (dev trips both at tick 2101); the other phases (4.4 C uneven the other way, 8 C) trip exactly as on dev: the noise rows of the review's sheet H2 are the same as dev, not worse */
+    TEST_CHECK(g1_edge_uneven_run(4.0f, true, 1.0f, 6.0f, 1100.0f, 3000, 3.0f) == -1 && g1_edge_uneven_run(4.4f, false, 0.8f, 6.0f, 1100.0f, 3000, 3.0f) == -1,
+               "steps of 4 C (even) and 4.4 C (uneven) with 3 C of noise: a kiln that climbs 1.2 C/min does not trip");
+    {   const int a1 = g1_edge_uneven_run(4.4f, true, 0.8f, 0.3f, 1100.0f, 3000, 3.0f), a2 = g1_edge_uneven_run(4.4f, false, 0.8f, 0.3f, 1100.0f, 3000, 3.0f), a3 = g1_edge_uneven_run(8.0f, true, 1.0f, 0.3f, 1100.0f, 3000, 3.0f);
+        TEST_CHECK(a1 > 0 && a1 <= 310 && a3 > 0 && a3 <= 310 && a2 > 0 && a2 <= 2200, "steps with 3 C of noise on a real stall (0.3 C in 300 s): found, no later than on dev (first window; one uneven phase at 2101 as on dev)");
+    }
+    TEST_CHECK(g1_detach_run(6.0f, 700) > 0 && g1_detach_run(6.0f, 700) <= 305, "a detached thermocouple that falls 6 C per second for 50 s (every fall under the 30 C limit): trips at the first window close, the falls are not given back as rise");
+}
+
 static void test_g3early(void)
 {
     TEST_SECTION("G3EARLY: guard 3 does not call a zone warmed by its driven neighbours welded (CT proves the relay open, or neighbours drive and the rise is under half the full-power rate)");
@@ -3003,6 +3142,7 @@ void run_test_thermal_guard(void)
     test_g1_probe_round6();
     test_g1_probe_round7();
     test_g1ct();
+    test_g1_edge_steps();
     test_g4below();
     test_g4_finshort_guard();
     test_g4_follow_guard();

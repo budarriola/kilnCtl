@@ -163,6 +163,30 @@ static void test_hist_edges(void)
     TEST_CHECK(h.n == 0 && h.best_climb_c == 0.0f && h.acc_s == 0.0f, "reset clears the whole history");
 }
 
+static void test_shape_onezone_floor(void)
+{
+    TEST_SECTION("ONEZONE-G1 plateau shape: the abrupt-stop clause on a one-zone kiln judges only climbs above PLATEAU_ONEZONE_DECAY_FLOOR_C");
+    const float f = PLATEAU_ONEZONE_DECAY_FLOOR_C;
+    plateau_hist_t h = hist_climbs(2.2f, 2.0f, 1.9f, 0.3f); /* a kiln at its power limit: 2 C per 10 min, then the climb stops (the rows of the study) */
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 1187.0f, NULL), "with peers' floor (1.0): an abrupt stop after 1.9 C refused (as before)");
+    TEST_CHECK(plateau_shape_ok_floor(&h, 1187.0f, NULL, f), "one-zone floor: the same stop accepted");
+    h = hist_climbs(6.7f, 6.3f, 4.8f, -0.8f);
+    TEST_CHECK(plateau_shape_ok_floor(&h, 1031.0f, NULL, f), "a stop after 4.8 C per 10 min (the largest seen on a healthy weak kiln, 6.7 earlier): accepted");
+    h = hist_climbs(9.0f, 9.0f, f + 0.1f, 0.0f);
+    TEST_CHECK(!plateau_shape_ok_floor(&h, 1031.0f, NULL, f), "a stop from a climb just above the floor: refused (a stuck thermocouple on a ramp)");
+    h = hist_climbs(9.0f, 9.0f, f - 0.1f, 0.0f);
+    TEST_CHECK(plateau_shape_ok_floor(&h, 1031.0f, NULL, f), "a stop from a climb just under the floor: accepted");
+    h = hist_climbs(2.2f, 2.0f, 1.9f, -1.2f);
+    TEST_CHECK(!plateau_shape_ok_floor(&h, 1187.0f, NULL, f), "a FALL (-1.2 C per 10 min) is refused whatever the floor");
+    h = hist_climbs(2.2f, 2.0f, 1.9f, 0.3f);
+    TEST_CHECK(!plateau_shape_ok_floor(&h, 599.0f, NULL, f) && !plateau_shape_ok_floor(&h, NAN, NULL, f), "under 600 C and a NaN reading are refused whatever the floor");
+    h.best_climb_c = 5.0f;
+    TEST_CHECK(!plateau_shape_ok_floor(&h, 1187.0f, NULL, f), "heating never proven is refused whatever the floor");
+    plateau_hist_t z;
+    plateau_hist_reset(&z);
+    TEST_CHECK(!plateau_shape_ok_floor(&z, 1187.0f, NULL, f), "an empty history is refused");
+}
+
 static void test_current_rule(void)
 {
     TEST_SECTION("G4CLIMB current rule");
@@ -181,5 +205,6 @@ void run_test_plateau_shape(void)
     test_shape();
     test_shape_peers();
     test_hist_edges();
+    test_shape_onezone_floor();
     test_current_rule();
 }

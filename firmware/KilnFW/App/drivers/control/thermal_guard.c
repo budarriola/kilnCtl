@@ -382,6 +382,13 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state)
     state->sp_mark_s = 0.0f;
     state->sp_fall_c_per_min = 0.0f;
     state->progress_window_start_lead_c = 0.0f;
+    state->g1_prev_valid = false;
+    state->g1_prev_meas_c = 0.0f;
+    state->g1_edge_left_s = 0.0f;
+    state->progress_window_jump_c = 0.0f;
+    state->progress_window_jump_down_c = 0.0f;
+    state->g1_up_left_s = state->g1_down_left_s = state->g1_up_c = state->g1_down_c = 0.0f;
+    state->progress_window_start_edge = false;
     state->progress_window_elapsed_s = 0.0f;
     state->progress_window_min_c = 0.0f;
     state->progress_window_max_c = 0.0f;
@@ -821,6 +828,34 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
      * reading. Non-finite reads as 0 so a bad estimate can never mask a raw
      * trip. 0 (every zone without a tube) leaves every guard byte-identical. */
     const float lead_c = isfinite(in->lead_c) ? in->lead_c : 0.0f;
+    /* ONEZONE-G1 (B): a heater edge steps the thermocouple reading by 5 to 15 C in one tick and the reading keeps the new level while the relay keeps its state (the owner kiln's top thermocouple does this; docs/sim/TCNOISE_STUDY.md).
+     * A kiln never moves that far in one tick. The one-tick jumps from THERMAL_GUARD_G1_EDGE_C up to THERMAL_GUARD_G1_EDGE_MAX_C are summed over the open guard 1 / 2 window; a net fall is given back, at most the largest single step down (the window judges the kiln,
+     * not the relay's state at its two ends), and the sheath lead, which differentiates the step into a pulse, earns no credit within THERMAL_GUARD_G1_EDGE_MEMORY_S of an edge. Bigger jumps (a pulled or detached thermocouple) are
+     * not taken out. A reading that never jumps by PAIR_C in one tick (every noise-free run) is untouched; noise of 3 C peak to peak reaches PAIR_C, so it can earn the arrival allowance (up to 3 C) below. Every zone of every kiln, not one-zone kilns only. */
+    if (isfinite(in->measurement_c) && isfinite(in->dt_s) && in->dt_s > 0.0f) {
+        if (state->g1_edge_left_s > 0.0f) state->g1_edge_left_s -= in->dt_s;
+        if (state->g1_up_left_s > 0.0f && (state->g1_up_left_s -= in->dt_s) <= 0.0f) state->g1_up_c = 0.0f; /* a step whose memory ran out counts 0 */
+        if (state->g1_down_left_s > 0.0f && (state->g1_down_left_s -= in->dt_s) <= 0.0f) state->g1_down_c = 0.0f;
+        if (state->g1_prev_valid) {
+            const float jump_c = in->measurement_c - state->g1_prev_meas_c;
+            const float tick_s = in->dt_s > 1.0f ? in->dt_s : 1.0f; /* the sizes are per second: a slower tick (host tests step 10 s) moves the reading further without any edge */
+            if (fabsf(jump_c) >= THERMAL_GUARD_G1_PAIR_C * tick_s && fabsf(jump_c) <= THERMAL_GUARD_G1_EDGE_MAX_C * tick_s) { /* the pair memory: a smaller jump than an edge counts, a heater edge is often split over two ticks */
+                if (jump_c > 0.0f) { state->g1_up_left_s = THERMAL_GUARD_G1_EDGE_MEMORY_S; state->g1_up_c = jump_c; }
+                else { state->g1_down_left_s = THERMAL_GUARD_G1_EDGE_MEMORY_S; state->g1_down_c = -jump_c; }
+            }
+            if (fabsf(jump_c) >= THERMAL_GUARD_G1_EDGE_C * tick_s) {
+                state->g1_edge_left_s = THERMAL_GUARD_G1_EDGE_MEMORY_S;
+                if (fabsf(jump_c) <= THERMAL_GUARD_G1_EDGE_MAX_C * tick_s) {
+                    state->progress_window_jump_c += jump_c;
+                    if (-jump_c > state->progress_window_jump_down_c) state->progress_window_jump_down_c = -jump_c;
+                }
+            }
+        }
+        state->g1_prev_meas_c = in->measurement_c;
+        state->g1_prev_valid = true;
+    } else {
+        state->g1_prev_valid = false;
+    }
 
     /* Guard 4's arming backstop -- see thermal_guard_state_t.idle_elapsed_s's
      * doc comment. Accumulated ahead of every other guard (including the
@@ -926,6 +961,9 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
             state->progress_window_active = true;
             state->progress_window_start_c = in->measurement_c;
             state->progress_window_start_lead_c = lead_c;
+            state->progress_window_start_edge = state->g1_edge_left_s > 0.0f;
+            state->progress_window_jump_c = 0.0f;
+            state->progress_window_jump_down_c = 0.0f;
             state->progress_window_elapsed_s = 0.0f;
             state->progress_window_min_c = in->measurement_c;
             state->progress_window_max_c = in->measurement_c;
@@ -1006,6 +1044,9 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                     state->progress_window_start_c = in->measurement_c;
                     state->progress_window_start_sp_c = in->setpoint_c;
                     state->progress_window_start_lead_c = lead_c;
+                    state->progress_window_start_edge = state->g1_edge_left_s > 0.0f;
+                    state->progress_window_jump_c = 0.0f;
+                    state->progress_window_jump_down_c = 0.0f;
                     state->progress_window_elapsed_s = 0.0f;
                     state->progress_window_duty_s = state->progress_window_cmd_duty_s = 0.0f;
                     state->progress_window_ct_s = 0.0f;
@@ -1084,7 +1125,12 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                     }
                 }
                 float band_c = effective_f(cfg->progress_band_c, PROGRESS_BAND_C);
-                bool climbing = (error > band_c);
+                /* ONEZONE-G1: while heater edges are seen in BOTH directions (a one-tick jump of THERMAL_GUARD_G1_PAIR_C or more up and one down, each within THERMAL_GUARD_G1_EDGE_MEMORY_S of now) the arrival band is judged against the highest reading of the window: a window that closes with the heater off reads one step low, and a kiln that has arrived and holds its target must not owe the climb rule's rise. Without edges nothing changes */
+                /* heater edges come in pairs: the allowance is the window's best reading over the current one, never more than the smaller of the last two steps, and a step whose memory ran out is 0 (a single drop, a stuck or detached thermocouple, is no heater edge) */
+                float edge_low_c = (state->progress_window_max_c > in->measurement_c) ? state->progress_window_max_c - in->measurement_c : 0.0f;
+                const float edge_cap_c = state->g1_up_c < state->g1_down_c ? state->g1_up_c : state->g1_down_c;
+                if (edge_low_c > edge_cap_c) edge_low_c = edge_cap_c;
+                bool climbing = (error - edge_low_c > band_c);
                 /* Review F3: on the climbing branch an explicit progress_window_s wins over
                  * wrong_dir_window_s; wrong_dir_window_s is the fallback, then the default. */
                 float window_s = climbing
@@ -1131,7 +1177,12 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                      * reading. Guards 1 and 2 both trip on too little rise,
                      * so take the smaller of the two deltas -- never later
                      * than raw alone. lead_c == 0 leaves delta unchanged. */
+                    /* ONEZONE-G1: give back a net fall made of heater-edge steps, at most the largest single step down. Never take a rise away and never add up more than one step: an edge pair
+                     * leaves at most one step in the window, and with uneven steps (one side under EDGE_C) the plain sum runs away in one direction. */
+                    const float jump_back_c = -state->progress_window_jump_c;
+                    if (jump_back_c > 0.0f) delta += jump_back_c < state->progress_window_jump_down_c ? jump_back_c : state->progress_window_jump_down_c;
                     float delta_comp = delta + (lead_c - state->progress_window_start_lead_c);
+                    if (state->progress_window_start_edge || state->g1_edge_left_s > 0.0f) delta_comp = delta; /* ONEZONE-G1: a lead pulse of a heater edge earns no credit */
                     if (delta_comp < delta) {
                         delta = delta_comp;
                     }
@@ -1232,6 +1283,9 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                     state->progress_window_start_c = in->measurement_c;
                     state->progress_window_start_sp_c = in->setpoint_c;
                     state->progress_window_start_lead_c = lead_c;
+                    state->progress_window_start_edge = state->g1_edge_left_s > 0.0f;
+                    state->progress_window_jump_c = 0.0f;
+                    state->progress_window_jump_down_c = 0.0f;
                     state->progress_window_elapsed_s = 0.0f;
                     state->progress_window_min_duty = g1_win_duty(in);
                     state->progress_window_duty_s = state->progress_window_cmd_duty_s = 0.0f;

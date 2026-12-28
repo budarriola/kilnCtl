@@ -2110,9 +2110,11 @@ J7W_NOINLINE static bool j7w_end_ok(uint8_t zi, const thermal_guard_state_t *gs,
     if (!(z->actual_c < exec_zone_arrival_ref_c(z, s_exec.target_c) - band_c)) return false; /* really short of the target (control scale) */
     if (j7w_testifies_against(zi, true)) return false;              /* M2: J7 itself is also really short of the target (a false-low zone thermocouple is not a stall), and it agrees with the zone within 35 C */
     if (!thermal_guard_g1_window_not_falling(gs)) return false;     /* slope at least -0.5 C/min */
-    float wd = meas_c - gs->progress_window_start_c;                /* H1 + MED: the guard's own window delta: smaller of raw and lead-compensated, as thermal_guard_tick computes it */
+    float wd = meas_c - gs->progress_window_start_c;                /* H1 + MED: the guard's own window delta, as thermal_guard_tick computes it: a net fall of heater-edge steps is given back (at most the largest single step down), the smaller of raw and lead-compensated is taken, a lead pulse of a heater edge earns no credit */
+    const float jump_back_c = -gs->progress_window_jump_c;
+    if (jump_back_c > 0.0f) wd += jump_back_c < gs->progress_window_jump_down_c ? jump_back_c : gs->progress_window_jump_down_c;
     const float wd_comp = wd + ((isfinite(lead_c) ? lead_c : 0.0f) - gs->progress_window_start_lead_c);
-    if (wd_comp < wd) wd = wd_comp;
+    if (wd_comp < wd && !gs->progress_window_start_edge && !(gs->g1_edge_left_s > 0.0f)) wd = wd_comp;
     if (!(wd >= EXEC_J7W_MIN_WINDOW_DELTA_C)) return false;         /* not falling end to end (a climb then a fall still fits the slope test) */
     if (!(j->rate < EXEC_J7W_RISE_MAX_C_PER_MIN) || !(j->rate >= EXEC_J7W_MIN_SLOPE_C_PER_MIN)) return false; /* H1: J7 neither climbing nor falling over its 300 s window */
     if (!(j->ring[EXEC_J7W_BUCKETS - 1] - j->ring[EXEC_J7W_BUCKETS - 4] >= EXEC_J7W_MIN_LAST90_C)) return false; /* H1: J7 not falling over the last 90 s (a dead element that died late in the window) */
@@ -2284,8 +2286,15 @@ bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev,
     if (s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING || zones_config_get_continue_on_zone_trip()) return false;
     float peer_climb[4];
     const bool have_peers = plateau_peer_climbs(zi, peer_climb);
+    /* ONEZONE-G1 (A): on a kiln with no other driving zone the plateau may stop abruptly after a small climb (a ceiling kiln: climbs of 2 to 3 C per 10 minutes, then none): the abrupt-stop clause only judges
+     * climbs above PLATEAU_ONEZONE_DECAY_FLOOR_C, a stop from a ramp stays a fault. Every other clause is unchanged. */
+    float decay_floor_c = PLATEAU_DECAY_FLOOR_C;
+    if (!have_peers && !j7w_has_peer(zi) && j7w_kiln_is_one_zone()) decay_floor_c = PLATEAU_ONEZONE_DECAY_FLOOR_C;
     /* LEADBACK round 3: a zone whose verdict was already justified in this run (deferred while the back-off withheld heat) needs no plateau shape: the sag after the release is the kiln's own, the evidence of a real fault is unchanged */
-    if (!plateau_trip_ok(zi, gs, ct_ev) || !((leadback_verdict_valid(zi) && leadback_reading_ok(zi, meas_c)) || plateau_shape_ok_peers(&s_exec.plateau[zi], meas_c, have_peers ? peer_climb : NULL)) || !plateau_peers_ok(zi)) return false;
+    if (!plateau_trip_ok(zi, gs, ct_ev)
+        || !((leadback_verdict_valid(zi) && leadback_reading_ok(zi, meas_c))
+             || plateau_shape_ok_floor(&s_exec.plateau[zi], meas_c, have_peers ? peer_climb : NULL, decay_floor_c))
+        || !plateau_peers_ok(zi)) return false;
     if (j7w_kiln_is_one_zone() && !j7w_has_peer(zi) && j7w_testifies_against(zi, true)) return false; /* one-zone kiln only: a usable safety thermocouple at or over plan, or far from the zone, says the zone reading is false-low: a fault. Cost: a sliding zone thermocouple on a multi-zone kiln ends finished short */
     if (leadback_defer_end(zi, gs)) return false; /* LEADBACK round 3: the verdict is deferred, the guard chain clears the trip */
     const int guard = gs->reason == THERMAL_GUARD_TRIP_DRIFT ? 4 : 1;

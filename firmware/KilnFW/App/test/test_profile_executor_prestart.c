@@ -2617,6 +2617,19 @@ static void test_finish_short_g1_end(void)
     TEST_CHECK(finish_short_g1_end(0, &gs, true, s_exec.zones[0].actual_c, 0.0f), "window end-to-end change exactly -1.0 C: ends short");
     j7w_setup(&gs); gs.progress_window_start_c = 1001.1f;
     J7W_REFUSED("window end-to-end change -1.1 C: a fault");
+    /* ONEZONE-G1 review L3: the window delta is guard 1's own (a net fall of heater-edge steps given back, at most the largest single step down; no lead credit near an edge) */
+    j7w_setup(&gs); gs.progress_window_start_c = 1005.0f;
+    J7W_REFUSED("window change -5.0 C and no heater edge: a fault");
+    j7w_setup(&gs); gs.progress_window_start_c = 1005.0f; gs.progress_window_jump_c = -5.0f; gs.progress_window_jump_down_c = 5.0f;
+    TEST_CHECK(finish_short_g1_end(0, &gs, true, s_exec.zones[0].actual_c, 0.0f), "window change -5.0 C that is one 5 C heater step down: given back, ends short");
+    j7w_setup(&gs); gs.progress_window_start_c = 1009.0f; gs.progress_window_jump_c = -5.0f; gs.progress_window_jump_down_c = 5.0f;
+    J7W_REFUSED("window change -9.0 C of which one 5 C step is given back (-4.0 C): a fault");
+    j7w_setup(&gs); gs.progress_window_start_c = 1005.0f; gs.progress_window_jump_c = 5.0f; gs.progress_window_jump_down_c = 0.0f;
+    J7W_REFUSED("window change -5.0 C and a step UP counted: nothing is given back (a rise is never taken away): a fault");
+    j7w_setup(&gs);
+    J7W_REFUSED_AT(1000.0f, -3.0f, "a lead pulse of -3 C with no edge: the compensated window change -3.0 C: a fault");
+    j7w_setup(&gs); gs.progress_window_start_edge = true;
+    TEST_CHECK(finish_short_g1_end(0, &gs, true, s_exec.zones[0].actual_c, -3.0f), "the same lead pulse within the memory of a heater edge earns no credit: ends short");
     j7w_setup(&gs); memset(&s_exec.j7w, 0, sizeof(s_exec.j7w)); j7w_feed(990.0f, 0.0f, 210); j7w_feed(990.0f, -0.58f, 90);
     TEST_CHECK(finish_short_g1_end(0, &gs, true, s_exec.zones[0].actual_c, 0.0f), "J7 down 0.72 C over the last 90 s: ends short");
     j7w_setup(&gs); memset(&s_exec.j7w, 0, sizeof(s_exec.j7w)); j7w_feed(990.0f, 0.0f, 210); j7w_feed(990.0f, -0.62f, 90);
@@ -3051,6 +3064,24 @@ static void test_g4climb_executor(void)
         TEST_CHECK(wq.reason == (uint8_t)WZR_PLATEAU_END && wq.zone == (int8_t)tz && wq.e == 1030.0f + 10.0f * (float)tz && wq.mask == 0x07u,
                    "NOCTHOT M1: the status record names the tripping zone (0, 1 and 2) with its own temperature; the mask still lists every zone to check");
     }
+    /* ONEZONE-G1 (A): a kiln at its power limit (climbs 6.7, 6.3, 4.8 C per 10 min, then none) on a ONE-zone kiln ends finished short, with and without a current sensor; with peers or from a ramp (a climb above the one-zone floor) it stays a fault */
+    g4c_setup(&gs, 1, true, THERMAL_GUARD_TRIP_HEATING_FAILED); g4c_set_climbs(0, 6.7f, 6.3f, 4.8f, -0.8f);
+    G4C_ENDS(true, "ONEZONE-G1: guard 1, one zone, current sensor with current, the plateau stops abruptly after 4.8 C per 10 min: finished short");
+    g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_HEATING_FAILED); g4c_set_climbs(0, 6.7f, 6.3f, 4.8f, -0.8f);
+    G4C_ENDS(false, "ONEZONE-G1: guard 1, one zone, no current sensor, the same shape: finished short");
+    g4c_setup(&gs, 1, true, THERMAL_GUARD_TRIP_DRIFT); g4c_set_climbs(0, 6.7f, 6.3f, 4.8f, -0.8f);
+    G4C_ENDS(true, "ONEZONE-G1: guard 4, one zone, the same shape: finished short");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); g4c_set_climbs(0, 6.7f, 6.3f, 4.8f, -0.8f);
+    G4C_FAULT(true, "ONEZONE-G1: the same shape on a three-zone kiln: still a fault (the abrupt-stop clause is unchanged with peers)");
+    g4c_setup(&gs, 1, true, THERMAL_GUARD_TRIP_HEATING_FAILED); g4c_set_climbs(0, 9.0f, 9.0f, PLATEAU_ONEZONE_DECAY_FLOOR_C + 0.5f, 0.0f);
+    G4C_FAULT(true, "ONEZONE-G1: one zone, a stop from a climb above the floor (a thermocouple that sticks on a ramp): a fault");
+    g4c_setup(&gs, 1, true, THERMAL_GUARD_TRIP_HEATING_FAILED); g4c_set_climbs(0, 2.2f, 2.0f, 1.9f, -1.2f);
+    G4C_FAULT(true, "ONEZONE-G1: one zone, a FALL of 1.2 C per 10 min: a fault whatever the floor");
+    /* ONEZONE-G1 review M3: a SEPARATE safety thermocouple (J7, not a zone's control sensor) does not switch the floor off: the same shape ends finished short while J7 is really short of the target, and stays a fault when J7 is at plan (it testifies) */
+    g4c_setup(&gs, 1, true, THERMAL_GUARD_TRIP_HEATING_FAILED); g4c_set_climbs(0, 6.7f, 6.3f, 4.8f, -0.8f); memset(&s_exec.j7w, 0, sizeof(s_exec.j7w)); j7w_feed(1025.0f, 0.0f, 300);
+    G4C_ENDS(true, "ONEZONE-G1 M3: one zone with a separate safety thermocouple that agrees the kiln is short: the one-zone floor applies, finished short");
+    g4c_setup(&gs, 1, true, THERMAL_GUARD_TRIP_HEATING_FAILED); g4c_set_climbs(0, 6.7f, 6.3f, 4.8f, -0.8f); memset(&s_exec.j7w, 0, sizeof(s_exec.j7w)); j7w_feed(1200.0f, 0.0f, 300);
+    G4C_FAULT(true, "ONEZONE-G1 M3: the same with the safety thermocouple at the plan: it testifies against the zone reading, a fault");
     g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_HEATING_FAILED); g_stub_zone_is_on_off[2] = true;
     G4C_ENDS(false, "guard 1, three zones, zone 2 an on/off zone, no current sensor: finished short");
     TEST_CHECK(s_exec.wzr.last_mask == 0x03u, "NOCTHOT M3: an on/off zone is not an element to check: mask 3");
@@ -3203,6 +3234,13 @@ static void test_leadback_defer(void)
     G4C_FAULT(true, "direct evidence of a real fault (current gone) stays a fault after the deferral");
     g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); s_exec.lb_seg = 1u; s_exec.lb_verdict_mask = 0x01u; gs.g4f_rail_ok = false; g4c_fill(0, g4c_frozen);
     G4C_FAULT(false, "a zone that was not at its rail stays a fault after the deferral");
+    /* ONEZONE-G1 review M2: on a ONE-zone kiln both rules hold at once: a verdict LEADBACK already justified needs no shape (a sag ends finished short), and a plain abrupt stop under the one-zone floor ends finished short too */
+    g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); s_exec.lb_seg = 1u; s_exec.lb_verdict_mask = 0x01u; g4c_fill(0, g4c_fall12);
+    G4C_ENDS(false, "one zone, a deferred verdict: a sag that fails the shape test still ends finished short");
+    g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); g4c_fill(0, g4c_fall12);
+    G4C_FAULT(false, "one zone, no verdict: the same sag is refused");
+    g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_DRIFT); lb3_hold_back(); g4c_set_climbs(0, 6.7f, 6.3f, 4.8f, -0.8f);
+    G4C_ENDS(false, "one zone, no verdict: an abrupt stop after 4.8 C per 10 min ends finished short (the one-zone floor)");
     /* guard 1 */
     g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); lb3_hold_back();
     TEST_CHECK(!finish_short_plateau_end(0, &gs, true, 1020.0f) && s_exec.state == PROFILE_EXEC_RUNNING && leadback_latched(), "guard 1 on the same plateau is deferred as well");

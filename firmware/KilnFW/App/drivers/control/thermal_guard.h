@@ -41,6 +41,12 @@
  * for that window. No temperature gate, no ramp-assist gate. Non-finite duty or rate = no relief. */
 #define THERMAL_GUARD_G1_RELIEF_DUTY_MIN        0.6f
 #define THERMAL_GUARD_G1_RELIEF_RATE_C_PER_MIN  0.2f
+/* ONEZONE-G1 (B): heater edges step the thermocouple reading (5 to 15 C in one tick, the new level kept while the relay keeps its state). A guard 1 / 2 window that starts or ends on different relay states judged the step, not the kiln
+ * (autotune, one zone, constant 8 or 15 C steps: false guard 1 trips at 8.9 to 13 h). One-tick jumps of EDGE_C to EDGE_MAX_C are summed over the window and a net fall is given back, at most the largest single step down; the sheath lead earns no credit within EDGE_MEMORY_S of one. */
+#define THERMAL_GUARD_G1_EDGE_C          4.0f  /* C per second of tick (one 1 s tick: 4 C) */
+#define THERMAL_GUARD_G1_PAIR_C          2.5f  /* C per second of tick: a jump this size or more, up and down within the memory, tells heater edges from one drop */
+#define THERMAL_GUARD_G1_EDGE_MEMORY_S   90.0f /* longer than one whole heater window: the window in use is at most 60 s (ZONE_HEATER_WINDOW_MS_USE_MAX); raise it with that limit */
+#define THERMAL_GUARD_G1_EDGE_MAX_C      30.0f
 /* finshort (MED-1): a guard 4 end is labelled finished short only for a zone whose reading still climbs. The required climb between the start of the drift clock and the trip is
  * this rate (the guard 1 relief rate, 0.2 C/min = 2 C per 600 s) times the configured drift period, so a period other than 600 s keeps the same rate. A zone at full power whose
  * reading climbs is a weak kiln; one whose reading does not climb is a sensor, element or true-stall case and keeps the fault. */
@@ -529,6 +535,13 @@ typedef struct {
     bool  progress_window_active;
     float progress_window_start_c;
     float progress_window_start_lead_c; /* lead_c when progress_window_start_c was taken */
+    bool  g1_prev_valid;                /* ONEZONE-G1: g1_prev_meas_c holds the previous tick's reading */
+    float g1_prev_meas_c;
+    float progress_window_jump_c;       /* ONEZONE-G1: signed sum of the one-tick jumps (EDGE_C to EDGE_MAX_C) since this window opened */
+    float progress_window_jump_down_c;  /* ONEZONE-G1: largest single one-tick jump down since this window opened (>= 0) */
+    float g1_up_left_s, g1_down_left_s, g1_up_c, g1_down_c; /* ONEZONE-G1: seconds of memory left of the last one-tick jump of THERMAL_GUARD_G1_PAIR_C or more up / down (0 = none), and its size */
+    bool  progress_window_start_edge;   /* ONEZONE-G1: an edge lay within EDGE_MEMORY_S of the window start */
+    float g1_edge_left_s;               /* seconds of memory left of the last one-tick jump of THERMAL_GUARD_G1_EDGE_C or more (0 = none; a zeroed state means none) */
     float progress_window_elapsed_s;
     /* Relay-cycling discriminator's own running extremes across the SAME
      * window as the fields above -- see thermal_guard_input_t.relay_min_swing_c.

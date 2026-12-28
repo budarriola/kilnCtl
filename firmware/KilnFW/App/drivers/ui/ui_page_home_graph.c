@@ -441,6 +441,16 @@ size_t ui_page_home_finish_short_text(bool state_done, bool finish_short, bool e
     return strlen(out);
 }
 
+size_t ui_page_home_stall_end_text(bool boot, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    /* ONEZONE-G1 M5: a one-zone kiln that stopped getting hotter at full power ends as finished short, and the cause can be an element, the relay or a thermocouple. Live line 55 chars, after a reboot 56 (no "heat off" there). */
+    snprintf(out, out_cap, "%s", boot ? "Last firing stalled. Check elements, relay, thermocouple" : "Not getting hotter. Check elements, relay, thermocouple");
+    return strlen(out);
+}
+
 size_t ui_page_home_finish_short_boot_text(uint8_t reason, uint8_t mask, char *out, size_t out_cap)
 {
     if (out == NULL || out_cap == 0) {
@@ -451,8 +461,11 @@ size_t ui_page_home_finish_short_boot_text(uint8_t reason, uint8_t mask, char *o
     switch (reason) {
     case 2u: t = mask == 0u ? "Last firing: every zone had the cone's heat work" : "Last firing: target not reached, see web page"; break; /* HOLDCAP: a lead-cap end that names no zone short */
     case 0u: case 1u: case 3u: t = "Last firing: target not reached, see web page"; break;
-    case 4u: case 5u: t = "Last firing ended early. Check elements + thermocouples"; break;
-    case 6u: t = (mask & (uint8_t)(mask - 1u)) != 0u ? "Last firing ended early. Check all elements+thermocouples" : "Last firing ended early. Check elements + thermocouples"; break;
+    case 4u: t = "Last firing ended early. Check elements + thermocouples"; break;
+    case 5u: return ui_page_home_stall_end_text(true, out, out_cap);  /* ONEZONE-G1 M5: the one-zone guard 1 end */
+    case 6u:
+        if ((mask & (uint8_t)(mask - 1u)) != 0u) { t = "Last firing ended early. Check all elements+thermocouples"; break; }
+        return ui_page_home_stall_end_text(true, out, out_cap);
     case 7u: t = "Last firing: cone heat work reached, peak not"; break;                 /* not "check elements" */
     case 8u: t = "Last firing ended early: enough heat work in one zone"; break;        /* LEADBACK WZR_OVERFIRE_END */
     case 9u: t = "Last firing ended early: kiln too slow for one day"; break;           /* LEADBACK WZR_SLOW_END */

@@ -521,6 +521,8 @@ void ui_home_refresh_cb(lv_timer_t *timer)
                 fs_text = ui_page_home_lead_end_text(wr.reason, fs_buf, sizeof(fs_buf)) > 0; /* HOLDCAP: the lead-cap end named no zone short: every zone had the heat work */
             } else if (fs_text && (wr.reason == (uint8_t)WZR_OVERFIRE_END || wr.reason == (uint8_t)WZR_SLOW_END)) {
                 fs_text = ui_page_home_lead_end_text(wr.reason, fs_buf, sizeof(fs_buf)) > 0; /* LEADBACK M2: not "check elements" */
+            } else if (fs_text && (wr.reason == (uint8_t)WZR_J7_END || (wr.reason == (uint8_t)WZR_PLATEAU_END && (wr.mask & (uint8_t)(wr.mask - 1u)) == 0u))) {
+                fs_text = ui_page_home_stall_end_text(false, fs_buf, sizeof(fs_buf)) > 0; /* ONEZONE-G1 M5: one zone stopped getting hotter: elements, relay, thermocouple */
             }
         }
         if (!fs_text && st->state == PROFILE_EXEC_IDLE && !autotune_engine_is_active_unlocked() && !autotune_engine_allzones_active_unlocked()) { /* FSNOTICE-REBOOT: after a reboot the executor is IDLE; the last run's finished-short flag, reason and mask come from the run-state record (until the next run starts) */

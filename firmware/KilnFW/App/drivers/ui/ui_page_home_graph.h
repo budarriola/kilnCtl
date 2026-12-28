@@ -380,6 +380,10 @@ size_t ui_page_home_heatwork_end_text(char *out, size_t out_cap);
 /* LEADBACK M2: the finished-short line for release reason 8 (WZR_OVERFIRE_END: one zone already had enough heat work) and 9 (WZR_SLOW_END: the kiln climbs too slowly to finish within a day). At most 55 chars. 0 (out empty) for any other reason. */
 size_t ui_page_home_lead_end_text(uint8_t reason, char *out, size_t out_cap);
 
+/* ONEZONE-G1 M5: the line for a one-zone kiln that stopped getting hotter at full power (release reason J7 end, or plateau end on one zone). One short sentence: the kiln stopped getting hotter and the elements, the relay and the thermocouple are to be checked
+ * (the thermocouple can be the cause, so the end may hide a stuck reading). boot false: live line, 55 chars; boot true: after a reboot, 59 chars. Returns the length, 0 and nothing written without a buffer. No scrolling. */
+size_t ui_page_home_stall_end_text(bool boot, char *out, size_t out_cap);
+
 /* The progress block's line while the executor is FAULTED and the cooling banner does not show (the banner's lead says it otherwise): one line that
  * fits the block, the banner's fault words plus "See web page.", e.g. "Fault: not heating. See web page."; "Stopped by a fault. See web page." for no or an unknown guard. */
 size_t ui_page_home_fault_text(unsigned guard, char *out, size_t out_cap);

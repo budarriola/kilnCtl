@@ -63,7 +63,7 @@ vm.runInContext(SRC.slice(a5, SRC.indexOf('\n}\n', a5) + 2), ctx);
 const pe = ctx.plateauEndNoticeHtml;
 const pw = (state, reason, zone, e) => ({ state: state, weak_release: { zone: zone, mask: 0, reason: reason, held_min: 0, e: e, s: -1 } });
 h = pe(pw('done', 'plateau_end', 1, 1052.4));
-check(h.indexOf('Mid could not climb further at 1052 C abs at full power') >= 0 && h.indexOf('finished short instead of a fault') >= 0 && h.indexOf('Heat is off.') >= 0 && h.indexOf('Check the elements first.') >= 0 && h.indexOf('the ware can be over-fired') >= 0 && h.indexOf('check the thermocouples and the ware or witness cones') >= 0,
+check(h.indexOf('Mid could not climb further at 1052 C abs at full power') >= 0 && h.indexOf('finished short instead of a fault') >= 0 && h.indexOf('Heat is off.') >= 0 && h.indexOf('The kiln stopped getting hotter at full power: check the elements, the relay and the thermocouple.') >= 0 && h.indexOf('the ware can be over-fired') >= 0 && h.indexOf('check the thermocouples and the ware or witness cones') >= 0,
       'G4CLIMB: the plateau_end notice names the zone and the temperature, says it could not climb further at full power, finished short not a fault, check the elements, a low-reading thermocouple can over-fire');
 check(pe(pw('done', 'plateau_end', 1, -1)).indexOf('could not climb further at full power') >= 0, 'G4CLIMB: a missing temperature still shows the notice, without a temperature');
 check(pe(pw('faulted', 'plateau_end', 1, 1052)) === '' && pe(pw('running', 'plateau_end', 1, 1052)) === '' && pe(pw('done', 'drift_end', 1, 1052)) === '' && pe(pw('done', 'plateau_end', -1, 1052)) === '' && pe({ state: 'done' }) === '',
