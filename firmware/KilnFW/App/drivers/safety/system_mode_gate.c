@@ -139,6 +139,26 @@ bool system_mode_gate_check(sys_action_t action, const sys_mode_snapshot_t *snap
         }
         return false;
 
+    case SYS_ACTION_GPIO_PROBE:
+        // Raw pin control must never be a second way to influence heat: refused while anything may heat (a run,
+        // the commissioning engines folded into autotune by the caller, or a relay that is on or unreadable).
+        if (snap->profile_running || snap->autotune_running) {
+            if (reason != NULL && reason_cap > 0) {
+                snprintf(reason, reason_cap,
+                         "refused -- a firing, autotune or current sweep is active; wait until it ends");
+            }
+            return true;
+        }
+        if (snap->relays_energized) {
+            if (reason != NULL && reason_cap > 0) {
+                snprintf(reason, reason_cap,
+                         "refused -- a relay is on or its state is unreadable; raw pin control needs all "
+                         "relays off");
+            }
+            return true;
+        }
+        return false;
+
     case SYS_ACTION_STAGE_WRITE:
         // WP4: writing the stage partition streams ~2 MB of flash writes and a
         // multi-second SHA-256 on the httpd task; refuse outright while a run

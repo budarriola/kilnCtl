@@ -119,6 +119,8 @@ typedef enum {
                                       // handler and backup_import.c's update_repo persist step
                                       // (docs/GITHUB_RELEASE_UPDATE_PLAN.md WP9) -- refused outright
                                       // while a firing/autotune is active, PAUSED included
+    SYS_ACTION_GPIO_PROBE,           // wired: bridge/gpio_probe.c (raw pin control over the PC link) -- refused
+                                      // while a firing/autotune/sweep may heat OR any relay is on or unreadable
     SYS_ACTION_OTA_START,            // not gated here -- ota_interlock.c stays the owner (plan section 4)
 } sys_action_t;
 

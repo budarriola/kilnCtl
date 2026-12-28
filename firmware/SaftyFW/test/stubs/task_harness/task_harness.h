@@ -28,6 +28,8 @@ void           th_abort(void);             // longjmp out of the running task lo
 
 // Tick count returned by xTaskGetTickCount().
 void       th_set_tick(TickType_t t);
+// Run `fn` once right after the next xTaskGetTickCount() took its value (that call still returns the old one).
+void       th_set_after_tick_read(void (*fn)(void));
 TickType_t th_get_tick(void);
 void       th_advance_tick(TickType_t dt);
 

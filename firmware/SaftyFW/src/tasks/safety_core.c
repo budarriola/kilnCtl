@@ -21,6 +21,7 @@
 // doc comment on that section, and reboot_announce.h's comment two lines up
 // for the precedent this follows.
 #include "safety_core.h"
+#include "kiln/read_order.h"
 #include "ct_blind_policy.h" // PN-02
 #include "trip_seq.h" // trip_seq_next(), F4 (link-free header; link_frame.h is off limits here)
 #include "hal_barrier.h" // HAL_DMB(): publish/acquire of the trip-event fields across cores, F5
@@ -831,6 +832,17 @@ static safety_guard_input_t safety_core_build_input(void)
     // is that it is derived FROM this same clock -- feeding a clock-derived
     // number back into its own stall detector would make a stalled clock
     // measure itself as healthy (dt_s would stall right alongside now_ms).
+    // Stamp first, clock second (docs/agent_rules/FIRMWARE_GOTCHAS.md): the link task and the sensor tasks stamp
+    // these records from the same clock, so a record read AFTER now_ms can be newer than now_ms; the unsigned age
+    // then wraps to about 49 days (context "stale", current "stale", reboot grace "expired" for good).
+    // Every record whose age is computed from now_ms below is therefore read here, before the clock.
+    context_snapshot_t ctx;
+    const bool ctx_published = link_task_get_context_snapshot(&ctx);
+    current_snapshot_t current;
+    current_task_get_snapshot(&current);
+    uint32_t announced_at_ms = 0;
+    const bool announced = reboot_announce_get(&announced_at_ms);
+    KILN_READ_ORDER_FENCE();
     uint32_t now_ms = to_ms_since_boot(get_absolute_time());
     bool clock_stalled =
         clock_health_observe(&s_clock_health, now_ms, SAFETY_CORE_DT_NOMINAL_S);
@@ -913,9 +925,8 @@ static safety_guard_input_t safety_core_build_input(void)
     // the grace window", and the safe answer to an unanswerable question
     // here is "not suppressed", exactly like a boot that was never announced
     // at all.
-    uint32_t announced_at_ms = 0;
     bool reboot_grace_active = false;
-    if (!clock_stalled && reboot_announce_get(&announced_at_ms)) {
+    if (!clock_stalled && announced) {
         // Unsigned subtraction is deliberately safe here even across a
         // pico/time wraparound: both operands come from the same
         // to_ms_since_boot() clock, so (now_ms - announced_at_ms) wraps
@@ -937,8 +948,7 @@ static safety_guard_input_t safety_core_build_input(void)
     // pushes into it" discipline as the thermo snapshot above. This was the
     // TODO (Phase 7) this function carried for every prior pass: context_
     // snapshot_t is now actually read, not just declared reachable.
-    context_snapshot_t ctx;
-    bool ctx_published = link_task_get_context_snapshot(&ctx);
+    // (ctx was read above, before the clock.)
 
     // "Stale context is no context" -- collapses never-received, stale, a
     // version mismatch (DEGRADED_NO_CONTEXT, SAFETY_MODEL.md section 6a:
@@ -1013,8 +1023,7 @@ static safety_guard_input_t safety_core_build_input(void)
     // regardless of context (SAFETY_MODEL.md section 2: "a quiet link with
     // current flowing" needs current sensing to work even with no ESP
     // context at all).
-    current_snapshot_t current;
-    current_task_get_snapshot(&current);
+    // (current was read above, before the clock.)
     // 2026-08-24: current_any_present() used to take i_present_a here and
     // recompute amps[n] > i_present_a itself (this file kept its own
     // SAFETY_CORE_I_PRESENT_A_DEFAULT copy of the substitution, removed
@@ -2153,8 +2162,10 @@ uint32_t safety_core_ms_since_last_enable_true_request(bool *out_ever_seen)
     if (!s_last_enable_true_request_seen) {
         return UINT32_MAX;
     }
+    const uint32_t stamp_ms = s_last_enable_true_request_ms; // stamp first, clock second
+    KILN_READ_ORDER_FENCE();
     uint32_t now_ms = to_ms_since_boot(get_absolute_time());
-    return now_ms - s_last_enable_true_request_ms; // wraparound-safe unsigned subtraction
+    return now_ms - stamp_ms;
 }
 
 bool safety_core_start(void)

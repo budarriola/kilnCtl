@@ -99,6 +99,22 @@ static void test_task_delay_hook(TickType_t ticks)
 }
 #define vTaskDelay(ticks) test_task_delay_hook(ticks)
 
+// Guard 9 clock/stamp order: when armed, the next clock read is followed by one tick in which the control
+// task runs and writes its liveness stamp. That is the interleaving "the watchdog was switched out right
+// after it read the clock". The value returned is the clock BEFORE that tick, as on the target.
+static void (*g_test_after_clock_read)(void) = NULL;
+static TickType_t test_tick_count_hook(void)
+{
+    const TickType_t t = xTaskGetTickCount();
+    if (g_test_after_clock_read) {
+        void (*const fn)(void) = g_test_after_clock_read;
+        g_test_after_clock_read = NULL;
+        fn();
+    }
+    return t;
+}
+#define xTaskGetTickCount() test_tick_count_hook()
+
 // profile_executor.c split 2026-09-01 ("files over 1500 lines should be
 // broken up where it makes sense") -- same convention as test_zones_http.c's
 // own #include block (see that file's header comment): every piece is
@@ -4264,6 +4280,46 @@ static void test_guard9_fires_while_another_task_holds_exec_lock(void)
     g_kiln_io_all_relays_off_calls = 0;
     TEST_CHECK(!guard9_prelock_check(NULL) && g_kiln_io_all_relays_off_calls == 0,
                "a fresh tick must not trip guard 9");
+}
+
+// Guard 9 clock/stamp order: the control task ticks (one tick later) between the watchdog's clock read and
+// its read of the stamp. The control task is perfectly alive, so nothing may be cut and no fault asserted.
+static void test_guard9_control_task_ticks_after_clock_read(void)
+{
+    g_test_stub_tick += 1u;
+    s_exec.last_tick_tick = g_test_stub_tick;
+}
+
+static void test_guard9_live_tick_between_clock_and_stamp(void)
+{
+    TEST_SECTION("guard 9 -- control task ticks between the watchdog's clock read and stamp read: no false trip");
+    reset_relay_claim_test_state();
+    s_exec.lock = xSemaphoreCreateMutex();
+    s_exec.io = (kiln_io_t *)0x1;
+    s_exec.safety = (SafetyLinkClass *)0x1;
+    s_guard9_bookkeeping_pending = false;
+    const TickType_t saved_tick = g_test_stub_tick;
+    g_test_stub_tick = saved_tick + pdMS_TO_TICKS(1000u);
+    s_exec.last_tick_tick = saved_tick; /* the last control tick was 1 s ago: normal */
+    g_kiln_io_all_relays_off_calls = 0;
+    g_set_fault_source_calls = 0;
+    g_test_after_clock_read = test_guard9_control_task_ticks_after_clock_read;
+
+    uint32_t since_ms = 0;
+    const bool stale = guard9_prelock_check(&since_ms);
+
+    TEST_CHECK(g_test_after_clock_read == NULL, "the forced interleaving really happened");
+    TEST_CHECK(!stale, "a control task that ticked one tick ago is not stale");
+    TEST_CHECK(since_ms <= WATCHDOG_TICK_DEAD_MS, "the age did not wrap");
+    TEST_CHECK(g_kiln_io_all_relays_off_calls == 0, "relays not cut");
+    TEST_CHECK(g_set_fault_source_calls == 0, "APP fault source not asserted");
+    TEST_CHECK(!s_guard9_bookkeeping_pending, "no pending verdict that would fault the run in the locked half");
+    printf("    age reported: %lu ms\n", (unsigned long)since_ms);
+    g_test_after_clock_read = NULL;
+    s_guard9_bookkeeping_pending = false;
+    s_guard9_pending_since_ms = 0;
+    g_test_stub_tick = saved_tick;
+    s_exec.last_tick_tick = saved_tick;
 }
 
 // K7 MED-1: relay_state_unknown must surface as a fault, not as OFF. The
@@ -27264,6 +27320,7 @@ void run_test_profile_executor_prestart(void)
     test_guard9_ors_without_clobbering_an_earlier_global_trip();
     test_guard9_fault_source_cleared_on_halt();
     test_guard9_fires_while_another_task_holds_exec_lock();
+    test_guard9_live_tick_between_clock_and_stamp();
     test_relay_state_unknown_is_a_fault();
     test_app_fault_source_is_owner_tracked();
     test_app_holder_races_low2();

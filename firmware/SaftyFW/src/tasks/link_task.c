@@ -47,6 +47,7 @@
 // otherwise avoiding. See safety_core.h's doc comment on that function for
 // the exact bit semantics.
 #include "tick_timing.h" // A3: SNAPSHOT_*_MAX_AGE_MS, status_amps_for_wire()
+#include "kiln/read_order.h"
 #include "link_task.h"
 
 #include <math.h>
@@ -872,6 +873,10 @@ static void link_task_send_status(void)
     // Guard audit 2026-10-14 A3: STATUS has no age field, so a thermo snapshot whose
     // publish got stuck (producer alive, snapshot frozen) must not read as live on the
     // wire: apply the same max age safety_core.c uses (tick_timing.h).
+    // Stamp first, clock second: the current snapshot is read before the clock too.
+    current_snapshot_t cur;
+    current_task_get_snapshot(&cur);
+    KILN_READ_ORDER_FENCE();
     uint32_t status_now_ms = to_ms_since_boot(get_absolute_time());
     if (th_present && !snapshot_is_fresh(status_now_ms, th.timestamp_ms, SNAPSHOT_THERMO_MAX_AGE_MS)) {
         th_present = false;
@@ -888,8 +893,6 @@ static void link_task_send_status(void)
     float cj_c = cj_valid ? th.cj_c : NAN;
     uint8_t fault_bits = th_present ? th.fault_bits : 0;
 
-    current_snapshot_t cur;
-    current_task_get_snapshot(&cur);
     // A3: stale/never-published amps go out as NaN, not as the last (or zeroed) value.
     float status_amps[3];
     status_amps_for_wire(true, status_now_ms, cur.timestamp_ms, cur.amps, status_amps);
@@ -3831,7 +3834,10 @@ bool link_task_link_up(void)
     if (!s_valid_frame_seen) {
         return false;
     }
-    TickType_t age_ticks = xTaskGetTickCount() - s_last_valid_frame_tick;
+    // Stamp first, clock second (link task stamps it, safety core reads it): the other order wraps the age.
+    const TickType_t stamp = s_last_valid_frame_tick;
+    KILN_READ_ORDER_FENCE();
+    TickType_t age_ticks = xTaskGetTickCount() - stamp;
     uint32_t age_ms = (uint32_t)age_ticks * portTICK_PERIOD_MS;
     return age_ms < LINK_UP_RECENCY_MS;
 }
@@ -3841,7 +3847,9 @@ uint32_t link_task_get_relay_on_continuous_ms(void)
     if (!s_relay_on_continuous) {
         return 0u;
     }
-    TickType_t elapsed_ticks = xTaskGetTickCount() - s_relay_on_since_tick;
+    const TickType_t since = s_relay_on_since_tick; // stamp first, clock second
+    KILN_READ_ORDER_FENCE();
+    TickType_t elapsed_ticks = xTaskGetTickCount() - since;
     return (uint32_t)elapsed_ticks * portTICK_PERIOD_MS;
 }
 

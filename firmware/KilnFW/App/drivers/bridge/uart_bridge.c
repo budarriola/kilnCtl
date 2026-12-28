@@ -309,6 +309,8 @@ typedef struct {
     SafetyLinkClass *link;     /* NULL if the safety link failed to start */
 } link_watchdog_ctx_t;
 
+static uint32_t link_watchdog_clock(void) { return (uint32_t)xTaskGetTickCount(); }
+
 static void link_watchdog_task(void *arg)
 {
     link_watchdog_ctx_t *ctx = (link_watchdog_ctx_t *)arg;
@@ -334,9 +336,8 @@ static void link_watchdog_task(void *arg)
          * wrap (~49 days at 1 kHz) without a special case. Extracted so a
          * host test can exercise the exact same comparison (TODO.md's
          * "traffic resets the timer" case) without pulling in FreeRTOS. */
-        const bool up = link_watchdog_decide_link_up((uint32_t)xTaskGetTickCount(),
-                                                       (uint32_t)s_link_last_activity, s_link_ever_seen,
-                                                       (uint32_t)timeout_ticks);
+        const bool up = link_watchdog_sample_link_up(&s_link_last_activity, s_link_ever_seen, link_watchdog_clock,
+                                                      (uint32_t)timeout_ticks);
 
         if (up) {
             if (!was_up) {

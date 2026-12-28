@@ -2999,7 +2999,9 @@ try {
             "/Fo:`"$lwObjDir\\`" /Fe:`"$exe30`" " +
             "`"$(Join-Path $testDir 'test_link_watchdog.c')`" " +
             "`"$(Join-Path $driversDir 'bridge/link_watchdog_decide.c')`" " +
-            "`"$(Join-Path $driversDir 'owners/relay_authority.c')`""
+            "`"$(Join-Path $driversDir 'owners/relay_authority.c')`" " +
+            "`"$(Join-Path $driversDir 'safety/safety_cfg_writer_guard.c')`" " +
+            "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`""
 
     Invoke-HostTestExe -Name "link_watchdog" -ExePath $exe30 -BuildCmd $cmd30
 

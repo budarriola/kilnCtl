@@ -62,15 +62,16 @@ static void test_ordinary_pin_not_denied(void)
     TEST_CHECK(!gpio_probe_pin_is_denied(99), "an ordinary, unlisted pin is not denied");
 }
 
-// SAFETY_TX_IO/SAFETY_RX_IO are deliberately NOT denied -- see this
-// header's own comment for why (the coordinated GPIO test needs to drive/
-// read exactly these two pins through the probe).
-static void test_safety_link_pins_not_denied(void)
+// Owner ruling 2026-12-28 (single-owner review item F): the safety-link data pins are denied too, and so are
+// the expander pins the relays sit behind (I2C, IRQ, RESET) and the safety fault pin the E-stop reaches the ESP by.
+static void test_safety_link_pins_denied(void)
 {
-    TEST_CHECK(!gpio_probe_pin_is_denied(CONFIG_KILNCTL_SAFETY_TX_IO),
-               "SAFETY_TX_IO stays reachable for the coordinated GPIO test");
-    TEST_CHECK(!gpio_probe_pin_is_denied(CONFIG_KILNCTL_SAFETY_RX_IO),
-               "SAFETY_RX_IO stays reachable for the coordinated GPIO test");
+    TEST_CHECK(gpio_probe_pin_is_denied(CONFIG_KILNCTL_SAFETY_TX_IO), "SAFETY_TX_IO is denied");
+    TEST_CHECK(gpio_probe_pin_is_denied(CONFIG_KILNCTL_SAFETY_RX_IO), "SAFETY_RX_IO is denied");
+    TEST_CHECK(gpio_probe_pin_is_denied(SAFETY_FAULT_IO), "SAFETY_FAULT_IO is denied");
+    TEST_CHECK(gpio_probe_pin_is_denied(SX1509_IRQ_IO) && gpio_probe_pin_is_denied(SX1509_RESET_IO) &&
+                   gpio_probe_pin_is_denied(I2C_MASTER_SDA_IO) && gpio_probe_pin_is_denied(I2C_MASTER_SCL_IO),
+               "the relay expander's pins are denied");
 }
 
 void run_test_gpio_probe(void)
@@ -79,5 +80,5 @@ void run_test_gpio_probe(void)
     test_thermo_fault_pins_are_denied();
     test_preexisting_denied_pins_still_denied();
     test_ordinary_pin_not_denied();
-    test_safety_link_pins_not_denied();
+    test_safety_link_pins_denied();
 }

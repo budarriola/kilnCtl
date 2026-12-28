@@ -897,6 +897,20 @@ static bool relay_cycles_reset_finish(unsigned relay, uint32_t old_count,
     return false;
 }
 
+/* Single-owner review 2026-12-28 (O): reset, reset_timeout and restore_all copy their snapshot and write it WITHOUT the
+ * lock the regular save holds from copy to completed write, so an older save copied earlier could be written after a
+ * newer reset (RAM says 0, the file says 500). They now hold persist_lock from snapshot to completed write too. A
+ * caller already ON the flash worker only tries (0 wait): a save holding persist_lock waits for that very worker, so
+ * blocking here would deadlock; a busy answer is returned instead. Lock order persist_lock -> s_rc.lock, as before. */
+#define RELAY_CYCLES_FLUSH_LOCK_WAIT_MS 3000
+/* A restore refused half way leaves the rest of the backup unwritten, so it waits much longer for a save to finish. */
+#define RELAY_CYCLES_RESTORE_LOCK_WAIT_MS 30000
+static bool persist_lock_take(uint32_t wait_ms)
+{
+    const TickType_t wait = uart_bridge_ext_is_on_flash_worker() ? 0 : pdMS_TO_TICKS(wait_ms);
+    return xSemaphoreTake(s_rc.persist_lock, wait) == pdTRUE;
+}
+
 bool relay_cycles_reset(unsigned relay)
 {
     if (relay >= RELAY_CYCLES_COUNT || !ensure_lock()) {
@@ -921,9 +935,14 @@ bool relay_cycles_reset(unsigned relay)
      * write itself failed" case -- a concurrent add() has already left
      * dirty=true on its own and this must not paper over that by
      * unconditionally forcing it back to whatever it was pre-snapshot. */
+    if (!persist_lock_take(RELAY_CYCLES_FLUSH_LOCK_WAIT_MS)) {
+        ESP_LOGW(TAG, "relay_cycles_reset(%u): a save is in progress -- not reset, try again", relay);
+        return false;
+    }
     reset_persist_job_arg_t snap;
     uint32_t old_count = 0;
     if (!relay_cycles_reset_snapshot(relay, &snap, &old_count)) {
+        xSemaphoreGive(s_rc.persist_lock);
         return false; /* out of range -- nothing snapshotted, so nothing to persist */
     }
 
@@ -944,7 +963,9 @@ bool relay_cycles_reset(unsigned relay)
         submit_err = uart_bridge_ext_run_on_flash_worker(reset_persist_job, &ctx);
     }
 
-    return relay_cycles_reset_finish(relay, old_count, &snap, &ctx, submit_err, NULL);
+    const bool done = relay_cycles_reset_finish(relay, old_count, &snap, &ctx, submit_err, NULL);
+    xSemaphoreGive(s_rc.persist_lock);
+    return done;
 }
 
 /* Bounded-wait sibling of relay_cycles_reset() above -- for the LCD Relay
@@ -974,19 +995,30 @@ bool relay_cycles_reset_timeout(unsigned relay, uint32_t timeout_ms, bool *out_t
         return false;
     }
 
+    if (!persist_lock_take(timeout_ms)) {
+        if (out_timed_out) {
+            *out_timed_out = true;
+        }
+        return false;
+    }
     reset_persist_job_arg_t snap;
     uint32_t old_count = 0;
     if (!relay_cycles_reset_snapshot(relay, &snap, &old_count)) {
+        xSemaphoreGive(s_rc.persist_lock);
         return false; /* out of range -- nothing snapshotted, so nothing to persist */
     }
 
     reset_persist_job_ctx_t ctx = { .snap = &snap, .err = ESP_FAIL };
+    bool done;
     if (uart_bridge_ext_is_on_flash_worker()) {
         reset_persist_job(&ctx);
-        return relay_cycles_reset_finish(relay, old_count, &snap, &ctx, ESP_OK, out_timed_out);
+        done = relay_cycles_reset_finish(relay, old_count, &snap, &ctx, ESP_OK, out_timed_out);
+    } else {
+        esp_err_t submit_err = uart_bridge_ext_run_on_flash_worker_timeout(reset_persist_job, &ctx, timeout_ms);
+        done = relay_cycles_reset_finish(relay, old_count, &snap, &ctx, submit_err, out_timed_out);
     }
-    esp_err_t submit_err = uart_bridge_ext_run_on_flash_worker_timeout(reset_persist_job, &ctx, timeout_ms);
-    return relay_cycles_reset_finish(relay, old_count, &snap, &ctx, submit_err, out_timed_out);
+    xSemaphoreGive(s_rc.persist_lock);
+    return done;
 }
 
 /* Backup/restore support (2026-09-07 backup-gate pass): full_board_backup.py
@@ -1016,6 +1048,10 @@ bool relay_cycles_restore_all(const uint32_t counts[RELAY_CYCLES_COUNT], uint8_t
         }
     }
 
+    if (!persist_lock_take(RELAY_CYCLES_RESTORE_LOCK_WAIT_MS)) {
+        ESP_LOGW(TAG, "relay_cycles_restore_all: a save is in progress -- nothing restored, try again");
+        return false;
+    }
     reset_persist_job_arg_t snap;
     relay_cycles_restore_result_t local_result;
     xSemaphoreTake(s_rc.lock, portMAX_DELAY);
@@ -1077,9 +1113,11 @@ bool relay_cycles_restore_all(const uint32_t counts[RELAY_CYCLES_COUNT], uint8_t
         xSemaphoreGive(s_rc.lock);
         ESP_LOGW(TAG, "relay_cycles_restore_all: persist failed (%s) -- counts restored in RAM only",
                  esp_err_to_name(err));
+        xSemaphoreGive(s_rc.persist_lock);
         return false;
     }
 
+    xSemaphoreGive(s_rc.persist_lock);
     ESP_LOGI(TAG, "relay_cycles_restore_all: counts restored from backup and persisted");
     return true;
 }
@@ -1146,11 +1184,9 @@ bool relay_cycles_restore_all(const uint32_t counts[RELAY_CYCLES_COUNT], uint8_t
  * reason, same as before; only how long a caller is willing to wait for it
  * changed. Lock order is still persist_lock -> s_rc.lock, never the
  * reverse -- unchanged from 1a04994. */
-#define RELAY_CYCLES_FLUSH_LOCK_WAIT_MS 3000
-
-static hal_status_t persist_snapshot_now(TickType_t persist_lock_wait_ticks)
+static hal_status_t persist_snapshot_now(uint32_t persist_lock_wait_ms)
 {
-    if (xSemaphoreTake(s_rc.persist_lock, persist_lock_wait_ticks) != pdTRUE) {
+    if (!persist_lock_take(persist_lock_wait_ms)) {
         /* Someone else (the other of maybe_persist()/flush()) is already
          * mid-persist. Nothing to undo -- this call never touched `dirty`
          * or took a snapshot, so whatever made a persist "due" is still
@@ -1243,7 +1279,7 @@ esp_err_t relay_cycles_flush(void)
      * hang indefinitely behind the executor tick's periodic persist. On
      * timeout the counts are left dirty in RAM (not lost) and this reports
      * failure rather than pretending the flush happened. */
-    hal_status_t err = dirty ? persist_snapshot_now(pdMS_TO_TICKS(RELAY_CYCLES_FLUSH_LOCK_WAIT_MS)) : HAL_OK;
+    hal_status_t err = dirty ? persist_snapshot_now(RELAY_CYCLES_FLUSH_LOCK_WAIT_MS) : HAL_OK;
     if (err == HAL_BUSY) {
         ESP_LOGW(TAG, "flush timed out waiting %d ms for an in-progress persist -- counts remain "
                       "dirty in RAM, will retry on the next persist", RELAY_CYCLES_FLUSH_LOCK_WAIT_MS);

@@ -112,6 +112,13 @@ void ui_lcd_keypad_show(const char *prompt, ui_lcd_keypad_done_cb_t on_done, voi
 }
 bool ui_lcd_keypad_is_open(void) { return g_keypad_open; }
 void ui_lcd_keypad_force_close(void) { g_keypad_open = false; g_keypad_close_calls++; }
+static int g_keypad_poll_calls;
+static void (*g_keypad_poll_hook)(void); /* one-shot: the PIN worker's result is ready at this tick */
+void ui_lcd_keypad_poll_pin_result(void)
+{
+    g_keypad_poll_calls++;
+    if (g_keypad_poll_hook) { void (*h)(void) = g_keypad_poll_hook; g_keypad_poll_hook = NULL; h(); }
+}
 bool ui_confirm_is_open(void) { return g_confirm_open; }
 void ui_confirm_close_open(void) { g_confirm_open = false; g_confirm_close_calls++; }
 void ui_confirm_show(const ui_confirm_params_t *p) { (void)p; }
@@ -362,6 +369,32 @@ static void test_policy_disabled_and_reenabled(void)
     TEST_CHECK(g_relock_calls == 1, "and only once");
 }
 
+static void deliver_user_pin(void) { g_keypad_open = false; g_keypad_done(true, LCD_PIN_ROLE_USER, NULL); }
+
+static void test_pin_result_is_picked_up_by_the_tick(void)
+{
+    TEST_SECTION("PIN result: the lock timer polls for it on every tick, before the lock decision");
+    fresh(true, 60);
+    ui_lcd_lock_run_gated("PIN", LCD_PIN_ROLE_USER, action, NULL);
+    g_keypad_poll_hook = deliver_user_pin;
+    tick_at(500000); /* long after the inactivity time: the grant must count as fresh activity */
+    TEST_CHECK(g_keypad_poll_hook == NULL, "the tick polls for the result");
+    TEST_CHECK(g_action_calls == 1 && !lcd_lock_is_locked(&s_lock) && g_relock_calls == 0,
+               "the granted session and its action survive the tick that delivers them");
+
+    fresh(false, 60);
+    g_keypad_poll_calls = 0;
+    tick_at(2000);
+    TEST_CHECK(g_keypad_poll_calls == 1, "polled with auth off too, else the keypad would stay on 'Checking PIN...'");
+
+    fresh(true, 60);
+    ui_lcd_lock_run_gated("PIN", LCD_PIN_ROLE_USER, action, NULL);
+    g_keypad_poll_hook = deliver_user_pin;
+    ui_lcd_lock_force_lock();
+    tick_at(2000);
+    TEST_CHECK(lcd_lock_is_locked(&s_lock) && g_relock_calls == 1, "a forced lock in the same tick wins over the PIN result");
+}
+
 int main(void)
 {
     test_init_and_has_role();
@@ -371,6 +404,7 @@ int main(void)
     test_never_timeout();
     test_force_lock_hand_off();
     test_policy_disabled_and_reenabled();
+    test_pin_result_is_picked_up_by_the_tick();
     printf("ui_lcd_lock: %d checks, %d failures\n", g_test_count, g_test_failures);
     return g_test_failures ? 1 : 0;
 }

@@ -57,6 +57,7 @@
 // portion re-programs bits that are already 0 with the same value, and the
 // still-erased portion goes from 1 to 0 for the first time, exactly once.
 #include "update_task.h"
+#include "kiln/read_order.h"
 
 #include <math.h>
 #include <string.h>
@@ -1587,6 +1588,10 @@ static void update_task_confirm_tick(void)
     bool th_present = thermo_task_get_snapshot(&th);
     config_store_record_t cfg_rec;
     (void)config_store_get_full_record(&cfg_rec); // failed read yields the default record (tc installed 0 => no gate)
+    // Stamp first, clock second: the current snapshot is stamped by the ADC task, so it is read before now_ms.
+    current_snapshot_t cur;
+    current_task_get_snapshot(&cur);
+    KILN_READ_ORDER_FENCE();
     uint32_t now_ms = to_ms_since_boot(get_absolute_time());
     // MED-1: no validity flag here -- BEGIN no longer checks J7, so an image with J7 open must still confirm.
     c.thermocouple_plausible = update_confirm_thermo_ok(cfg_rec.safety_tc_installed != 0u, th_present,
@@ -1594,8 +1599,6 @@ static void update_task_confirm_tick(void)
                                                          th_present && th.spi_failed, th_present && th.cj_valid, now_ms,
                                                          UPDATE_TASK_THERMO_FRESH_MS);
 
-    current_snapshot_t cur;
-    current_task_get_snapshot(&cur);
     c.adc_sampling_ok =
         (cur.timestamp_ms != 0u) && ((now_ms - cur.timestamp_ms) < UPDATE_TASK_ADC_FRESH_MS);
 

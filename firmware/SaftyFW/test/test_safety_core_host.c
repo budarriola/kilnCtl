@@ -35,6 +35,7 @@
 #include "config_store.h"
 #include "safety_guards.h"
 #include "snapshots.h"
+#include "reboot_announce.h"
 #include "commissioning_gate.h"
 #include "link_frame.h"
 #include "log_task.h"
@@ -145,10 +146,28 @@ static void world_reset_keep_clock(void)
 
 // ----------------------------------------------------------- pico/time fake
 
+// Forced interleaving "the link / ADC task publishes right after the safety core read the clock": the record is
+// stamped one ms NEWER than the clock value this call returns. Production reads such records before the clock.
+static bool g_publish_after_clock_read = false;
+static bool g_publish_current_after_clock_read = false; // the current record alone (ctx stays published normally)
+static void (*g_after_clock_read_hook)(void) = NULL; // one-shot: runs right after the clock value was taken
+
 absolute_time_t get_absolute_time(void)
 {
     absolute_time_t t;
     t.us = (uint64_t)W.now_ms * 1000u;
+    if (g_publish_after_clock_read) {
+        W.ctx.timestamp_ms = W.now_ms + 1u;
+        W.current.timestamp_ms = W.now_ms + 1u;
+    }
+    if (g_publish_current_after_clock_read) {
+        W.current.timestamp_ms = W.now_ms + 1u;
+    }
+    if (g_after_clock_read_hook) {
+        void (*const fn)(void) = g_after_clock_read_hook;
+        g_after_clock_read_hook = NULL;
+        fn();
+    }
     return t;
 }
 uint32_t to_ms_since_boot(absolute_time_t t) { return (uint32_t)(t.us / 1000u); }
@@ -1037,6 +1056,98 @@ static void test_s3_load_stuck_on(void)
     expect_trip(SAFETY_TRIP_LOAD_STUCK_ON, "S3", 0);
 }
 
+// Clock/stamp order: the ESP context and the CT snapshot are stamped by other tasks one ms after the safety
+// core read the clock, every tick. The age must stay small (stamp read first), so S2 still fires.
+static void test_stamp_newer_than_clock_is_not_stale(void)
+{
+    TEST_SECTION("clock order: a context stamped right after the clock read is not stale (S2 still trips)");
+    world_reset_keep_clock();
+    W.cfg.tc_placement_mode = CONFIG_STORE_TC_PLACEMENT_CHAMBER_AGREED;
+    core_start();
+    arm_context(500.0f, 500.0f);
+    W.ctx.relay_recent_mask = 0x01;
+    steps(3);
+    W.ctx_publish = false; // the clock hook below is the publisher now
+    g_publish_after_clock_read = true;
+    W.thermo.tc_c = 700.0f;
+    W.relay_energized = true;
+    int n = steps_until_trip(1500);
+    g_publish_after_clock_read = false;
+    TEST_CHECK(n > 0, "S2 trips: a context stamped 1 ms after the clock read still counts as fresh");
+    expect_trip(SAFETY_TRIP_OVER_SETPOINT, "clock order S2", 0);
+}
+
+static void enable_request_lands_after_clock_read(void)
+{
+    W.now_ms += 5u; // the request is stamped from the clock a moment later than the value the reader holds
+    (void)safety_core_request_enable(true);
+}
+
+// Clock order: an enable request lands between the reader's clock read and its stamp read. The "ms since the last
+// enable" answer gates a thermocouple type change (a recent enable refuses it); a wrapped age (~49 days) would
+// read as "long ago" and let the change through.
+static void test_enable_age_when_request_lands_after_clock_read(void)
+{
+    TEST_SECTION("clock order: ms since the last enable request does not wrap when the request lands after the clock read");
+    world_reset_keep_clock();
+    core_start();
+    steps(3);
+    W.commissioned = true;
+    TEST_CHECK(safety_core_request_enable(true), "first enable request accepted");
+    steps(10);
+    bool seen = false;
+    g_after_clock_read_hook = enable_request_lands_after_clock_read;
+    const uint32_t ms = safety_core_ms_since_last_enable_true_request(&seen);
+    TEST_CHECK(g_after_clock_read_hook == NULL, "the forced interleaving really happened");
+    TEST_CHECK(seen && ms < 60000u, "age is small, not wrapped");
+}
+
+static void announce_lands_after_clock_read(void)
+{
+    reboot_announce_mark(W.now_ms + 1u);
+}
+
+// Clock order, current record alone: a "no current" reading stamped right after the clock read must count as
+// fresh. A wrapped age reads as stale, and stale CT on a commissioned board is blind (treated as present).
+static void test_current_stamped_after_clock_read_is_fresh(void)
+{
+    TEST_SECTION("clock order: a current reading stamped right after the clock read is not stale (no S3 trip)");
+    world_reset_keep_clock();
+    W.cfg.fields_set |= CONFIG_STORE_SET_CT_INSTALLED | CONFIG_STORE_SET_CT_CHANNEL_MAP;
+    W.cfg.ct_installed = 1;
+    W.cfg.k_ct_v_per_a[0] = W.cfg.k_ct_v_per_a[1] = W.cfg.k_ct_v_per_a[2] = 0.1f;
+    core_start();
+    arm_context(0.0f, 25.0f);
+    W.ctx.relay_recent_mask = 0;
+    W.ctx.relay_now_mask = 0;
+    steps(3);
+    W.relay_energized = true;
+    W.current.present[0] = false;
+    W.current_publish = false; // the clock hook is the publisher
+    g_publish_current_after_clock_read = true;
+    steps(3000);
+    g_publish_current_after_clock_read = false;
+    TEST_CHECK(!is_tripped(), "current record stamped 1 ms after the clock read counts as fresh (no trip)");
+}
+
+// Clock order, reboot announce alone: an announce landing right after the clock read must open the grace window.
+// A wrapped age expires it for good and the link-dead guard fires at 10 s instead of waiting out the 20 s window.
+static void test_announce_stamped_after_clock_read_opens_grace(void)
+{
+    TEST_SECTION("clock order: a reboot announce stamped right after the clock read still opens the grace window");
+    world_reset_keep_clock();
+    reboot_announce_reset_for_test();
+    core_start();
+    steps(3);
+    W.current.present[0] = true;
+    W.current.amps[0] = 8.0f;
+    W.link_up = false;
+    g_after_clock_read_hook = announce_lands_after_clock_read;
+    int n = steps_until_trip(150); // 15 s: past the 10 s soft limit, inside the 20 s grace window
+    TEST_CHECK(g_after_clock_read_hook == NULL, "the forced interleaving really happened");
+    TEST_CHECK(n < 0, "link-dead trip is held back by the grace window (age not wrapped)");
+}
+
 static void test_pn02_stale_ct_fails_safe(void)
 {
     TEST_SECTION("PN-02: CT data stale on a commissioned board is blind -> treated as present (S3 trips), not 'no current'");
@@ -1548,6 +1659,10 @@ int main(void)
     test_s6b_link_dead();
     test_s12_enclosure();
     test_s2_over_setpoint();
+    test_stamp_newer_than_clock_is_not_stale();
+    test_enable_age_when_request_lands_after_clock_read();
+    test_current_stamped_after_clock_read_is_fresh();
+    test_announce_stamped_after_clock_read_opens_grace();
     test_s3_load_stuck_on();
     test_pn02_stale_ct_fails_safe();
     test_s3_no_false_trip_when_commanded();

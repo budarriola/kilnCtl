@@ -255,8 +255,10 @@ static uint32_t g_rc_restore_counts[RELAY_CYCLES_COUNT];
 static uint8_t g_rc_restore_mask;
 static int g_rc_restore_calls;
 static relay_cycles_restore_result_t g_rc_restore_result;
-void relay_cycles_budget(uint8_t r, relay_cycles_budget_t *out) { (void)r; memset(out, 0, sizeof(*out)); }
-bool relay_cycles_reset(unsigned r) { g_rc_reset_calls++; g_rc_reset_arg = r; return g_rc_reset_ok; }
+static uint32_t g_rc_live_cycles; /* what relay_cycles_budget() reports as the live count */
+static bool g_rc_reset_busy;      /* reset refused before it changed anything (a save held the save lock) */
+void relay_cycles_budget(uint8_t r, relay_cycles_budget_t *out) { (void)r; memset(out, 0, sizeof(*out)); out->cycles = g_rc_live_cycles; }
+bool relay_cycles_reset(unsigned r) { g_rc_reset_calls++; g_rc_reset_arg = r; if (g_rc_reset_busy) return false; g_rc_live_cycles = 0; return g_rc_reset_ok; }
 bool relay_cycles_restore_all(const uint32_t counts[RELAY_CYCLES_COUNT], uint8_t mask, relay_cycles_restore_result_t *res)
 {
     g_rc_restore_calls++;
@@ -858,6 +860,23 @@ static void test_relay_cycles(void)
     g_rc_reset_ok = false;
     relay_cycles_reset_post_handler(&s_req);
     TEST_CHECK(s_status >= 500 && !body_has("\"ok\":true"), "relay_cycles reset: persist failure is not success");
+
+    world_reset();
+    set_body("relay=2");
+    g_rc_live_cycles = 500;
+    g_rc_reset_ok = false;
+    relay_cycles_reset_post_handler(&s_req);
+    TEST_CHECK(s_status == 500 && body_has("RAM only"), "relay_cycles reset: zeroed but not saved says so");
+
+    world_reset();
+    set_body("relay=2");
+    g_rc_live_cycles = 500;
+    g_rc_reset_busy = true;
+    relay_cycles_reset_post_handler(&s_req);
+    TEST_CHECK(s_status == 503 && body_has("not reset") && !body_has("RAM only"),
+               "relay_cycles reset: refused because a save is running says the count was not reset");
+    g_rc_reset_busy = false;
+    g_rc_live_cycles = 0;
 
     world_reset();
     s_req.content_len = 0;

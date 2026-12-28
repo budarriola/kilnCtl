@@ -29,8 +29,8 @@ esp_err_t uart_bridge_start_gpio_probe_task(uart_protocol_t *proto)
 
 #include "gpio_probe_denylist.h"
 #include "hal_gpio.h"
-#include "profile_executor_state.h"
-#include "profile_executor.h"
+#include "gpio_probe_gate.h"
+#include "kiln_io_owner.h"
 #include "settings.h"
 #include "stack_margin.h"
 #include "uart_task_ids.h"
@@ -41,7 +41,7 @@ esp_err_t uart_bridge_start_gpio_probe_task(uart_protocol_t *proto)
 
 /* Deny-list itself -- see gpio_probe_denylist.h's own header comment for
  * the full rationale (what's on it, why SAFETY_TX_IO/SAFETY_RX_IO are
- * deliberately NOT on it) and why it lives in its own header rather than
+ * on it) and why it lives in its own header rather than
  * inline here (host-testability: this translation unit, once
  * CONFIG_KILNCTL_ENABLE_GPIO_PROBE pulls in both profile_executor.h and
  * gpio_probe.h's real espInterfaces/uart_protocol.h, cannot itself be
@@ -52,19 +52,17 @@ static bool gpio_probe_is_denied(int gpio_num)
     return gpio_probe_pin_is_denied(gpio_num);
 }
 
-/* Refused whenever a profile could be actively driving relays: this probe
- * must never become a second, ungoverned way to influence a firing. RUNNING
- * and PAUSED both count -- a paused run resumes on its own timeline and the
- * probe should not be poking pins in the meantime either. */
-static bool gpio_probe_run_blocked(void)
+/* Refused whenever anything may heat (owner ruling 2026-12-28): a firing (RUNNING or PAUSED), an autotune, a
+ * current sweep or guided CT calibration, or any relay that is on or whose state cannot be read. The question is
+ * answered by the one system mode gate (SYS_ACTION_GPIO_PROBE) through gpio_probe_gate.h; this probe must never
+ * become a second, ungoverned way to influence heat. */
+static bool gpio_probe_run_blocked(char *reason, size_t reason_cap)
 {
-    /* gpio_probe_task's own stack is 6144 B -- a 1752-byte profile_exec_
-     * status_t local here is ~22.5% of the whole budget for a value only
-     * ever reduced to a RUNNING/PAUSED bool. Use profile_executor_get_
-     * active_id(), the narrow accessor profile_executor.h recommends for
-     * exactly this, instead of profile_executor_get_status(). */
-    uint8_t active_id = 0;
-    return profile_executor_get_active_id(&active_id);
+    kiln_io_state_t io_state = { 0 };
+    const bool relays_energized = kiln_io_owner_command_read(&io_state) != ESP_OK ||
+                                  (io_state.flags & KILN_IO_FLAG_RELAY_UNKNOWN) != 0u ||
+                                  (io_state.relay_shadow & 0x0Fu) != 0u;
+    return gpio_probe_refused(relays_energized, reason, reason_cap);
 }
 
 typedef struct {
@@ -186,8 +184,9 @@ static void gpio_probe_task(void *arg)
                 if (gpio_probe_is_denied(gpio_num)) {
                     gp_reply_fail(ctx->proto, &msg, subcmd, "pin is on the deny-list"); break;
                 }
-                if (gpio_probe_run_blocked()) {
-                    gp_reply_fail(ctx->proto, &msg, subcmd, "refused: a profile is running or paused");
+                char why[SYSTEM_MODE_GATE_REASON_MAX] = "";
+                if (gpio_probe_run_blocked(why, sizeof(why))) {
+                    gp_reply_fail(ctx->proto, &msg, subcmd, why);
                     break;
                 }
                 /* Runtime-pin escape hatch -- see hal_gpio.h's contract note:
@@ -214,8 +213,9 @@ static void gpio_probe_task(void *arg)
                 if (gpio_probe_is_denied(gpio_num)) {
                     gp_reply_fail(ctx->proto, &msg, subcmd, "pin is on the deny-list"); break;
                 }
-                if (gpio_probe_run_blocked()) {
-                    gp_reply_fail(ctx->proto, &msg, subcmd, "refused: a profile is running or paused");
+                char why[SYSTEM_MODE_GATE_REASON_MAX] = "";
+                if (gpio_probe_run_blocked(why, sizeof(why))) {
+                    gp_reply_fail(ctx->proto, &msg, subcmd, why);
                     break;
                 }
                 tracked_pin_t *t = gpio_probe_track_find(ctx, gpio_num);
@@ -276,9 +276,9 @@ esp_err_t uart_bridge_start_gpio_probe_task(uart_protocol_t *proto)
     }
 
     ESP_LOGW(TAG, "GPIO probe ENABLED -- raw pin control is reachable over the PC link. "
-                  "Deny-list covers SPI/I2C/SX1509/display/PC-link/safety-link pins; refused "
-                  "while any profile is running or paused. Do not build this into anything "
-                  "going near a real heater.");
+                  "Deny-list covers SPI/I2C/SX1509 (relays)/display/PC-link/safety-link (data and fault) pins; "
+                  "refused while a firing, autotune, sweep or any relay may heat. Do not build this into "
+                  "anything going near a real heater.");
 
     static gpio_probe_ctx_t ctx;
     memset(&ctx, 0, sizeof(ctx));

@@ -1,4 +1,5 @@
 #include "zones_thermo_mask.h"
+#include "kiln/read_order.h"
 #include "esp_attr.h" /* EXT_RAM_BSS_ATTR (RAM-04, 2026-10-16: task-only data, no ISR/DMA/cache-off access) */
 #include "profile_executor.h"
 #include "profile_executor_internal.h"
@@ -3505,14 +3506,19 @@ static volatile uint32_t s_guard9_pending_since_ms = 0;
 
 /* Guard 9, lock-free half (audit 2026-10-09 item 1). Reads the control task's
  * liveness tick without s_exec.lock (single 32-bit writer, volatile field;
- * nothing else is derived from it so no ordering is needed). On stale it
+ * it must be read before the clock, see below). On stale it
  * asserts SAFETY_FAULT_SRC_APP on the safety link (own lock) and then forces
  * relays off through kiln_io (direct SX1509 write), all without
  * s_exec.lock. Returns true when stale; *since_ms_out gets the age. */
 static bool guard9_prelock_check(uint32_t *since_ms_out)
 {
-    TickType_t now = xTaskGetTickCount();
-    uint32_t since_ms = ticks_to_ms(now - s_exec.last_tick_tick);
+    /* Stamp first, clock second. The other way round, a control tick that lands between the two reads makes
+     * the stamp newer than the clock, the unsigned age wraps to about 49 days and a healthy firing is faulted. */
+    const TickType_t last = s_exec.last_tick_tick;
+    /* The fence keeps the order for the compiler and for the other core. */
+    KILN_READ_ORDER_FENCE();
+    const TickType_t now = xTaskGetTickCount();
+    uint32_t since_ms = ticks_to_ms(now - last);
     if (since_ms_out) *since_ms_out = since_ms;
     if (since_ms <= WATCHDOG_TICK_DEAD_MS) {
         return false;

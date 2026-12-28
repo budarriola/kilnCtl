@@ -999,9 +999,17 @@ static esp_err_t relay_cycles_reset_post_handler(httpd_req_t *req)
      * bytes; sized with headroom rather than to the exact byte. */
     char json[256];
     int n;
+    relay_cycles_budget_t after;
+    relay_cycles_budget((uint8_t)relay, &after);
     if (ok) {
         n = snprintf(json, sizeof(json), "{\"ok\":true,\"relay\":%ld,\"cycles\":0}", relay);
         httpd_resp_set_status(req, "200 OK");
+    } else if (before.cycles != 0u && after.cycles >= before.cycles) {
+        /* Refused before anything was copied: a regular save held the save lock. The count is unchanged. */
+        n = snprintf(json, sizeof(json),
+            "{\"ok\":false,\"error\":\"not reset -- the counts are being saved right now, try again\",\"relay\":%ld}",
+            relay);
+        httpd_resp_set_status(req, "503 Service Unavailable");
     } else {
         /* relay_cycles_reset() only fails on a persist error (the flash
          * worker was unreachable, or the write itself failed) -- the index

@@ -37,16 +37,33 @@ static TickType_t g_tick_ms;
 static int g_enable_true, g_enable_false;
 static int g_sends, g_logs, g_cfg_writes, g_reboots, g_clear_trip_requests;
 
+static void (*g_after_clock_read)(void); // one-shot forced interleaving, runs after the value was taken
 absolute_time_t get_absolute_time(void)
 {
     absolute_time_t t;
     t.us = (uint64_t)g_tick_ms * 1000u;
+    if (g_after_clock_read) {
+        void (*const fn)(void) = g_after_clock_read;
+        g_after_clock_read = NULL;
+        fn();
+    }
     return t;
 }
 uint32_t to_ms_since_boot(absolute_time_t t) { return (uint32_t)(t.us / 1000u); }
 uint32_t time_us_32(void) { return (uint32_t)((uint64_t)g_tick_ms * 1000u); }
 uint32_t get_rand_32(void) { return 0x5Au; }
-TickType_t xTaskGetTickCount(void) { return g_tick_ms; }
+// Forced interleaving: runs once right after the clock value was taken; the caller still gets the old value.
+static void (*g_after_tick_read)(void);
+TickType_t xTaskGetTickCount(void)
+{
+    const TickType_t t = g_tick_ms;
+    if (g_after_tick_read) {
+        void (*const fn)(void) = g_after_tick_read;
+        g_after_tick_read = NULL;
+        fn();
+    }
+    return t;
+}
 void vTaskDelay(TickType_t t) { g_tick_ms += t; }
 BaseType_t xTaskCreate(TaskFunction_t fn, const char *name, uint32_t stack_words, void *arg,
                         UBaseType_t priority, TaskHandle_t *out)
@@ -169,7 +186,8 @@ bool current_task_ct_auto_zero_begin(uint8_t ch) { (void)ch; g_az_begin_calls++;
 void current_task_ct_auto_zero_cancel(void) { g_az_cancel_calls++; }
 void current_task_ct_auto_zero_poll(current_task_auto_zero_status_t *o) { memset(o, 0, sizeof(*o)); }
 void current_task_get_power(current_sense_power_t *o) { memset(o, 0, sizeof(*o)); }
-void current_task_get_snapshot(current_snapshot_t *o) { memset(o, 0, sizeof(*o)); }
+static current_snapshot_t g_cur_snap; // zeroed unless a scenario sets it
+void current_task_get_snapshot(current_snapshot_t *o) { *o = g_cur_snap; }
 static int g_reload_cal;
 void current_task_reload_cal(void) { g_reload_cal++; }
 static int g_reload_ct;
@@ -1560,6 +1578,66 @@ static void scenario_reverify_wiring(void)
     commit_reset();
 }
 
+static void frame_and_relay_stamps_move_one_tick_on(void)
+{
+    g_tick_ms += 1;
+    s_last_valid_frame_tick = g_tick_ms;
+    s_relay_on_since_tick = g_tick_ms;
+}
+
+// Clock/stamp order: the link task stamps a frame / the relay-on start one tick after the reader took the clock.
+// The age must stay small: a wrapped age reads the link as DOWN (guards go to link-dead handling) and the relays as
+// "on for 49 days" (S4 warning).
+static void scenario_clock_order(void)
+{
+    g_tick_ms = 5000;
+    s_valid_frame_seen = true;
+    s_last_valid_frame_tick = 4900;
+    g_after_tick_read = frame_and_relay_stamps_move_one_tick_on;
+    CHECK(link_task_link_up(), "a frame stamped right after the clock read keeps the link up");
+    CHECK(g_after_tick_read == NULL, "link_up: the forced interleaving happened");
+
+    g_tick_ms = 5000;
+    s_relay_on_continuous = true;
+    s_relay_on_since_tick = 4000;
+    g_after_tick_read = frame_and_relay_stamps_move_one_tick_on;
+    const uint32_t ms = link_task_get_relay_on_continuous_ms();
+    CHECK(g_after_tick_read == NULL && ms >= 900u && ms <= 1100u, "relay-on age stays about 1000 ms (no wrap to 49 days)");
+    s_relay_on_continuous = false;
+    s_valid_frame_seen = false;
+}
+
+static void current_stamped_one_tick_on(void)
+{
+    g_tick_ms += 1;
+    g_cur_snap.timestamp_ms = g_tick_ms;
+}
+
+// Clock order, status frame: the ADC task stamps the current reading one tick after the sender took the clock.
+// The wire amps must stay live (7 A), not turn NaN through a wrapped age.
+static void scenario_status_current_clock_order(void)
+{
+    reset_link_state();
+    memset(&g_cur_snap, 0, sizeof(g_cur_snap));
+    g_cur_snap.amps[0] = 7.0f;
+    g_tick_ms = 5000;
+    g_cur_snap.timestamp_ms = 4900;
+    g_after_clock_read = current_stamped_one_tick_on;
+    g_last_tx_len = 0;
+    link_task_send_status();
+    CHECK(g_after_clock_read == NULL, "status: the forced interleaving happened");
+    uint8_t raw[KILNLINK_FRAME_RAW_MAX];
+    kilnlink_frame_status_t st;
+    size_t rl = kilnlink_unstuff(g_last_tx, g_last_tx_len, raw, sizeof(raw), &st);
+    kilnlink_frame_t f;
+    memset(&f, 0, sizeof(f));
+    CHECK(rl != 0 && kilnlink_frame_decode(raw, rl, &f) == KILNLINK_FRAME_OK, "status frame decodes");
+    float a1 = 0.0f;
+    memcpy(&a1, &f.payload[KILNLINK_FRAME_A_OFF_AMPS1], sizeof(a1));
+    CHECK(a1 > 6.9f && a1 < 7.1f, "status: a current stamped right after the clock read still goes out as live amps");
+    memset(&g_cur_snap, 0, sizeof(g_cur_snap));
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -1593,6 +1671,8 @@ int main(void)
     CHECK(!g_wex_ret, "set_ct_cal scenario leaves the accepting config-write fake reset (LOW-5)");
     scenario_ceiling_and_clock();
     scenario_reboot_rollback();
+    scenario_clock_order();
+    scenario_status_current_clock_order();
     printf("-> fuzz\n");
     scenario_fuzz();
     printf("test_link_task_fuzz: %d checks, %d failures\n", g_checks, g_fail);

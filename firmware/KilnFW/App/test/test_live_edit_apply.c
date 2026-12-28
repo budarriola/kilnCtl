@@ -715,7 +715,9 @@ static void test_lu03_lu04_source_pins(void)
         TEST_CHECK(strstr(k, "lcd_keypad_state_submit_begin(") != NULL, "keypad runs the begin half");
         TEST_CHECK(strstr(k, "ui_worker_submit_front(pin_verify_worker_task") != NULL,
                    "RB-01: verify runs on a worker task at the queue front");
-        TEST_CHECK(strstr(k, "lv_async_call(pin_verify_done_async") != NULL, "result posted back to the LVGL task");
+        TEST_CHECK(strstr(k, "lv_async_call(pin_verify_done_async") == NULL, "the worker never calls lv_async_call (display library has no locking)");
+        TEST_CHECK(strstr(k, "atomic_store(&s_pin_done, true)") != NULL && strstr(k, "ui_lcd_keypad_poll_pin_result") != NULL,
+                   "result handed to the LVGL task by a flag");
         char *w = strstr(k, "static void pin_verify_worker_task");
         char *v = w ? strstr(w, "lcd_keypad_state_verify(") : NULL;
         char *f = strstr(k, "static void pin_verify_done_async");

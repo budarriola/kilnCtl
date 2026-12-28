@@ -751,6 +751,64 @@ static void test_maybe_persist_skips_without_blocking_when_persist_lock_is_busy(
     g_test_stub_semaphore_take_default = 1; // restore pdTRUE for every test after this one
 }
 
+// Single-owner review 2026-12-28 (O): reset, reset_timeout and restore_all hold persist_lock from copy to completed
+// write, like the regular save. While a save holds it they are refused (nothing copied, nothing changed), instead of
+// writing a snapshot that an older save then overwrites.
+static void test_reset_and_restore_refused_while_a_save_holds_persist_lock(void)
+{
+    TEST_SECTION("relay_cycles reset / reset_timeout / restore_all -- refused while a save holds persist_lock");
+    reset_all();
+    TEST_CHECK(ensure_lock(), "lock (re-)created after reset_all()'s memset");
+    s_rc.counts[0] = 500;
+    g_test_stub_semaphore_take_default = 0; // the save holds persist_lock
+    TEST_CHECK(!relay_cycles_reset(0), "reset refused while a save is in progress");
+    bool timed_out = false;
+    TEST_CHECK(!relay_cycles_reset_timeout(0, 50u, &timed_out) && timed_out, "reset_timeout reports busy");
+    uint32_t counts[RELAY_CYCLES_COUNT] = { 0 };
+    TEST_CHECK(!relay_cycles_restore_all(counts, 0xFFu, NULL), "restore_all refused while a save is in progress");
+    g_test_stub_semaphore_take_default = 1;
+    TEST_CHECK(s_rc.counts[0] == 500, "nothing was changed in RAM by the refused calls");
+    TEST_CHECK(relay_cycles_reset(0) && s_rc.counts[0] == 0, "with the lock free the reset works again");
+}
+
+// A caller on the flash worker must never wait for persist_lock: the holder waits for that same worker.
+static TickType_t first_take_ticks_of_refused(bool (*call)(void))
+{
+    g_test_stub_semaphore_take_default = 0; // the save holds persist_lock: the call stops at that take
+    g_test_stub_last_take_ticks = 12345u;
+    (void)call();
+    g_test_stub_semaphore_take_default = 1;
+    return g_test_stub_last_take_ticks;
+}
+static bool call_reset(void) { return relay_cycles_reset(0); }
+static bool call_reset_timeout(void) { return relay_cycles_reset_timeout(0, 50u, NULL); }
+static bool call_restore(void) { uint32_t c[RELAY_CYCLES_COUNT] = { 0 }; return relay_cycles_restore_all(c, 0xFFu, NULL); }
+static bool call_flush(void) { s_rc.dirty = true; return relay_cycles_flush() == ESP_OK; }
+
+static void test_persist_lock_wait_is_zero_on_the_flash_worker_and_lock_is_balanced(void)
+{
+    TEST_SECTION("persist_lock -- no wait on the flash worker, bounded wait elsewhere, always given back");
+    reset_all();
+    TEST_CHECK(ensure_lock(), "lock created");
+    bool (*const calls[])(void) = { call_reset, call_reset_timeout, call_restore, call_flush };
+    for (size_t i = 0; i < sizeof(calls) / sizeof(calls[0]); i++) {
+        s_stub_on_flash_worker = true;
+        TEST_CHECK(first_take_ticks_of_refused(calls[i]) == 0, "on the worker: try only");
+        s_stub_on_flash_worker = false;
+        TEST_CHECK(first_take_ticks_of_refused(calls[i]) > 0, "on any other task: a bounded wait");
+        for (int fail = 0; fail < 2; fail++) {
+            s_stub_dispatch_fail = fail != 0;
+            g_test_stub_lock_depth = 0;
+            const int t0 = g_test_stub_take_count, g0 = g_test_stub_give_count;
+            (void)calls[i]();
+            TEST_CHECK(g_test_stub_take_count - t0 == g_test_stub_give_count - g0 && g_test_stub_take_count > t0,
+                       "every lock taken is given back, also when the write fails");
+        }
+        s_stub_dispatch_fail = false;
+    }
+    g_test_stub_lock_depth = 0;
+}
+
 // --- backup-gate pass (docs/FILESYSTEM.md, 2026-09-07):
 // relay_cycles_restore_all() -- the counterpart to relay_cycles_reset()
 // above, restoring all RELAY_CYCLES_COUNT counts from a backup archive
@@ -1624,6 +1682,8 @@ void run_test_relay_cycles(void)
     test_restore_all_clamps_value_below_live_count();
     test_restore_all_allow_lower_mask_overrides_one_relay_only();
     test_maybe_persist_skips_without_blocking_when_persist_lock_is_busy();
+    test_reset_and_restore_refused_while_a_save_holds_persist_lock();
+    test_persist_lock_wait_is_zero_on_the_flash_worker_and_lock_is_balanced();
 
     test_cfg_fs_partition_absent_fails_loud_and_still_loads_legacy();
     test_cfg_write_failure_is_loud_and_rev_unadvanced();

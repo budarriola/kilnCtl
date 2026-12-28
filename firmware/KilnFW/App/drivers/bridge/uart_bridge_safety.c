@@ -34,6 +34,7 @@
 #include "wifi_prov.h"
 #include "zones_config_accessors.h"
 #include "uart_bridge_internal.h"
+#include "uart_bridge_safety_writer.h"
 
 static const char *TAG = "uart_bridge";
 
@@ -172,7 +173,13 @@ static void safety_bridge_task(void *arg)
                     rejected = true;
                     break;
                 }
+                if (bridge_safety_write_refused()) {
+                    bridge_reply_reject(ctx->proto, &msg, UART_TASK_ID_SAFETY, subcmd, "settings busy");
+                    rejected = true;
+                    break;
+                }
                 err = safety_link_send_set_config(ctx->link, msg.payload[1]);
+                bridge_safety_write_end();
                 break;
             }
             case SAFETY_CMD_ROLLBACK: {
@@ -221,9 +228,15 @@ static void safety_bridge_task(void *arg)
                     rejected = true;
                     break;
                 }
+                if (bridge_safety_write_refused()) {
+                    bridge_reply_reject(ctx->proto, &msg, UART_TASK_ID_SAFETY, subcmd, "settings busy");
+                    rejected = true;
+                    break;
+                }
                 err = safety_link_send_set_ct_cal(ctx->link, msg.payload[1], msg.payload[2] != 0,
                                                   bridge_f32_le(&msg.payload[3]),
                                                   bridge_f32_le(&msg.payload[7]));
+                bridge_safety_write_end();
                 break;
             }
             case SAFETY_CMD_GET_CT_CAL: {
