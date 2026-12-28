@@ -27,11 +27,11 @@ Not exercisable via a plain local mutation, by design: `check_01_kilnfw_pushed_b
 
 ## Counts
 
-Gate rows: 224.
+Gate rows: 225.
 
 | Status | Rows |
 |---|---|
-| NEGATIVE-TESTED | 213 |
+| NEGATIVE-TESTED | 214 |
 | PARTIAL | 0 |
 | REVIEWED, NOT MUTATED | 11 |
 | NOT AUDITED | 0 |
@@ -263,3 +263,4 @@ Maintenance: when `tools/check_gate_negative_test_table.ps1` fails, a discovered
 | `firmware/KilnFW/App/test/check_e3q_shift_bounds.ps1` | NEGATIVE-TESTED | negtest 2026-12-17 (`-Command "powershell -ExecutionPolicy Bypass -File firmware/KilnFW/App/test/check_e3q_shift_bounds.ps1 -Base HEAD"`) | sim_autotune_e3q.c: `#define E3Q_MEAN_C 0.5` -> `0.9` (a loosened limit, no RULING token) | CAUGHT (exit 1): `FAIL: #define E3Q_MEAN_C loosened 0.5 -> 0.9 without a RULING:C-YYYY-MM-DD[a-z]@<bound> token`; baseline PASS |
 | `tools/check_flash_worker_one_poster.ps1` | NEGATIVE-TESTED | negtest 2026-12-18 (`tools\negtest.ps1`) | a second poster added to the flash-worker safety post slot (a second distinct argument across App/drivers) | CAUGHT (exit 1, the one-poster check names the slot and both posters); baseline PASS; real tree unchanged |
 | `firmware/KilnFW/App/test/check_schedule_held_parity.ps1` | NEGATIVE-TESTED | negtest 2026-12-17 (`-Preset check -PresetArg firmware/KilnFW/App/test/check_schedule_held_parity.ps1`) | profile_executor_internal.h: `return !autotune_run && arrival_waiting;` -> `return arrival_waiting;` | CAUGHT (exit 1): `FAIL helper definition missing or changed in profile_executor_internal.h`; baseline PASS |
+| `firmware/SaftyFW/test/check_saftyfw_update_confirm_clock_order.ps1` | NEGATIVE-TESTED | negtest 2026-12-28 (`-Preset check -PresetArg firmware/SaftyFW/test/check_saftyfw_update_confirm_clock_order.ps1`) | update_task.c confirm check: the current-snapshot read moved after the clock read | CAUGHT (exit 1, "order must be current read, fence, clock read"); baseline passed |

@@ -814,6 +814,26 @@ static void test_persist_lock_wait_is_zero_on_the_flash_worker_and_lock_is_balan
 // above, restoring all RELAY_CYCLES_COUNT counts from a backup archive
 // (full_board_backup.py's /api/status.relay_counts) rather than zeroing one.
 
+// A restore on a fresh board (nothing created yet, no save ever ran) takes its own locks and persists. The first
+// restore of a backup import is exactly this case; a failure here ends the import as PARTIAL.
+static void test_restore_all_on_a_fresh_board_persists(void)
+{
+    TEST_SECTION("relay_cycles_restore_all -- on a fresh board (locks not created yet) it persists");
+    mount_cfg_fresh(); // zeroes s_rc: no lock, no persist_lock
+    TEST_CHECK(s_rc.persist_lock == NULL, "fresh board: the save lock does not exist yet");
+    uint32_t backup[RELAY_CYCLES_COUNT];
+    for (uint8_t i = 0; i < RELAY_CYCLES_COUNT; i++) {
+        backup[i] = 300u + i;
+    }
+    TEST_CHECK(relay_cycles_restore_all(backup, 0, NULL) == true, "the restore persists on a fresh board");
+    TEST_CHECK(s_rc.persist_lock != NULL && s_rc.dirty == false, "the lock was created and the write landed");
+    relay_cycles_blob_t blob;
+    uint32_t blob_rev = 0;
+    bool blob_valid = false;
+    read_cycles_file(&blob, &blob_rev, &blob_valid);
+    TEST_CHECK(blob_valid && blob.counts[1] == 301u, "the restored counts are in the file");
+}
+
 static void test_restore_all_sets_every_count_and_persists(void)
 {
     TEST_SECTION("relay_cycles_restore_all -- sets every count from a backup array, leaves "
@@ -1675,6 +1695,7 @@ void run_test_relay_cycles(void)
     test_reset_timeout_idle_worker_succeeds();
     test_reset_does_not_lose_a_concurrent_add();
     test_restore_all_sets_every_count_and_persists();
+    test_restore_all_on_a_fresh_board_persists();
     test_restore_all_is_idempotent();
     test_restore_all_refuses_out_of_range_count_and_writes_nothing();
     test_restore_all_rejects_null_pointer();

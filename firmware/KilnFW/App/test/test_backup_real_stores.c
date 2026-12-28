@@ -764,6 +764,7 @@ static bool refuse_write(void)
 
 int main(int argc, char **argv)
 {
+    g_test_stub_semaphore_take_default = 1; /* pdTRUE: a real mutex is free when nobody holds it (the stub says "timeout" by default) */
     if (argc < 3) return self_test(argv[0]);
     const char *m = argv[1];
     boot(argv[2]);
