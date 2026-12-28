@@ -79,8 +79,7 @@
 // UI_PAGE_TEMPERATURE_WORST_CASE_HEIGHT_PX.
 //
 // Known gaps, documented rather than silently missing:
-// - **Zone names.** zones_http.h exposes no public getter for a zone's
-//   configured name, so each zone row shows "Zone N".
+// - **Zone names.** (LCDFIX) each zone row shows the name from the settings (zones_config_get_name()), "Zone N" while it is empty.
 //
 // 2026-08-27+1 owner request ("the user should be able to assign names to
 // relays not assigned to zones as well"): non-zone-owned relay buttons now
@@ -164,6 +163,7 @@ _Static_assert(UI_PAGE_TEMPERATURE_WORST_CASE_HEIGHT_PX <= UI_THEME_PAGE_CONTENT
 
 typedef struct {
     lv_obj_t *temp_label;
+    lv_obj_t *name_label; /* LCDFIX: the zone's name from the settings, "Zone n" while it is empty; rewritten every refresh (the page is built once) */
 } zone_widgets_t;
 
 /* Ties a relay toggle button's LV_EVENT_CLICKED callback back to which
@@ -273,6 +273,13 @@ static void refresh_cb(lv_timer_t *timer)
             snprintf(buf, sizeof(buf), "-- %s", unit_pref_suffix(ds.temp_unit));
         }
         ui_label_set_text_if_changed(s_zone[zi].temp_label, buf);
+        if (s_zone[zi].name_label != NULL) {
+            char zname[24];
+            if (!(zones_config_get_name(zi, zname, sizeof(zname)) && zname[0] != '\0')) {
+                snprintf(zname, sizeof(zname), "Zone %u", (unsigned)zi + 1u);
+            }
+            ui_label_set_text_if_changed(s_zone[zi].name_label, zname);
+        }
     }
 
     for (uint8_t r = 0; r < KILN_IO_RELAY_COUNT; r++) {
@@ -488,6 +495,7 @@ static void build_zone_temp_row(lv_obj_t *parent, uint8_t zone_index)
      * header comment. */
     snprintf(name_buf, sizeof(name_buf), "Zone %u", (unsigned)zone_index + 1u);
     lv_label_set_text(name, name_buf);
+    s_zone[zone_index].name_label = name;
 
     lv_obj_t *temp = lv_label_create(row);
     lv_obj_set_style_text_color(temp, UI_THEME_COLOR_TEXT_PRIMARY, 0);

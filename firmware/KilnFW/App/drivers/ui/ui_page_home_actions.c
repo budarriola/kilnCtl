@@ -462,10 +462,21 @@ static void ui_home_pause_resume_gated_cb(void *user_data)
         return; /* out of memory -- skip this tap, next one tries again */
     }
     profile_executor_get_status(st);
+    /* LCDFIX 6: a refused pause or resume says why, in the same notice a refused Start uses (the web shows the reason; the LCD used to drop the answer and the kiln just cooled). */
+    char why[READINESS_GATE_MSG_CAP];
+    why[0] = '\0';
     if (st->state == PROFILE_EXEC_RUNNING) {
-        profile_executor_pause();
+        if (!profile_executor_pause()) {
+            if (!profile_executor_resume_refusal(why, sizeof(why))) why[0] = '\0';
+            (void)ui_page_home_pause_resume_refusal_text(false, why, sizeof(why));
+            ui_home_notice("Cannot Pause", why);
+        }
     } else if (st->state == PROFILE_EXEC_PAUSED) {
-        profile_executor_resume();
+        if (!profile_executor_resume()) {
+            if (!profile_executor_resume_refusal(why, sizeof(why))) why[0] = '\0';
+            (void)ui_page_home_pause_resume_refusal_text(true, why, sizeof(why));
+            ui_home_notice("Cannot Resume", why);
+        }
     }
     free(st);
 }

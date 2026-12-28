@@ -43,10 +43,10 @@ typedef enum {
 // live DIAG under the link lock and refuses a trip that is no longer latched.
 ui_safety_clear_verdict_t ui_safety_clear_verdict(const ui_safety_view_t *view, bool has_admin);
 
-// "12 s ago" / "3 min 05 s ago" / "2 h 07 min ago" (owner rule: an hour or more is hours and minutes).
+// "12 s ago" / "3 min 5 s ago" / "2 h 7 min ago" (owner rule: an hour or more is hours and minutes).
 void ui_safety_format_age(uint32_t age_ms, char *buf, unsigned long buf_len);
 
-// L9: a length of time in words: "45 s", "3 min 05 s", "2 h 07 min" (never "127 min"), "3 d 7 h 32 min". Seconds are dropped from an hour on.
+// L9: a length of time in words: "45 s", "3 min 5 s", "2 h 7 min" (never "127 min"), above 24 h whole hours. This is cooling_text_duration(), the one LCD duration text.
 void ui_format_span(uint64_t secs, char *buf, unsigned long buf_len);
 
 #include <stddef.h>

@@ -376,6 +376,7 @@ static bool pause_with_reason_impl(const char *reason, TickType_t lock_wait)
         ESP_LOGE(PE_TAG, "pause(%s): s_exec.lock not obtained within the bound -- not paused", reason ? reason : "");
         return false;
     }
+    s_resume_refusal[0] = '\0'; /* LCDFIX 6: a refused pause must not carry an older refused resume's reason */
     if (s_exec.state != PROFILE_EXEC_RUNNING) {
         xSemaphoreGive(s_exec.lock);
         return false;
@@ -470,7 +471,7 @@ bool profile_executor_resume(void)
     /* LD-01 follow-up (REVIEW_LD01_WWFIX MED-1): the same start gate a fresh run uses. A resume on a down or
      * unconfirmed safety link would otherwise report RUNNING and heat silently when the link returns. Shared
      * by every caller (UART, HTTP, LCD). Refused resume leaves the run PAUSED; retry once the link is up. */
-    if (relay_authority_start_blocked(s_exec.safety, s_resume_refusal, sizeof(s_resume_refusal), "resume")) {
+    if (relay_authority_start_blocked(s_exec.safety, s_resume_refusal, sizeof(s_resume_refusal), "stays paused")) {
         xSemaphoreGive(s_exec.lock);
         ESP_LOGW(PE_TAG, "profile_executor_resume() refused: heat is blocked or the safety link is not positively up");
         return false;

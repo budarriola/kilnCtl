@@ -4127,13 +4127,17 @@ static void test_resume_refuses_unless_link_positively_up(void)
         g_stub_link_mode = 0;
         g_stub_diag_tripped = true;
         TEST_CHECK(!profile_executor_resume(), "resume refused while the Pico is TRIPPED");
-        TEST_CHECK(profile_executor_resume_refusal(why, sizeof(why)) && strstr(why, "tripped") != NULL,
+        TEST_CHECK(profile_executor_resume_refusal(why, sizeof(why)) && strstr(why, "tripped") != NULL && strstr(why, "-- stays paused") != NULL && strstr(why, "-- resume") == NULL, /* LCDFIX: the user text ends "-- stays paused", not "-- resume" */
                    "refusal reason names the trip");
         g_stub_diag_tripped = false;
         g_stub_diag_frame_age_ms = SAFETY_LINK_DIAG_FRESH_MS + 1u;
         TEST_CHECK(!profile_executor_resume(), "resume refused on a stale DIAG");
         TEST_CHECK(profile_executor_resume_refusal(why, sizeof(why)) && strstr(why, "waiting for the safety processor") != NULL,
                    "stale-DIAG reason says to wait");
+        /* LCDFIX 6: the LCD reads this reason after a refused Pause too: a pause refused because the run is not RUNNING must not show the older resume refusal */
+        s_exec.state = PROFILE_EXEC_IDLE;
+        TEST_CHECK(!profile_executor_pause() && !profile_executor_resume_refusal(why, sizeof(why)) && why[0] == '\0', "a refused pause carries no older refused resume's reason");
+        s_exec.state = PROFILE_EXEC_PAUSED;
         g_stub_diag_frame_age_ms = 0;
     }
     g_stub_link_mode = 0;

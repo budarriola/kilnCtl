@@ -11,6 +11,10 @@
 
 void ui_page_home_format_mmss(uint32_t seconds, char *out, size_t out_cap)
 {
+    if (seconds >= 3600u) {
+        ui_page_home_format_hm_words(seconds, out, out_cap); /* LCDFIX 3: never "581:00" */
+        return;
+    }
     uint32_t m = seconds / 60u;
     uint32_t s = seconds % 60u;
     snprintf(out, out_cap, "%lu:%02lu", (unsigned long)m, (unsigned long)s);
@@ -72,9 +76,9 @@ bool ui_page_home_build_x_label(float horizon_s, bool has_span, char *out, size_
     float ticks[4];
     ui_page_home_x_ticks(horizon_s, ticks);
     char t1_buf[16], t2_buf[16], t3_buf[16];
-    ui_page_home_format_mmss((uint32_t)lroundf(ticks[1]), t1_buf, sizeof(t1_buf));
-    ui_page_home_format_mmss((uint32_t)lroundf(ticks[2]), t2_buf, sizeof(t2_buf));
-    ui_page_home_format_mmss((uint32_t)lroundf(ticks[3]), t3_buf, sizeof(t3_buf));
+    ui_page_home_format_plan_time((uint32_t)lroundf(ticks[1]), t1_buf, sizeof(t1_buf)); /* LCDFIX 3: an hour or more is "9 h 41 min", never "581:00" */
+    ui_page_home_format_plan_time((uint32_t)lroundf(ticks[2]), t2_buf, sizeof(t2_buf));
+    ui_page_home_format_plan_time((uint32_t)lroundf(ticks[3]), t3_buf, sizeof(t3_buf));
     snprintf(out, out_cap, "0:00|%s|%s|%s", t1_buf, t2_buf, t3_buf);
     return true;
 }
@@ -347,13 +351,70 @@ size_t ui_page_home_no_current_text(const char *zone_name, char *out, size_t out
     return strlen(out);
 }
 
-ui_home_notice_t ui_page_home_notice_pick(bool trip_strip_shown, bool standing_diverged, bool pause_text, bool finish_short_text)
+ui_home_notice_t ui_page_home_notice_pick(bool trip_strip_shown, bool safety_silent, bool standing_diverged, bool pause_text, bool finish_short_text, bool setup_text)
 {
     if (trip_strip_shown) return UI_HOME_NOTICE_HIDDEN_BY_TRIP;
+    if (safety_silent) return UI_HOME_NOTICE_SAFETY_SILENT;
     if (standing_diverged) return UI_HOME_NOTICE_DIVERGED;
     if (pause_text) return UI_HOME_NOTICE_PAUSE;
     if (finish_short_text) return UI_HOME_NOTICE_FINISH_SHORT;
+    if (setup_text) return UI_HOME_NOTICE_SETUP;
     return UI_HOME_NOTICE_LAG;
+}
+
+size_t ui_page_home_safety_silent_text(bool cooling, int hot_disp, const char *unit_suffix, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    if (cooling) {
+        /* both facts, 49 characters at most ("Safety processor not answering. Cooling, 1262 F"); the long form would not fit with them */
+        snprintf(out, out_cap, "Safety processor not answering. Cooling, %d %s", hot_disp, unit_suffix ? unit_suffix : "C");
+    } else {
+        snprintf(out, out_cap, "Safety processor not answering. Check its connection");
+    }
+    return strlen(out);
+}
+
+size_t ui_page_home_setup_text(char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    snprintf(out, out_cap, "Setup not finished, Start is refused. Use the web page");
+    return strlen(out);
+}
+
+bool ui_page_home_safety_silent_visible(bool unknown_now, uint8_t *tick_count)
+{
+    if (tick_count == NULL) {
+        return unknown_now;
+    }
+    if (!unknown_now) {
+        *tick_count = 0u;
+        return false;
+    }
+    if (*tick_count < UI_PAGE_HOME_SAFETY_SILENT_TICKS) {
+        (*tick_count)++;
+    }
+    return *tick_count >= UI_PAGE_HOME_SAFETY_SILENT_TICKS;
+}
+
+size_t ui_page_home_pause_resume_refusal_text(bool resume, char *inout, size_t cap)
+{
+    if (inout == NULL || cap == 0) {
+        return 0;
+    }
+    if (inout[0] == '\0') {
+        snprintf(inout, cap, resume ? "The run changed. Nothing was resumed." : "The run changed. Nothing was paused.");
+    }
+    return strlen(inout);
+}
+
+bool ui_page_home_legend_use_top(bool prefer_top, bool hit_bottom, bool hit_top)
+{
+    if (prefer_top) return !(hit_top && !hit_bottom);
+    return hit_bottom && !hit_top;
 }
 
 bool ui_page_home_tc_noise_show(uint16_t tick)
@@ -573,12 +634,13 @@ void ui_page_home_format_hmm(uint32_t seconds, char *out, size_t out_cap)
 
 void ui_page_home_format_hm_words(uint32_t seconds, char *out, size_t out_cap)
 {
-    uint32_t mins = (seconds + 30u) / 60u;
-    if (mins >= 60u) {
-        snprintf(out, out_cap, "%lu h %02lu min", (unsigned long)(mins / 60u), (unsigned long)(mins % 60u));
-    } else {
-        snprintf(out, out_cap, "%lu min", (unsigned long)mins);
+    /* LCDFIX 7: the LCD has ONE duration text, cooling_text_duration() (the cooling banner's): "40 s", "7 min 30 s", "45 min", "9 h 41 min", "5 h", above 24 h whole hours.
+     * This name stays for the callers; only a zero length (a 0 min dwell) keeps its old "0 min". */
+    if (seconds == 0u) {
+        snprintf(out, out_cap, "0 min");
+        return;
     }
+    (void)cooling_text_duration(seconds, out, out_cap);
 }
 
 void ui_page_home_format_lag_span(float seconds, char *out, size_t out_cap)

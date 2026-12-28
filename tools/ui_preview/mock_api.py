@@ -841,7 +841,8 @@ def _params():
     from serve_paths import DRV
     out = []
     try:
-        src = open(_os.path.join(DRV, "safety", "safety_cfg_store.c"), encoding="utf-8", errors="replace").read()
+        with open(_os.path.join(DRV, "safety", "safety_cfg_store.c"), encoding="utf-8", errors="replace") as fh:
+            src = fh.read()
         tmap = {"BOOL": "bool", "U8": "u8", "U16": "u16", "F32": "f32"}
         for m in _re.finditer(r'\{\s*(0x[0-9A-Fa-f]+),\s*KILNLINK_PARAM_TYPE_(\w+),\s*"([^"]+)"\s*\}', src):
             t = tmap.get(m.group(2), "u8")

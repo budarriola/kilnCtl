@@ -7,6 +7,7 @@
 #include "../drivers/control/profile_plan_remaining.h"
 #include "../drivers/control/profile_history_search.h"
 #include "../drivers/control/kiln_temp_log.h"
+#include "../drivers/control/cooling_text.h"
 
 #include <math.h>
 #include <stdint.h>
@@ -40,10 +41,14 @@ void run_test_ui_page_home_graph(void)
         // elapsed MINUTES, never rolled over to hours -- 125:59 is 125
         // minutes 59 seconds, not 2:05:59.
         ui_page_home_format_mmss(125u * 60u + 59u, buf, sizeof(buf));
-        TEST_CHECK(strcmp(buf, "125:59") == 0, "125m59s -> 125:59 (no hour rollover)");
+        TEST_CHECK(strcmp(buf, "2 h 6 min") == 0, "LCDFIX 3: 125m59s -> 2 h 6 min, never 125:59");
 
         ui_page_home_format_mmss(377u * 60u + 57u, buf, sizeof(buf));
-        TEST_CHECK(strcmp(buf, "377:57") == 0, "377m57s -> 377:57");
+        TEST_CHECK(strcmp(buf, "6 h 18 min") == 0, "LCDFIX 3: 377m57s -> 6 h 18 min");
+        ui_page_home_format_mmss(581u * 60u, buf, sizeof(buf));
+        TEST_CHECK(strcmp(buf, "9 h 41 min") == 0, "LCDFIX 3: the plan time 581:00 reads 9 h 41 min");
+        ui_page_home_format_mmss(3599u, buf, sizeof(buf));
+        TEST_CHECK(strcmp(buf, "59:59") == 0, "under an hour stays m:ss");
     }
 
     TEST_SECTION("ui_page_home_graph: x_ticks");
@@ -160,7 +165,7 @@ void run_test_ui_page_home_graph(void)
         ui_page_home_x_ticks(horizon_4h, t);
         TEST_CHECK_NEAR(t[3], 240.0f * 60.0f, 0.01f, "4h horizon: full span == 240 minutes");
         ui_page_home_format_mmss((uint32_t)t[3], buf, sizeof(buf));
-        TEST_CHECK(strcmp(buf, "240:00") == 0, "4h horizon: full-span tick formats as 240:00");
+        TEST_CHECK(strcmp(buf, "4 h") == 0, "LCDFIX 3: 4h horizon: full-span tick is 4 h, never 240:00");
     }
 
     TEST_SECTION("ui_page_home_graph: y_axis_range");
@@ -594,14 +599,16 @@ void run_test_ui_page_home_graph(void)
               ui_page_home_lowlevel_text(1087, 2012, "F", ll, sizeof(ll));
               TEST_CHECK(strstr(ll, "1087 F") != NULL && strstr(ll, "2012 F") != NULL, "ATLOWLVL-START: the user's unit"); }
         }
-        TEST_CHECK(ui_page_home_notice_pick(true, true, true, true) == UI_HOME_NOTICE_HIDDEN_BY_TRIP, "a live trip strip hides every notice");
-        TEST_CHECK(ui_page_home_notice_pick(false, true, true, true) == UI_HOME_NOTICE_DIVERGED, "config mismatch beats pause and finished short");
-        TEST_CHECK(ui_page_home_notice_pick(false, false, true, true) == UI_HOME_NOTICE_PAUSE, "pause beats finished short");
-        TEST_CHECK(ui_page_home_notice_pick(false, false, false, true) == UI_HOME_NOTICE_FINISH_SHORT, "finished short shows when nothing outranks it");
-        TEST_CHECK(ui_page_home_notice_pick(false, false, false, false) == UI_HOME_NOTICE_LAG, "otherwise the lag notice logic decides");
+        TEST_CHECK(ui_page_home_notice_pick(true, true, true, true, true, true) == UI_HOME_NOTICE_HIDDEN_BY_TRIP, "a live trip strip hides every notice");
+        TEST_CHECK(ui_page_home_notice_pick(false, true, true, true, true, true) == UI_HOME_NOTICE_SAFETY_SILENT, "LCDFIX 5: a silent safety processor beats every other notice but the trip strip");
+        TEST_CHECK(ui_page_home_notice_pick(false, false, true, true, true, true) == UI_HOME_NOTICE_DIVERGED, "config mismatch beats pause and finished short");
+        TEST_CHECK(ui_page_home_notice_pick(false, false, false, true, true, true) == UI_HOME_NOTICE_PAUSE, "pause beats finished short");
+        TEST_CHECK(ui_page_home_notice_pick(false, false, false, false, true, true) == UI_HOME_NOTICE_FINISH_SHORT, "finished short shows when nothing outranks it");
+        TEST_CHECK(ui_page_home_notice_pick(false, false, false, false, false, true) == UI_HOME_NOTICE_SETUP, "LCDFIX 5: the first-setup line shows when nothing else does");
+        TEST_CHECK(ui_page_home_notice_pick(false, false, false, false, false, false) == UI_HOME_NOTICE_LAG, "otherwise the lag notice logic decides");
         /* next start: the text is empty once the state leaves DONE, so the pick falls back */
         const bool at_start = ui_page_home_finish_short_text(false, true, true, false, b, sizeof(b)) > 0;
-        TEST_CHECK(ui_page_home_notice_pick(false, false, false, at_start) == UI_HOME_NOTICE_LAG, "after the next start the finished-short line is gone");
+        TEST_CHECK(ui_page_home_notice_pick(false, false, false, false, at_start, false) == UI_HOME_NOTICE_LAG, "after the next start the finished-short line is gone");
     }
 
     TEST_SECTION("ui_page_home_graph: tc_noise_text (TCNOISE, one short advice line)");
@@ -724,8 +731,8 @@ void run_test_ui_page_home_graph(void)
         TEST_CHECK_NEAR(ui_page_home_active_horizon_s(NAN, 5.0f), 5.0f, 0.01f, "NaN plan horizon ignored");
         char lbl[64];
         TEST_CHECK(ui_page_home_build_x_label(ui_page_home_active_horizon_s(7.2e9f, 0.0f), true, lbl, sizeof(lbl)) &&
-                       strstr(lbl, "5940:00") != NULL,
-                   "clamped horizon labels as 5940:00");
+                       strstr(lbl, "99 h") != NULL && strstr(lbl, "5940:00") == NULL,
+                   "LCDFIX 3: clamped horizon labels as 99 h, never 5940:00");
     }
 
     TEST_SECTION("ui_page_home_graph: h:mm axis, hours-and-minutes line, 12-hour clock (2026-12-25)");
@@ -742,22 +749,22 @@ void run_test_ui_page_home_graph(void)
         ui_page_home_format_hm_words(3u * 3600u + 43u * 60u, b, sizeof(b));
         TEST_CHECK(strcmp(b, "3 h 43 min") == 0, "3 h 43 min");
         ui_page_home_format_hm_words(8u * 3600u + 8u * 60u, b, sizeof(b));
-        TEST_CHECK(strcmp(b, "8 h 08 min") == 0, "minutes zero padded above an hour");
+        TEST_CHECK(strcmp(b, "8 h 8 min") == 0, "LCDFIX 7: minutes are not zero padded (one duration text)");
         ui_page_home_format_hm_words(7200, b, sizeof(b));
-        TEST_CHECK(strcmp(b, "2 h 00 min") == 0, "a whole hour keeps its minutes");
+        TEST_CHECK(strcmp(b, "2 h") == 0, "LCDFIX 7: a whole hour is 2 h");
         ui_page_home_format_hm_words(300, b, sizeof(b));
         TEST_CHECK(strcmp(b, "5 min") == 0, "under an hour is minutes only");
         char t[96];
         ui_page_home_progress_text_ex(3u * 3600u + 43u * 60u, 8 * 3600 + 8 * 60, "", false, t, sizeof(t));
-        TEST_CHECK(strcmp(t, "3 h 43 min elapsed, 8 h 08 min left") == 0, "progress line without a clock");
+        TEST_CHECK(strcmp(t, "3 h 43 min elapsed, 8 h 8 min left") == 0, "progress line without a clock");
         ui_page_home_progress_text_ex(3u * 3600u + 43u * 60u, 8 * 3600 + 8 * 60, "1:36 AM", false, t, sizeof(t));
-        TEST_CHECK(strcmp(t, "3 h 43 min elapsed, 8 h 08 min left, done about 1:36 AM") == 0, "progress line with the finish time");
+        TEST_CHECK(strcmp(t, "3 h 43 min elapsed, 8 h 8 min left, done about 1:36 AM") == 0, "progress line with the finish time");
         ui_page_home_progress_text_ex(600, -1, "1:36 AM", false, t, sizeof(t));
         TEST_CHECK(strcmp(t, "10 min elapsed") == 0, "unknown remaining: elapsed only, no finish time");
         ui_page_home_progress_text_ex(3u * 3600u + 43u * 60u, 8 * 3600 + 8 * 60, "1:36 AM", true, t, sizeof(t));
-        TEST_CHECK(strcmp(t, "3 h 43 min elapsed, 8 h 08 min left, 1:36 AM, maybe sooner") == 0 && strlen(t) <= 66, "ATCANDLE-L5: the hold may end early: maybe sooner, no promise of a latest time");
+        TEST_CHECK(strcmp(t, "3 h 43 min elapsed, 8 h 8 min left, 1:36 AM, maybe sooner") == 0 && strlen(t) <= 66, "ATCANDLE-L5: the hold may end early: maybe sooner, no promise of a latest time");
         ui_page_home_progress_text_ex(3u * 3600u + 43u * 60u, 8 * 3600 + 8 * 60, NULL, true, t, sizeof(t));
-        TEST_CHECK(strcmp(t, "3 h 43 min elapsed, 8 h 08 min left, maybe less") == 0, "ATCANDLE-L5: maybe less, without a clock");
+        TEST_CHECK(strcmp(t, "3 h 43 min elapsed, 8 h 8 min left, maybe less") == 0, "ATCANDLE-L5: maybe less, without a clock");
         ui_page_home_progress_text_ex(600, -1, "1:36 AM", true, t, sizeof(t));
         TEST_CHECK(strcmp(t, "10 min elapsed") == 0, "ATCANDLE-L5: unknown remaining stays elapsed only");
         char tiny[8];
@@ -792,13 +799,13 @@ void run_test_ui_page_home_graph(void)
         ui_page_home_progress_text_ex(47u * 3600u + 59u * 60u, 47 * 3600 + 59 * 60, "Wed 28 Dec", false, t, sizeof(t));
         TEST_CHECK(font14_text_px(t) <= 464 - 6 - 6, "L10: the longest progress line with a date fits one line");
         ui_page_home_progress_text_ex(3u * 3600u, 25 * 3600, "Tue 10:43 AM", false, t, sizeof(t));
-        TEST_CHECK(strcmp(t, "3 h 00 min elapsed, 25 h 00 min left, done Tue 10:43 AM") == 0, "L10: a day-named finish reads \"done Tue 10:43 AM\"");
+        TEST_CHECK(strcmp(t, "3 h elapsed, 25 h left, done Tue 10:43 AM") == 0, "L10: a day-named finish reads \"done Tue 10:43 AM\"");
         ui_page_home_progress_text_ex(3u * 3600u + 43u * 60u, 13 * 3600 + 8 * 60, "Wed 12:36 AM", true, t, sizeof(t));
         TEST_CHECK(font14_text_px(t) <= 464 - 6 - 6, "L10: an autotune that ends after midnight and may end sooner fits one line");
         ui_page_home_format_lag_span(45.0f, c, sizeof(c));
         TEST_CHECK(strcmp(c, "45 s") == 0, "L9: a lag under a minute keeps seconds");
         ui_page_home_format_lag_span(7200.0f, c, sizeof(c));
-        TEST_CHECK(strcmp(c, "2 h 00 min") == 0, "L9: a lag of 7200 s reads 2 h 00 min, never 7200s");
+        TEST_CHECK(strcmp(c, "2 h") == 0, "L9: a lag of 7200 s reads 2 h, never 7200s");
         ui_page_home_format_lag_span(5400.0f, c, sizeof(c));
         TEST_CHECK(strcmp(c, "1 h 30 min") == 0, "L9: a lag of 90 min reads 1 h 30 min");
         ui_page_home_format_plan_time(45u * 60u, c, sizeof(c));
@@ -806,7 +813,7 @@ void run_test_ui_page_home_graph(void)
         ui_page_home_format_plan_time(452u * 60u, c, sizeof(c));
         TEST_CHECK(strcmp(c, "7 h 32 min") == 0, "L9: 452 minutes is 7 h 32 min, never 452:00");
         ui_page_home_format_plan_time(3600u, c, sizeof(c));
-        TEST_CHECK(strcmp(c, "1 h 00 min") == 0, "L9: exactly an hour");
+        TEST_CHECK(strcmp(c, "1 h") == 0, "L9: exactly an hour");
     }
 
     TEST_SECTION("ui_page_home_graph: kiln average with drop-outs, one zone, none valid");
@@ -1203,5 +1210,59 @@ void run_test_ui_page_home_graph(void)
         const uint32_t s1 = k.seq;
         ktl_start(&k, 0u, KTL_FIRING);
         TEST_CHECK(k.seq == s1 + 1u, "every start counts a new epoch");
+    }
+
+    TEST_SECTION("ui_page_home_graph: LCDFIX one duration text, notices, refusal text, legend corner");
+    {
+        char b[64];
+        /* 7: the home page's text and the cooling banner's are the same function */
+        static const uint32_t secs[] = { 0u, 40u, 59u, 90u, 450u, 600u, 3570u, 3600u, 7200u, 8u * 3600u + 8u * 60u, 14u * 3600u + 5u * 60u, 23u * 3600u + 40u * 60u, 86400u + 25u * 60u, 143u * 3600u + 50u * 60u };
+        for (size_t i = 0; i < sizeof(secs) / sizeof(secs[0]); i++) {
+            char c[64];
+            ui_page_home_format_hm_words(secs[i], b, sizeof(b));
+            cooling_text_duration(secs[i], c, sizeof(c));
+            TEST_CHECK(secs[i] == 0u ? strcmp(b, "0 min") == 0 : strcmp(b, c) == 0, "LCDFIX 7: the LCD duration text is cooling_text_duration() for every length");
+        }
+        ui_page_home_format_hm_words(2u * 3600u, b, sizeof(b));
+        TEST_CHECK(strcmp(b, "2 h") == 0, "LCDFIX 7: a whole hour is '2 h' on the progress line as on the cooling banner (no '2 h 00 min')");
+        ui_page_home_format_hm_words(8u * 3600u + 8u * 60u, b, sizeof(b));
+        TEST_CHECK(strcmp(b, "8 h 8 min") == 0, "LCDFIX 7: minutes are not zero padded, as on the web");
+        ui_page_home_format_plan_time(581u * 60u, b, sizeof(b));
+        TEST_CHECK(strcmp(b, "9 h 41 min") == 0, "LCDFIX 3: the plan time of a 9 h 41 min plan");
+        ui_page_home_format_lag_span(7200.0f, b, sizeof(b));
+        TEST_CHECK(strcmp(b, "2 h") == 0, "LCDFIX 7: the lag span uses the same text");
+        TEST_CHECK(ui_page_home_build_x_label(581.0f * 60.0f, true, b, sizeof(b)) && strstr(b, "581:00") == NULL && strstr(b, "9 h 41 min") != NULL, "LCDFIX 3: the x label of a 9 h 41 min plan has no 581:00");
+
+        /* 5: the two new lines fit the strip (55 chars) and say the right thing */
+        char t[96];
+        TEST_CHECK(ui_page_home_safety_silent_text(false, 0, "C", t, sizeof(t)) == strlen(t) && strlen(t) <= 55 && strstr(t, "Safety processor not answering") == t, "LCDFIX 5: silent safety processor line, at most 55 characters");
+        TEST_CHECK(ui_page_home_safety_silent_text(true, 1262, "F", t, sizeof(t)) == strlen(t) && strcmp(t, "Safety processor not answering. Cooling, 1262 F") == 0 && strlen(t) <= 55, "LCDFIX 5: while the kiln cools the one line says both, still at most 55 characters");
+        TEST_CHECK(ui_page_home_setup_text(t, sizeof(t)) == strlen(t) && strlen(t) <= 55 && strstr(t, "Setup") != NULL && strstr(t, "web page") != NULL, "LCDFIX 5: first-setup line points to the web page, at most 55 characters");
+        TEST_CHECK(ui_page_home_safety_silent_text(false, 0, "C", NULL, 0) == 0 && ui_page_home_setup_text(NULL, 0) == 0, "LCDFIX 5: no buffer, no write");
+        uint8_t ticks = 0;
+        bool shown = false;
+        for (unsigned i = 0; i < UI_PAGE_HOME_SAFETY_SILENT_TICKS - 1u; i++) shown = ui_page_home_safety_silent_visible(true, &ticks);
+        TEST_CHECK(!shown, "LCDFIX 5: a link silent for fewer than the debounce ticks is not told (boot)");
+        TEST_CHECK(ui_page_home_safety_silent_visible(true, &ticks), "LCDFIX 5: silent for the debounce ticks in a row: told");
+        TEST_CHECK(ui_page_home_safety_silent_visible(true, &ticks), "LCDFIX 5: and it stays told");
+        TEST_CHECK(!ui_page_home_safety_silent_visible(false, &ticks) && ticks == 0u && !ui_page_home_safety_silent_visible(true, &ticks), "LCDFIX 5: one fresh frame clears it and restarts the debounce");
+
+        /* 6: refusal text */
+        strcpy(t, "the safety processor tripped (S7 E-stop). Release the E-stop -- resume");
+        ui_page_home_pause_resume_refusal_text(true, t, sizeof(t));
+        TEST_CHECK(strstr(t, "S7 E-stop") != NULL, "LCDFIX 6: the executor's reason is shown as it is");
+        t[0] = '\0';
+        ui_page_home_pause_resume_refusal_text(true, t, sizeof(t));
+        TEST_CHECK(strcmp(t, "The run changed. Nothing was resumed.") == 0, "LCDFIX 6: no reason: the run changed (resume)");
+        t[0] = '\0';
+        ui_page_home_pause_resume_refusal_text(false, t, sizeof(t));
+        TEST_CHECK(strcmp(t, "The run changed. Nothing was paused.") == 0, "LCDFIX 6: no reason: the run changed (pause)");
+
+        /* 4: legend corner */
+        TEST_CHECK(ui_page_home_legend_use_top(false, false, false) == false, "LCDFIX 4: nothing in the way: bottom right as asked");
+        TEST_CHECK(ui_page_home_legend_use_top(false, true, false) == true, "LCDFIX 4: the curve runs into the bottom right: top right");
+        TEST_CHECK(ui_page_home_legend_use_top(false, true, true) == false, "LCDFIX 4: both corners hit: keep the asked one");
+        TEST_CHECK(ui_page_home_legend_use_top(true, false, false) == true, "LCDFIX 4: a closed run keeps the top right");
+        TEST_CHECK(ui_page_home_legend_use_top(true, false, true) == false && ui_page_home_legend_use_top(true, true, true) == true, "LCDFIX 4: a finished curve that reaches the top right moves the legend down; both hit keeps the asked one");
     }
 }

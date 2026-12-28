@@ -15,7 +15,9 @@ def used_routes():
     out = {}
     files = glob.glob(os.path.join(DRV, "http", "*.html")) + glob.glob(os.path.join(DRV, "net", "*.html")) + glob.glob(os.path.join(DRV, "http", "*.js"))
     for f in files:
-        for m in ROUTE_RE.finditer(open(f, encoding="utf-8").read()):
+        with open(f, encoding="utf-8") as fh:
+            text = fh.read()
+        for m in ROUTE_RE.finditer(text):
             out.setdefault(m.group(1).rstrip("/"), set()).add(os.path.basename(f))
     return out
 
@@ -111,7 +113,7 @@ class Routes(unittest.TestCase):
 
     def test_scenarios_load_and_have_the_documented_keys(self):
         names = [x["name"] for x in serve.list_scenarios()]
-        self.assertEqual(len(names), 19)
+        self.assertEqual(len(names), 21)
         for n in names:
             with open(os.path.join(PREVIEW, "scenarios", n + ".json"), encoding="utf-8") as fh:
                 d = json.load(fh)

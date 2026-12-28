@@ -110,4 +110,9 @@ class LcdBridge:
                     self.proc.wait(timeout=3)
                 except (OSError, subprocess.TimeoutExpired):
                     self.proc.kill()
+                for pipe in (self.proc.stdin, self.proc.stdout):
+                    try:
+                        pipe.close()
+                    except OSError:
+                        pass
             self.proc = None

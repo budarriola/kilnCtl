@@ -1720,6 +1720,18 @@ function loadKilnConfigIndicator() {
   });
 }
 
+// LCDFIX 8: the run card's step row. A firing has segments; an autotune run drives the executor with a schedule of its own (segment_count 0), where "Segment 1 / 0 (ramping)" meant nothing:
+// it shows the autotune phase instead, or no row when the autotune status is not known.
+function execSegmentRowHtml(st) {
+  if (st.segment_count > 0 && st.profile_id !== 255) {
+    return '<div class="row"><span>Segment</span><span class="kc-live-value">' + (st.segment_index + 1) + ' / ' + st.segment_count +
+      ' (' + (st.dwelling ? 'dwelling' : 'ramping') + ')</span></div>';
+  }
+  var at = (typeof lastAutotuneStatus !== 'undefined') ? lastAutotuneStatus : null;
+  var label = at && at.state ? AUTOTUNE_PHASE_LABEL[at.state] : '';
+  return label ? '<div class="row"><span>Autotune phase</span><span class="kc-live-value">' + window.kcEscapeHtml(label) + '</span></div>' : '';
+}
+
 // WEBAT: every duration on this page goes through app.js's kcDur ("45 min", "13 h 24 min", never 60 minutes or more as minutes only).
 function fmtDuration(s) {
   return window.kcDur(s);
@@ -3403,8 +3415,8 @@ function renderLastRun(st) {
     '<div class="row"><span>Profile</span><span>' +
       window.kcEscapeHtml(profileTitleById[lr.profile_id] || lr.profile_name || ('id ' + lr.profile_id)) +
       ' &mdash; ' + (names.join(', ') || 'no zones') + '</span></div>' +
-    '<div class="row"><span>Segment</span><span>' + (lr.segment_index + 1) + ' / ' + lr.segment_count +
-      ' (' + (lr.dwelling ? 'dwelling' : 'ramping') + ')</span></div>' +
+    (lr.segment_count > 0 ? '<div class="row"><span>Segment</span><span>' + (lr.segment_index + 1) + ' / ' + lr.segment_count +
+      ' (' + (lr.dwelling ? 'dwelling' : 'ramping') + ')</span></div>' : '') +
     '<div class="row"><span>Target at that point</span><span>' + window.kcUnit.fmt(lr.target_c) + '</span></div>' +
     '<div class="row"><span>Into the segment</span><span>' + fmtDuration(lr.segment_elapsed_s) + '</span></div>' +
     // Uptime, not a clock time: the board has no RTC and no guaranteed SNTP,
@@ -3527,8 +3539,7 @@ function renderExec(st) {
     '<div class="row"><span>' + window.kcEscapeHtml(profileTitleById[st.profile_id] || st.profile_name) +
     ' &mdash; ' + zoneNames.join(', ') + '</span>' +
     '<span class="exec-state state-' + window.kcEscapeHtml(st.state) + ' kc-live-value">' + window.kcEscapeHtml(st.state) + '</span></div>' +
-    '<div class="row"><span>Segment</span><span class="kc-live-value">' + (st.segment_index + 1) + ' / ' + st.segment_count +
-    ' (' + (st.dwelling ? 'dwelling' : 'ramping') + ')</span></div>' +
+    execSegmentRowHtml(st) +
     '<div class="row"><span>Shared target</span><span class="kc-live-value">' + window.kcUnit.fmt(st.target_c) + '</span></div>';
   if (st.ramp_lock_held) {
     var laggingNames = [];

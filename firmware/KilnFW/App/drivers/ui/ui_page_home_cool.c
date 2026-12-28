@@ -56,6 +56,14 @@ static void set_visible(bool on)
     }
 }
 
+bool ui_home_cool_hot_now(float *hot_c)
+{
+    cooling_service_get(&s_rep);
+    if (s_rep.info.state != COOLING_COOLING) return false;
+    if (hot_c != NULL) *hot_c = s_rep.info.hot_c;
+    return true;
+}
+
 void ui_home_cool_refresh(const profile_exec_status_t *st, bool trip_or_divergence_visible, cooling_text_lead_t lead)
 {
     if (s_ui_home_cool_banner == NULL) return;

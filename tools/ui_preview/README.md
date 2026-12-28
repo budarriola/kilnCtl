@@ -9,7 +9,7 @@ You need Python 3. The first start also builds the LCD picture, which takes a fe
 
 ## What you see
 
-The start page opens on the example state "Heating", in Fahrenheit, signed in. At the top you choose the example state (first setup, idle, heating, holding, paused, held back, cooling, finished, finished short, fault, one thermocouple lost, autotune phases, update available, safety processor not answering, one-zone kiln), C or F, signed in or out, the screen width (phone, tablet, desktop) and the speed of time (x1, x60, paused).
+The start page opens on the example state "Heating", in Fahrenheit, signed in. At the top you choose the example state (first setup, idle, heating, holding, paused, paused with a safety trip (Resume is refused), held back, cooling with a silent safety processor, cooling, finished, finished short, fault, one thermocouple lost, autotune phases, update available, safety processor not answering, one-zone kiln), C or F, signed in or out, the screen width (phone, tablet, desktop) and the speed of time (x1, x60, paused).
 The web page is shown with links to every page. The real LCD program runs next to it (above it on a narrow window) and you click it with the mouse as you would touch it. Both show the same example kiln.
 
 ## It cannot reach a kiln

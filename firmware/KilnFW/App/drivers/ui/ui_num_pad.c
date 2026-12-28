@@ -161,8 +161,10 @@ void ui_num_pad_show(const ui_num_pad_params_t *params)
         snprintf(buf, sizeof(buf), "%.*f", params->decimals, (double)params->initial_value);
         lv_textarea_set_text(s_ta, buf);
         if (params->min < params->max) {
-            lv_label_set_text_fmt(s_range_label, "Range: %.*f to %.*f", params->decimals, (double)params->min,
-                                  params->decimals, (double)params->max);
+            /* LVGL's own sprintf has no float support here (LV_USE_FLOAT unset): lv_label_set_text_fmt("%f") printed a bare "f". Format with the C library, hand LVGL the text. */
+            char range_buf[64];
+            snprintf(range_buf, sizeof(range_buf), "Range: %.*f to %.*f", params->decimals, (double)params->min, params->decimals, (double)params->max);
+            lv_label_set_text(s_range_label, range_buf);
         } else {
             lv_label_set_text(s_range_label, "");
         }

@@ -100,11 +100,11 @@ void run_test_ui_page_safety_logic(void)
         ui_safety_format_age(12000, b, sizeof(b));
         TEST_CHECK(strcmp(b, "12 s ago") == 0, "seconds");
         ui_safety_format_age(185000, b, sizeof(b));
-        TEST_CHECK(strcmp(b, "3 min 05 s ago") == 0, "minutes");
+        TEST_CHECK(strcmp(b, "3 min 5 s ago") == 0, "minutes");
         ui_safety_format_age(7620000, b, sizeof(b));
-        TEST_CHECK(strcmp(b, "2 h 07 min ago") == 0, "hours");
+        TEST_CHECK(strcmp(b, "2 h 7 min ago") == 0, "LCDFIX 7: hours, minutes not zero padded (the one LCD duration text)");
         ui_safety_format_age(3600000, b, sizeof(b));
-        TEST_CHECK(strcmp(b, "1 h 00 min ago") == 0, "L9: exactly an hour is hours and minutes, not 60 min");
+        TEST_CHECK(strcmp(b, "1 h ago") == 0, "L9: exactly an hour is 1 h, never 60 min");
     }
 
     TEST_SECTION("ui_format_span (L9): 60 minutes or more is hours and minutes, never minutes only");
@@ -113,16 +113,16 @@ void run_test_ui_page_safety_logic(void)
         ui_format_span(59, b, sizeof(b));
         TEST_CHECK(strcmp(b, "59 s") == 0, "59 s");
         ui_format_span(3599, b, sizeof(b));
-        TEST_CHECK(strcmp(b, "59 min 59 s") == 0, "just under an hour keeps minutes and seconds");
+        TEST_CHECK(strcmp(b, "1 h") == 0, "just under an hour rounds to 1 h, never 60 min");
         ui_format_span(27120, b, sizeof(b));
         TEST_CHECK(strcmp(b, "7 h 32 min") == 0, "7 h 32 min");
         ui_format_span(86400u + 7u * 3600u + 32u * 60u, b, sizeof(b));
-        TEST_CHECK(strcmp(b, "1 d 7 h 32 min") == 0, "a day and more");
+        TEST_CHECK(strcmp(b, "32 h") == 0, "LCDFIX 7: above 24 h whole hours (the common text)");
         int bad = 0;
         for (uint32_t s = 0; s < 400000u; s += 37u) {
             ui_format_span(s, b, sizeof(b));
             const char *m = strstr(b, " min");
-            if (s >= 3600u && (m == NULL || strstr(b, " h") == NULL)) bad++;      /* an hour or more always names hours */
+            if (s >= 3570u && strstr(b, " h") == NULL) bad++;                    /* an hour or more always names hours */
             if (m != NULL) {                                                      /* the minute figure is never 60 or more */
                 const char *p = m;
                 while (p > b && p[-1] >= '0' && p[-1] <= '9') p--;

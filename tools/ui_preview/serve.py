@@ -55,7 +55,8 @@ INERT_JS = (b"<script>document.addEventListener('click',function(e){var a=e.targ
 
 def load_tiers():
     """Route tiers and the page-shell list, parsed from the firmware's route_tier_table.h."""
-    src = open(os.path.join(HTTP_DIR, "route_tier_table.h"), encoding="utf-8", errors="replace").read()
+    with open(os.path.join(HTTP_DIR, "route_tier_table.h"), encoding="utf-8", errors="replace") as fh:
+        src = fh.read()
     tiers = {}
     for m in re.finditer(r'ROUTE_TIER\("([^"]+)",\s*HTTP_(\w+),\s*ROUTE_TIER_(\w+)\)', src):
         tiers[(m.group(2), m.group(1))] = m.group(3)

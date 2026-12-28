@@ -208,6 +208,7 @@ void profile_executor_get_status(profile_exec_status_t *o)
         zs->duty = (float)zone_duty(z); zs->relay_commanded_on = zs->duty > 0.5f;
         zs->control_mode = ZONE_CONTROL_MODE_PID;
         zs->faulted = g_sc.state == SC_FAULT && z == g_sc.trip_zone;
+        if (g_sc.held_back_zone == (int)z && zs->active) { zs->ramp_lag_sustained = true; zs->ramp_lag_held_s = 240.0f; zs->ramp_lag_commanded_rate_c_per_hr = 150.0f; zs->ramp_lag_achieved_rate_c_per_hr = 110.0f; } /* what the executor reports once a zone has held the others back for 30 s */
         if (zone_active(z) && g_sc.tc_lost[z]) o->tc_fall_mask |= (uint8_t)(1u << z);
     }
     o->tc_held_mask = 0;
@@ -228,7 +229,14 @@ bool profile_executor_run(uint8_t id, char *err, size_t cap)
 }
 void profile_executor_halt(void) { scenario_set_state(SC_IDLE); }
 bool profile_executor_pause(void) { if (!run_heats()) return false; scenario_set_state(SC_PAUSED); return true; }
-bool profile_executor_resume(void) { if (g_sc.state != SC_PAUSED) return false; scenario_set_state(SC_HEATING); return true; }
+bool profile_executor_resume(void) { if (g_sc.state != SC_PAUSED || g_sc.has_trip) return false; scenario_set_state(SC_HEATING); return true; }
+/* the real reason text of a resume refused for a latched safety trip (relay_authority_start_blocked) */
+bool profile_executor_resume_refusal(char *out, size_t cap)
+{
+    if (!g_sc.has_trip || g_sc.state != SC_PAUSED) { if (cap) out[0] = '\0'; return false; }
+    snprintf(out, cap, "the safety processor tripped (%s). Release the E-stop, then press Clear Trip -- resume", g_sc.trip_reason);
+    return true;
+}
 
 /* kiln temperature log: the curve itself, sampled backwards from "now" */
 bool profile_executor_kiln_log_view(profile_kiln_log_view_t *v)

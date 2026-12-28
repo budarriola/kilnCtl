@@ -74,6 +74,9 @@ void run_test_ui_e8_lcd_regressions(void)
                        "TCNOISE: the latched notice shows only in turns (it must not hide the progress block for the whole firing)");
             TEST_CHECK(strstr(h, "lv_obj_set_height(s_ui_home_lag_notice, UI_PAGE_HOME_PROGRESS_WRAP_PX)") != NULL && strstr(h, "lv_obj_set_height(s_ui_home_lag_notice, UI_PAGE_HOME_STRIP_HEIGHT_PX)") != NULL,
                        "TCNOISE: the notice line is as high as the progress block it alternates with, so the chart keeps its size (no resize every few seconds)");
+            TEST_CHECK(strstr(h, "ui_safety_view_derive(ds.diag_ever_received, ds.diag_state, ds.diag_age_ms).diag_unknown, &s_silent_ticks)") != NULL && strstr(h, "st->state == PROFILE_EXEC_IDLE && !ds.zones_config_valid && !ds.zones_config_load_fault") != NULL &&
+                           strstr(h, "ui_page_home_notice_pick(s_ui_home_trip_strip != NULL && !lv_obj_has_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN), safety_silent, standing_diverged, pause_text, fs_text, setup_text)") != NULL && strstr(h, "ui_home_cool_hot_now(&cool_hot_c)") != NULL,
+                       "LCDFIX 5: the home notice strip is fed by the silent-safety-processor and first-setup (only while Start would be refused) conditions");
             TEST_CHECK(strstr(h, "(unsigned)idx[i] + 1u); /* 1-based like the web page */") != NULL,
                        "an unnamed lagging zone reads Zone 1, 2, 3 like the web page and the TCNOISE line");
             /* the only autotune tokens: the include and the lock-free all-zones read behind the Stop offer (relay phase); the bring-up state itself
@@ -98,6 +101,15 @@ void run_test_ui_e8_lcd_regressions(void)
         char *h = src(ACT_C);
         TEST_CHECK(h != NULL, "ui_page_home_actions.c found");
         if (h) {
+            {   /* LCDFIX 6: a refused Pause or Resume is told, with the executor's reason */
+                const char *pr = strstr(h, "static void ui_home_pause_resume_gated_cb(void *user_data)");
+                const char *pa = pr ? strstr(pr, "if (!profile_executor_pause()) {") : NULL;
+                const char *pn = pa ? strstr(pa, "ui_home_notice(\"Cannot Pause\", why);") : NULL;
+                const char *re = pn ? strstr(pn, "if (!profile_executor_resume()) {") : NULL;
+                const char *rn = re ? strstr(re, "profile_executor_resume_refusal(why, sizeof(why))") : NULL;
+                const char *rt = rn ? strstr(rn, "ui_home_notice(\"Cannot Resume\", why);") : NULL;
+                TEST_CHECK(pa != NULL && pn != NULL && re != NULL && rn != NULL && rt != NULL, "LCDFIX 6: a refused Pause and a refused Resume each open a notice with the refusal reason (the result is no longer dropped)");
+            }
             const char *tap = strstr(h, "void ui_home_fire_btn_cb(lv_event_t *e)");
             const char *gate = tap ? strstr(tap, "ui_page_home_stop_offered(profile_executor_get_active_id(&active_id), autotune_engine_allzones_active_unlocked())") : NULL;
             const char *els = gate ? strstr(gate, "} else {") : NULL;

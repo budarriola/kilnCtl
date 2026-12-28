@@ -396,8 +396,25 @@ size_t ui_page_home_fault_text(unsigned guard, char *out, size_t out_cap);
 size_t ui_page_home_no_current_text(const char *zone_name, char *out, size_t out_cap);
 
 /* Which message the home notice strip shows this tick (one message, no scrolling). A live trip strip hides it; then the config mismatch, the pause reason, the finished-short line; else the lag notice logic. */
-typedef enum { UI_HOME_NOTICE_LAG = 0, UI_HOME_NOTICE_HIDDEN_BY_TRIP, UI_HOME_NOTICE_DIVERGED, UI_HOME_NOTICE_PAUSE, UI_HOME_NOTICE_FINISH_SHORT } ui_home_notice_t;
-ui_home_notice_t ui_page_home_notice_pick(bool trip_strip_shown, bool standing_diverged, bool pause_text, bool finish_short_text);
+typedef enum { UI_HOME_NOTICE_LAG = 0, UI_HOME_NOTICE_HIDDEN_BY_TRIP, UI_HOME_NOTICE_DIVERGED, UI_HOME_NOTICE_PAUSE, UI_HOME_NOTICE_FINISH_SHORT,
+               UI_HOME_NOTICE_SAFETY_SILENT, UI_HOME_NOTICE_SETUP } ui_home_notice_t;
+/* LCDFIX 5: a silent safety processor ranks first after the trip strip (nothing independent watches the kiln); the first-setup line ranks last, before the lag logic (idle only, so nothing else competes). */
+ui_home_notice_t ui_page_home_notice_pick(bool trip_strip_shown, bool safety_silent, bool standing_diverged, bool pause_text, bool finish_short_text, bool setup_text);
+/* LCDFIX 5: the two new lines, at most 55 characters (the silent line says "Cooling, 262 C" after it while the kiln cools: both facts in the one line) (the strip's safe length), no scrolling. Silent: the safety processor has sent nothing fresh (idle or running; a runtime notice, not a setup item).
+ * Setup: first setup is not finished AND a Start would be refused for it; it points to the web page, where the setup is. Both return the length, 0 and nothing written without a buffer. */
+size_t ui_page_home_safety_silent_text(bool cooling, int hot_disp, const char *unit_suffix, char *out, size_t out_cap);
+size_t ui_page_home_setup_text(char *out, size_t out_cap);
+/* LCDFIX 5: debounce for the silent line: a link that is silent for this many refresh ticks in a row (the first seconds after boot are not "silent"). */
+#define UI_PAGE_HOME_SAFETY_SILENT_TICKS 3u
+bool ui_page_home_safety_silent_visible(bool unknown_now, uint8_t *tick_count);
+
+/* LCDFIX 6: the body of the notice shown when a Pause or Resume tap was refused. `inout` holds the executor's reason when it gave one (a tripped safety processor, an autotune run that cannot pause)
+ * and is left as it is; when empty it gets "The run changed. Nothing was paused/resumed." (the state moved on between the tap and the action). Returns the length; 0 without a buffer. */
+size_t ui_page_home_pause_resume_refusal_text(bool resume, char *inout, size_t cap);
+
+/* LCDFIX 4: which corner the chart legend takes. prefer_top is the caller's preference (a closed run: top right); hit_bottom / hit_top say that a plotted point lies in that corner's box.
+ * The preferred corner is kept unless it is hit and the other one is free. Both hit: the preferred one (nothing better exists). */
+bool ui_page_home_legend_use_top(bool prefer_top, bool hit_bottom, bool hit_top);
 
 /* TCNOISE: one short line for the home page notice strip when a zone's thermocouple reading jumps at the switching edges of its own heater (profile_exec_status_t::tc_fall_mask bits 4 to 6,
  * passed here already shifted down: bit n = zone n). names[n] is the zone's configured name or NULL (then "Zone n+1"); at most 3 zones. Writes at most ~50 characters for one zone, names

@@ -148,6 +148,8 @@ extern lv_obj_t *s_ui_home_status_label;
 extern lv_obj_t *s_ui_home_cool_banner;
 extern bool s_ui_home_cool_visible;
 void ui_home_cool_refresh(const profile_exec_status_t *st, bool trip_or_divergence_visible, cooling_text_lead_t lead);
+/* LCDFIX: true while the kiln is cooling (the cooling service has a cooling report); *hot_c is its hottest reading. For the silent-safety-processor line, which then says both facts. */
+bool ui_home_cool_hot_now(float *hot_c);
 
 /* UI_PLAN.md 6.1 -- selected-profile name left of Start, tap opens the
  * profile picker page ("profile_picker", pick mode). Grows to absorb

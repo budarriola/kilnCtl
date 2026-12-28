@@ -100,6 +100,9 @@ void ui_home_chart_y_tick_draw_event_cb(lv_event_t *e)
  * of lv_obj*, so this only ever calls lv_label_set_text()/lv_obj_set_pos()
  * on objects built once in ui_page_home_build() -- no allocation here, per
  * this task's "never allocate inside the refresh callback" requirement. */
+/* The 4 px tick marks are drawn at the plot's left edge (ui_home_chart_y_tick_draw_event_cb): the label starts 6 px right of them (closer, the tick reads as a minus sign), or the first digit is struck through ("1250C" read "T250C"). */
+#define UI_PAGE_HOME_Y_LABEL_X_PX 10
+
 void ui_home_chart_set_y_ticks(int32_t axis_lo, int32_t axis_hi, unit_pref_t unit)
 {
     s_ui_home_chart_axis_lo = axis_lo;
@@ -153,7 +156,7 @@ void ui_home_chart_set_y_ticks(int32_t axis_lo, int32_t axis_hi, unit_pref_t uni
         if (y_pos > y_max) {
             y_pos = y_max; /* the bottom label may hang into the padding row but never past the chart's edge */
         }
-        lv_obj_set_pos(label, 0, y_pos);
+        lv_obj_set_pos(label, UI_PAGE_HOME_Y_LABEL_X_PX, y_pos);
     }
 }
 
@@ -209,7 +212,7 @@ static void ui_home_chart_place_x_labels(const char texts[UI_PAGE_HOME_X_TICK_CO
     int32_t left_bound = content_left_local + UI_PAGE_HOME_X_TICK_LEFT_MARGIN_PX;
     if (!lv_obj_has_flag(s_ui_home_chart_y_tick_labels[0], LV_OBJ_FLAG_HIDDEN)) {
         lv_obj_update_layout(s_ui_home_chart_y_tick_labels[0]);
-        int32_t yw = lv_obj_get_width(s_ui_home_chart_y_tick_labels[0]) + 4;
+        int32_t yw = UI_PAGE_HOME_Y_LABEL_X_PX + lv_obj_get_width(s_ui_home_chart_y_tick_labels[0]) + 4;
         if (yw > left_bound) {
             left_bound = yw; /* never under the bottom Y label, whatever its width */
         }
@@ -316,6 +319,32 @@ void ui_home_chart_set_legend(bool has_span, bool has_actual_multi, bool has_pla
     int32_t tick_row_h = (int32_t)lv_obj_get_height(s_ui_home_chart_x_tick_labels[0]);
     (void)tick_row_h;
     int32_t legend_bottom_local = content_bottom_local - 2;
+
+    /* LCDFIX 4: the legend sits in the corner the caller prefers, unless a plotted point (actual or planned) lies in that corner's box; then the other corner, when it is free.
+     * A cooling or finished curve runs down into the bottom right, a heating plan runs up into the top right. */
+    {
+        int32_t box_w = 0, box_h = 0;
+        for (int k = 0; k < UI_PAGE_HOME_LEGEND_ROWS; k++) {
+            if (!row_visible[k]) continue;
+            const int32_t rw = lv_obj_get_width(s_ui_home_chart_legend_row[k]);
+            if (rw > box_w) box_w = rw;
+            box_h += lv_obj_get_height(s_ui_home_chart_legend_row[k]);
+        }
+        const int32_t bx0 = right_bound - box_w - 3, bx1 = right_bound + 3;
+        bool hit_bottom = false, hit_top = false;
+        for (uint32_t i = 0; i < UI_PAGE_HOME_CHART_POINTS && !(hit_bottom && hit_top); i++) {
+            for (int sr = 0; sr < 2; sr++) {
+                const int32_t v = sr == 0 ? s_ui_home_chart_actual_pts[i] : s_ui_home_chart_planned_pts[i];
+                if (v == LV_CHART_POINT_NONE) continue;
+                lv_point_t pp;
+                lv_chart_get_point_pos_by_id(s_ui_home_chart, sr == 0 ? s_ui_home_chart_actual_series : s_ui_home_chart_planned_series, i, &pp);
+                if (pp.x < bx0 || pp.x > bx1) continue;
+                if (pp.y >= legend_bottom_local - box_h - 3 && pp.y <= legend_bottom_local + 3) hit_bottom = true;
+                if (pp.y >= 2 - 3 && pp.y <= 2 + box_h + 3) hit_top = true;
+            }
+        }
+        top_right = ui_page_home_legend_use_top(top_right, hit_bottom, hit_top);
+    }
 
     if (top_right) {
         int32_t yt = 2;

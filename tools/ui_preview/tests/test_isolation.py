@@ -30,7 +30,8 @@ class StaticScan(unittest.TestCase):
         problems = []
         for path in product_files():
             name = os.path.basename(path)
-            tree = ast.parse(open(path, encoding="utf-8").read())
+            with open(path, encoding="utf-8") as fh:
+                tree = ast.parse(fh.read())
             for node in ast.walk(tree):
                 mods = []
                 if isinstance(node, ast.Import):
@@ -65,7 +66,8 @@ class StaticScan(unittest.TestCase):
     def test_no_outside_addresses_in_code(self):
         bad = []
         for path in product_files():
-            src = open(path, encoding="utf-8").read()
+            with open(path, encoding="utf-8") as fh:
+                src = fh.read()
             for m in re.finditer(r"""(["'])((?:https?|ftp|wss?)://[^"']+)\1""", src):
                 url = m.group(2)
                 if not re.match(r"https?://(127\.0\.0\.1|localhost|example\.invalid)\b", url) and "%" not in url:
@@ -81,7 +83,8 @@ class StaticScan(unittest.TestCase):
             s.close()
 
     def test_login_never_reads_the_posted_credentials(self):
-        src = open(os.path.join(PREVIEW, "mock_api.py"), encoding="utf-8").read()
+        with open(os.path.join(PREVIEW, "mock_api.py"), encoding="utf-8") as fh:
+            src = fh.read()
         tree = ast.parse(src)
         for node in tree.body:
             if isinstance(node, ast.FunctionDef) and node.name == "login":
@@ -192,7 +195,8 @@ class Runtime(unittest.TestCase):
         for uri, (d, f) in serve.PAGE_FILES.items():
             st, h, body = s.request("GET", uri)
             html = gzip.decompress(body) if h.get("content-encoding") == "gzip" else body
-            src = open(os.path.join(d, f), "rb").read()
+            with open(os.path.join(d, f), "rb") as fh:
+                src = fh.read()
             extra = len(html) - len(src)
             self.assertGreater(extra, 0, uri)
             i = src.lower().rfind(b"</body>")  # the page's own end; the script goes in just before it

@@ -41,16 +41,11 @@ ui_safety_clear_verdict_t ui_safety_clear_verdict(const ui_safety_view_t *view, 
 
 void ui_format_span(uint64_t secs, char *buf, unsigned long buf_len)
 {
-    if (secs < 60u) {
-        snprintf(buf, buf_len, "%lu s", (unsigned long)secs);
-    } else if (secs < 3600u) {
-        snprintf(buf, buf_len, "%lu min %02lu s", (unsigned long)(secs / 60u), (unsigned long)(secs % 60u));
-    } else if (secs < 86400u) {
-        snprintf(buf, buf_len, "%lu h %02lu min", (unsigned long)(secs / 3600u), (unsigned long)((secs % 3600u) / 60u));
-    } else {
-        snprintf(buf, buf_len, "%lu d %lu h %02lu min", (unsigned long)(secs / 86400u), (unsigned long)((secs % 86400u) / 3600u),
-                 (unsigned long)((secs % 3600u) / 60u));
+    /* LCDFIX 7: one duration text on the LCD, cooling_text_duration(): "45 s", "3 min 5 s", "2 h 7 min", "2 h", above 24 h whole hours ("79 h"). */
+    if (buf_len == 0ul) {
+        return;
     }
+    (void)cooling_text_duration(secs > 0xFFFFFFFFull ? 0xFFFFFFFFu : (uint32_t)secs, buf, (size_t)buf_len);
 }
 
 void ui_safety_format_age(uint32_t age_ms, char *buf, unsigned long buf_len)

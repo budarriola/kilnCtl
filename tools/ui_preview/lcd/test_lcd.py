@@ -250,6 +250,37 @@ def run_tests(scn_dir, out_dir):
     check(sig(w.lcd.frame()) != dlg, "confirming Stop changes the in-memory run state")
     w.close()
 
+    # LCDFIX: the notice strip under the top bar (silent safety processor, first setup), a refused resume, the number pad range
+    def bright(buf, x0, y0, x1, y1):
+        n = 0
+        for y in range(y0, y1):
+            for x in range(x0, x1):
+                v = buf[(y * 480 + x) * 2] | (buf[(y * 480 + x) * 2 + 1] << 8)
+                if ((v >> 11) * 255 // 31) > 110 and (((v >> 5) & 63) * 255 // 63) > 110: n += 1
+        return n
+    strip = {}
+    for name in ("idle_ready", "safety_down", "first_setup", "update_available"):
+        w = Walker(f(name)); w.lcd.send("advance 6000"); strip[name] = bright(w.lcd.frame(), 10, 46, 350, 66); w.close()
+    check(strip["idle_ready"] < 150, "idle, healthy kiln: no notice line under the top bar (%d bright pixels)" % strip["idle_ready"])
+    check(strip["safety_down"] > 150, "a silent safety processor shows one notice line on the home page (%d bright pixels)" % strip["safety_down"])
+    check(strip["first_setup"] > 150, "first setup that would refuse a Start shows one notice line (%d bright pixels)" % strip["first_setup"])
+    check(strip["update_available"] < 150, "an available update shows nothing on the LCD (it cannot install one)")
+    w = Walker(f("paused_trip")); w.lcd.send("advance 3000")
+    w.tap(255, 290); w.pin(); w.shot(os.path.join(out_dir, "resume_refused.png"))
+    dark = w.lcd.frame()
+    check(bright(dark, 50, 85, 440, 110) > 100, "a refused Resume opens a notice with its reason (bright title row)")
+    w.close()
+    w = Walker(f("idle_ready")); w.open_hub(); w.tap(*HUB["profiles"]); w.tap(80, 76); w.tap(240, 290); w.tap(428, 200); w.tap(84, 80)
+    w.shot(os.path.join(out_dir, "numpad.png"))
+    pad = w.lcd.frame()
+    right = 0
+    for y in range(74, 90):
+        for x in range(8, 470):
+            v = pad[(y * 480 + x) * 2] | (pad[(y * 480 + x) * 2 + 1] << 8)
+            if (v >> 5) & 63 > 28 and x > right: right = x
+    check(right > 110, "number pad: the range line reads 'Range: 20 to 1350', not 'Range: f to f' (text ends at x=%d, the short form ends near 85)" % right)
+    w.close()
+
 
 def main():
     ap = argparse.ArgumentParser()

@@ -564,10 +564,26 @@ void ui_home_refresh_cb(lv_timer_t *timer)
         /* Every notice but the TCNOISE line uses the standard strip height; the TCNOISE line (below) uses the height of the progress block it alternates with, so the flex-grow chart keeps its size
          * when the line and the progress block take turns every few seconds (LCD: no scrolling, no resizing chart). */
         lv_obj_set_height(s_ui_home_lag_notice, UI_PAGE_HOME_STRIP_HEIGHT_PX);
-        const ui_home_notice_t pick = ui_page_home_notice_pick(s_ui_home_trip_strip != NULL && !lv_obj_has_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN), standing_diverged, pause_text, fs_text);
+        /* LCDFIX 5: a silent safety processor (no fresh diagnostics, idle or running) is a runtime notice, never a setup item; first setup shows a line only while a Start would be refused for it
+         * (zones not configured). An available update is not shown here: the LCD cannot install one. */
+        static uint8_t s_silent_ticks;
+        const bool safety_silent = ui_page_home_safety_silent_visible(ui_safety_view_derive(ds.diag_ever_received, ds.diag_state, ds.diag_age_ms).diag_unknown, &s_silent_ticks);
+        const bool setup_text = st->state == PROFILE_EXEC_IDLE && !ds.zones_config_valid && !ds.zones_config_load_fault;
+        const ui_home_notice_t pick = ui_page_home_notice_pick(s_ui_home_trip_strip != NULL && !lv_obj_has_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN), safety_silent, standing_diverged, pause_text, fs_text, setup_text);
         s_lag_pick = pick;
         if (pick == UI_HOME_NOTICE_HIDDEN_BY_TRIP) {
             lv_obj_add_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
+            s_ui_home_lag_notice_ticks = ui_page_home_lag_notice_tick(st->ramp_lock_held, s_ui_home_lag_notice_ticks);
+            goto lag_notice_done;
+        }
+        if (pick == UI_HOME_NOTICE_SAFETY_SILENT || pick == UI_HOME_NOTICE_SETUP) {
+            char line_buf[64];
+            float cool_hot_c = 0.0f;
+            const bool cooling_now = pick == UI_HOME_NOTICE_SAFETY_SILENT && ui_home_cool_hot_now(&cool_hot_c); /* both facts in the one line while the kiln cools */
+            const unit_pref_t line_unit = unit_pref_get();
+            (void)(pick == UI_HOME_NOTICE_SAFETY_SILENT ? ui_page_home_safety_silent_text(cooling_now, (int)lroundf(unit_pref_convert(cool_hot_c, line_unit, UNIT_PREF_KIND_ABSOLUTE)), unit_pref_suffix(line_unit), line_buf, sizeof(line_buf)) : ui_page_home_setup_text(line_buf, sizeof(line_buf)));
+            ui_label_set_text_if_changed_dots(s_ui_home_lag_notice, line_buf);
+            lv_obj_remove_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
             s_ui_home_lag_notice_ticks = ui_page_home_lag_notice_tick(st->ramp_lock_held, s_ui_home_lag_notice_ticks);
             goto lag_notice_done;
         }
@@ -740,7 +756,7 @@ lag_notice_done:;
      * texts (finish short, TC noise) and the progress block give way to it, so the column never holds more than the banner, the graph row and the
      * action row (the _Static_assert in ui_page_home.c). A new run of any kind hides it in the same tick (run state read live). */
     ui_home_cool_refresh(st, (s_ui_home_trip_strip != NULL && !lv_obj_has_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN)) ||
-                                 (s_ui_home_lag_notice != NULL && !lv_obj_has_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN) && s_lag_pick == UI_HOME_NOTICE_DIVERGED),
+                                 (s_ui_home_lag_notice != NULL && !lv_obj_has_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN) && (s_lag_pick == UI_HOME_NOTICE_DIVERGED || s_lag_pick == UI_HOME_NOTICE_SAFETY_SILENT)),
                          st->state == PROFILE_EXEC_FAULTED ? COOLING_LEAD_FAULT : (s_lag_pick == UI_HOME_NOTICE_FINISH_SHORT ? s_cool_lead : COOLING_LEAD_NONE));
     if (s_ui_home_cool_visible) {
         if (s_ui_home_lag_notice != NULL) lv_obj_add_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
