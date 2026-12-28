@@ -1,5 +1,9 @@
 # Scenario simulation plan: controller behaviour under plant/model mismatch
 
+Note 2026-12-28: `sim_iter_tune`, `sim_strength_pct_adapt`, `firing_score_from_capture` and `firing_compare` were removed with the
+trial-and-error tuner; `firing_score` lives on as a test-only helper (`firmware/KilnFW/App/test/firing_score.c`) for the sims here.
+References below to the removed parts are history.
+
 Date: 2026-09-14, updated 2026-09-16. Status: CLOSED -- WI-1 through WI-8 are
 DONE (see docs/audits/scenario_simulation_implementation_2026-09-14.md for
 status per work item); this document is the specification those passes

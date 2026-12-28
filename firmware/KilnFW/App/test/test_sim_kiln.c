@@ -1473,8 +1473,8 @@ static void test_set_steady_detached(void)
  * c_l_fixed_j_per_c in three-node mode) and the ring-size gate. */
 static void test_source_guards(void)
 {
-    static const char *files[] = {"sim_credibility_gate.c", "sim_credibility_gate_closedloop.c"};
-    for (int i = 0; i < 2; i++) {
+    static const char *files[] = {"sim_credibility_gate_closedloop.c"};
+    for (int i = 0; i < 1; i++) {
         char *t = test_read_source_anchored(__FILE__, files[i], NULL, 0);
         TEST_CHECK(t != NULL, "credibility gate source readable");
         if (!t) continue;

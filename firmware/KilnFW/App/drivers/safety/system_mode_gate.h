@@ -39,7 +39,7 @@
 // revoking its prior deliberate carve-out that let PID-only edits through
 // even while a firing was RUNNING/PAUSED), uart_bridge_ext_control.c's
 // SET_ZONE_PID/SET_ZONE_MODEL, kiln_cfg_http.c's apply submit,
-// backup_import.c's apply, iter_tune_http.c's restore_commissioned, and
+// backup_import.c's apply, and
 // adaptive_tune_http.c's revert handler -- and SYS_ACTION_FACTORY_
 // RESET/SYS_ACTION_CFGFS_FORMAT (factory_reset.c's reset_post_handler(),
 // the UART-exclusive factory_reset_execute() entry point in
@@ -99,7 +99,7 @@ typedef enum {
     SYS_ACTION_START_AUTOTUNE,      // wired -- recovery_mode only (slice 2); see rollout note
     SYS_ACTION_WRITE_ZONES_CONFIG,   // wired -- zones_http_post.c, zones_http_pid.c,
                                       // uart_bridge_ext_control.c, kiln_cfg_http.c,
-                                      // backup_import.c, iter_tune_http.c,
+                                      // backup_import.c,
                                       // adaptive_tune_http.c's revert handler and its
                                       // enable handler's enabled=true case only -- see
                                       // rollout note's 2026-09-25 narrowing

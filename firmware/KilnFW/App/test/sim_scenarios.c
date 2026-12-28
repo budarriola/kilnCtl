@@ -55,7 +55,7 @@
 #include "../drivers/control/pid.h"
 #include "../drivers/control/pid_autotune.h"
 #include "../drivers/control/pid_fuzzy.h"
-#include "../drivers/control/firing_score.h"
+#include "firing_score.h"
 #include "sim_high_temp.h"
 #include "sim_plant.h"
 #include "sim_scenario_table.h"

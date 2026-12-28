@@ -83,7 +83,6 @@ $extraFiles = @(
     "firmware/KilnFW/App/drivers/control/profile_executor_firing_stats.c",
     "firmware/KilnFW/App/drivers/control/adaptive_tune_model.c",
     "firmware/KilnFW/App/drivers/control/autotune_engine_guard.c",
-    "firmware/KilnFW/App/drivers/control/firing_compare.c",
     "firmware/KilnFW/App/drivers/http/dashboard_autotune_http.c",
     "firmware/KilnFW/App/drivers/http/dashboard_exec_http.c",
     "firmware/KilnFW/App/drivers/http/dashboard_public_http.c",

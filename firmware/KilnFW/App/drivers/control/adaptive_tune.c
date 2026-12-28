@@ -1385,7 +1385,7 @@ adaptive_tune_revert_result_t adaptive_tune_revert(uint8_t zone_index, char *rea
     }
     {
         // F2: the snapshot only applies while the live zone still holds exactly what the adaptive
-        // commit left. Any other writer since (Accept, PID POST, UART, iter_tune restore, backup
+        // commit left. Any other writer since (Accept, PID POST, UART, backup
         // import, kiln_cfg apply) makes it stale; reverting would overwrite their newer values.
         float lkp, lki, lkd, lk, lt, ld;
         const bool have = zones_config_get_pid(zone_index, &lkp, &lki, &lkd) &&

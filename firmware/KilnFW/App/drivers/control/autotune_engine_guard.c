@@ -499,12 +499,10 @@ bool autotune_engine_accept(const autotune_accept_opts_t *opts, autotune_accept_
             return false;
         }
     }
-    /* iter_tune_http.c restore_commissioned race close, follow-up (step-7
-     * review, 2026-09-23; opus round 2): a DONE run's own accept() writes
-     * gains via the same zones_config_set_pid() the restore handler calls --
-     * reaching accept() from a different task (uart_bridge_ext_autotune.c's
-     * benchproto ACCEPT command) while iter_tune_http.c holds a reservation
-     * on this zone would race the restore exactly the way autotune_begin_
+    /* Zone gain write reservation (opus round 2, 2026-09-23): a DONE run's own accept() writes
+     * gains via zones_config_set_pid(); reaching accept() from a different task (uart_bridge_ext_autotune.c's
+     * benchproto ACCEPT command) while another writer holds a reservation
+     * on this zone would race it exactly the way autotune_begin_
      * run_locked()'s check above already prevents a fresh START from doing.
      * Checked under the SAME lock, at the SAME "we are about to commit"
      * point autotune_begin_run_locked() uses -- see that function's and

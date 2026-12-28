@@ -459,7 +459,7 @@ static void test_buffer_too_small(void)
 #define WORST_CASE_HANDLER_BUF CFG_FS_STATUS_HANDLER_JSON_BUF
 static void test_worst_case_fits_handler_buffer(void)
 {
-    TEST_SECTION("cfg_fs_status: worst-case /api/cfgfs (20 rows at UINT32_MAX, known capacity, failed format, "
+    TEST_SECTION("cfg_fs_status: worst-case /api/cfgfs (19 rows at UINT32_MAX, known capacity, failed format, "
                  "filled window, 18 root files) via the handler's _ex path fits the handler buffer with 400 B spare");
     cfg_fs_deinit();
     const char *base = "cfg_fs_status_test_worstcase";
@@ -468,7 +468,7 @@ static void test_worst_case_fits_handler_buffer(void)
 
     static const char *const files[18] = { "zones.json",    "kiln_configs.json", "unit_pref.dat",
                                            "ki_base.dat",   "ramp_assist.dat",   "tz.dat",
-                                           "display_power.dat", "iter_tune.bin", "relay_cycles.dat",
+                                           "display_power.dat", "witness_off.bin", "relay_cycles.dat",
                                            "relay_names.dat", "zone_normals.dat", "aux_out.dat",
                                            "update_repo.dat", "prof_fav.bin",  "ct_verify.bin",
                                            "setup_wiz.bin", "prof_live_rec.bin", "prof_live_work.bin" };
@@ -480,14 +480,14 @@ static void test_worst_case_fits_handler_buffer(void)
     TEST_CHECK(cfg_fs_write_atomic("profiles/prof1.json", payload, sizeof(payload)) == ESP_OK,
                "write a profiles/ file so the subdirs[] summary renders at six-digit bytes");
 
-    static const char *const names[20] = { "zones",         "kiln_cfg_store", "unit_pref",     "profiles_hidden",
+    static const char *const names[19] = { "zones",         "kiln_cfg_store", "unit_pref",     "profiles_hidden",
                                            "zone_normals",  "ramp_assist",    "display_power", "tz",
                                            "profiles",      "relay_cycles",   "adaptive_tune", "firing_stats",
                                            "relay_names",   "aux_outputs",    "update_repo",
-                                           "iter_tune",     "profiles_favorites", "ct_verify_store",
+                                           "profiles_favorites", "ct_verify_store",
                                            "setup_wizard_progress", "live_profile" };
-    cfg_fs_dualwrite_item_t items[20];
-    for (size_t i = 0; i < 20; i++) {
+    cfg_fs_dualwrite_item_t items[19];
+    for (size_t i = 0; i < 19; i++) {
         items[i] = (cfg_fs_dualwrite_item_t){ .name = names[i], .file_valid = true, .file_rev = UINT32_MAX,
                                               .nvs_valid = true, .nvs_rev = UINT32_MAX, .diverged = true,
                                               .migration_deferred = true };
@@ -517,7 +517,7 @@ static void test_worst_case_fits_handler_buffer(void)
 
     static char json[WORST_CASE_HANDLER_BUF];
     size_t len = 0;
-    esp_err_t err = cfg_fs_status_build_json_ex(base, &cap, items, 20, &fmt, &win, json, sizeof(json), &len);
+    esp_err_t err = cfg_fs_status_build_json_ex(base, &cap, items, 19, &fmt, &win, json, sizeof(json), &len);
     TEST_CHECK(err == ESP_OK, "worst-case render fits the handler's buffer");
     if (err == ESP_OK) {
         size_t real_len = len + (strlen("ESP_ERR_ESP_NETIF_DHCP_ALREADY_STARTED") - strlen(esp_err_to_name(ESP_FAIL)));
@@ -598,7 +598,7 @@ static void test_nvs_permanent_lists_current_stores(void)
     TEST_CHECK(cfg_fs_status_build_json(NULL, NULL, NULL, 0, NULL, json, sizeof(json), &len) == ESP_OK, "build");
     const char *perm = strstr(json, "\"nvs_permanent\":[");
     TEST_CHECK(perm != NULL, "nvs_permanent present");
-    static const char *const want[] = { "firing_shadow",       "kiln_cfg_swap",       "aux_convert_journal",
+    static const char *const want[] = { "kiln_cfg_swap",       "aux_convert_journal",
                                         "run_state_breadcrumb", "pico_update_attempts",
                                         "pico_image_manifest", "estop_verification", "dualwrite_window" };
     for (size_t i = 0; perm && i < sizeof(want) / sizeof(want[0]); i++) {
@@ -610,7 +610,7 @@ static void test_nvs_permanent_lists_current_stores(void)
     }
     // Moved to cfg files 2026-10-07: they must NOT be reported NVS-permanent.
     static const char *const gone[] = { "profiles_favorites", "live_profile", "ct_verify_store", "setup_wizard_progress",
-                                        "iter_tune" };
+                                        "iter_tune", "firing_shadow" /* removed 2026-12-28 */ };
     const char *pend = perm ? strchr(perm, ']') : NULL;
     for (size_t i = 0; perm && pend && i < sizeof(gone) / sizeof(gone[0]); i++) {
         char needle[64];

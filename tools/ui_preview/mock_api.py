@@ -243,7 +243,7 @@ def profile_exec(req):
                               "max_undershoot_c": -4.0, "max_undershoot_elapsed_s": 3000, "max_undershoot_segment": 1,
                               "iae_raw_c_s": 1200.0, "iae_normalized": 0.012, "ramp_err_mean_c": 1.5, "ramp_err_max_c": 6.0,
                               "dwell_err_mean_c": 0.4, "dwell_err_max_c": 1.1, "sample_count": max(1, el // 10), "excluded_sample_count": 0,
-                              "duration_s": el, "start_temp_c": 24.0}}
+                              "duration_s": el}}
         hw = _heatwork(i, sname)
         if hw:
             d["heatwork"] = hw
@@ -887,10 +887,6 @@ def adaptive_tune(req):
                        "k_dc_ratio": None, "elements_weak": False, "k_dc_frozen": False, "revert_available": False} for i in range(P.zone_count())]}
 
 
-def iter_tune_status(req):
-    return {"ok": True, "state": "idle"}
-
-
 def live_profile(req):
     return {"active": False, "origin_id": 0, "origin_is_builtin": False, "working_id": -1, "generation": 0, "editable_from_segment": 0,
             "pending_decision": False, "last_refusal": None}
@@ -992,7 +988,6 @@ ROUTES = {
     ("GET", "/api/dualwrite_window"): dualwrite, ("POST", "/api/dualwrite_window/restore_verified"): stub_ok,
     ("GET", "/api/partitions"): partitions, ("GET", "/api/diag/bundle"): diag_bundle, ("GET", "/api/backup/export"): download_example,
     ("GET", "/api/crash_report"): crash_report, ("GET", "/api/boot_guard"): boot_guard,
-    ("GET", "/api/iter_tune/status"): iter_tune_status, ("POST", "/api/iter_tune/restore_commissioned"): stub_ok,
     ("GET", "/api/coredump/info"): lambda r: {"ok": True, "present": False}, ("GET", "/api/coredump/chunk"): download_example,
     ("GET", "/api/debug/lwip_stats"): lambda r: {"ok": True}, ("GET", "/api/diagnostics/timing"): lambda r: {"ok": True},
     ("GET", "/api/saftyfw_stack_margin"): lambda r: {"ok": True}, ("GET", "/api/nvs/keys"): lambda r: {"ok": True, "keys": []},

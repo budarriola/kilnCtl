@@ -66,7 +66,7 @@ the 4 W bench fixture is gone (section 8).
   only, leaving a stale model; it now also writes an ISOLATED model when the run supports one.
 - **No bring-up gains exist.** Untuned zones have kp = 0 (readiness treats that as untuned,
   `readiness_http.c:524`). Outside the 25 C band pid.c is bang-bang (`pid.c:131`).
-- **ramp_ident.c is a parked experiment.** This plan does not use it.
+- `ramp_ident.c` (a parked ramp experiment) was removed 2026-12-28 with the other tuners.
 
 ### 1.2 A0: make today's autotune safe on big kilns (first work)
 

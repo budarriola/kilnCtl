@@ -25,8 +25,7 @@ bool profiles_favorites_file_validate(const void *bytes, size_t len);   /* prof_
 bool relay_cycles_file_validate(const void *bytes, size_t len);         /* relay_cycles.dat */
 bool setup_wizard_progress_file_validate(const void *bytes, size_t len); /* setup_wiz.bin */
 bool update_settings_file_validate(const void *bytes, size_t len);      /* update_repo.dat */
-/* ct_verify.bin: ct_verify_blob_validate() (ct_verify_store.h);
- * iter_tune.bin: iter_tune_store_blob_validate() (iter_tune_store.h). */
+/* ct_verify.bin: ct_verify_blob_validate() (ct_verify_store.h). */
 
 #ifdef __cplusplus
 }

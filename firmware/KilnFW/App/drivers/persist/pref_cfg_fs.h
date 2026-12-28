@@ -193,22 +193,6 @@ esp_err_t pref_cfg_fs_load_raw_checked(const char *rel_path, size_t item_size, p
 void pref_cfg_fs_load_raw_quiet(const char *rel_path, size_t item_size, pref_cfg_fs_validate_fn_t validate,
                                 void *out_bytes, uint32_t *out_rev, bool *out_valid);
 
-// Newer-schema probe for a file whose length does NOT match the caller's
-// current struct (a size-changing newer-firmware blob is otherwise
-// indistinguishable from corruption: load_raw/resolve reject any wrong-size
-// file before the validator runs). Returns true only when the file exists, its
-// length differs from 4 + item_size, is long enough to hold the version byte,
-// and that byte (at item offset `version_offset`) is above `current_version`;
-// *out_version then holds it. Read-only: never writes or erases. A wrong-size
-// file at current-or-older version, an exact-size file, an absent file or an
-// unmounted cfg all return false (corruption/normal paths unchanged). When the file cannot be read
-// (scratch allocation failure or an I/O error) the answer is "cannot decide" and the function returns
-// TRUE with *out_version 0xFF, so the caller keeps the file untouched (K10-11).
-// Callers that get true must not let pref_cfg_fs_resolve() run, since its
-// NVS->file migration would overwrite the newer file.
-bool pref_cfg_fs_probe_newer_wrong_size(const char *rel_path, size_t item_size, size_t version_offset,
-                                        uint8_t current_version, uint8_t *out_version);
-
 // Core of the read-through policy. `nvs_bytes`/`nvs_valid`/`nvs_rev` are
 // whatever the caller's existing NVS load already produced this boot --
 // never read or written by this function, a pure decision given these
@@ -241,7 +225,7 @@ bool pref_cfg_fs_resolve(const char *rel_path, const void *nvs_bytes, size_t ite
 // persfx MED-3: same as pref_cfg_fs_resolve(), except that when the cfg file is present but UNREADABLE the NVS copy
 // is NOT adopted (the path is still marked rev-unknown and out_bytes is zeroed, return false => caller uses its safe
 // defaults). For control/safety-relevant stores whose NVS writer was retired (aux_outputs, ramp_assist, ki_base,
-// iter_tune, ct_verify): their surviving NVS copy is frozen at the 2026-10-06 dual-write close and may be stale-unsafe
+// ct_verify): their surviving NVS copy is frozen at the 2026-10-06 dual-write close and may be stale-unsafe
 // (e.g. an aux rule the operator has since disabled). Stores where stale is harmless keep pref_cfg_fs_resolve().
 bool pref_cfg_fs_resolve_nvs_retired(const char *rel_path, const void *nvs_bytes, size_t item_size, bool nvs_valid,
                                      uint32_t nvs_rev, pref_cfg_fs_validate_fn_t validate, void *out_bytes,

@@ -7,7 +7,6 @@
 #include "cfgfs_file_validators.h"
 #include "ct_verify_store.h"
 #include "display_power_cfg.h"
-#include "iter_tune_store.h"
 #include "persist_scratch.h"
 #include "profiles_builtin.h"
 #include "profiles_favorites.h"
@@ -87,7 +86,6 @@ static const pref_file_rule_t PREF_FILE_RULES[] = {
     { SETUP_WIZARD_PROGRESS_FILE_PATH, setup_wizard_progress_file_validate, "setup_wiz.bin fails validation" },
     { UPDATE_SETTINGS_FILE_PATH, update_settings_file_validate, "update_repo.dat fails validation" },
     { CT_VERIFY_CFG_FILE_PATH, ct_verify_blob_validate, "ct_verify.bin fails validation" },
-    { ITER_TUNE_CFG_FILE_PATH, iter_tune_store_blob_validate, "iter_tune.bin fails validation" },
     { WITNESS_OFFSETS_FILE_PATH, witness_offsets_blob_validate, "witness_off.bin fails validation" },
     { TC_SUSPECT_FILE_PATH, tc_suspect_blob_validate, "tc_suspect.bin fails validation" },
 };

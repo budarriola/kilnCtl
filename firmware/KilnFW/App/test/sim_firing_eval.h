@@ -22,7 +22,7 @@
 #include <stdint.h>
 
 #include "sim_plant.h"
-#include "../drivers/control/firing_score.h"
+#include "firing_score.h"
 #include "../drivers/control/heater_output.h"
 #include "../drivers/control/pid.h"
 #include "../drivers/persist/zones_config_json.h" /* zone_cfg_t for the C3 fake-zone-record hook */

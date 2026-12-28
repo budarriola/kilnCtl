@@ -298,54 +298,6 @@ void pref_cfg_fs_load_raw_quiet(const char *rel_path, size_t item_size, pref_cfg
     (void)load_raw_impl(rel_path, item_size, validate, out_bytes, out_rev, out_valid, true, NULL);
 }
 
-bool pref_cfg_fs_probe_newer_wrong_size(const char *rel_path, size_t item_size, size_t version_offset,
-                                        uint8_t current_version, uint8_t *out_version)
-{
-    if (!rel_path || item_size == 0 || version_offset >= item_size || !cfg_fs_is_available()) {
-        return false;
-    }
-    /* Only the header is needed; a bounded read of a larger file would fail
-     * cfg_fs_read()'s size check, so read into a buffer sized for the
-     * largest supported file. */
-    size_t cap = 4 + PREF_CFG_FS_MAX_LARGE_ITEM + 64;
-    uint8_t *buf = (uint8_t *)persist_scratch_alloc(cap);
-    if (!buf) {
-        /* K10-11: cannot decide -> answer "newer" so the caller keeps the file untouched. */
-        ESP_LOGW(PREF_FS_TAG, "%s newer-schema probe: scratch allocation failed -- treating file as newer", rel_path);
-        if (out_version) {
-            *out_version = 0xFF;
-        }
-        return true;
-    }
-    size_t len = 0;
-    esp_err_t err = cfg_fs_read(rel_path, buf, cap, &len);
-    bool newer = false;
-    if (err == ESP_ERR_INVALID_SIZE) {
-        /* The file exists but is bigger than anything this build can write
-         * (pref_cfg_fs_save() refuses items over PREF_CFG_FS_MAX_LARGE_ITEM), so
-         * it can only come from newer firmware. Count it as NEWER so resolve()
-         * never overwrites it. The version byte is unreadable here: report 0xFF
-         * ("unknown, newer"). */
-        newer = true;
-        if (out_version) {
-            *out_version = 0xFF;
-        }
-    } else if (err != ESP_OK && err != ESP_ERR_NOT_FOUND) {
-        /* K10-11: an unreadable file (I/O error) is undecidable, not "not newer". */
-        newer = true;
-        if (out_version) {
-            *out_version = 0xFF;
-        }
-    } else if (err == ESP_OK && len != 4 + item_size && len > 4 + version_offset && buf[4 + version_offset] > current_version) {
-        newer = true;
-        if (out_version) {
-            *out_version = buf[4 + version_offset];
-        }
-    }
-    free(buf);
-    return newer;
-}
-
 /* M1 (review 2026-10-10): paths whose cfg file was present but UNREADABLE at resolve time. Their rev is unknown
  * (the file may hold a higher rev than the NVS copy adopted in RAM), so every save to them is refused until a
  * later resolve reads the file cleanly. Central here so every caller class, including the automatic writers,

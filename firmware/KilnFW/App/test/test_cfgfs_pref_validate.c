@@ -6,8 +6,7 @@
 // short body refused, and raw=1 never waiving. The real validator rules are
 // exercised by each module's own test, which passes the same renamed
 // function to pref_cfg_fs_load_raw(). ct_verify.bin uses the real
-// ct_verify_blob_validate() (that module is linked here); iter_tune.bin uses
-// a stub of iter_tune_store_blob_validate().
+// ct_verify_blob_validate() (that module is linked here).
 #include <stdint.h>
 #include <string.h>
 
@@ -16,7 +15,6 @@
 #include "cfgfs_file_validate.h"
 #include "cfgfs_file_validators.h"
 #include "energy_rates.h"
-#include "iter_tune_store.h"
 
 #define STUB_ITEM 6u
 /* Each stub accepts only its own marker byte (item byte 0), so swapping two
@@ -38,7 +36,6 @@ bool profiles_favorites_file_validate(const void *b, size_t l) { return stub(b, 
 bool relay_cycles_file_validate(const void *b, size_t l) { return stub(b, l, 7); }
 bool setup_wizard_progress_file_validate(const void *b, size_t l) { return stub(b, l, 8); }
 bool update_settings_file_validate(const void *b, size_t l) { return stub(b, l, 9); }
-bool iter_tune_store_blob_validate(const void *b, size_t l) { return stub(b, l, 10); }
 
 void run_test_cfgfs_pref_validate(void)
 {
@@ -49,7 +46,7 @@ void run_test_cfgfs_pref_validate(void)
     } rows[] = {
         { "ki_base.dat", 2 }, { "ramp_assist.dat", 3 }, { "tz.dat", 4 }, { "aux_out.dat", 1 },
         { "display_power.dat", 5 }, { "prof_fav.bin", 6 }, { "relay_cycles.dat", 7 },
-        { "setup_wiz.bin", 8 }, { "update_repo.dat", 9 }, { "iter_tune.bin", 10 },
+        { "setup_wiz.bin", 8 }, { "update_repo.dat", 9 },
     };
     const char *why = "";
     for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {

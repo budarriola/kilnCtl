@@ -8271,7 +8271,7 @@ static void test_heat_enable_acquire_never_called_under_s_at_lock(void)
     free(text);
 }
 
-// iter_tune_http.c restore-race reservation (opus review, 2026-09-23):
+// Zone write reservation (opus review, 2026-09-23):
 // autotune_begin_run_locked()'s check at autotune_engine.c ~line 1154, and
 // autotune_engine_accept()'s matching check at autotune_engine_guard.c
 // ~line 387, were both added with NO test driving the real, locked code
@@ -8288,11 +8288,19 @@ static void reserve_race_test_setup_idle_zone0(void)
     s_at.zone_index = 0;
 }
 
+/* The zone reservation is taken by accept() and the all-zones accept; tests that need a held reservation set it directly. */
+static bool test_hold_reservation(uint8_t zone)
+{
+    s_at.external_write_reserved = true;
+    s_at.external_write_reserved_zone = zone;
+    return true;
+}
+
 static void test_reserve_blocks_a_fresh_start_and_names_the_reason(void)
 {
     reserve_race_test_setup_idle_zone0();
 
-    bool reserved = autotune_engine_reserve_zone_for_external_write(0);
+    bool reserved = test_hold_reservation(0);
     TEST_CHECK(reserved, "reserve() must succeed on an idle, unreserved zone");
 
     char err[128] = {0};
@@ -8305,21 +8313,11 @@ static void test_reserve_blocks_a_fresh_start_and_names_the_reason(void)
     autotune_engine_release_zone_for_external_write(0);
 }
 
-static void test_reserve_refused_while_a_run_is_live_on_the_zone(void)
-{
-    reserve_race_test_setup_idle_zone0();
-    s_at.state = AUTOTUNE_ENGINE_STEPPING; // state_is_running() == true
-
-    bool reserved = autotune_engine_reserve_zone_for_external_write(0);
-    TEST_CHECK(!reserved, "reserve() must refuse a zone with a live run");
-    TEST_CHECK(!s_at.external_write_reserved, "a refused reserve() must not leave the flag set");
-}
-
 /* AUDIT_CONTROL_EXECUTOR MED-4: a reservation on ANY zone refuses a start on another zone. */
 static void test_reserve_blocks_a_start_on_another_zone(void)
 {
     reserve_race_test_setup_idle_zone0();
-    TEST_CHECK(autotune_engine_reserve_zone_for_external_write(0), "reserve() zone 0");
+    TEST_CHECK(test_hold_reservation(0), "reserve() zone 0");
     char err[128] = {0};
     bool ok = autotune_engine_run(1, 0.5f, AUTOTUNE_RULE_SIMC, err, sizeof(err));
     TEST_CHECK(!ok, "MED-4: a start on zone 1 is refused while zone 0 holds the reservation");
@@ -8374,7 +8372,7 @@ static void test_run_starts_after_release(void)
 {
     reserve_race_test_setup_idle_zone0();
 
-    TEST_CHECK(autotune_engine_reserve_zone_for_external_write(0), "reserve() must succeed first");
+    TEST_CHECK(test_hold_reservation(0), "reserve() must succeed first");
     autotune_engine_release_zone_for_external_write(0);
     TEST_CHECK(!s_at.external_write_reserved, "release() must clear the flag");
 
@@ -8395,7 +8393,7 @@ static void test_accept_is_gated_by_the_reservation_too(void)
     s_at.relay.valid = true;
     s_stub_set_pid_result = true;
 
-    TEST_CHECK(autotune_engine_reserve_zone_for_external_write(0), "reserve() must succeed on a DONE zone");
+    TEST_CHECK(test_hold_reservation(0), "reservation held on a DONE zone");
 
     bool accepted = autotune_engine_accept(NULL, NULL);
     TEST_CHECK(!accepted, "accept() must be refused while the zone is reserved");
@@ -8407,19 +8405,16 @@ static void test_accept_is_gated_by_the_reservation_too(void)
      * concurrent reserve() attempt made while accept() is still writing is
      * refused -- probed from inside the zones_config_set_pid() stub, the one
      * point that runs synchronously mid-accept(). */
-    s_probe_reserve_during_set_pid = true;
-    s_probe_reserve_during_set_pid_result = true;
+    s_at.external_write_reserved = false;
+    s_probe_flag_during_set_pid = true;
+    s_probe_flag_seen = false;
     accepted = autotune_engine_accept(NULL, NULL);
     TEST_CHECK(accepted, "accept() must succeed once the reservation is released");
-    TEST_CHECK(!s_probe_reserve_during_set_pid_result,
-               "a concurrent reserve() attempt made while accept() is writing gains must be refused");
+    TEST_CHECK(s_probe_flag_seen, "accept() must hold its own reservation while it is writing gains");
     TEST_CHECK(!s_at.external_write_reserved,
                "accept() must release its own reservation once its writes are done");
-    TEST_CHECK(autotune_engine_reserve_zone_for_external_write(0),
-               "reserve() must succeed again once accept() has returned and released its own reservation");
-    autotune_engine_release_zone_for_external_write(0);
 
-    s_probe_reserve_during_set_pid = false;
+    s_probe_flag_during_set_pid = false;
     s_stub_set_pid_result = false;
 }
 
@@ -8867,10 +8862,9 @@ void run_test_autotune_engine_prestart(void)
     test_readiness_missing_cj_has_no_effect_on_the_check_at_all();
     test_readiness_skips_a_zone_with_no_valid_reading_this_tick();
 
-    // iter_tune_http.c restore-race reservation (opus review, 2026-09-23) --
+    // Zone write reservation (opus review, 2026-09-23) --
     // order-independent, each hand-builds its own fresh s_at and lock.
     test_reserve_blocks_a_fresh_start_and_names_the_reason();
-    test_reserve_refused_while_a_run_is_live_on_the_zone();
     test_run_starts_after_release();
     test_reserve_blocks_a_start_on_another_zone();
     test_accept_does_not_idle_a_run_started_meanwhile();
@@ -9475,19 +9469,15 @@ static void test_az_status_and_activity(void)
     s_at.az_phase = AUTOTUNE_AZ_BRINGUP;
     TEST_CHECK(!autotune_engine_is_active_on_zone(0) && !autotune_engine_is_active_on_zone(2),
                "E3k: during bring-up is_active_on_zone() is false (the executor's own start must pass)");
-    TEST_CHECK(!autotune_engine_reserve_zone_for_external_write(0) && !autotune_engine_reserve_zone_for_external_write(2),
+    TEST_CHECK(autotune_az_zone_claimed_locked(0, false) && autotune_az_zone_claimed_locked(2, false),
                "E3k: a gain/zone write on a tuned zone is refused for the whole run");
-    TEST_CHECK(autotune_engine_reserve_zone_for_external_write(1), "E3k: an untuned zone can still be reserved");
-    autotune_engine_release_zone_for_external_write(1);
+    TEST_CHECK(!autotune_az_zone_claimed_locked(1, false), "E3k: an untuned zone is not claimed");
     s_at.az_phase = AUTOTUNE_AZ_CHECKPOINT;
-    TEST_CHECK(!autotune_engine_reserve_zone_for_external_write(2), "E3k: and during the checkpoint");
+    TEST_CHECK(autotune_az_zone_claimed_locked(2, false), "E3k: and during the checkpoint");
     s_at.az_phase = AUTOTUNE_AZ_RELAY;
     s_at.scope = AUTOTUNE_SCOPE_ZONE;
     s_at.state = AUTOTUNE_ENGINE_RELAY_CYCLING;
     TEST_CHECK(autotune_engine_is_active_on_zone(0) && !autotune_engine_is_active_on_zone(2), "a single-zone run covers only its own zone");
-    TEST_CHECK(!autotune_engine_reserve_zone_for_external_write(0) && autotune_engine_reserve_zone_for_external_write(2),
-               "a single-zone run reserves only its own zone");
-    autotune_engine_release_zone_for_external_write(2);
     s_at.scope = AUTOTUNE_SCOPE_ALL;
     s_at.state = AUTOTUNE_ENGINE_IDLE;
     TEST_CHECK(!autotune_engine_is_active_on_zone(2), "idle: no zone is active");
@@ -9703,7 +9693,7 @@ static void test_e3k_start_and_schedule(void)
     memset(err, 0, sizeof(err));
     TEST_CHECK(!k_run_all(0.0f, err, sizeof(err)) && strstr(err, "already running") != NULL, "a second start is refused while the run is active");
     TEST_CHECK(!autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, err, sizeof(err)), "a single-zone start is refused while the run is active");
-    TEST_CHECK(!autotune_engine_reserve_zone_for_external_write(1), "a zone write on a tuned zone is refused for the whole run");
+    TEST_CHECK(autotune_az_zone_claimed_locked(1, false), "a tuned zone is claimed for the whole run");
 
     /* the tuned subset: an on/off zone is no bootstrap zone and not in the profile */
     k_start();
@@ -9835,8 +9825,7 @@ static void k_expect_ended(const char *label, autotune_engine_state_t st, const 
     snprintf(m, sizeof(m), "%s: nothing wrote the zone config (bootstrap gains are never persisted)", label);
     TEST_CHECK(s_zones_write_total == s_k_writes0, m);
     snprintf(m, sizeof(m), "%s: the zones can be written again", label);
-    TEST_CHECK(autotune_engine_reserve_zone_for_external_write(1), m);
-    autotune_engine_release_zone_for_external_write(1);
+    TEST_CHECK(!autotune_az_zone_claimed_locked(1, false), m);
 }
 
 static void test_e3k_abort_paths(void)
@@ -11478,7 +11467,7 @@ static void test_e3l_review_fixes(void)
 
 static void test_e3k_ownership_and_exit(void)
 {
-    TEST_SECTION("E3k: one locked helper behind is_active_on_zone and reserve_zone_for_external_write; the executor refusal needs the engine's flag");
+    TEST_SECTION("E3k: one locked helper behind is_active_on_zone; the executor refusal needs the engine's flag");
     k_start();
     char err[200] = {0};
     TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
@@ -11749,8 +11738,7 @@ static void test_e3o_handover_case3(void)
     TEST_CHECK(s_release_calls == 3 && s_zone_claim_end_calls == 3 && s_heat_zone_claim_end_calls >= 1 && !s_stub_at_board_lock && s_at.az_ws == NULL &&
                    !autotune_engine_allzones_active(),
                "the exit funnel released every claim, the board lock and the workspace");
-    TEST_CHECK(autotune_engine_reserve_zone_for_external_write(1), "the zones can be written again");
-    autotune_engine_release_zone_for_external_write(1);
+    TEST_CHECK(!autotune_az_zone_claimed_locked(1, false), "the zones can be written again");
 
     /* (b) a claimant holds zone 2 through the whole gap: Quick result at 5 s, no relay ever driven, the claims already made are released */
     TEST_CHECK(o_to_relay(u3), "again to the hand-over");

@@ -13,7 +13,7 @@
 #include "display_power_cfg.h"
 #include "cooling_cfg.h"
 #include "energy_rates_cfg.h"
-#include "iter_tune_store.h"
+#include "retired_tuner_stores.h"
 #include "kiln_cfg_store_cfg_fs.h"
 #include "ramp_assist_cfg.h"
 #include "relay_cycles.h"
@@ -42,7 +42,6 @@ static const char *const kKilnScopeFiles[] = {
     ENERGY_RATES_FILE_PATH,          /* electricity rate schedule (COST r1) */
     COOLING_CFG_FILE_PATH,           /* safe opening temperature and the kiln's measured cooling (COOLING) */
     ADAPTIVE_TUNE_KIBASE_FILE_PATH,  /* adaptive-tune Ki baseline (ADAPTIVE_TUNE_NVS_PARTITION == kiln_nvs) */
-    ITER_TUNE_CFG_FILE_PATH,         /* iterative-tune store */
     AUX_OUTPUTS_FILE_PATH,           /* spare-relay aux outputs */
     UPDATE_SETTINGS_FILE_PATH,       /* update repo preference */
     CT_VERIFY_CFG_FILE_PATH,         /* CT verify store (cfg only since 2026-10-07) */
@@ -53,6 +52,11 @@ static const char *const kKilnScopeFiles[] = {
     WITNESS_OFFSETS_BAD_FILE_PATH,   /* kept copy of an unusable witness_off.bin (WP8b); never exported by backup */
     TC_SUSPECT_BAD_FILE_PATH,        /* kept copy of an unusable tc_suspect.bin (WP8b); never exported by backup */
 };
+
+/* Files of the removed trial-and-error tuner (2026-12-28). Normally gone after the first boot (retired_tuner_stores_erase());
+ * deleted here too so a factory reset is complete even when that removal never ran. Not part of the list above: no store
+ * owns them any more, so the mirror check has nothing to attribute them to. */
+static const char *const s_retired_tuner_files[] = {RETIRED_ITER_TUNE_CFG_FILE, RETIRED_ITER_TUNE_CFG_BAD_FILE};
 
 const char *const *kiln_scope_cfg_files_list(size_t *out_count)
 {
@@ -79,6 +83,18 @@ esp_err_t kiln_scope_cfg_files_delete(int *out_deleted)
             deleted++;
         } else if (err != ESP_ERR_NOT_FOUND && err != ESP_ERR_INVALID_STATE) {
             ESP_LOGW(KSCF_TAG, "kiln reset: could not delete cfg file %s: %s", paths[i], esp_err_to_name(err));
+            if (first_err == ESP_OK) {
+                first_err = err;
+            }
+        }
+    }
+    for (size_t i = 0; i < sizeof(s_retired_tuner_files) / sizeof(s_retired_tuner_files[0]); i++) {
+        esp_err_t err = cfg_fs_delete(s_retired_tuner_files[i]);
+        if (err == ESP_OK) {
+            deleted++;
+        } else if (err != ESP_ERR_NOT_FOUND && err != ESP_ERR_INVALID_STATE) {
+            ESP_LOGW(KSCF_TAG, "kiln reset: could not delete retired cfg file %s: %s", s_retired_tuner_files[i],
+                     esp_err_to_name(err));
             if (first_err == ESP_OK) {
                 first_err = err;
             }

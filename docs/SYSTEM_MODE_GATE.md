@@ -266,7 +266,7 @@ shape as `test_readiness_gate.c`'s full-cross-product test and
    `backup_import.c` (top of `backup_import_post_handler()`),
    `zones_http_pid.c` (`POST /api/zones/pid`, revoking its prior deliberate
    carve-out that allowed PID-only edits even while a firing was
-   RUNNING/PAUSED), `iter_tune_http.c`'s `restore_commissioned`, and
+   RUNNING/PAUSED), and
    `adaptive_tune_http.c`'s `enable`/`revert` handlers — per owner decision
    Q2 above (refuse all zones/config writes while a firing or autotune run
    is active, not scoped to zones the run touches). Autotune/adaptive_tune's
@@ -287,8 +287,8 @@ shape as `test_readiness_gate.c`'s full-cross-product test and
    `test_zones_http.c`'s
    `test_zones_post_refused_by_mode_gate_before_interlock`.
    **Handler-level gate coverage:** `kiln_cfg_http.c` and `backup_import.c`
-   (`test_kiln_cfg_http.c`, `test_backup_import.c`), `zones_http_pid.c` and
-   `iter_tune_http.c` (`test_zones_http.c`, `test_iter_tune_http.c`), and
+   (`test_kiln_cfg_http.c`, `test_backup_import.c`), `zones_http_pid.c`
+   (`test_zones_http.c`), and
    `uart_bridge_ext_control.c`'s `SET_ZONE_PID`/`SET_ZONE_MODEL` UART entry
    point (`test_uart_bridge_ext_control_gate.c`, its own executable in
    `build_host_tests.ps1`).
@@ -310,9 +310,9 @@ shape as `test_readiness_gate.c`'s full-cross-product test and
    depends on (`FACTORY_RESET_ERR_MODE_GATE_REFUSED`, never
    `ESP_ERR_INVALID_STATE`).
 6. **LANDED, 2026-10-08** -- `tools/check_system_mode_gate_call_sites.ps1`: explicit
-   allowlist (19 files, 23 entries) of the handlers/helpers that must contain a
+   allowlist (27 entries) of the handlers/helpers that must contain a
    `system_mode_gate_check()` call (zones POST/PID, kiln_cfg apply, backup_import,
-   iter_tune restore, adaptive_tune enable/revert, factory_reset, cfgfs format, recovery boot,
+   adaptive_tune enable/revert, factory_reset, cfgfs format, recovery boot,
    aux outputs, zone aux convert, UART zones write, relay choke point, update stage write and
    settings, start profile/autotune). Fails if an entry disappears, loses its call, the entry
    count changes, or an unlisted driver file adds a call. Presence-in-function only; "gate

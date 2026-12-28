@@ -284,13 +284,19 @@ static void test_kiln_scope_deletes_every_listed_file(void)
         TEST_CHECK(cfg_fs_write_atomic(paths[i], payload, sizeof(payload)) == ESP_OK, "setup: write listed file");
     }
     TEST_CHECK(cfg_fs_write_atomic("decoy_other.dat", payload, sizeof(payload)) == ESP_OK, "setup: decoy file");
+    /* TUNERDEAD: the removed tuner's file and its .bad copy are not in the list but a reset still clears a leftover. */
+    TEST_CHECK(cfg_fs_write_atomic("iter_tune.bin", payload, sizeof(payload)) == ESP_OK, "setup: retired tuner file");
+    TEST_CHECK(cfg_fs_write_atomic("iter_tune.bin.bad", payload, sizeof(payload)) == ESP_OK, "setup: retired tuner .bad copy");
     int deleted = 0;
-    TEST_CHECK(kiln_scope_cfg_files_delete(&deleted) == ESP_OK && deleted >= (int)n - 2, "all listed files deleted (the two WP8b .bad copies are already removed by their store's own erase, which runs first, so they may count as absent)");
+    TEST_CHECK(kiln_scope_cfg_files_delete(&deleted) == ESP_OK && deleted >= (int)n, "all listed files deleted (the two WP8b .bad copies are already removed by their store's own erase, which runs first, so they may count as absent)");
     uint8_t buf[16];
     size_t len = 0;
     for (size_t i = 0; i < n; i++) {
         TEST_CHECK(cfg_fs_read(paths[i], buf, sizeof(buf), &len) == ESP_ERR_NOT_FOUND, "listed file is gone");
     }
+    TEST_CHECK(cfg_fs_read("iter_tune.bin", buf, sizeof(buf), &len) == ESP_ERR_NOT_FOUND &&
+                   cfg_fs_read("iter_tune.bin.bad", buf, sizeof(buf), &len) == ESP_ERR_NOT_FOUND,
+               "the retired tuner files are gone after a reset");
     TEST_CHECK(cfg_fs_read("decoy_other.dat", buf, sizeof(buf), &len) == ESP_OK, "an unlisted file is untouched");
     TEST_CHECK(kiln_scope_cfg_files_delete(&deleted) == ESP_OK && deleted == 0, "second pass: absent files are not errors");
     cfg_fs_delete("decoy_other.dat");

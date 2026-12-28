@@ -1208,19 +1208,10 @@ bool zones_config_set_tuning_quality(uint8_t zone_index, const zone_tuning_quali
  * (every other test in this file only reaches the "before start" or
  * "no DONE result" refusals, which never call this stub at all). */
 static bool s_stub_set_pid_result = false;
-/* Opus review round 2 (2026-09-23): proves accept() holds its own
- * reservation across this exact write, not just up to releasing s_at.lock
- * beforehand -- a concurrent reserve() attempt (iter_tune_http.c's restore
- * handler, in real life) made at the precise moment accept() is writing
- * gains must be refused. Single-threaded host tests cannot literally
- * interleave two tasks, so test_accept_is_gated_by_the_reservation_too()
- * makes THIS stub itself the "concurrent caller": when armed, it calls
- * autotune_engine_reserve_zone_for_external_write() from inside the write
- * accept() is making, capturing whether that attempt is refused. Disarmed
- * (false) by default so every other test that reaches this stub is
- * unaffected. */
-static bool s_probe_reserve_during_set_pid = false;
-static bool s_probe_reserve_during_set_pid_result = true;
+/* Proves accept() holds its own zone reservation across this exact write: when armed, this stub records
+ * whether s_at.external_write_reserved is set at the moment accept() writes the gains. Disarmed by default. */
+static bool s_probe_flag_during_set_pid = false;
+static bool s_probe_flag_seen = false;
 static bool s_probe_other_zone_run_during_set_pid = false;
 /* Fake zone gain store + call count: a stand-in for "what zones config now
  * holds", so a refused accept() can be proven to have written nothing. */
@@ -1234,8 +1225,8 @@ bool zones_config_set_pid(uint8_t zone_index, float kp, float ki, float kd)
     if (s_stub_set_pid_result) {
         s_fake_zone_kp = kp; s_fake_zone_ki = ki; s_fake_zone_kd = kd;
     }
-    if (s_probe_reserve_during_set_pid) {
-        s_probe_reserve_during_set_pid_result = autotune_engine_reserve_zone_for_external_write(zone_index);
+    if (s_probe_flag_during_set_pid) {
+        s_probe_flag_seen = s_at.external_write_reserved;
     }
     if (s_probe_other_zone_run_during_set_pid) {
         /* AUDIT MED-4: stand in for a start on another zone landing in accept()'s unlocked setter window. */

@@ -27073,145 +27073,88 @@ static void run_test_on_off_actuation(void)
     run_test_on_off_log_transition();
 }
 
-// ITER_TUNE_REDESIGN.md step 8 (review add): firing_stats_zone_tick()
-// recovers the shadow-mode zone index from `z`'s ADDRESS within
-// s_exec.zones (uintptr_t range compare, profile_executor_firing_stats.c).
-// Proves (a) a real &s_exec.zones[1] tick reaches firing_shadow as zone 1 --
-// a baseline firing fed straight into firing_shadow_zone_tick(1, ...) then
-// finds matched pairs against it, which it could not if the mapping dropped
-// the tick or picked a different zone (the class key carries zone_index) --
-// and (b) a standalone zone_runtime_t local, as the tests above pass, is
-// silently not fed (the next comparison has nothing to match).
-static void test_firing_stats_zone_tick_feeds_shadow_with_real_zone_index(void)
+// TUNERDEAD (2026-12-28): the firing record adaptive_tune reads is byte for byte what it was while the removed
+// shadow scorer was hooked into firing_stats_zone_tick(). A fixed tick sequence goes through the three REAL
+// s_exec.zones[] (the addresses the scorer hook used to recognise) and then firing_stats_build_record(); the
+// FNV-1a hash of each active zone's stats plus the record header is pinned to the value the pre-removal code
+// produced for the same sequence (measured on the base commit, not derived from this code).
+#define FIRING_RECORD_GOLDEN_HASH 0xb088ce87u /* measured on origin/dev 296cb53fc with the shadow scorer still hooked in (start_temp_c is no longer hashed: removed) */
+static uint32_t fnv1a_bytes(uint32_t h, const void *p, size_t n)
 {
-    TEST_SECTION("firing_stats_zone_tick() -- &s_exec.zones[1] feeds firing_shadow as zone 1; a "
-                 "standalone zone_runtime_t local feeds nothing");
-
-    const zone_runtime_t saved = s_exec.zones[1];
-    firing_shadow_reset_for_test();
-    firing_shadow_store_start();
-    firing_shadow_status_t st0;
-    TEST_CHECK(firing_shadow_get_status(&st0), "shadow store loaded");
-
-    // 90 ticks of a 120 C/hr ramp, 0.1C-quantized, tracking 0.2C low.
-    #define SHADOW_MAP_TICKS 90
-    float targets[SHADOW_MAP_TICKS];
-    float actuals[SHADOW_MAP_TICKS];
-    for (int i = 0; i < SHADOW_MAP_TICKS; i++) {
-        targets[i] = roundf((100.0f + 120.0f / 3600.0f * (float)(i + 1)) * 10.0f) / 10.0f;
-        actuals[i] = roundf((targets[i] - 0.2f) * 10.0f) / 10.0f;
+    const uint8_t *b = (const uint8_t *)p;
+    for (size_t i = 0; i < n; i++) {
+        h = (h ^ b[i]) * 16777619u;
     }
-
-    // Firing 1 (reference): fed straight into the shadow module as zone 1.
-    for (int i = 0; i < SHADOW_MAP_TICKS; i++) {
-        firing_shadow_zone_tick(1, true, actuals[i], targets[i], false, 0, 1.0f);
-    }
-    firing_shadow_finish_firing();
-
-    // Firing 2: the same data through the production hook, real array element.
-    memset(&s_exec.zones[1], 0, sizeof(s_exec.zones[1]));
-    for (int i = 0; i < SHADOW_MAP_TICKS; i++) {
-        s_exec.zones[1].actual_c = actuals[i];
-        s_exec.zones[1].actual_valid = true;
-        firing_stats_zone_tick(&s_exec.zones[1], targets[i], false, (uint32_t)(i + 1), 0, 1.0f);
-    }
-    firing_shadow_finish_firing();
-
-    firing_shadow_status_t st1;
-    TEST_CHECK(firing_shadow_get_status(&st1), "shadow status after firing 2");
-    TEST_CHECK(st1.firings_scored == st0.firings_scored + 1, "firing 2 produced exactly one shadow verdict");
-    TEST_CHECK(st1.no_matched_pairs_count == st0.no_matched_pairs_count,
-               "firing 2's ticks reached firing_shadow as ZONE 1 -- it matched firing 1's zone-1 segments");
-
-    // Firing 3: same data through a standalone local -- not an s_exec zone.
-    zone_runtime_t local;
-    memset(&local, 0, sizeof(local));
-    for (int i = 0; i < SHADOW_MAP_TICKS; i++) {
-        local.actual_c = actuals[i];
-        local.actual_valid = true;
-        firing_stats_zone_tick(&local, targets[i], false, (uint32_t)(i + 1), 0, 1.0f);
-    }
-    TEST_CHECK(local.fs_sample_count == SHADOW_MAP_TICKS, "the local's own firing stats still accumulate");
-    firing_shadow_finish_firing();
-
-    firing_shadow_status_t st2;
-    TEST_CHECK(firing_shadow_get_status(&st2), "shadow status after firing 3");
-    TEST_CHECK(st2.no_matched_pairs_count == st1.no_matched_pairs_count + 1,
-               "a standalone local's ticks never reach firing_shadow (nothing to match firing 2)");
-    #undef SHADOW_MAP_TICKS
-
-    s_exec.zones[1] = saved;
-    firing_shadow_reset_for_test();
+    return h;
 }
 
-// 2026-09-24 review add: the CALL SITE of firing_shadow_abandon_firing() --
-// test_firing_shadow.c proves the function itself discards state, but not
-// that firing_stats_persist()'s PSRAM-stack refusal branch actually calls it.
-// Drives the real refusal (fake_kv_set_write_safe_here(false)) between an
-// abandoned partial firing (zone 1, segment 0, ~500 C) and a clean firing
-// identical to the reference (zone 1, segment 0, ~100 C). Had the partial
-// firing's open segment survived the refusal, the clean firing's segment-0
-// ticks would append onto it (same segment index -> no new segment begins)
-// instead of opening a fresh ~100 C segment, and the comparison against the
-// reference would find no matched class.
-static void test_firing_stats_persist_refusal_abandons_shadow_firing(void)
+static void test_firing_record_unchanged_by_scorer_removal(void)
 {
-    TEST_SECTION("firing_stats_persist() -- the PSRAM-stack refusal branch abandons firing_shadow's "
-                 "in-progress firing, so it cannot leak into the next firing");
+    TEST_SECTION("firing_stats_zone_tick()/firing_stats_build_record() -- the record adaptive_tune reads is "
+                 "byte-identical to the one produced while the shadow scorer was hooked in");
 
-    firing_shadow_reset_for_test();
-    firing_shadow_store_start();
-
-    #define SHADOW_ABANDON_TICKS 90
-    float targets[SHADOW_ABANDON_TICKS];
-    float actuals[SHADOW_ABANDON_TICKS];
-    for (int i = 0; i < SHADOW_ABANDON_TICKS; i++) {
-        targets[i] = roundf((100.0f + 120.0f / 3600.0f * (float)(i + 1)) * 10.0f) / 10.0f;
-        actuals[i] = roundf((targets[i] - 0.2f) * 10.0f) / 10.0f;
+    static s_exec_state_t saved;
+    saved = s_exec;
+    memset(&s_exec, 0, sizeof(s_exec));
+    s_exec.profile_id = 7;
+    strncpy(s_exec.profile.name, "tunerdead", sizeof(s_exec.profile.name) - 1);
+    s_exec.profile.zone_mask = 0x07;
+    s_exec.run_started_unix_s = 1700000000u;
+    s_exec.total_elapsed_s = 3600u;
+    s_exec.fs_target_min_c = 20.0f;
+    s_exec.fs_target_max_c = 1000.0f;
+    for (int zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        s_exec.zones[zi].active = true;
+        s_exec.zones[zi].control_mode = ZONE_CONTROL_MODE_PID;
+        s_exec.zones[zi].pid_cfg.kp = 0.5f + (float)zi;
+        s_exec.zones[zi].pid_cfg.ki = 0.01f * (float)(zi + 1);
+        s_exec.zones[zi].pid_cfg.kd = 0.1f;
     }
-
-    // Reference firing.
-    for (int i = 0; i < SHADOW_ABANDON_TICKS; i++) {
-        firing_shadow_zone_tick(1, true, actuals[i], targets[i], false, 0, 1.0f);
-    }
-    firing_shadow_finish_firing();
-    firing_shadow_status_t st0;
-    TEST_CHECK(firing_shadow_get_status(&st0), "shadow status after the reference firing");
-
-    // Partial firing, then a halt whose persist is refused.
-    for (int i = 0; i < 30; i++) {
-        firing_shadow_zone_tick(1, true, 500.0f, 500.0f + 0.5f * (float)i, false, 0, 1.0f);
+    /* 240 ticks: a ramp (segment 0), a dwell (segment 1), one invalid sample per zone, in every zone. */
+    for (int i = 0; i < 240; i++) {
+        for (int zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+            const bool dwelling = i >= 120;
+            const float target = dwelling ? 800.0f : 20.0f + 6.5f * (float)i;
+            float actual = target - 4.0f + 0.07f * (float)i + 2.5f * (float)zi;
+            if (dwelling) {
+                actual = target + 3.0f * (float)zi - 0.04f * (float)(i - 120);
+            }
+            s_exec.zones[zi].actual_valid = (i != 50 + zi);
+            s_exec.zones[zi].actual_c = actual;
+            firing_stats_zone_tick(&s_exec.zones[zi], target, dwelling, (uint32_t)i, dwelling ? 1u : 0u, 1.0f);
+        }
     }
     profile_firing_run_record_t rec;
-    memset(&rec, 0, sizeof(rec));
-    rec.profile_id = 12;
-    rec.zone_mask = 0x02;
-    s_stub_dispatch_fail = true;
-    fake_kv_set_write_safe_here(false);
-    firing_stats_persist(&rec);
-    fake_kv_set_write_safe_here(true);
-    s_stub_dispatch_fail = false;
-
-    firing_shadow_status_t st1;
-    TEST_CHECK(firing_shadow_get_status(&st1), "shadow status after the refused persist");
-    TEST_CHECK(st1.firings_scored == st0.firings_scored, "the refused persist scored nothing");
-
-    // Clean firing, identical to the reference.
-    for (int i = 0; i < SHADOW_ABANDON_TICKS; i++) {
-        firing_shadow_zone_tick(1, true, actuals[i], targets[i], false, 0, 1.0f);
+    firing_stats_build_record(&rec);
+    uint32_t h = 2166136261u;
+    h = fnv1a_bytes(h, &rec.profile_id, sizeof(rec.profile_id));
+    h = fnv1a_bytes(h, &rec.run_started_unix_s, sizeof(rec.run_started_unix_s));
+    h = fnv1a_bytes(h, &rec.duration_s, sizeof(rec.duration_s));
+    h = fnv1a_bytes(h, &rec.zone_mask, sizeof(rec.zone_mask));
+    for (int zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        h = fnv1a_bytes(h, &rec.zones[zi].active, sizeof(rec.zones[zi].active));
+        h = fnv1a_bytes(h, &rec.zones[zi].kp, sizeof(float));
+        h = fnv1a_bytes(h, &rec.zones[zi].ki, sizeof(float));
+        h = fnv1a_bytes(h, &rec.zones[zi].kd, sizeof(float));
+        const profile_exec_firing_stats_t *st = &rec.zones[zi].stats;
+        h = fnv1a_bytes(h, &st->sample_count, sizeof(st->sample_count));
+        h = fnv1a_bytes(h, &st->excluded_sample_count, sizeof(st->excluded_sample_count));
+        h = fnv1a_bytes(h, &st->duration_s, sizeof(st->duration_s));
+        h = fnv1a_bytes(h, &st->max_overshoot_c, sizeof(st->max_overshoot_c));
+        h = fnv1a_bytes(h, &st->max_undershoot_c, sizeof(st->max_undershoot_c));
+        h = fnv1a_bytes(h, &st->iae_raw_c_s, sizeof(st->iae_raw_c_s));
+        h = fnv1a_bytes(h, &st->mean_error_c, sizeof(st->mean_error_c));
+        h = fnv1a_bytes(h, &st->ramp_err_mean_c, sizeof(st->ramp_err_mean_c));
+        h = fnv1a_bytes(h, &st->ramp_err_max_c, sizeof(st->ramp_err_max_c));
+        h = fnv1a_bytes(h, &st->dwell_err_mean_c, sizeof(st->dwell_err_mean_c));
+        h = fnv1a_bytes(h, &st->dwell_err_max_c, sizeof(st->dwell_err_max_c));
+        h = fnv1a_bytes(h, &st->iae_normalized, sizeof(st->iae_normalized));
     }
-    firing_shadow_finish_firing();
-    #undef SHADOW_ABANDON_TICKS
-
-    firing_shadow_status_t st2;
-    TEST_CHECK(firing_shadow_get_status(&st2), "shadow status after the clean firing");
-    TEST_CHECK(st2.firings_scored == st0.firings_scored + 1, "the clean firing produced exactly one verdict");
-    TEST_CHECK(st2.no_matched_pairs_count == st0.no_matched_pairs_count,
-               "the clean firing matched the reference -- the abandoned firing's open segment did not "
-               "absorb its ticks");
-
-    firing_shadow_reset_for_test();
-    fake_kv_reset_all();
+    printf("    firing record hash: 0x%08x\n", (unsigned)h);
+    TEST_CHECK(rec.zones[0].stats.sample_count == 239u && rec.zones[2].stats.excluded_sample_count == 1u,
+               "the sequence reached all three real zones (239 valid samples, 1 excluded)");
+    TEST_CHECK(h == FIRING_RECORD_GOLDEN_HASH, "the firing record hash equals the pre-removal value");
+    s_exec = saved;
 }
 
 // E3z-F3: the held-schedule predicate shared by the executor and the firing-eval sim: truth table.
@@ -27593,8 +27536,7 @@ void run_test_profile_executor_prestart(void)
     test_firing_stats_excludes_invalid_samples_not_zero();
     test_firing_stats_ramp_and_dwell_buckets_are_kept_separate();
     test_firing_stats_normalized_iae_is_length_invariant();
-    test_firing_stats_zone_tick_feeds_shadow_with_real_zone_index();
-    test_firing_stats_persist_refusal_abandons_shadow_firing();
+    test_firing_record_unchanged_by_scorer_removal();
     test_firing_stats_persist_hops_from_psram_stack();
     test_firing_stats_persist_load_round_trip_and_ring_depth();
     test_firing_stats_persist_stores_the_cone_check_summary();

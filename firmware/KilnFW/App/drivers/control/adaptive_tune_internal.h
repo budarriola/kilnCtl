@@ -593,7 +593,7 @@ typedef struct {
     uint8_t  revert_model_source; // C1: provenance of the restored model (ZONE_MODEL_SOURCE_*)
     // Fix-review F2: the values THIS adaptive commit left live. adaptive_tune_revert() refuses (and
     // clears revert_available) unless the live gains and model still equal these, so ANY other
-    // writer (Accept, PID POST, UART, iter_tune restore, backup import, kiln_cfg apply) that
+    // writer (Accept, PID POST, UART, backup import, kiln_cfg apply) that
     // changed the zone since invalidates the snapshot without each writer needing a hook.
     float    revert_expect_kp, revert_expect_ki, revert_expect_kd;
     float    revert_expect_k_dc, revert_expect_tau_s, revert_expect_dead_time_s;

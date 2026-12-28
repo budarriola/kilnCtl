@@ -113,7 +113,7 @@
 
 #include "../drivers/control/pid.h"
 #include "../drivers/control/pid_fuzzy.h"
-#include "../drivers/control/firing_score.h" /* FIRING_SCORE_SETTLE_BAND_C only --
+#include "firing_score.h" /* FIRING_SCORE_SETTLE_BAND_C only --
                                               * no firing_score_seg_*() call, this
                                               * file keeps its own orchestration */
 #include "sim_plant.h"

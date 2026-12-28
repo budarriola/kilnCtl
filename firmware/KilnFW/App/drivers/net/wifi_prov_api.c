@@ -272,9 +272,8 @@ esp_err_t do_get_saved_networks(size_t max_results, wifi_result_t *r)
  * with no torn-read risk, refreshed by owner_task() itself (never a
  * producer) every time the real list changes, plus once at boot after the
  * initial nvs_load_saved_nets(). Same portMUX_TYPE-snapshot pattern as
- * firing_shadow.c's s_status/s_status_mux -- see that file's comment for the
- * torn-read rationale a plain struct-copy-without-a-lock would risk here
- * too. The array itself lives in PSRAM (EXT_RAM_BSS_ATTR): it's list-sized,
+ * a status struct guarded by a spinlock (the removed firing_shadow.c used it
+ * too): a plain struct copy without a lock would risk a torn read here. The array itself lives in PSRAM (EXT_RAM_BSS_ATTR): it's list-sized,
  * not touched with the cache disabled, and DRAM headroom on this board is
  * down to ~1.4 KB (W1's 2026-09-25 reply-slot-pool DRAM measurement). */
 static portMUX_TYPE s_saved_nets_cache_mux = portMUX_INITIALIZER_UNLOCKED;

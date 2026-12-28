@@ -10,7 +10,7 @@
 #include "profile_executor_internal.h"
 
 #include <math.h>
-#include <stdint.h> /* uintptr_t -- firing_shadow zone-index recovery, firing_stats_zone_tick() */
+#include <stdint.h>
 #include <stdlib.h> /* free() -- blobs below are heap-allocated, see firing_stats_load() */
 #include <string.h>
 
@@ -34,9 +34,6 @@
 #include "cfg_fs_status.h" /* cfg_fs_status_item_diverged() -- firing_stats_get_dualwrite_status() below */
 #include "profiles_builtin.h" /* g_builtin_profile_count/PROFILE_BUILTIN_ID_BASE -- last-run cache sizing/indexing */
 #include <assert.h>
-#include "firing_shadow.h" /* ITER_TUNE_REDESIGN.md step 8, "shadow mode" -- scores every
-                             * firing and writes only its own compact verdict-summary NVS
-                             * namespace; never writes a gain, never calls iter_tune_*. */
 
 /* ---- firing quality stats (PID_EXPANSION_PLAN.md Phase 7a/7a-2/7a-3) ------
  *
@@ -107,57 +104,11 @@ void firing_stats_zone_tick(zone_runtime_t *z, float target_c, bool dwelling, ui
 {
     z->fs_duration_s += (uint32_t)(dt_s + 0.5f);
 
-    /* Shadow mode (ITER_TUNE_REDESIGN.md step 8): fed every tick of
-     * every zone, valid or not -- firing_shadow_zone_tick() itself skips an
-     * invalid sample, same exclusion rule as this function's own
-     * fs_excluded_sample_count path just below. zone_index is recovered
-     * WITHOUT pointer subtraction rather than adding a parameter to this
-     * function's signature or a field to zone_runtime_t -- this hook must
-     * not touch profile_executor.c's call site (another agent owns that
-     * file concurrently), and s_exec is already extern-visible via
-     * profile_executor_internal.h.
-     *
-     * Coordinator review, 2026-09-24: `z - s_exec.zones` (the original form
-     * here) is undefined behaviour whenever `z` is not actually an element
-     * of that array, regardless of any bounds check performed on the
-     * result. test_profile_executor_prestart.c's own unit tests for this
-     * function legitimately call it with standalone zone_runtime_t locals
-     * that are NOT part of s_exec.zones (see that file's
-     * firing_stats_zone_tick test section), so that UB is live, not
-     * theoretical, in this tree. Fixed by comparing addresses as uintptr_t
-     * against the array's [begin, end) byte range instead: relational/
-     * equality comparison of unrelated-object addresses via uintptr_t is
-     * well-defined (unlike pointer subtraction or pointer relational
-     * comparison across unrelated objects), so a standalone local outside
-     * the array now deterministically resolves to "not a real s_exec zone"
-     * -- a silent skip, not an assert, since that is an expected, non-fatal
-     * case for this function's existing test callers, not a defect. */
-    uintptr_t z_addr = (uintptr_t)z;
-    uintptr_t zones_begin = (uintptr_t)&s_exec.zones[0];
-    uintptr_t zones_end = (uintptr_t)&s_exec.zones[MAX31856_CHANNEL_COUNT];
-    if (z_addr >= zones_begin && z_addr < zones_end) {
-        size_t byte_off = (size_t)(z_addr - zones_begin);
-        size_t zi_shadow = byte_off / sizeof(s_exec.zones[0]);
-        if ((byte_off % sizeof(s_exec.zones[0])) == 0 && zi_shadow < MAX31856_CHANNEL_COUNT) {
-            firing_shadow_zone_tick((uint8_t)zi_shadow, z->actual_valid, z->actual_c, target_c, dwelling,
-                                     segment_index, dt_s);
-        }
-    }
-
     if (!z->actual_valid) {
         z->fs_excluded_sample_count++;
         return;
     }
     float error = z->actual_c - target_c;
-    /* docs/audits/iter_tune_decision_2026-09-07.md prep: capture this
-     * zone's actual_c at the FIRST accumulated (actual_valid) tick, before
-     * fs_sample_count increments below -- matches iter_tune.h's own
-     * "start_temp_c: this zone's actual_c at the first accumulated tick"
-     * wording exactly. Written once per run: fs_sample_count only reads 0
-     * on this same tick. */
-    if (z->fs_sample_count == 0) {
-        z->fs_start_temp_c = z->actual_c;
-    }
     z->fs_sample_count++;
     z->fs_err_sum += error;
     z->fs_iae_raw_sum += fabsf(error) * dt_s;
@@ -800,26 +751,8 @@ static void firing_stats_persist_impl(const profile_firing_run_record_t *rec)
                          "through a task with an internal-SRAM stack instead -- see "
                          "DRAM_PSRAM_PLAN.md section 7.2 and uart_bridge_ext.c's flash-safe "
                          "worker for the established pattern.");
-        // "Reset one side of a pair" class (2026-09-24 review advisory):
-        // firing_shadow_finish_firing() is never reached below when this
-        // guard refuses, so without this call the shadow module's
-        // still-open per-zone segment state from THIS firing would silently
-        // carry into the next one's first ticks. firing_shadow_abandon_
-        // firing() is RAM-only (no NVS), so it is safe to call from this
-        // PSRAM-stacked task even though the rest of this function is not.
-        firing_shadow_abandon_firing();
         return;
     }
-
-    /* Shadow mode (ITER_TUNE_REDESIGN.md step 8): finishes this firing's
-     * in-progress score set, compares it against the previous finished
-     * firing (RAM only), and persists a compact verdict-summary NVS blob of
-     * its own -- relies on the caller_stack_is_external() guard just above
-     * (already refused and returned by this point if unsafe), so it does no
-     * stack check of its own. Runs before this function's own NVS work
-     * below so a failure in either is independent of the other. Never
-     * writes a gain, never calls any iter_tune_* function. */
-    firing_shadow_finish_firing();
 
     /* HEAP, not the executor task's 4096 B stack (2026-09-09 panic,
      * docs/audits/executor_panic_stack_overflow_2026-09-09.md): this is the
@@ -909,7 +842,6 @@ void firing_stats_persist(const profile_firing_run_record_t *rec)
         ESP_LOGE(PE_TAG, "firing_stats_persist(%u): could not hand the write to the flash worker (%s) -- "
                          "this run's history was not saved",
                  (unsigned)rec->profile_id, esp_err_to_name(hop));
-        firing_shadow_abandon_firing();
     }
 }
 

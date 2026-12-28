@@ -100,8 +100,7 @@ DRIVERS_DIR = TEST_DIR.parent / "drivers"
 # "LNK1104: cannot open file ...heater_output_pwm_drift_harness.exe"
 # while the other's finally-clause unlink of the shared .bat made its
 # own cmd.exe raise FileNotFoundError. Same defect, same fix, as
-# check_pid_fuzzy_drift.ps1's build_pid_fuzzy_drift/ and
-# check_sim_iter_tune_bars.ps1's build_sim_iter_tune_bars_obj/.
+# check_pid_fuzzy_drift.ps1's build_pid_fuzzy_drift/.
 BUILD_DIR = TEST_DIR / "build_heater_output_pwm_drift" / f"run_{os.getpid()}"
 HARNESS_EXE = BUILD_DIR / "heater_output_pwm_drift_harness.exe"
 VCVARS = r"C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvarsall.bat"

@@ -71,7 +71,7 @@ build slot, a full run finishes in under 3 minutes on this 24-core machine --
 one that is waiting on a slot takes longer, not longer than expected). The
 rule covers every full target build and every host-test build, including
 `check_01_*_pushed_build.ps1` and `check_bootloader_builds.ps1`; the direct
-ninja/cl calls in `check_sim_scenarios.ps1`, `check_sim_iter_tune_bars.ps1`,
+ninja/cl calls in `check_sim_scenarios.ps1`
 and `run_sim_factorial.ps1` are small enough to stay exempt. Building a clean
 git worktree at HEAD (e.g. for `flash_firmware(kiln_fw_root=...)`) also goes
 through the gate: use `build_kilnfw(kiln_fw_root=...)` /

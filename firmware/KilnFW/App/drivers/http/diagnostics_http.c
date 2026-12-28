@@ -31,7 +31,6 @@
 #include "dashboard_http.h"
 #include "aux_outputs_cfg.h"
 #include "ct_verify_store.h"
-#include "iter_tune_store.h"
 #include "live_profile.h"
 #include "profiles_favorites.h"
 #include "setup_wizard_progress.h"
@@ -1626,7 +1625,7 @@ static uint32_t cfgfs_read_zones_nvs_rev(void)
  * esp_err name)/dual_write_window (filled)/nvs_only/nvs_permanent sections
  * ~770 B, and the 11 real root files (zones.json, kiln_configs.json,
  * unit_pref.dat, ki_base.dat, ramp_assist.dat, tz.dat, display_power.dat,
- * iter_tune.bin, relay_cycles.dat, relay_names.dat, zone_normals.dat) with
+ * relay_cycles.dat, relay_names.dat, zone_normals.dat) with
  * multi-digit sizes ~470 B. Measured total: 3153 B (3123 B rendered plus 30 B
  * for the longest esp_err name), which would leave only ~0 B in the old 3072 B
  * buffer, so the buffer is now 4608 B (CFG_FS_STATUS_HANDLER_JSON_BUF; raised from
@@ -1871,15 +1870,8 @@ static esp_err_t cfgfs_status_get_handler(httpd_req_t *req)
         aux_outputs_cfg_get_dualwrite_status(&file_valid, &file_rev, &nvs_valid, &nvs_rev, &diverged);
         cfgfs_add_item(items, &n_items, "aux_outputs", file_valid, file_rev, nvs_valid, nvs_rev, diverged);
     }
-    /* Owner decision 2026-10-07: iter_tune closed like zones/profiles/prefs;
-     * favorites, ct_verify, setup-wizard progress and the live-edit record moved
+    /* Owner decision 2026-10-07: favorites, ct_verify, setup-wizard progress and the live-edit record moved
      * to cfg (cfg-only writes, NVS read fallback). */
-    {
-        bool file_valid = false, nvs_valid = false, diverged = false;
-        uint32_t file_rev = 0, nvs_rev = 0;
-        iter_tune_store_get_dualwrite_status(&file_valid, &file_rev, &nvs_valid, &nvs_rev, &diverged);
-        cfgfs_add_item(items, &n_items, "iter_tune", file_valid, file_rev, nvs_valid, nvs_rev, diverged);
-    }
     {
         bool file_valid = false, nvs_valid = false, diverged = false;
         uint32_t file_rev = 0, nvs_rev = 0;

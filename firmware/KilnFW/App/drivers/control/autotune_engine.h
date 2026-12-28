@@ -172,8 +172,7 @@ typedef struct {
      * the operator the real landing point instead of the requested one. */
     float    target_achieved_c;
 
-    /* iter_tune_http.c restore_commissioned race close (step-7 review,
-     * 2026-09-23): mirrors s_at.external_write_reserved/_zone so a caller
+    /* Zone gain write reservation: mirrors s_at.external_write_reserved/_zone so a caller
      * (or an operator reading dashboard JSON) can see a reservation exists
      * without a JTAG read of s_at. There is no timeout on the reservation --
      * it can only ever be left true by a bug (reserve() with no matching
@@ -861,9 +860,8 @@ bool autotune_engine_allzones_active(void);
  * s_at.lock; a read that races a state change is at most one refresh stale. Anything that ACTS on the answer uses autotune_engine_allzones_active(). */
 bool autotune_engine_allzones_active_unlocked(void);
 
-/* iter_tune_http.c's restore_commissioned race close (step-7 review,
- * 2026-09-23, advisory A1 follow-up): the handler's own check-then-apply
- * shape (autotune_engine_is_active_on_zone() once, then zones_config_set_pid()
+/* Zone gain write reservation (the old restore handler that also used it was removed 2026-12-28; accept() and the
+ * all-zones accept remain): the check-then-apply shape (autotune_engine_is_active_on_zone() once, then zones_config_set_pid()
  * later) left a window where autotune could begin on the zone in between,
  * clobbering the restore or being silently clobbered by it. Reserve the zone
  * before reading/computing the gains to restore; release it once the write
@@ -876,7 +874,6 @@ bool autotune_engine_allzones_active_unlocked(void);
  * nothing to release) if autotune already owns this zone or another external
  * writer already holds the single reservation slot; returns true (trivially,
  * nothing to protect against) if the engine has never started. */
-bool autotune_engine_reserve_zone_for_external_write(uint8_t zone_index);
 void autotune_engine_release_zone_for_external_write(uint8_t zone_index);
 
 #ifdef __cplusplus

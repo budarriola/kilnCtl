@@ -29,7 +29,7 @@
 #include "board_temps.h"
 #include "board_temps_http.h"
 #include "diagnostics_http.h"
-#include "iter_tune_http.h"
+#include "retired_tuner_stores.h"
 #include "partition_info_http.h"
 #include "dualwrite_window_http.h"
 #include "backup_http.h"
@@ -666,18 +666,10 @@ void main_network_http_bringup(main_boot_ctx_t *ctx)
         startup_fault_note(STARTUP_FAULT_HTTP_ROUTES);
     }
 
-    // ITER_TUNE_REDESIGN.md sec 8 row 7: persistence + read/restore
-    // surface for the iter_tune decision core. Same "no ordering
-    // dependency" placement as everything else in this block -- iter_tune
-    // itself stays unwired from profile_executor.c pending owner sign-off
-    // (sec 9.3), so this route pair is the only production caller and only
-    // ever reads a persisted anchor/baseline back into zones_config_set_pid().
-    esp_err_t iter_tune_http_err = iter_tune_http_start();
-    if (iter_tune_http_err != ESP_OK) {
-        ESP_LOGW(MAIN_TAG, "iter_tune_http_start failed: %s -- no /api/iter_tune/* this boot",
-                 esp_err_to_name(iter_tune_http_err));
-        startup_fault_note(STARTUP_FAULT_HTTP_ROUTES);
-    }
+    // The trial-and-error tuner (iter_tune) and its scorer were removed 2026-12-28. This removes the data
+    // they left on a board that was updated from a build that had them; a failure is retried next boot and is
+    // not a startup fault (nothing reads the data).
+    (void)retired_tuner_stores_erase();
 
     // FILESYSTEM.md "Dual-write window" section: GET /api/dualwrite_window
     // reports progress toward the owner-approved dual-write closure criterion

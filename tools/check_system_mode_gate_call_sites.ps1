@@ -22,7 +22,6 @@ $allow = [ordered]@{
   "http/zones_http_pid.c"           = @("zones_pid_post_handler")
   "http/kiln_cfg_http.c"            = @("apply_post_handler")
   "http/backup_import.c"            = @("backup_import_post_handler","backup_import_job_recheck_refused")
-  "http/iter_tune_http.c"           = @("iter_tune_restore_post_handler")
   "http/adaptive_tune_http.c"       = @("enable_post_handler","revert_post_handler")
   "http/factory_reset.c"            = @("factory_reset_execute","reset_post_handler")
   "http/cfg_fs_format_http.c"       = @("format_confirm_post_handler")
@@ -134,6 +133,6 @@ Get-ChildItem $drivers -Recurse -Filter *.c | % {
   if ($rel -eq "safety/system_mode_gate.c" -or $allow.Contains($rel)) { return }
   if ((Strip (Get-Content $_.FullName -Raw)) -match 'system_mode_gate_check\s*\(') { $fail += "${rel}: calls system_mode_gate_check() but is not on the allowlist" }
 }
-if ($checked -ne 28) { $fail += "checked $checked allowlist entries, expected exactly 28: update the count deliberately when the allowlist changes" }
+if ($checked -ne 27) { $fail += "checked $checked allowlist entries, expected exactly 27: update the count deliberately when the allowlist changes" }
 if ($fail) { $fail | % { Write-Host "FAIL: $_" }; exit 1 }
 Write-Host "PASS: $checked gated handlers/helpers call system_mode_gate_check()"

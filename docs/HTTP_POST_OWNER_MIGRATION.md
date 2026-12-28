@@ -365,7 +365,7 @@ down from the ~61 s figure above.
 |---|---|
 | `/api/auth/login`, `logout`, `bootstrap_password`, `security`, `forgot`, `reset`, `session/extend` | The KDF is 2000 rounds, about 0.4 s (`web_auth_store.h:85`). The auth path is security-sensitive, and the gain is small |
 | `/api/zones`, `/api/zones/pid`, `/api/profile*` (save, delete, favorite, builtin hide/restore, import), `/api/profile/live*`, `/api/kiln_configs/{save,clone,delete,rename,import,quarantine_clear}` | Each is one short NVS or cfg_fs write on an internal stack, which is correct today (`zones_http_pid.c:69-87`). Moving them adds risk for well under 1 s saved |
-| `/api/unit_pref`, `settings/tz`, `settings/display_power`, `setup/progress`, `watchdog_cfg`, `ramp_assist`, `relay_cycles/*`, `estop/verify`, `adaptive_tune/*`, `iter_tune/restore_commissioned`, `dualwrite_window/restore_verified`, `cfgfs/file`, `crash_report/ack`, `safety/commissioning*` except the two in A1/A2 | Short local writes |
+| `/api/unit_pref`, `settings/tz`, `settings/display_power`, `setup/progress`, `watchdog_cfg`, `ramp_assist`, `relay_cycles/*`, `estop/verify`, `adaptive_tune/*`, `dualwrite_window/restore_verified`, `cfgfs/file`, `crash_report/ack`, `safety/commissioning*` except the two in A1/A2 | Short local writes |
 | `/api/safety/clear_trip`, `/api/safety/log_level` | One link transaction each, a few hundred ms |
 | `/api/ota/esp/boot_guard_reset` | One verified NVS clear. Short |
 | `/forget`, `/ip_config` | Already go through the owner. No scan, only an NVS write and netif changes |

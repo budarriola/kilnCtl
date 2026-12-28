@@ -591,11 +591,7 @@ idf_component_register(SRCS "hw/MAX31856.c"
                        "persist/kiln_scope_cfg_files.c"
                        "persist/legacy_default_nvs.c"
                        "persist/profiles_scope_cfg_files.c"
-                       "persist/iter_tune_store.c"
-                       # iter_tune redesign plan step 7 persistence
-                       # (docs/ITER_TUNE_REDESIGN.md sec 8 row 7): own
-                       # NVS namespace + cfg LittleFS dual-write.
-                       "http/iter_tune_http.c"
+                       "persist/retired_tuner_stores.c"
                        # kiln config slots filesystem move, 2026-09-07
                        # (docs/FILESYSTEM_USER_DATA.md section 5, "kiln
                        # config slots" item) -- read-through/dual-write
@@ -771,12 +767,6 @@ idf_component_register(SRCS "hw/MAX31856.c"
                        "control/adaptive_tune_model.c"
                        "control/adaptive_tune_ki.c"
                        "http/adaptive_tune_http.c"
-                       "control/ramp_ident.c"
-                       "control/ramp_transient_ident.c"
-                       "control/iter_tune.c"
-                       "control/firing_score.c"
-                       "control/firing_compare.c"
-                       "control/firing_shadow.c"
                        "control/pid_autotune.c"
                        "control/autotune_engine.c"
                        "control/autotune_engine_guard.c"
