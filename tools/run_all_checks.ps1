@@ -497,6 +497,16 @@ if (Test-Path $uiResponsiveSweepNegativeTest) {
 # UI preview tests (2026-12-28): tools/check_ui_preview.ps1 is found by the glob above and runs
 # tools/ui_preview/tests/test_isolation.py, tools/ui_preview/tests/test_routes.py and
 # tools/ui_preview/lcd/test_lcd.py through tools/ui_preview/run_tests.ps1.
+$uiPreviewTests = @("tests\test_isolation.py", "tests\test_routes.py", "lcd\test_lcd.py")
+foreach ($rel in $uiPreviewTests) {
+    # These are run by check_ui_preview.ps1 (found by the glob); a moved or deleted one must not read as a clean run.
+    if (-not (Test-Path (Join-Path $repoRoot ("tools\ui_preview\" + $rel))) -and -not $AllowFewerChecks) {
+        Write-Host ""
+        Write-Host "FAILED: expected UI preview test tools\ui_preview\$rel not found -- check_ui_preview.ps1 would run without it." -ForegroundColor Red
+        Clear-ChecksFastEnv
+        exit 2
+    }
+}
 $saftyfwTestDir = Join-Path $repoRoot "firmware\SaftyFW\test"
 $saftyfwOrphanTests = @("test_regsp_margin_against_declared.py", "test_regsp_stale_literal.py")
 foreach ($name in $saftyfwOrphanTests) {

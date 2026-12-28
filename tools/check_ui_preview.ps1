@@ -7,7 +7,8 @@
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $pv = Join-Path $PSScriptRoot "ui_preview"
-if (-not (Test-Path (Join-Path $pv "run_tests.ps1"))) { Write-Host "FAIL: $pv\run_tests.ps1 missing"; exit 1 }
+$lcdTests = Join-Path $root "tools\ui_preview\lcd\run_lcd_tests.ps1"
+if (-not (Test-Path (Join-Path $root "tools\ui_preview\run_tests.ps1"))) { Write-Host "FAIL: $pv\run_tests.ps1 missing"; exit 1 }
 
 & python -m unittest discover -s (Join-Path $pv "tests")
 if ($LASTEXITCODE -ne 0) { Write-Host "FAIL: the UI preview web tests failed"; exit 1 }
@@ -25,7 +26,7 @@ if (-not (Test-Path (Join-Path $root "firmware\KilnFW\components\lvgl\src"))) {
     Write-Host "SKIP: UI preview web tests passed; the lvgl submodule is not checked out, so the LCD part cannot run." -ForegroundColor Yellow
     exit 3
 }
-& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $pv "lcd\run_lcd_tests.ps1")
+& powershell -NoProfile -ExecutionPolicy Bypass -File $lcdTests
 if ($LASTEXITCODE -ne 0) { Write-Host "FAIL: the UI preview LCD tests failed"; exit 1 }
 Write-Host "OK: UI preview tests passed"
 exit 0

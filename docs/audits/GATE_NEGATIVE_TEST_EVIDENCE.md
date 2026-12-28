@@ -27,11 +27,11 @@ Not exercisable via a plain local mutation, by design: `check_01_kilnfw_pushed_b
 
 ## Counts
 
-Gate rows: 224.
+Gate rows: 225.
 
 | Status | Rows |
 |---|---|
-| NEGATIVE-TESTED | 212 |
+| NEGATIVE-TESTED | 213 |
 | PARTIAL | 0 |
 | REVIEWED, NOT MUTATED | 12 |
 | NOT AUDITED | 0 |
@@ -194,6 +194,7 @@ Maintenance: when `tools/check_gate_negative_test_table.ps1` fails, a discovered
 | `tools/check_page_gate.ps1` | NEGATIVE-TESTED | 10-19 | 5 check-script mutations (KG-01, f39d5a9d5) via negtest.ps1 -Preset check | 5/5 CAUGHT |
 | `tools/check_page_js_tests.ps1` | NEGATIVE-TESTED | 10-02 | delete-count filter loosened in backup_page.html | RED naming test_backup_page.js (36/37); restored |
 | `tools/check_psram_task_stacks.ps1` | NEGATIVE-TESTED | 10-14 | mutations to the PSRAM task-stack allowlist/registration rules (psramstk, commits a6c671e49 / 715ffc0ea) | 5/5 CAUGHT |
+| `tools/check_ui_preview.ps1` | NEGATIVE-TESTED | 12-28 | `tools\negtest.ps1` on `tools/ui_preview/lcd/test_lcd.py`, 7 mutations: a WS2_32 import linked in; frame copy writes 0; touch always released; unit suffix always C; `speed 0` becomes x600 and x20; `unit F` ignored | each RED with a named reason (imports only kernel32 / frame is not blank / keypad digit / unit F gives suffix F / speed 0 freezes the picture); the web tests are unmutated |
 | `tools/check_zone_omit_preserved_drift.ps1` | NEGATIVE-TESTED | benchfx13 2026-10-12 (tools\negtest.ps1 -Preset check) | zones_http_client.py: ZONE_OMIT_PRESERVED_FLOAT_KEYS: dropped "debounce" | RED (drift test names the missing key); real tree unchanged |
 | `tools/check_persist_scratch_malloc_caps.ps1` | NEGATIVE-TESTED | 10-07 | plain malloc in zones_http_post.c, zones_config_store.c, zone_aux_convert_http.c; an adopter file unlisted | PASSED (files not in the scan list): WEAK, fixed by listing them plus an adoption guard (floor 8); all RED (re-run by the opus review); two real plain mallocs converted; [10-08] hand-kept file list replaced by recursive discovery of persist/*.c (a malloc in an unlisted persist file was missed): negtest.ps1 mutations, malloc(4096) added to unlisted persist/ct_verify_store.c and kiln_cfg_store.c malloc(sizeof(*v1)) widened, both RED naming file and line; baseline PASS, real tree unchanged ; [10-08 chkfix4] discovery floor 20 -> 45 (51 found); floor temporarily set to 60 -> RED |
 | `tools/check_pico_update_mutex_balance.ps1` | NEGATIVE-TESTED | 10-02 | unbalanced take/give in pico_auto_update_boot.c | RED, imbalance reported; restored byte-identical ; [2026-12-19] staged-span entry re-anchored at ota_pico_relay_set_begin_hook(attempt_begin_hook) (the attempt record moved into the relay BEGIN hook): negtest.ps1 mutation, an unreleased early `return false;` right after the hook install, CAUGHT; baseline PASS, real tree unchanged |

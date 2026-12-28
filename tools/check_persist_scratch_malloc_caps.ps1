@@ -79,6 +79,7 @@ $extraFiles = @(
     "firmware/KilnFW/App/drivers/ui/ui_page_home_actions.c",
     "firmware/KilnFW/App/drivers/ui/ui_page_home_refresh.c",
     "firmware/KilnFW/App/drivers/ui/ui_page_profile_detail.c",
+    "firmware/KilnFW/App/drivers/ui/ui_page_safety.c",
     "firmware/KilnFW/App/drivers/control/profile_executor_firing_stats.c",
     "firmware/KilnFW/App/drivers/control/adaptive_tune_model.c",
     "firmware/KilnFW/App/drivers/control/autotune_engine_guard.c",
