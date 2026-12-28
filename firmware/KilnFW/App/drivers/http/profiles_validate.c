@@ -93,13 +93,13 @@ bool validate_io_segment_in_state(const profile_segment_t *seg, uint8_t seg_num,
                 (unsigned)(PROFILE_IO_TARGET_IO_BASE + KILN_IO_DIGITAL_COUNT - 1u));
         return false;
     }
-    if (is_relay) {
+    if (is_relay && !(st != NULL && st->lenient)) {
         uint8_t owning_zone = 0;
         if (profile_relay_is_zone_owned(st, t, &owning_zone)) {
             snprintf(err_msg, err_cap,
                     "segment %u: relay %u is assigned to zone %u -- only relays not owned by any "
                     "zone can be a segment target",
-                    seg_num, t, owning_zone);
+                    seg_num, t, (unsigned)owning_zone + 1u);
             return false;
         }
         /* Owner decision 2026-10-04 (plan sec 14 item 10): a relay bound to an
@@ -152,6 +152,7 @@ bool validate_io_segment_in_state(const profile_segment_t *seg, uint8_t seg_num,
 bool validate_on_off_rules_in_state(const profile_t *candidate, const profile_validate_state_t *st, char *err_msg,
                                     size_t err_cap)
 {
+    const bool lenient = st != NULL && st->lenient;
     for (uint8_t i = 0; i < candidate->on_off_rule_count; i++) {
         const profile_on_off_rule_t *r = &candidate->on_off_rules[i];
         if (i >= PROFILE_MAX_ON_OFF_RULES) {
@@ -174,7 +175,13 @@ bool validate_on_off_rules_in_state(const profile_t *candidate, const profile_va
                 return false;
             }
         }
-        if (profile_rule_target_is_aux(r->zone_index)) {
+        if (profile_rule_target_is_aux(r->zone_index) && lenient) {
+            if (r->temp_source > 1) {
+                snprintf(err_msg, err_cap, "rule %u: temp_source %u is reserved for aux targets (use 0 or 1)", i,
+                         r->temp_source);
+                return false;
+            }
+        } else if (profile_rule_target_is_aux(r->zone_index)) {
             /* Aux target (plan sec 6): the aux entry for that relay must be enabled
              * and not conflicted; a temperature axis needs a valid tc_zone and the
              * "this zone's TC" source (1 = the entry's tc_zone). Sources 2/3 stay
@@ -225,7 +232,7 @@ bool validate_on_off_rules_in_state(const profile_t *candidate, const profile_va
                 snprintf(err_msg, err_cap,
                          "rule %u: aux relay %u follows zone %u, which has no thermocouple; a temperature rule "
                          "needs one",
-                         i, relay, (unsigned)ax.tc_zone);
+                         i, relay, (unsigned)ax.tc_zone + 1u);
                 return false;
             }
         } else {
@@ -238,7 +245,9 @@ bool validate_on_off_rules_in_state(const profile_t *candidate, const profile_va
             }
             zone_type_t zt = ZONE_TYPE_HEATER;
             bool have_zt = true;
-            if (st != NULL) {
+            if (lenient) {
+                zt = ZONE_TYPE_ON_OFF; /* restore: the start of a firing refuses a rule on a zone that is not on/off */
+            } else if (st != NULL) {
                 zt = (zone_type_t)st->zone_type[r->zone_index];
             } else {
                 have_zt = zones_config_get_zone_type(r->zone_index, &zt);
@@ -250,12 +259,12 @@ bool validate_on_off_rules_in_state(const profile_t *candidate, const profile_va
                 snprintf(err_msg, err_cap,
                          "rule %u: zone %u is not configured as an on/off device -- refusing to let on/off logic "
                          "drive it",
-                         i, r->zone_index);
+                         i, (unsigned)r->zone_index + 1u);
                 return false;
             }
-            if (r->enable && r->temp_cmp != ON_OFF_TEMP_CMP_NONE && !profile_zone_has_tc(st, r->zone_index)) {
+            if (!lenient && r->enable && r->temp_cmp != ON_OFF_TEMP_CMP_NONE && !profile_zone_has_tc(st, r->zone_index)) {
                 snprintf(err_msg, err_cap,
-                         "rule %u: zone %u has no thermocouple; a temperature rule needs one", i, r->zone_index);
+                         "rule %u: zone %u has no thermocouple; a temperature rule needs one", i, (unsigned)r->zone_index + 1u);
                 return false;
             }
         }

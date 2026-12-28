@@ -335,10 +335,17 @@ typedef struct {
     uint8_t zone_relay_mask[MAX31856_CHANNEL_COUNT]; /* bit N-1 = relay N */
     uint8_t zone_thermo_mask[MAX31856_CHANNEL_COUNT]; /* 0 = zone has no thermocouple (on/off zones only) */
     aux_output_t aux[AUX_OUTPUTS_COUNT];             /* effective (read-side) aux view, index = relay-1 */
+    bool lenient; /* backup restore: skip the checks that depend on the CURRENT zone/aux/relay settings (zone type, aux
+                   * enabled, relay owned, thermocouple present); keep every range and structure check. Such a profile is
+                   * stored, and the start of a firing refuses it. */
 } profile_validate_state_t;
 
 bool validate_io_segment_in_state(const profile_segment_t *seg, uint8_t seg_num, const profile_validate_state_t *st,
                                   char *err_msg, size_t err_cap);
+/* Save a profile from a backup restore: same range/structure checks, none of the checks that depend on the current zone
+ * count, ramp ceilings, zone types, aux or relay settings (see profile_validate_state_t::lenient). Defined in profiles_http.c. */
+bool profiles_http_save_restore(uint8_t requested_id, const profile_t *candidate, uint8_t *out_id, uint8_t *out_warning_count,
+                                char *err_msg, size_t err_cap);
 bool validate_on_off_rules_in_state(const profile_t *candidate, const profile_validate_state_t *st, char *err_msg,
                                     size_t err_cap);
 

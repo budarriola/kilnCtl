@@ -37,6 +37,8 @@
 #include "cfg_fs.h" /* cfg_fs_read(), cfg_fs_is_available() */
 #include "persist_scratch.h"
 #include "witness_offsets_store.h" /* witness_offsets_clear_all() -- WP8b M1 */
+/* zones_http_internal.h cannot be included here (it declares its own nvs_partition_init); this is its only use */
+extern bool zone_normals_invalidate_mask(uint8_t zone_mask);
 #include "kiln_cfg_store_cfg_fs.h"
 #include "kiln_package.h" /* kiln_package_capture_pico_half()/_compute_hash() -- explicit even
                             * though kiln_cfg_store_internal.h already drags this in transitively,
@@ -2000,7 +2002,48 @@ typedef struct {
     int32_t id;
     char *reason_out;
     size_t reason_cap;
+    bool same_kiln; /* nothing was active and the live zones already are this configuration */
 } kcfg_apply_tail_ctx_t;
+
+/* BACKUP-GAPS review, finding 1. A restore onto a new or reset board brings back the zones, the measured currents, the cone
+ * offsets and the saved configurations, but marks no configuration active, and tells the user to re-apply the one that was. That
+ * apply is not a change of kiln, so it must not forget what the restore just brought back. True only when no configuration is
+ * active and the live zones equal the slot in everything but the write counters, the retired safety_tc_type mirror and the unused
+ * zone slots (the restore does not carry those three). Any doubt (no memory, undecodable) answers false: the caller then clears. */
+static bool live_zones_are_slot(const kiln_cfg_entry_t *e)
+{
+    if (s_store.active_id != KILN_CFG_NO_ACTIVE_ID) {
+        return false;
+    }
+    bool same = false;
+    const char *why = "";
+    uint8_t *raw = (uint8_t *)persist_scratch_alloc(ZONES_CONFIG_BLOB_MAX_SIZE);
+    zones_cfg_t *c = (zones_cfg_t *)persist_scratch_alloc(2 * sizeof(*c));
+    if (raw && c && zones_config_export_blob(raw, ZONES_CONFIG_BLOB_MAX_SIZE)) {
+        memset(c, 0, 2 * sizeof(*c));
+        if (zones_config_json_decode_blob(raw, zones_config_blob_size(), &c[0], &why) == ZONES_DECODE_OK &&
+            zones_config_json_decode_blob(e->blob, e->blob_len, &c[1], &why) == ZONES_DECODE_OK) {
+            for (int i = 0; i < 2; i++) {
+                c[i].crc32 = 0;
+                c[i].safety_tc_type = 0;
+                /* A backup made before these three were exported leaves the board's own values; they say nothing about the kiln. */
+                c[i].max_simultaneous_relays = 0;
+                c[i].continue_on_zone_trip = 0;
+                c[i].pc_link_abort_silence_ms = 0.0f;
+                for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+                    c[i].zones[z].tuning_seq = 0;
+                    if (z >= c[i].thermo_count) {
+                        memset(&c[i].zones[z], 0, sizeof(c[i].zones[z]));
+                    }
+                }
+            }
+            same = memcmp(&c[0], &c[1], sizeof(c[0])) == 0;
+        }
+    }
+    free(c);
+    free(raw);
+    return same;
+}
 static bool kcfg_apply_tail_body(void *arg);
 
 bool kiln_cfg_store_apply(int32_t id, bool ack_no_safety_processor, bool ack_hardware_differs,
@@ -2139,6 +2182,7 @@ bool kiln_cfg_store_apply(int32_t id, bool ack_no_safety_processor, bool ack_har
      * that writes the incoming config over the OUTGOING kiln's saved slot.
      * kiln_cfg_store_lock() is the same s_swap_lock kiln_cfg_swap.c already
      * serializes this override through. */
+    const bool same_kiln = live_zones_are_slot(&s_store.entries[idx]); /* before the import below makes them equal */
     kiln_cfg_store_lock();
     kiln_cfg_store_set_autosave_target_override(id);
     bool import_ok = zones_config_import_blob(s_store.entries[idx].blob, s_store.entries[idx].blob_len,
@@ -2150,7 +2194,7 @@ bool kiln_cfg_store_apply(int32_t id, bool ack_no_safety_processor, bool ack_har
     }
     /* FWSLOT-L4: only the tail (witness clear, pico-half drop, active_id, save) runs on the flash worker; kiln_cfg_store_lock()
      * was released above and is never taken on the worker. */
-    kcfg_apply_tail_ctx_t tail = { id, reason_out, reason_cap };
+    kcfg_apply_tail_ctx_t tail = { id, reason_out, reason_cap, same_kiln };
     return kcfg_serialize(kcfg_apply_tail_body, &tail, reason_out, reason_cap);
 }
 
@@ -2165,8 +2209,12 @@ static bool kcfg_apply_tail_body(void *arg)
      * changed thermocouple/calibration still clears its zone through the zones-save stamp hook). Deliberately NOT the
      * tc_suspect latches. If the offsets file is not read yet the clear is held pending and applied by the store's first
      * read; a failed persist keeps the RAM clear and queues a flush retry inside the store. The apply itself stands. */
-    if (s_store.active_id != id) {
+    if (s_store.active_id != id && !c->same_kiln) {
         (void)witness_offsets_clear_all();
+        /* BACKUP-GAPS F7: the measured heater currents belong to the kiln they were measured on. A different configuration is
+         * a different kiln, so they are forgotten ("not measured") rather than shown as this kiln's. Re-applying the active
+         * configuration keeps them. No decision uses them as a ratio (zone_normals_invalidate_mask()'s own comment). */
+        (void)zone_normals_invalidate_mask(0xFFu);
     }
     /* LOW 7: same choke-point drop kiln_cfg_store_set_active_id_raw() does
      * -- this apply path changes the active slot without going through it. */
@@ -3087,6 +3135,50 @@ bool kiln_cfg_store_validate_package_json_ex(const char *json, char *name_out, s
     }
     free(s);
     return ok;
+}
+
+/* BACKUP-GAPS F8. Hash over the canonical form with every zone's tuning_seq zeroed (the counter an autosave bumps), so two
+ * configurations that differ only in that counter compare equal. */
+static bool hash_ignoring_tuning_seq(uint16_t pkg_schema, zones_cfg_t *cfg, uint8_t *canonical, const kiln_pkg_safety_t *pico,
+                                     uint32_t *out)
+{
+    size_t len = 0;
+    for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+        cfg->zones[z].tuning_seq = 0;
+    }
+    return zones_config_export_canonical(cfg, canonical, ZONES_CONFIG_BLOB_MAX_SIZE, &len) &&
+           kiln_package_compute_hash(pkg_schema, canonical, (uint16_t)len, pico, out);
+}
+
+bool kiln_cfg_store_package_same_content_as_slot(const char *package_json, int32_t id)
+{
+    int idx = find_index_by_id(id);
+    if (idx < 0 || !s_store.entries[idx].pico_populated) {
+        return false;
+    }
+    kiln_cfg_import_scratch_t *s = (kiln_cfg_import_scratch_t *)persist_scratch_alloc(sizeof(*s));
+    zones_cfg_t *slot_cfg = persist_scratch_alloc(sizeof(*slot_cfg));
+    bool same = false;
+    if (s != NULL && slot_cfg != NULL) {
+        char name[KILN_CFG_NAME_MAX_LEN + 1];
+        uint16_t file_schema = 0, blob_len = 0;
+        uint32_t file_hash = 0;
+        char reason[64];
+        const char *why = "";
+        const kiln_cfg_entry_t *e = &s_store.entries[idx];
+        uint32_t file_h = 0, slot_h = 0;
+        if (validate_package_json_common(package_json, s, name, sizeof(name), &file_schema, &blob_len, &file_hash, reason,
+                                         sizeof(reason), true) &&
+            file_schema == e->pkg_schema &&
+            zones_config_json_decode_blob(e->blob, e->blob_len, slot_cfg, &why) == ZONES_DECODE_OK &&
+            hash_ignoring_tuning_seq(file_schema, &s->cand, s->canonical, &s->pico, &file_h) &&
+            hash_ignoring_tuning_seq(e->pkg_schema, slot_cfg, s->canonical, &e->pico, &slot_h)) {
+            same = (file_h == slot_h);
+        }
+    }
+    free(s);
+    free(slot_cfg);
+    return same;
 }
 
 bool kiln_cfg_store_import_package_json(const char *json, int32_t *out_id, char *reason_out,

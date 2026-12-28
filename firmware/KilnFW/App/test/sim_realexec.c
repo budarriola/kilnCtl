@@ -1587,7 +1587,7 @@ static int rx_selfcheck(void)
         s_ntrip = 0, s_refused = false, s_maxramp = 300.0f;
         s_variant = (sim_owner_real_t)0;
         const bool started = rx_make_phase1("brtf6nom", &row) && rx_fire(&row, RXF_NONE, 2, 600.0f, &o);
-        rx_sc_true("BRTF6 (316 C/h) refused at the start gate on a 300 C/h kiln", !started && s_refused && strstr(s_refuse_text, "exceeds zone 0's current 300.0") != NULL);
+        rx_sc_true("BRTF6 (316 C/h) refused at the start gate on a 300 C/h kiln", !started && s_refused && strstr(s_refuse_text, "exceeds zone 1's current 300.0") != NULL);
     }
     /* the Pico model on its own: a J7 reading over the absolute maximum trips S1 */
     {

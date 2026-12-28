@@ -50,6 +50,7 @@
 #include "cooling_cfg.h" /* top-level "cooling_safe_open_dc" (COOLING) */
 #include "display_power_cfg.h" /* top-level "display_power" object */
 #include "profiles_builtin.h" /* top-level "hidden_builtin_profiles" array */
+#include "profiles_favorites.h" /* top-level "favorite_profiles" */
 #include "ramp_assist_cfg.h" /* top-level "ramp_assist" bool */
 #include "time_sync.h" /* top-level "tz" string */
 #include "energy_rates_cfg.h" /* top-level "energy_rates" rate schedule (ROADMAP COST r1) */
@@ -305,6 +306,28 @@ static BACKUP_EXPORT_NOINLINE void backup_export_tc_suspect(backup_stream_t *s)
     backup_stream_printf(s, ",\"tc_suspect\":[");
     for (size_t z = 0; z < count; z++) {
         backup_stream_printf(s, "%s{\"s\":%u,\"m\":%u}", z == 0 ? "" : ",", (unsigned)st[z], (unsigned)m[z]);
+    }
+    backup_stream_printf(s, "]");
+}
+
+/* BACKUP-GAPS F6: favourite profiles, one flat array of ids like hidden_builtin_profiles (user slots 0..99, built-ins 128 up).
+ * Absent on an older backup; import then leaves the board's favourites alone. */
+static BACKUP_EXPORT_NOINLINE void backup_export_favorites(backup_stream_t *s)
+{
+    backup_stream_printf(s, ",\"favorite_profiles\":[");
+    bool first = true;
+    for (unsigned id = 0; id < PROFILES_MAX_COUNT; id++) {
+        if (profiles_favorites_is((uint8_t)id)) {
+            backup_stream_printf(s, "%s%u", first ? "" : ",", id);
+            first = false;
+        }
+    }
+    for (size_t i = 0; i < g_builtin_profile_count; i++) {
+        uint8_t id = (uint8_t)(PROFILE_BUILTIN_ID_BASE + i);
+        if (profiles_favorites_is(id)) {
+            backup_stream_printf(s, "%s%u", first ? "" : ",", (unsigned)id);
+            first = false;
+        }
     }
     backup_stream_printf(s, "]");
 }
@@ -943,6 +966,14 @@ esp_err_t backup_export_get_handler(httpd_req_t *req)
     backup_stream_printf(&s, ",\"safety_tc_type\":%u", safety_tc_type);
     /* ZONES_CFG_VERSION 29->30: the kiln's inside volume, liters with one decimal, 0 = not entered. */
     backup_stream_printf(&s, ",\"kiln_volume_l\":%.1f", (double)zones_config_get_kiln_volume_dl() / 10.0);
+    /* BACKUP-GAPS F2: the three board-wide zone-page settings. An older backup lacks them; import then leaves the live values. */
+    {
+        float silence_ms = 0.0f;
+        (void)zones_config_get_pc_link_abort_silence_ms(&silence_ms);
+        backup_stream_printf(&s, ",\"max_simultaneous_relays\":%u,\"continue_on_zone_trip\":%u,\"pc_link_abort_silence_ms\":%.9g",
+                             (unsigned)zones_config_get_max_simultaneous_relays(),
+                             zones_config_get_continue_on_zone_trip() ? 1u : 0u, (double)silence_ms);
+    }
 
     /* docs/KILN_PROFILES_PLAN.md item 17 follow-up: every SAVED kiln config
      * slot (not just the live/active one, which is already fully covered by
@@ -1005,6 +1036,7 @@ esp_err_t backup_export_get_handler(httpd_req_t *req)
         }
         backup_stream_printf(&s, ",\"update_repo\":\"%s\"", repo_escaped);
     }
+    backup_export_favorites(&s);
     backup_export_aux_outputs(&s);
     backup_export_relay_cycles(&s);
     backup_export_witness_offsets(&s);

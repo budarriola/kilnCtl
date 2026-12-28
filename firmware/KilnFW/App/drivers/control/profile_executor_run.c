@@ -476,6 +476,19 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
         }
         return false;
     }
+    /* A zone the kiln does not have (a profile restored from a backup, or the zone count lowered later). The save path
+     * refuses this too; a restore keeps such a profile, so the start must be the place that refuses it. */
+    if (!at_run && profile_id < PROFILE_BUILTIN_ID_BASE) {
+        const uint8_t tc_n = zones_config_get_thermo_count();
+        const uint8_t have_bits = tc_n >= 8 ? 0xFFu : (uint8_t)((1u << tc_n) - 1u);
+        if (tc_n != 0 && (p.zone_mask & (uint8_t)~have_bits) != 0) { /* 0 = zones not configured: refused with its own text above */
+            if (err_msg) {
+                snprintf(err_msg, err_cap,
+                         "this profile uses a zone this kiln does not have -- change the profile's zones or the zone count");
+            }
+            return false;
+        }
+    }
     if (at_run && p.segment_count > PROFILE_MAX_SEGMENTS) {
         if (err_msg) snprintf(err_msg, err_cap, "autotune run: too many segments");
         return false;
@@ -517,7 +530,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
             const profile_exec_at_zone_cfg_t *c = (at_cfg != NULL) ? &at_cfg->zone[zi] : NULL;
             if (c == NULL || !(isfinite(c->kp) && c->kp > 0.0f) || !(isfinite(c->ki) && c->ki >= 0.0f) ||
                 !(isfinite(c->kd) && c->kd >= 0.0f) || !(isfinite(c->pid_range_c) && c->pid_range_c > 0.0f)) {
-                if (err_msg) snprintf(err_msg, err_cap, "autotune run: zone %u has no valid gains/range", zi);
+                if (err_msg) snprintf(err_msg, err_cap, "autotune run: zone %u has no valid gains/range", (unsigned)zi + 1u);
                 return false;
             }
         }
@@ -621,7 +634,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
             if (err_msg) {
                 snprintf(err_msg, err_cap, "zone %u has an autotune run active -- it cannot run at the "
                                            "same time as a profile (TODO.md 6A.5)",
-                         zi);
+                         (unsigned)zi + 1u);
             }
             return false;
         }
@@ -720,7 +733,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
                 snprintf(err_msg, err_cap,
                          "zone %u has no ramp ceiling configured (max_ramp_c_per_hr is 0) -- "
                          "commission the zone in Settings > Zones before firing it",
-                         zi);
+                         (unsigned)zi + 1u);
             }
             return false;
         }
@@ -753,12 +766,12 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
                         snprintf(err_msg, err_cap,
                                  "zone %u has no ramp ceiling configured (max_ramp_c_per_hr is 0) -- "
                                  "commission the zone in Settings > Zones before firing it",
-                                 zi);
+                                 (unsigned)zi + 1u);
                     } else {
                         unit_pref_t up_ = unit_pref_get();
                         snprintf(err_msg, err_cap,
                                  "segment %u: ramp rate %.1f %s/hr exceeds zone %u's current %.1f %s/hr ceiling",
-                                 i + 1, (double)unit_pref_convert(rate, up_, UNIT_PREF_KIND_RATE), unit_pref_suffix(up_), zi, (double)unit_pref_convert(ceiling, up_, UNIT_PREF_KIND_RATE),
+                                 i + 1, (double)unit_pref_convert(rate, up_, UNIT_PREF_KIND_RATE), unit_pref_suffix(up_), (unsigned)zi + 1u, (double)unit_pref_convert(ceiling, up_, UNIT_PREF_KIND_RATE),
                                  unit_pref_suffix(up_));
                     }
                 }
@@ -805,7 +818,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
                     snprintf(err_msg, err_cap,
                              "segment %u: target %.1f%s exceeds zone %u's current %.1f%s limit -- refused, "
                              "not clamped",
-                             i + 1, (double)unit_pref_convert(target, up_, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up_), zi, (double)unit_pref_convert(zone_max_c, up_, UNIT_PREF_KIND_ABSOLUTE),
+                             i + 1, (double)unit_pref_convert(target, up_, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up_), (unsigned)zi + 1u, (double)unit_pref_convert(zone_max_c, up_, UNIT_PREF_KIND_ABSOLUTE),
                              unit_pref_suffix(up_));
                 }
                 return false;
@@ -848,7 +861,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
                 snprintf(err_msg, err_cap,
                          "segment %u: relay %u is now assigned to zone %u -- this profile cannot run "
                          "until that segment's target is changed",
-                         i + 1, t, owning_zone);
+                         i + 1, t, (unsigned)owning_zone + 1u);
             }
             return false;
         }
@@ -880,6 +893,23 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
      * the resolver. Same refusal shape as the zone-ownership check above. */
     /* A temperature rule on a zone without a thermocouple (thermo_mask == 0, on/off zones only) can never read a
      * temperature and would force its output OFF all firing: refuse (docs/ON_OFF_ZONE.md). */
+    /* A rule aimed at a zone that is not an on/off device (a restored profile, or the zone changed back to a heater): refused. */
+    for (uint8_t ri = 0; ri < p.on_off_rule_count && ri < PROFILE_MAX_ON_OFF_RULES; ri++) {
+        const profile_on_off_rule_t *pr = &p.on_off_rules[ri];
+        if (!pr->enable || profile_rule_target_is_aux(pr->zone_index) || pr->segment_index >= p.segment_count ||
+            pr->zone_index >= MAX31856_CHANNEL_COUNT) {
+            continue;
+        }
+        if (!zone_is_on_off(pr->zone_index)) {
+            xSemaphoreGive(s_exec.lock);
+            if (err_msg) {
+                snprintf(err_msg, err_cap,
+                         "segment %u: an on/off rule is aimed at zone %u, which is not an on/off zone -- fix or remove the rule",
+                         (unsigned)pr->segment_index + 1u, (unsigned)pr->zone_index + 1u);
+            }
+            return false;
+        }
+    }
     for (uint8_t ri = 0; ri < p.on_off_rule_count && ri < PROFILE_MAX_ON_OFF_RULES; ri++) {
         const profile_on_off_rule_t *pr = &p.on_off_rules[ri];
         if (!pr->enable || pr->temp_cmp == ON_OFF_TEMP_CMP_NONE || pr->segment_index >= p.segment_count) {
@@ -905,7 +935,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
                 snprintf(err_msg, err_cap,
                          "segment %u: zone %u has no thermocouple; a temperature rule needs one -- this profile "
                          "cannot run until that rule is fixed or removed",
-                         (unsigned)pr->segment_index + 1u, (unsigned)tz);
+                         (unsigned)pr->segment_index + 1u, (unsigned)tz + 1u);
             }
             ESP_LOGW(PE_TAG, "refusing run: temperature rule in segment %u uses zone %u, which has no thermocouple",
                      (unsigned)pr->segment_index + 1u, (unsigned)tz);
@@ -930,7 +960,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
         } else if (!ax.enabled) {
             why = "is not an enabled aux output";
         } else if (relay_io_target_is_zone_owned(relay, &owning_zone)) {
-            snprintf(why_buf, sizeof(why_buf), "is now assigned to zone %u", (unsigned)owning_zone);
+            snprintf(why_buf, sizeof(why_buf), "is now assigned to zone %u", (unsigned)owning_zone + 1u);
             why = why_buf;
         } else if (pr->temp_source == 1 && pr->temp_cmp != ON_OFF_TEMP_CMP_NONE) {
             /* A temperature axis reads the aux's own thermocouple zone out
@@ -940,7 +970,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
                 why = "has a temperature rule but no thermocouple zone set";
             } else if (!(p.zone_mask & (1u << ax.tc_zone))) {
                 snprintf(why_buf, sizeof(why_buf), "reads zone %u's thermocouple, which is not in this profile",
-                         (unsigned)ax.tc_zone);
+                         (unsigned)ax.tc_zone + 1u);
                 why = why_buf;
             }
         }

@@ -112,6 +112,7 @@ static bool kcs_test_compute_hash(uint16_t pkg_schema, const uint8_t *esp_blob, 
 #define kiln_package_compute_hash kcs_test_compute_hash
 #define malloc kiln_cfg_store_test_malloc
 
+int zone_normals_invalidate_calls_for_test(void); /* test_backup_import.c */
 #include "../drivers/persist/kiln_cfg_store.c"
 #include "../drivers/ui/ui_page_home_rail.h"
 
@@ -174,6 +175,20 @@ void test_stub_kiln_cfg_export_content_set_zone_mask(uint8_t z, uint8_t mask)
         s_stub_export_content[cnt] = (uint8_t)(z + 1u);
     }
     s_stub_export_content[off] = mask;
+}
+
+/* BACKUP-GAPS F8: zone z's tuning_seq (the counter an autosave bumps), as a cross-file hook. */
+void test_stub_kiln_cfg_export_content_set_tuning_seq(uint8_t z, uint32_t seq)
+{
+    const size_t off = offsetof(zones_cfg_t, zones) + (size_t)z * sizeof(zone_cfg_t) + offsetof(zone_cfg_t, tuning_seq);
+    if (s_stub_blob_size < off + sizeof(seq)) {
+        s_stub_blob_size = off + sizeof(seq);
+    }
+    const size_t cnt = offsetof(zones_cfg_t, thermo_count);
+    if (s_stub_export_content[cnt] < (uint8_t)(z + 1u)) {
+        s_stub_export_content[cnt] = (uint8_t)(z + 1u);
+    }
+    memcpy(&s_stub_export_content[off], &seq, sizeof(seq));
 }
 
 /* C1 review fix: a v27-shaped live export (version byte 27, stale 0x7F in zone 0's model_source padding,
@@ -687,6 +702,8 @@ static void test_save_clone_apply_roundtrip(void)
     TEST_CHECK(ok, "apply of the clone succeeds (interlock OK, stub import accepts)");
     TEST_CHECK(s_stub_import_call_count == 1, "zones_config_import_blob() was called exactly once");
     TEST_CHECK(witness_offsets_clear_all_calls_for_test() == 1, "WP8b M1: a successful apply cleared the learned witness offsets once");
+    TEST_CHECK(zone_normals_invalidate_calls_for_test() == 1,
+               "BACKUP-GAPS F7: switching to a different configuration forgot the measured heater currents (once)");
     TEST_CHECK(s_stub_import_last_len == s_stub_blob_size &&
                    memcmp(s_stub_import_last_bytes, s_stub_export_content, s_stub_blob_size) == 0,
                "the applied bytes match what was originally exported and cloned");
@@ -698,6 +715,7 @@ static void test_save_clone_apply_roundtrip(void)
     TEST_CHECK(tc_suspect_get(0) == TC_SUSPECT_BLOCK, "WP8b: a tc_suspect BLOCK survives kiln_cfg_store_apply");
     TEST_CHECK(kiln_cfg_store_apply(id1, false, false, reason, sizeof(reason)), "re-apply the already-active config");
     TEST_CHECK(witness_offsets_clear_all_calls_for_test() == 2, "WP8b LOW-6: re-applying the active config clears nothing");
+    TEST_CHECK(zone_normals_invalidate_calls_for_test() == 2, "BACKUP-GAPS F7: re-applying the active configuration keeps the measured currents");
     tc_suspect_reset_for_test();
 }
 

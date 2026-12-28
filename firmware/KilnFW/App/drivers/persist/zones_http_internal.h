@@ -118,7 +118,11 @@ NVS_KEY_LEN_CHECK(KILN_NVS_PARTITION);
  * single 0-7 u8 field, smaller still -- also left inside the existing 4096.
  * z%u_ct_mask (2026-08-27) is the same shape as z%u_thermo_mask, similarly
  * left inside 4096. */
-#define ZONES_BODY_MAX 4096
+/* BACKUP-GAPS F9: raised 4096 -> 8192. The real page posts 3897-3926 B for 3 zones with every override set and 4129 B with
+ * long names (measured by the settings test audit), so 4096 refused a valid page. test_zones_save_masks.js posts the
+ * page's own maximum (every field at its longest, every name percent-encoded) and checks it against this value, and
+ * test_zones_http.c posts a body of exactly this size and one byte more. The buffer is PSRAM (zones_post_body()). */
+#define ZONES_BODY_MAX 8192
 
 /* ---- shared config state (owned by zones_config_store.c) -------------- */
 

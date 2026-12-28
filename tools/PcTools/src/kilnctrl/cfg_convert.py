@@ -151,7 +151,10 @@ ADDITIVE_TOP_LEVEL_KEYS = ("relay_cycles", "unit", "ramp_assist", "display_power
                            # COOLING (2026-12-26): the safe opening temperature, tenths of a degree C, carried verbatim.
                            "cooling_safe_open_dc",
                            # ROADMAP COST r1: the electricity rate schedule object (GET /api/rates shape), carried verbatim.
-                           "energy_rates")
+                           "energy_rates",
+                           # BACKUP-GAPS F2/F6: board-wide zone-page settings and favourite profiles, carried verbatim; an older
+                           # backup lacks them and the board then keeps its present values (never written as 0).
+                           "max_simultaneous_relays", "continue_on_zone_trip", "pc_link_abort_silence_ms", "favorite_profiles")
 
 # ELEMENT_AGING C2 (firmware d77dd32d3): ramp-assist stretch cap in percent, firmware range 0..300
 # (RAMP_ASSIST_STRETCH_MAX_PCT_LIMIT), firmware default 100. Top-level, additive, absent in older
@@ -209,6 +212,8 @@ KNOWN_ADDITIVE_ZONE_KEYS = frozenset({
     "thermo_count", "relay_count",
     # ELEMENT_AGING C2 top-level int 0..300 (see RAMP_ASSIST_STRETCH_MAX_PCT_LIMIT).
     "ramp_assist_stretch_max_pct",
+    # BACKUP-GAPS F2/F6: top-level (see ADDITIVE_TOP_LEVEL_KEYS).
+    "max_simultaneous_relays", "continue_on_zone_trip", "pc_link_abort_silence_ms", "favorite_profiles",
 })
 
 # Calibration fields this module will NEVER fabricate, default, or derive.

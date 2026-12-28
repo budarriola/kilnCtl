@@ -291,7 +291,7 @@ static esp_err_t zones_post_body(httpd_req_t *req)
         return ESP_OK;
     }
 
-    /* HEAP (PSRAM), not stack -- ZONES_BODY_MAX+1 (4097B) was the second-
+    /* HEAP (PSRAM), not stack -- ZONES_BODY_MAX+1 was the second-
      * largest transient buffer on the whole httpd_worker task's request
      * path (coordinator review, 2026-08-31), and unlike profile_post_
      * handler's `body` this one genuinely IS read throughout the entire

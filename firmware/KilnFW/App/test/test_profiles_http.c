@@ -4651,13 +4651,13 @@ static void test_validate_on_off_rules_tc_less_zone(void)
     memset(g_stub_aux, 0, sizeof(g_stub_aux));
     g_stub_zone_type[1] = ZONE_TYPE_ON_OFF;
     g_stub_thermo_mask[1] = 0;
-    TEST_CHECK(!aux_rule_ok(1, 0, ON_OFF_TEMP_CMP_ABOVE, err, sizeof(err)) && strstr(err, "zone 1 has no thermocouple"),
+    TEST_CHECK(!aux_rule_ok(1, 0, ON_OFF_TEMP_CMP_ABOVE, err, sizeof(err)) && strstr(err, "zone 2 has no thermocouple"),
                "temperature rule on a TC-less on/off zone refused, naming the zone");
     TEST_CHECK(aux_rule_ok(1, 0, ON_OFF_TEMP_CMP_NONE, err, sizeof(err)),
                "time-only rule on a TC-less on/off zone still accepted");
     g_stub_aux[3].enabled = true;
     g_stub_aux[3].tc_zone = 1;
-    TEST_CHECK(!aux_rule_ok(11, 1, ON_OFF_TEMP_CMP_ABOVE, err, sizeof(err)) && strstr(err, "follows zone 1"),
+    TEST_CHECK(!aux_rule_ok(11, 1, ON_OFF_TEMP_CMP_ABOVE, err, sizeof(err)) && strstr(err, "follows zone 2"),
                "aux temperature rule whose tc_zone is TC-less refused, naming the zone");
     TEST_CHECK(aux_rule_ok(11, 1, ON_OFF_TEMP_CMP_NONE, err, sizeof(err)), "aux time-only rule still accepted");
     g_stub_thermo_mask[1] = 1;

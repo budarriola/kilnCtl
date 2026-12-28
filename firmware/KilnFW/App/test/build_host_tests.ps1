@@ -2640,6 +2640,34 @@ try {
 
     Invoke-HostTestExe -Name "profiles_builtin" -ExePath $exe23 -BuildCmd $cmd23
 
+    # ---- test_backup_real_stores.c: the backup round trip against the REAL stores (BACKUP-GAPS) ------------------
+    # Zones, profiles, favourites, kiln configurations, aux outputs, relay cycles, cone offsets, preferences and rates are all
+    # linked for real on the real cfg_fs; only hardware, the HTTP transport and the flash worker are faked. Each "board" is its
+    # own process (the test starts itself again with arguments), so a reboot loses all RAM. Its own executable: it links the
+    # real stores that every other executable replaces with stubs.
+    $exeRs = Join-Path $outDir "kilnctl_host_tests_backup_real_stores.exe"
+    $rsObjDir = Join-Path $outDir "rs"
+    New-Item -ItemType Directory -Force -Path $rsObjDir | Out-Null
+    $rsDriverFiles = @(
+        "http/zones_http.c","http/zones_http_get.c","http/zones_http_post.c","http/zones_http_post_parse.c","http/zones_http_pid.c",
+        "persist/zones_config_store.c","persist/zones_config_json.c","persist/zones_config_convert.c","persist/zones_config_migrate.c","persist/zones_config_cfg_fs.c",
+        "persist/backup_json.c","http/backup_export.c","http/backup_import.c",
+        "http/profiles_http.c","http/profiles_catalog_http.c","http/profiles_edit_http.c","persist/profiles_favorites.c","persist/profiles_builtin.c","persist/profiles_cfg_fs.c","persist/live_profile.c",
+        "persist/kiln_cfg_store.c","persist/kiln_cfg_store_cfg_fs.c","persist/kiln_package.c","persist/kiln_board_identity.c",
+        "persist/aux_outputs_cfg.c","persist/relay_cycles.c","persist/witness_offsets_store.c","persist/tc_suspect_store.c",
+        "persist/unit_pref.c","persist/ramp_assist_cfg.c","control/ramp_assist_cfg.c","persist/display_power_cfg.c","persist/display_power_policy.c","persist/cooling_cfg.c","persist/energy_rates.c","persist/energy_rates_cfg.c",
+        "net/time_sync.c","net/time_sync_tz.c","update/update_settings.c","update/update_url.c",
+        "persist/cfg_fs.c","persist/cfg_fs_status.c","persist/pref_cfg_fs.c","persist/cfg_save_barrier.c","persist/persist_scratch.c","persist/flash_worker_wait.c",
+        "control/pid_fuzzy.c","control/cooling_estimate.c","control/profile_feasibility.c","control/thermal_guard.c",
+        "safety/safety_ceiling_policy.c","safety/safety_ceiling_sync.c","safety/config_divergence.c","safety/system_mode_gate.c","safety/safety_cfg_writer_guard.c",
+        "http/system_mode_gate_http.c","common/stack_margin.c","http/ota_image_crc.c","update/update_semver.c","http/backup_http.c"
+    ) | Where-Object { Test-Path (Join-Path $driversDir $_) } | ForEach-Object { "`"$(Join-Path $driversDir $_)`"" }
+    $cmdRs = "cl @`"$hostTestsRsp`" /std:c11 /experimental:c11atomics /FI`"$(Join-Path $testDir 'backup_real_stores_prefix.h')`" " +
+            "/Fo:`"$rsObjDir\\`" /Fe:`"$exeRs`" `"$(Join-Path $testDir 'test_backup_real_stores.c')`" " + ($rsDriverFiles -join ' ') + " " +
+            "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'host/fake_time.c')`" `"$(Join-Path $hwAbsDir 'host/fake_sysinfo.c')`" " +
+            "`"$(Join-Path $hwAbsDir 'common/hal_status.c')`" `"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
+    Invoke-HostTestExe -Name "backup_real_stores" -ExePath $exeRs -BuildCmd $cmdRs
+
     # ---- test_kiln_cfg_http.c: its own 24th, separate executable --------------
     # Closes a docs/SYSTEM_MODE_GATE.md section 3.6 slice-4 known test gap:
     # kiln_cfg_http.c's apply_post_handler() (POST /api/kiln_configs/apply) had
@@ -4501,7 +4529,8 @@ try {
     # 131 -> 132: sim_ownerkiln (the owner's real kiln as a sim plant, replay gate against the Python replay and the log)
     # 132 -> 133: sim_ownerkiln2 (the second generation of that plant, refitted to the complete 2026-12-25/26 run)
     # 133 -> 134: cooling_service (the cooling estimate behind the banner, scenario table and randomized test)
-    $totalExpected = 134 - $script:tierSkipped.Count
+    # 134 -> 135: backup_real_stores (the backup round trip against the real stores, BACKUP-GAPS)
+    $totalExpected = 135 - $script:tierSkipped.Count
     if ($Only) {
         if ($script:onlySelected.Count -eq 0) {
             Write-Host "-Only '$Only' matched no host-test executable"

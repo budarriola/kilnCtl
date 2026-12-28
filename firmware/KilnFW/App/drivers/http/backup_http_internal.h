@@ -109,7 +109,10 @@ extern const char *BACKUP_TAG;
 // plain data buffer -- backup_import_apply()'s NVS writes still run on the
 // httpd worker task, whose own stack is unchanged, internal-SRAM, and was
 // never moved by this change).
-#define BACKUP_BODY_MAX 131072
+/* BACKUP-GAPS F3: 131072 -> 524288. A full board (100 profiles of 12 segments and 8 on/off rules, 10 kiln configurations, every
+ * zone) exports more than 131072 B and the import refused its own file. The body buffer is PSRAM (never DRAM) and the import reads
+ * it in place; test_backup_import.c exports the worst-case board and checks it against this value. */
+#define BACKUP_BODY_MAX 524288
 
 // --- Route handlers registered by backup_http_start() (backup_http.c) but --
 // defined in one of the other split files. Each was `static` in the

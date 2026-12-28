@@ -65,6 +65,25 @@ function stub(value) {
   ok(parts.indexOf('z0_thermo_mask=1') >= 0, 'POST body carries z0_thermo_mask=1 (the single thermocouple select reads 0 = TC0)');
   ok(parts.indexOf('z0_ct_mask=0') >= 0, 'POST body carries z0_ct_mask=0');
   ok(parts.indexOf('z0_relay_mask=0') >= 0, 'POST body carries z0_relay_mask=0');
+  /* BACKUP-GAPS F9: the largest valid save must fit ZONES_BODY_MAX. The stub page posts one zone with short values, so
+   * widen every posted value to its longest legal text: numbers 23 chars (zones_http_post's float field cap), a name 15
+   * characters each percent-encoded to 9 bytes (3-byte UTF-8 per char), three zones; global (non-z) fields once. */
+  {
+    const hdr = fs.readFileSync(resolveDriverFile(resolveDriversDir(__dirname), 'zones_http_internal.h'), 'utf8');
+    const lim = /#define\s+ZONES_BODY_MAX\s+(\d+)/.exec(hdr);
+    const limit = lim ? parseInt(lim[1], 10) : 0;
+    let zoneBytes = 0, globalBytes = 0;
+    body.split('&').forEach((kv) => {
+      const eq = kv.indexOf('=');
+      const key = kv.slice(0, eq);
+      const w = /^z\d+_name$/.test(key) ? 15 * 9 : 23;
+      const size = key.length + 1 + Math.max(w, kv.length - eq - 1) + 1;
+      if (/^z\d+_/.test(key)) zoneBytes += size; else globalBytes += size;
+    });
+    const worst = globalBytes + 3 * zoneBytes;
+    ok(limit > 0 && worst <= limit, 'largest valid save (3 zones, every field at its longest: ' + worst + ' B) fits ZONES_BODY_MAX (' + limit + ')');
+    ok(limit >= 8192, 'ZONES_BODY_MAX is at least 8192');
+  }
   /* Owner 2026-11-28: one zone, one thermocouple. Blank, shared and zero-zone saves must not POST. */
   const mkTc = (val, index) => {
     const z = stub('0');

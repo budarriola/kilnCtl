@@ -1941,7 +1941,7 @@ bool profile_exceeds_zone_ceiling(const profile_t *p, char *note, size_t note_ca
                     unit_pref_t up_ = unit_pref_get();
                     snprintf(note, note_cap,
                             "segment %u: target %.1f%s exceeds zone %u's %.1f%s limit -- cannot run here",
-                            i + 1, (double)unit_pref_convert(target, up_, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up_), zi, (double)unit_pref_convert(zone_max_c, up_, UNIT_PREF_KIND_ABSOLUTE),
+                            i + 1, (double)unit_pref_convert(target, up_, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up_), (unsigned)zi + 1u, (double)unit_pref_convert(zone_max_c, up_, UNIT_PREF_KIND_ABSOLUTE),
                             unit_pref_suffix(up_));
                 }
                 return true;
@@ -1983,13 +1983,13 @@ bool profiles_http_save(uint8_t requested_id, const profile_t *candidate, uint8_
 
 static bool profiles_http_save_impl(uint8_t requested_id, const profile_t *candidate, uint8_t *out_id,
                                     uint8_t *out_warning_count, bool *out_persisted, bool check_rev,
-                                    uint32_t expected_rev, char *err_msg, size_t err_cap);
+                                    uint32_t expected_rev, bool restore, char *err_msg, size_t err_cap);
 
 bool profiles_http_save_ex(uint8_t requested_id, const profile_t *candidate, uint8_t *out_id,
                            uint8_t *out_warning_count, bool *out_persisted, char *err_msg, size_t err_cap)
 {
-    bool ok = profiles_http_save_impl(requested_id, candidate, out_id, out_warning_count, out_persisted, false, 0, err_msg,
-                                      err_cap);
+    bool ok = profiles_http_save_impl(requested_id, candidate, out_id, out_warning_count, out_persisted, false, 0, false,
+                                      err_msg, err_cap);
     if (ok) {
         live_profile_note_change(); /* any successful save can stale a cached cone offer */
     }
@@ -1999,8 +1999,19 @@ bool profiles_http_save_ex(uint8_t requested_id, const profile_t *candidate, uin
 bool profiles_http_save_expect_rev(uint8_t requested_id, const profile_t *candidate, uint32_t expected_rev,
                                    uint8_t *out_id, uint8_t *out_warning_count, char *err_msg, size_t err_cap)
 {
-    bool ok = profiles_http_save_impl(requested_id, candidate, out_id, out_warning_count, NULL, true, expected_rev,
+    bool ok = profiles_http_save_impl(requested_id, candidate, out_id, out_warning_count, NULL, true, expected_rev, false,
                                       err_msg, err_cap);
+    if (ok) {
+        live_profile_note_change();
+    }
+    return ok;
+}
+
+bool profiles_http_save_restore(uint8_t requested_id, const profile_t *candidate, uint8_t *out_id, uint8_t *out_warning_count,
+                                char *err_msg, size_t err_cap)
+{
+    bool ok = profiles_http_save_impl(requested_id, candidate, out_id, out_warning_count, NULL, false, 0, true, err_msg,
+                                      err_cap);
     if (ok) {
         live_profile_note_change();
     }
@@ -2009,8 +2020,12 @@ bool profiles_http_save_expect_rev(uint8_t requested_id, const profile_t *candid
 
 static bool profiles_http_save_impl(uint8_t requested_id, const profile_t *candidate, uint8_t *out_id,
                                     uint8_t *out_warning_count, bool *out_persisted, bool check_rev,
-                                    uint32_t expected_rev, char *err_msg, size_t err_cap)
+                                    uint32_t expected_rev, bool restore, char *err_msg, size_t err_cap)
 {
+    /* restore (backup import): a profile is data to keep. Checks that depend on today's zone count, ramp ceilings, zone types,
+     * aux and relay settings are skipped; the start of a firing makes them again and refuses a profile that no longer fits. */
+    static const profile_validate_state_t k_restore_state = { .lenient = true };
+    const profile_validate_state_t *vst = restore ? &k_restore_state : NULL;
     if (out_persisted) {
         *out_persisted = true;
     }
@@ -2024,7 +2039,7 @@ static bool profiles_http_save_impl(uint8_t requested_id, const profile_t *candi
     }
     uint8_t thermo_count = zones_config_get_thermo_count();
     uint8_t valid_zone_bits = thermo_count >= 8 ? 0xFF : (uint8_t)((1u << thermo_count) - 1u);
-    if (candidate->zone_mask == 0 || (candidate->zone_mask & (uint8_t)~valid_zone_bits) != 0) {
+    if (candidate->zone_mask == 0 || (!restore && (candidate->zone_mask & (uint8_t)~valid_zone_bits) != 0)) {
         snprintf(err_msg, err_cap,
                 "zone_mask must select at least one configured zone (check Thermocouples & Zones settings)");
         return false;
@@ -2032,7 +2047,7 @@ static bool profiles_http_save_impl(uint8_t requested_id, const profile_t *candi
     for (uint8_t i = 0; i < candidate->segment_count; i++) {
         const profile_segment_t *seg = &candidate->segments[i];
         if (seg->seg_kind == PROFILE_SEG_KIND_RELAY_IO) {
-            if (!validate_io_segment(seg, i + 1, err_msg, err_cap)) {
+            if (!validate_io_segment_in_state(seg, (uint8_t)(i + 1), vst, err_msg, err_cap)) {
                 return false;
             }
             continue; /* target_c/ramp_c_per_hr are not meaningful for this kind */
@@ -2060,7 +2075,7 @@ static bool profiles_http_save_impl(uint8_t requested_id, const profile_t *candi
         snprintf(err_msg, err_cap, "on_off_rule_count out of range (0-%u)", (unsigned)PROFILE_MAX_ON_OFF_RULES);
         return false;
     }
-    if (!validate_on_off_rules(candidate, err_msg, err_cap)) {
+    if (!validate_on_off_rules_in_state(candidate, vst, err_msg, err_cap)) {
         return false;
     }
     {
@@ -2095,10 +2110,13 @@ static bool profiles_http_save_impl(uint8_t requested_id, const profile_t *candi
             }
             float ceiling = 0.0f;
             zones_config_get_max_ramp(zi, &ceiling);
+            if (restore) {
+                continue; /* a restored profile faster than a ceiling is kept; the start of a firing refuses it */
+            }
             if (rate > ceiling) {
                 unit_pref_t up_ = unit_pref_get();
                 snprintf(err_msg, err_cap, "segment %u: ramp rate %.1f %s/hr exceeds zone %u's %.1f %s/hr ceiling",
-                        i + 1, (double)unit_pref_convert(rate, up_, UNIT_PREF_KIND_RATE), unit_pref_suffix(up_), zi, (double)unit_pref_convert(ceiling, up_, UNIT_PREF_KIND_RATE), unit_pref_suffix(up_));
+                        i + 1, (double)unit_pref_convert(rate, up_, UNIT_PREF_KIND_RATE), unit_pref_suffix(up_), (unsigned)zi + 1u, (double)unit_pref_convert(ceiling, up_, UNIT_PREF_KIND_RATE), unit_pref_suffix(up_));
                 return false;
             }
             if (rate > PROFILE_RAMP_WARN_FRACTION * ceiling) {
@@ -2203,7 +2221,7 @@ static bool profiles_http_save_impl(uint8_t requested_id, const profile_t *candi
 
     /* Re-validate under the lock: a zone/aux conversion may have committed since
      * the unlocked validation above. */
-    if (!validate_on_off_rules(candidate, err_msg, err_cap)) {
+    if (!validate_on_off_rules_in_state(candidate, vst, err_msg, err_cap)) {
         profiles_save_unlock();
         return false;
     }

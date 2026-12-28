@@ -267,6 +267,27 @@ bool zones_config_set_kiln_volume_dl(uint16_t dl)
     return nvs_save() == ESP_OK;
 }
 
+/* Backup restore: the three board-wide settings (BACKUP-GAPS F2). Same validation as zones_config_json_validate(). */
+bool zones_config_set_load_policy_no_save(uint8_t max_simultaneous_relays, bool continue_on_zone_trip,
+                                          float pc_link_abort_silence_ms)
+{
+    if (max_simultaneous_relays > KILN_IO_RELAY_COUNT || !isfinite(pc_link_abort_silence_ms) ||
+        pc_link_abort_silence_ms < 0.0f || pc_link_abort_silence_ms > ZONE_PC_LINK_SILENCE_MS_MAX) {
+        return false;
+    }
+    zones_cfg_lock();
+    if (zones_config_is_undecided()) {
+        zones_cfg_unlock();
+        return false;
+    }
+    s_zones.cfg.max_simultaneous_relays = max_simultaneous_relays;
+    s_zones.cfg.continue_on_zone_trip = continue_on_zone_trip ? 1u : 0u;
+    s_zones.cfg.pc_link_abort_silence_ms = pc_link_abort_silence_ms;
+    s_config_generation++;
+    zones_cfg_unlock();
+    return true;
+}
+
 /* PID_EXPANSION_PLAN.md 3.3 consolidation -- see zones_http.h's own doc
  * comment on this pair. zone_index >= thermo_count reads as "not enabled",
  * same convention every other simple getter in this file uses (see

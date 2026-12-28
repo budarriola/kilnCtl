@@ -2260,6 +2260,28 @@ static void test_zones_post_max_simultaneous_relays_rejects_trailing_garbage(voi
               "error message should name the offending field");
 }
 
+// BACKUP-GAPS F9: the save accepts a body of exactly ZONES_BODY_MAX bytes and refuses one byte more.
+static void test_zones_post_body_limit_is_exact(void)
+{
+    TEST_SECTION("zones_post_handler -- BACKUP-GAPS F9: a body of exactly ZONES_BODY_MAX bytes is read, one byte more is refused as too large");
+    static char big[ZONES_BODY_MAX + 8];
+    const char *head = "thermo_count=1&relay_count=0&pad=";
+    for (size_t extra = 0; extra < 2; extra++) {
+        size_t total = ZONES_BODY_MAX + extra;
+        size_t hl = strlen(head);
+        memcpy(big, head, hl);
+        memset(big + hl, 'x', total - hl);
+        big[total] = '\0';
+        run_zones_post(big);
+        const bool too_large = s_test_err_called && strstr(s_test_err_msg, "too large") != NULL;
+        if (extra == 0) {
+            TEST_CHECK(!too_large, "a body of exactly ZONES_BODY_MAX bytes passes the size gate");
+        } else {
+            TEST_CHECK(too_large, "a body one byte over ZONES_BODY_MAX is refused as too large");
+        }
+    }
+}
+
 // A single minimal-but-complete timing profile (tp0_*), all nine fields at
 // their legal 0 ("use the firmware default") -- the minimum every whole-page
 // submit must carry as of ZONES_CFG_VERSION 9 (see zones_post_handler()'s own
@@ -18461,6 +18483,7 @@ void run_test_zones_http(void)
     test_parse_float_field_rejects_unit_suffix();
     test_parse_float_field_accepts_clean_value();
     test_zones_post_max_simultaneous_relays_rejects_trailing_garbage();
+    test_zones_post_body_limit_is_exact();
     test_zones_post_safety_tc_type_is_ignored_even_when_garbage();
     test_zones_post_rejects_ramp_lock_band_too_close_to_drift();
     test_zones_post_accepts_clean_minimal_body();

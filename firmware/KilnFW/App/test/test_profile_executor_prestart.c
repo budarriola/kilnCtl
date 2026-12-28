@@ -23364,9 +23364,15 @@ static void test_aux_start_refusals(void)
                      (s_test_profiles_http_get_out.on_off_rules[0].zone_index = 1,
                       s_test_profiles_http_get_out.on_off_rules[0].temp_source = 1,
                       s_test_profiles_http_get_out.on_off_rules[0].temp_cmp = ON_OFF_TEMP_CMP_BELOW,
-                      g_stub_thermo_mask_zero_readable = true, g_stub_thermo_mask[1] = 0),
-                     "zone 1 has no thermocouple");
+                      g_stub_thermo_mask_zero_readable = true, g_stub_thermo_mask[1] = 0, g_stub_zone_is_on_off[1] = true),
+                     "zone 2 has no thermocouple");
     g_stub_thermo_mask_zero_readable = false;
+    g_stub_zone_is_on_off[1] = false;
+    /* A restore keeps a profile that does not fit the kiln, so these two refusals are the only thing between it and the heat. */
+    AUX_REFUSAL_CASE("on/off rule on a heater zone", s_test_profiles_http_get_out.on_off_rules[0].zone_index = 1,
+                     "aimed at zone 2, which is not an on/off zone");
+    AUX_REFUSAL_CASE("profile uses a zone the kiln does not have",
+                     (g_stub_thermo_count = 2, s_test_profiles_http_get_out.zone_mask |= 0x04u), "a zone this kiln does not have");
     AUX_REFUSAL_CASE("RELAY_IO segment on an aux-bound relay",
                      (s_test_profiles_http_get_out.segments[1] = relay_io_seg(PROFILE_IO_TARGET_RELAY_BASE + 2, 1, 0, 1),
                       s_test_profiles_http_get_out.segment_count = 2,
@@ -25918,6 +25924,7 @@ static void test_relay_cycles_persist_runs_on_idle_tick(void)
 static void monitor_baseline_setup(const profile_t *p, float z0_c, float z1_c)
 {
     warm_start_test_setup(p, z0_c);
+    g_stub_thermo_count = 2; /* a profile on zones 1 and 2 needs a kiln that has them: the start refuses a zone the kiln lacks */
     memset(g_stub_zone_monitor_only, 0, sizeof(g_stub_zone_monitor_only));
     g_stub_zone_monitor_only[0] = true;
     g_stub_max_temp_c[1] = 1300.0f;
@@ -28434,6 +28441,7 @@ static void test_e3g_board_wide_refusal(void)
     g_stub_max_temp_c[1] = 1300.0f;
     g_stub_max_ramp_c_per_hr[1] = 500.0f;
     set_test_thermo_reading(1, 50.0f); /* decision 70: zone 2's thermocouple must read, or the start is refused for the fault instead */
+    g_stub_thermo_count = 2; /* the kiln has zone 2, or the start is refused for the missing zone instead */
     err[0] = 0;
     TEST_CHECK(!profile_executor_run(0, err, sizeof(err)), "a non-tuned-zone-only profile is refused as well");
     err[0] = 0;
@@ -29848,7 +29856,7 @@ static void test_coolgate_ramp_ceiling_limits_heating_only(void)
     /* rising above the ceiling: refused, same text as before */
     p.segment_count = 1;
     p.segments[0] = zone_ramp_seg(600.0f, 500.0f, 0);
-    TEST_CHECK(!coolgate_run(&p, 300.0f, err, sizeof(err)) && strstr(err, "segment 1: ramp rate 500.0 C/hr exceeds zone 0's current 300.0 C/hr ceiling"),
+    TEST_CHECK(!coolgate_run(&p, 300.0f, err, sizeof(err)) && strstr(err, "segment 1: ramp rate 500.0 C/hr exceeds zone 1's current 300.0 C/hr ceiling"),
                "coolgate: a rising 500 C/h segment against a 300 C/h ceiling is refused with the usual text");
 
     /* falling above the ceiling: starts */

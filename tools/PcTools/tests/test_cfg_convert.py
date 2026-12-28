@@ -354,6 +354,24 @@ def test_kiln_volume_l_kept_unchanged_and_never_fabricated():
     assert "kiln_volume_l" not in out  # an older backup: no size is invented (the board keeps what it has)
 
 
+def test_board_wide_settings_and_favourites_kept_and_never_fabricated():
+    base = json.loads((FIXTURES / "v1_synthesized.json").read_text(encoding="utf-8"))
+    extra = {
+        "max_simultaneous_relays": 2,
+        "continue_on_zone_trip": 1,
+        "pc_link_abort_silence_ms": 12345.5,
+        "favorite_profiles": [0, 3, 129],
+    }
+    doc = dict(base, **extra)
+    for target in (1, 4, int(doc["version"])):
+        out, _ = cfg_convert.convert(doc, target)
+        for key, value in extra.items():
+            assert out[key] == value, (key, target)
+    out, _ = cfg_convert.convert(dict(base), 4)
+    for key in extra:
+        assert key not in out, key  # an older backup: nothing is invented, the board keeps its own values
+
+
 def test_cooling_safe_open_dc_kept_unchanged_and_never_fabricated():
     base = json.loads((FIXTURES / "v1_synthesized.json").read_text(encoding="utf-8"))
     for tenths in (378, 933, 1489):

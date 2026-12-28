@@ -358,6 +358,11 @@ bool kiln_cfg_store_reason_is_persist_failure(const char *reason);
  * report. */
 bool kiln_cfg_store_name_would_collide(const char *name, int32_t exclude_id);
 
+/* BACKUP-GAPS F8: true when the package describes the same kiln settings as saved slot `id`, ignoring only the per-zone
+ * tuning counter an autosave bumps. A restore onto the board that made the backup then does not copy an unchanged
+ * configuration again. False for an unknown slot, a slot without a Pico half, or any package that does not validate. */
+bool kiln_cfg_store_package_same_content_as_slot(const char *package_json, int32_t id);
+
 /* Package identity for slot `id` (docs/KILN_PROFILES_PLAN.md items 1/2/12) --
  * *out_pico_populated (may be NULL) is false for a slot saved by pre-v3
  * firmware and never re-saved since (kiln_cfg_entry_t's own "pico_populated"

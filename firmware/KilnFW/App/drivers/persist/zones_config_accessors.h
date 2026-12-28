@@ -542,6 +542,10 @@ uint8_t zones_config_get_max_simultaneous_relays(void);
  * zones_cfg_t::continue_on_zone_trip's comment. */
 bool zones_config_get_continue_on_zone_trip(void);
 
+/* Restore: set all three board-wide settings (max simultaneous relays, continue on zone trip, PC link silence ms) in RAM, no save. */
+bool zones_config_set_load_policy_no_save(uint8_t max_simultaneous_relays, bool continue_on_zone_trip,
+                                          float pc_link_abort_silence_ms);
+
 /* TODO.md owner-report item 3 (2026-08-21): the RP2040 safety processor's
  * OWN, physically independent thermocouple type, as last saved on the
  * Thermocouples & Zones page. Consumed by safety_link.c to mirror this
