@@ -508,7 +508,7 @@ bool profile_executor_resume(void)
     s_exec.hot_win_s = 0.0f; /* CL-03 bound: a pause restarts the no-progress window (dwell_arrived_hot stays, so an ended wait is not re-armed) */
     s_exec.hot_ref_c = NAN;
     s_exec.hh_arrived = false; /* peakfix part H: the arrival latch and the floor restart after a pause */
-    s_exec.hh_wall_s = 0.0f;
+    /* ARRGATE L3: hh_wall_s (the hold so far) is kept over a pause: the floor and the told length count the whole hold */
     s_exec.hold_clock_started = false; /* B2: a pause in the peak hold re-arms the median start (the old gate re-held the timer until the zones were back in band) */
     memset(s_exec.wzr_arr_s, 0, sizeof(s_exec.wzr_arr_s));
     s_exec.wzr_finish_req = false;

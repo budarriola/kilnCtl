@@ -1266,6 +1266,7 @@ static void rx_report(const rx_row_t *row, const rx_out_t *o)
     if (getenv("RX_G4PEAK")) printf("G4PEAK bot/mid/top %.0f %.0f %.0f s of 600 (unrelieved %.0f %.0f %.0f)\n", s_g4pk_s[0], s_g4pk_s[1], s_g4pk_s[2], s_g4pu_s[0], s_g4pu_s[1], s_g4pu_s[2]);
     printf("DIAG max lag behind target bot/mid/top %.0f %.0f %.0f C; seconds lag>46C %.0f %.0f %.0f; ramp lock %.2f h; stretch %.2f h; arrival wait %.0f s; weak-zone release mask %x; heating-end request at %.3f h; ride-through seen %d%d%d\n", (double)o->max_lag_c[0], (double)o->max_lag_c[1], (double)o->max_lag_c[2],
            o->t_lag46_s[0], o->t_lag46_s[1], o->t_lag46_s[2], o->lock_s / 3600.0, (double)o->stretch_s / 3600.0, (double)o->arrival_wait_s, o->wzr_mask_last, o->t_fin_req_s / 3600.0, (int)o->rt_seen[0], (int)o->rt_seen[1], (int)o->rt_seen[2]);
+    printf("HHEND hold_heat_end_s %u finish_short_run %d shortfall_c %.1f arrival_wait_s %.0f\n", (unsigned)s_exec.hh_end_s, (int)s_exec.finish_short_run, (double)s_exec.target_shortfall_c, (double)s_exec.arrival_wait_s); /* ARRGATE study line */
     /* endrule3: why and when the weak-zone rule ended the heating (reason 0 none, 1 equal miss, 2 lead cap backstop, 3 release only), the forecast lead excess E and laggard shortfall S (cones) at that look, hold-back seconds */
     printf("LEADSW flips bot/mid/top %ld %ld %ld fast(<60s) %ld %ld %ld held_s %.0f %.0f %.0f lock_h %.2f\n", o->lsw_flips[0], o->lsw_flips[1], o->lsw_flips[2], o->lsw_fast[0], o->lsw_fast[1], o->lsw_fast[2], o->lsw_held_s[0], o->lsw_held_s[1], o->lsw_held_s[2], o->lock_s / 3600.0);
     printf("G1DEFER used_s bot/mid/top %.0f %.0f %.0f of %.0f dropped %d %d %d\n", o->defer_s[0], o->defer_s[1], o->defer_s[2], (double)WZR_G1_DEFER_MAX_S, (int)o->defer_dropped[0], (int)o->defer_dropped[1], (int)o->defer_dropped[2]);
@@ -1806,9 +1807,11 @@ static int rx_selfcheck(void)
             printf("selfcheck onezone healthy QUICK-gain firing (%s): end %.0f s hold end %.3f h cone %+.2f peak %.0f finished %d faulted %d wzr reason %d trips %d\n", ct ? "with a current sensor" : "no current sensor", o.t_end_s, o.t_hold_end_s / 3600.0, (double)o.off_end[0], (double)o.peak_s[0], (int)o.finished, (int)o.faulted, (int)s_exec.wzr.reason, s_ntrip);
             rx_sc_true("onezone healthy: the large one-zone cone 6 firing with gentle QUICK-style gains and a stored model finishes its program, no trip, no fault, no finish-short, no below-rail probe",
                        started && o.finished && !o.faulted && s_ntrip == 0 && (int)s_exec.wzr.reason == 0 && !s_exec.finish_short_run && g1_probe_starts == 0);
-            rx_sc_check("onezone healthy: the hold end comes at the measured hour (10.814 h)", o.t_hold_end_s / 3600.0, 10.814, 0.05);
-            rx_sc_check("onezone healthy: the cone error is the measured one (+0.71)", (double)o.off_end[0], 0.71, 0.15);
-            rx_sc_check("onezone healthy: the peak reading is the measured one (1214 C)", (double)o.peak_s[0], 1214.0, 3.0);
+            /* ARRGATE re-pin (ruling, coordinator 2026-12-28, owner to confirm): the wait at the peak counts as hold and the firing ends on its cone (before: 10.814 h, +0.71 cone, 1214 C). The finish-short
+             * assertion is back: the flag is decided by the zones 0.35 cone short (arrival_gate_peak_end, one owner), and this kiln hits its cone. */
+            rx_sc_check("onezone healthy: the hold end comes at the measured hour (10.459 h)", o.t_hold_end_s / 3600.0, 10.459, 0.05);
+            rx_sc_check("onezone healthy: the cone error is the measured one (-0.01)", (double)o.off_end[0], -0.01, 0.15);
+            rx_sc_check("onezone healthy: the peak reading is the measured one (1206 C)", (double)o.peak_s[0], 1206.0, 3.0);
         }
         remove(fp);
         _putenv("RX_PWR_X="); _putenv("RX_J7SRC="); _putenv("RX_J7_SHADOW="); _putenv("RX_NOCT="); _putenv("RX_CT_ENV=");

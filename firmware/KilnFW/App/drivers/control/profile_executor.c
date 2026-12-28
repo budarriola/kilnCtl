@@ -2292,7 +2292,8 @@ void executor_task_entry(void *arg)
                 }
                 seg = exec_eff_seg();
             }
-        } else if (lock_ok || stretched_this_tick || (s_exec.at_end_hold_req && s_exec.dwelling)) {
+        } else if (lock_ok || stretched_this_tick || (s_exec.at_end_hold_req && s_exec.dwelling) ||
+                   exec_hold_over_under_lock(&s_exec, ramp_assist_on, ramp_assist_cfg_stretch_max_pct())) { /* the ramp lock must not hide the +0.20 cone end of the peak hold */
             exec_elapsed_accumulate(&s_exec.segment_elapsed_s, &s_exec.segment_elapsed_rem_ms, dt_s);
             if (!s_exec.dwelling) {
                 float new_target;

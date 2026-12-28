@@ -18191,6 +18191,192 @@ static void test_peakfix_hold_heat_tick(void)
     free(psrc);
 }
 
+/* ARRGATE: one dwelling tick in the executor's own order: the arrival gate first (it freezes the hold timer while it waits), the zones collect heat work, the timer counts when the gate does not
+ * wait, then the heat-work tick, then the time end. Returns 1 for a heat-work end, 2 for the time end, 0 to go on. temp[] is each zone's reading this second. */
+static int ag_tick(s_exec_state_t *ex, const float *temp)
+{
+    for (int z = 0; z < 3; z++) { ex->zones[z].actual_c = temp[z]; heatwork_accumulate(&ex->zones[z].hw, temp[z], true, 1.0f, true); }
+    const bool wait = arrival_gate_tick(ex, true, 100, 1.0f);
+    if (!wait) ex->segment_elapsed_s++;
+    if (exec_hold_heat_tick(ex, 1.0f)) { arrival_gate_peak_end(ex, false); return 1; } /* the executor calls it on every dwell end; the median end is judged there (M3: one owner of the flag) */
+    return ex->segment_elapsed_s >= ex->profile.segments[ex->segment_index].dwell_min * 60u ? 2 : 0;
+}
+static int ag_run(s_exec_state_t *ex, const float *temp, int max_ticks, int *ticks)
+{
+    for (int t = 1; t <= max_ticks; t++) { const int r = ag_tick(ex, temp); if (r) { *ticks = t; return r; } }
+    *ticks = max_ticks;
+    return 0;
+}
+
+static void test_arrgate_wait_counts_as_hold(void)
+{
+    TEST_SECTION("ARRGATE: the arrival gate's wait at the peak counts as part of the hold (the median zone has the plan's heat work); nothing changes when the zones arrive in time");
+    static s_exec_state_t ex;
+    const int hold_s = 600;
+    int t = 0;
+    /* the plan up to the arrival at the peak, then two zones on the peak and one 15 C under for good: the gate waits for it, the hold timer is frozen. */
+    const float late[3] = {1100.0f, 1100.0f, 1085.0f};
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    pf_feed_plan(&ex, 1100.0f, hold_s, 0, -1, 0.0f);
+    TEST_CHECK(ag_run(&ex, late, 2000, &t) == 1, "a zone 15 C short for good: the hold ends by the median zone's heat work, not by waiting for the last zone");
+    TEST_CHECK(t >= 792 && t <= 832, "it ends where the zones on time are as far over the plan as the late one is short (equal miss): 812 s for the programmed 10 minutes");
+    TEST_CHECK(ex.segment_elapsed_s == 0, "the hold timer never counted (the gate waited the whole time): the wait itself was the hold");
+    TEST_CHECK(!ex.finish_short_run && ex.finish_short_quiet && ex.finish_short_zones == 0, "the late zone is 0.24 cone short, inside the 0.35 cone the user is told about: the end tells nothing (M3)");
+    TEST_CHECK(ex.hh_end_s >= (uint16_t)(t - 1) && ex.hh_end_s <= (uint16_t)(t + 1), "the status record keeps the dwell's wall time");
+    /* the same wait without the median zone: two of three zones short, no end however long (the time end is frozen by the gate, the gate's budget is far off) */
+    const float two_short[3] = {1100.0f, 1060.0f, 1060.0f};
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    pf_feed_plan(&ex, 1100.0f, hold_s, 0, -1, 0.0f);
+    TEST_CHECK(ag_run(&ex, two_short, 3000, &t) == 0 && !ex.finish_short_run, "two of three zones 40 C short: the median zone has not the plan's heat work, the gate keeps waiting");
+    /* all zones in band from the start: the old rule decides (floor of the programmed hold, then the heat-work end), the median path is not involved */
+    const float on[3] = {1100.0f, 1100.0f, 1100.0f};
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    pf_feed_plan(&ex, 1100.0f, hold_s, 0, -1, 0.0f);
+    TEST_CHECK(ag_run(&ex, on, 2000, &t) == 1 && ex.hh_arrived && t >= hold_s * HOLD_HEAT_FLOOR_PCT / 100 && !ex.finish_short_run, "all zones in band: the arrival latch, then the floor of the programmed hold, then the heat-work end; no finish-short");
+    /* hold 0: the plan's heat work is complete at the peak; two of three in band end the dwell at once, the laggard is named */
+    const float far[3] = {1100.0f, 1100.0f, 1060.0f};
+    pf_make_peak_profile(&ex, 1100.0f, 0);
+    pf_feed_plan(&ex, 1100.0f, 0, 0, -1, 0.0f);
+    TEST_CHECK(ag_run(&ex, far, 100, &t) == 1 && t <= 3, "hold 0: the median zone has the plan's heat work at the peak, the dwell ends at once");
+    /* one zone: it is its own median */
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    pf_feed_plan(&ex, 1100.0f, hold_s, 0, -1, 0.0f);
+    ex.zones[1].active = false; ex.zones[2].active = false;
+    const float one_short[3] = {1085.0f, 0.0f, 0.0f};
+    TEST_CHECK(ag_run(&ex, one_short, hold_s - 60, &t) == 0, "one zone 15 C short: inside the programmed hold time it has not collected the plan's heat work (a 15 C lag collects a fifth of it), no end");
+    /* two zones: the first of the two that has the plan's heat work decides, with the equal miss */
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    pf_feed_plan(&ex, 1100.0f, hold_s, 0, -1, 0.0f);
+    ex.zones[1].active = false;
+    TEST_CHECK(ag_run(&ex, late, 2000, &t) == 1 && t >= 792 && t <= 832, "two zones, one 15 C short: the one at the peak decides (the first of two is the median)");
+    /* the floor (owner ruling, PEAKWAIT_STUDY.md): the plan's heat work is already complete at the arrival; the hold still runs 75 percent of its programmed time from the median zone's arrival */
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    pf_feed_plan(&ex, 1100.0f, hold_s, hold_s / 2, -1, 0.0f);
+    TEST_CHECK(ag_run(&ex, late, 2000, &t) == 1 && t >= 449 && t <= 452, "the plan's heat work is complete after 5 minutes: the hold still runs 75 percent of its 10 minutes");
+    /* the bound on the floor: a median zone already at the plan's end heat work does not cook on for the floor, it stops 0.20 cone over */
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    pf_feed_plan(&ex, 1100.0f, hold_s, hold_s, -1, 0.0f);
+    TEST_CHECK(ag_run(&ex, late, 2000, &t) == 1 && t >= 186 && t <= 206, "the plan's heat work complete at the arrival: the hold ends 0.20 cone over the plan, before the floor");
+    /* M2: the told hold length counts from the zones' arrival, never the ramp stretch of the segment's ramp (a long climb must not be told as a long hold) */
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    pf_feed_plan(&ex, 1100.0f, hold_s, 0, -1, 0.0f);
+    ex.stretch_by_segment_s[ex.segment_index] = 7200.0f;
+    TEST_CHECK(ag_run(&ex, late, 2000, &t) == 1 && ex.hh_end_s >= (uint16_t)(t - 1) && ex.hh_end_s <= (uint16_t)(t + 1) && ex.hh_end_s < 1000, "a 2 h ramp stretch in the segment: the told hold length is the dwell's wall time (about 13 min), not 2 h more");
+    /* M2: an end before the median zone ever arrived tells no length (65535), not 1 s */
+    const float none_arrived[3] = {1085.0f, 1085.0f, 1085.0f};
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    pf_feed_plan(&ex, 1100.0f, hold_s, hold_s, -1, 0.0f);
+    TEST_CHECK(ag_run(&ex, none_arrived, 2000, &t) == 1 && ex.hh_end_s == 65535, "the 0.20 cone bound ends the hold before the median zone arrived: the status carries the no-length marker");
+    /* M3: the median end tells only what is true: every zone within 0.35 cone of the plan, nothing is flagged; the flag has one owner (arrival_gate_peak_end) */
+    const float late5[3] = {1100.0f, 1100.0f, 1095.0f};
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    pf_feed_plan(&ex, 1100.0f, hold_s, 0, -1, 0.0f);
+    TEST_CHECK(ag_run(&ex, late5, 3000, &t) == 1 && ex.arrival_gate_waited && !ex.finish_short_run && ex.finish_short_zones == 0, "a zone 5 C short (outside the band, inside 0.35 cone) while the gate waits: the median end tells nothing (no finish-short, no zone named)");
+    /* the median end names the zone clearly short (M3) */
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    pf_feed_plan(&ex, 1100.0f, hold_s, 0, -1, 0.0f);
+    TEST_CHECK(ag_run(&ex, far, 5000, &t) == 1 && ex.finish_short_run && ex.finish_short_zones == 4u && !ex.hh_median_end, "the median end names the zone 40 C short (bit 2), the one that is not short is not named, the one-shot flag is consumed");
+    /* a weak-zone release: the weak-zone rule decides that hold; a candidate that was not released does not stop the median path */
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    pf_feed_plan(&ex, 1100.0f, hold_s, 0, -1, 0.0f);
+    ex.wzr.rel_mask = 0x01u; /* zone 0 was released: the gate waits for zone 2 only, zone 1 has the plan's heat work */
+    TEST_CHECK(ag_run(&ex, late, 800, &t) == 0 && ex.hh_end_s == 0, "a weak-zone release this run: the weak-zone rule decides the hold, no end by the median path");
+    ex.wzr.rel_mask = 0;
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    pf_feed_plan(&ex, 1100.0f, hold_s, 0, -1, 0.0f);
+    ex.wzr_cand_seen = 0x04u; ex.wzr.held_s = 5.0f;
+    TEST_CHECK(ag_run(&ex, late, 2000, &t) == 1, "a candidate that has not been released does not stop it (the laggard is why the gate waits)");
+    ex.wzr_cand_seen = 0; ex.wzr.held_s = 0.0f;
+    /* a peak without heat-work meaning (below the chart): no cone set, the gate's wait is unchanged */
+    const float low_late[3] = {300.0f, 300.0f, 285.0f};
+    pf_make_peak_profile(&ex, 300.0f, 10);
+    TEST_CHECK(ag_run(&ex, low_late, 2000, &t) == 0, "a 300 C hold has no cone set: no end by heat work, the gate waits as before");
+    /* only the peak dwell: a lower dwell before the peak keeps the plain gate (its plan heat work is the whole peak's, never reached there, so also assert the profile index rule) */
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    pf_feed_plan(&ex, 1100.0f, hold_s, hold_s, -1, 0.0f);
+    ex.profile.segment_count = 2;
+    ex.profile.segments[1] = ex.profile.segments[0];
+    ex.profile.segments[0].target_c = 900.0f;
+    const float low_dwell[3] = {900.0f, 900.0f, 885.0f};
+    TEST_CHECK(ag_run(&ex, low_dwell, 1000, &t) == 0, "the lower 900 C dwell before the 1100 C peak keeps the plain gate");
+    /* the dwell entry still restarts everything (nothing new to clear: the rule keeps no state of its own) */
+    char *psrc = profile_executor_c_read_source();
+    if (psrc) {
+        char *c1 = pe_strip_c_comments(psrc);
+        TEST_CHECK(c1 && strstr(c1, "exec_hold_heat_tick(&s_exec, dt_s)") != NULL, "executor: the heat-work tick is called in the dwelling branch (after the arrival gate)");
+        free(c1);
+    }
+    free(psrc);
+}
+
+/* ARRGATE round 3 (review 2: M1, L1, L3, L5): the +0.20 cone end behind the ramp lock, the floor from the median zone's arrival, a pause in the hold, a lost median thermocouple, a zone that drops out at its arrival */
+static void test_arrgate_round3(void)
+{
+    TEST_SECTION("ARRGATE round 3: ramp lock, floor from the median arrival, pause, lost median thermocouple, drop-out at the arrival");
+    static s_exec_state_t ex;
+    const int hold_s = 600;
+    int t = 0;
+    const float late[3] = {1100.0f, 1100.0f, 1085.0f};
+    const float on[3] = {1100.0f, 1100.0f, 1100.0f};
+    /* M1: the median zone is 0.20 cone over the plan while the ramp lock keeps the dwell branch from running: the executor lets the tick through */
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    pf_feed_plan(&ex, 1100.0f, hold_s, hold_s, -1, 0.0f);
+    ex.dwelling = true; ex.ramp_lock_held = true;
+    TEST_CHECK(!exec_hold_over_under_lock(&ex, true, 100), "ramp lock: before the median zone is over the plan it lets nothing through (no gate wait yet is not asked)");
+    ex.ramp_lock_held = false;
+    TEST_CHECK(ag_run(&ex, late, 2000, &t) == 1 && t >= 186 && t <= 206, "setup: without the lock the bound ends the hold 0.20 cone over the plan");
+    ex.dwelling = true; ex.ramp_lock_held = true; ex.state = PROFILE_EXEC_RUNNING;
+    TEST_CHECK(exec_hold_over_under_lock(&ex, true, 100), "under the ramp lock the median zone 0.20 cone over the plan is let through");
+    ex.ramp_lock_held = false;
+    TEST_CHECK(!exec_hold_over_under_lock(&ex, true, 100), "no ramp lock: nothing to let through (the dwell branch runs by itself)");
+    ex.ramp_lock_held = true;
+    TEST_CHECK(!exec_hold_over_under_lock(&ex, true, 0), "the gate could not wait (no stretch budget): the lock keeps its old rule");
+    ex.dwelling = false;
+    TEST_CHECK(!exec_hold_over_under_lock(&ex, true, 100), "not in a dwell: not let through");
+    ex.dwelling = true;
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    pf_feed_plan(&ex, 1100.0f, hold_s, 100, -1, 0.0f);
+    ex.dwelling = true; ex.ramp_lock_held = true;
+    TEST_CHECK(!exec_hold_over_under_lock(&ex, true, 100), "the median zone is not over the plan: not let through");
+    char *psrc = profile_executor_c_read_source();
+    if (psrc) {
+        char *c1 = pe_strip_c_comments(psrc);
+        TEST_CHECK(c1 && strstr(c1, "exec_hold_over_under_lock(&s_exec, ramp_assist_on,") != NULL, "executor: the dwell branch is also entered for a median zone over the plan under the ramp lock");
+        free(c1);
+    }
+    free(psrc);
+    /* L1: the floor counts from the median zone's arrival and does not restart when the last zone arrives (the plan's heat work is complete after 5 minutes: the end is the 75 percent floor) */
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    pf_feed_plan(&ex, 1100.0f, hold_s, hold_s / 2, -1, 0.0f);
+    TEST_CHECK(ag_run(&ex, late, 200, &t) == 0 && !ex.hh_arrived, "setup: two zones arrived, the third is 15 C short for 200 s");
+    TEST_CHECK(ag_run(&ex, on, 5, &t) == 0 && ex.hh_arrived && ex.hh_wall_s >= 199.0f, "the last zone arrives: the clock of the hold keeps running from the median zone's arrival (it is not set back to 0)");
+    TEST_CHECK(ag_run(&ex, on, 2000, &t) == 1 && ex.hh_arrived && ex.hh_end_s >= 449 && ex.hh_end_s <= 456, "the last zone arrives after 200 s: the floor and the told length count from the median zone's arrival (450 s), not 650 s");
+    /* L3 and L5: a pause in the hold, through the real pause and resume calls: the hold so far still counts for the floor and the told length */
+    pf_make_peak_profile(&s_exec, 1100.0f, 10);
+    s_exec.lock = xSemaphoreCreateMutex();
+    s_exec.claimed_relay_mask = 0x01;
+    pf_feed_plan(&s_exec, 1100.0f, hold_s, hold_s / 2, -1, 0.0f);
+    TEST_CHECK(ag_run(&s_exec, late, 200, &t) == 0 && s_exec.hh_wall_s > 190.0f, "setup: 200 s of the hold, the median zone arrived at the start");
+    TEST_CHECK(profile_executor_pause() && s_exec.state == PROFILE_EXEC_PAUSED, "pause");
+    TEST_CHECK(profile_executor_resume() && s_exec.state == PROFILE_EXEC_RUNNING && !s_exec.hh_arrived && s_exec.hh_wall_s > 190.0f, "resume: the arrival latch re-arms, the hold so far is kept");
+    TEST_CHECK(ag_run(&s_exec, late, 2000, &t) == 1 && s_exec.hh_end_s >= 449 && s_exec.hh_end_s <= 456 && t < 270, "after the pause the hold ends at 450 s of hold in all, and the told length is the whole hold");
+    /* L5: the thermocouple of the median zone is lost (the zone rides through, no reading): the two others decide, the hold still ends on heat work, no fault, nothing told for zones inside 0.35 cone */
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    pf_feed_plan(&ex, 1100.0f, hold_s, hold_s / 2, -1, 0.0f);
+    TEST_CHECK(ag_run(&ex, on, 100, &t) == 0, "setup: all zones at the peak for 100 s");
+    ex.zones[1].rt_active = true;
+    const float lost[3] = {1100.0f, NAN, 1100.0f};
+    const int r_lost = ag_run(&ex, lost, 3000, &t);
+    if (!(r_lost == 1 && ex.hh_end_s >= 449 && ex.hh_end_s <= 460 && !ex.finish_short_run && ex.state == PROFILE_EXEC_RUNNING)) printf("  [lost median TC] r %d t %d hh_end_s %u wall %.1f fsr %d state %d\n", r_lost, t, (unsigned)ex.hh_end_s, (double)ex.hh_wall_s, (int)ex.finish_short_run, (int)ex.state);
+    TEST_CHECK(r_lost == 1 && ex.hh_end_s >= 449 && ex.hh_end_s <= 460 && !ex.finish_short_run && ex.state == PROFILE_EXEC_RUNNING, "a median zone with a lost thermocouple: the two others end the hold on heat work at the floor, no flag, no fault");
+    /* L5: a zone drops out 8 C for 10 s just as it arrives: one end, at the floor, not earlier and not later than the same hold without the drop */
+    pf_make_peak_profile(&ex, 1100.0f, 10);
+    pf_feed_plan(&ex, 1100.0f, hold_s, hold_s / 2, -1, 0.0f);
+    const float drop[3] = {1092.0f, 1100.0f, 1100.0f};
+    TEST_CHECK(ag_run(&ex, drop, 5, &t) == 0 && ag_run(&ex, on, 5, &t) == 0 && ag_run(&ex, drop, 10, &t) == 0, "setup: a zone arrives, drops out for 10 s, arrives again");
+    TEST_CHECK(ag_run(&ex, on, 2000, &t) == 1 && ex.hh_end_s >= 449 && ex.hh_end_s <= 456 && !ex.finish_short_run, "one end at the floor, counted from the first arrival, told nothing");
+}
+
 static void test_holdclock_status_field(void)
 {
     TEST_SECTION("hold clock status field: 0 none / 1 timer stopped (stretched) / 2 timer running with a zone late (not stretched) / ramp lock / paused / resumed");
@@ -27363,6 +27549,8 @@ void run_test_profile_executor_prestart(void)
     test_stallend_offset_change_restarts();
     test_stallend_live_edit_resets_window();
     test_peakfix_hold_heat_tick();
+    test_arrgate_wait_counts_as_hold();
+    test_arrgate_round3();
     test_holdclock_status_field();
     test_dwell_too_hot_no_progress_bound();
     test_wp6b_weak_release_arrival_uses_min_shared_own();

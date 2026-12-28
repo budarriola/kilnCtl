@@ -3866,16 +3866,23 @@ function targetMissNoticeHtml(st) {
   var named = [];
   if (typeof st.finish_short_zones === 'number') { for (var b = 0; b < 3; b++) { if (st.finish_short_zones & (1 << b)) named.push(zoneName(b)); } } // only some zones missed: name them
   var who = named.length ? named.join(' and ') : '';
-  var head = who ? (miss ? who + ' ended' + ' the firing about ' + miss + ' below its target temperature.' : who + (named.length > 1 ? ' did not reach their target temperature during the firing.' : ' did not reach its target temperature during the firing.'))
-                 : (miss ? 'At least one zone ended the firing about ' + miss + ' below its target temperature.' : 'A zone did not reach its target temperature during the firing.');
-  return '<div class="row kc-live-value">' + head + ' The ware may be under-fired, but the longer firing can also have made up for it: check the witness cones, the elements and the thermocouples. This is not a fault.</div>';
+  var ended = !!(st.weak_release && typeof st.weak_release.hold_heat_end_s === 'number' && st.weak_release.hold_heat_end_s > 0); // the peak hold was ended early on heat work: no longer firing made up for the zone
+  var head = who ? (miss ? who + ' ended' + ' the firing about ' + miss + ' below its target temperature.' : who + (named.length > 1 ? ' had less heat-work than planned at the end of the firing.' : ' had less heat-work than planned at the end of the firing.'))
+                 : (miss ? 'At least one zone ended the firing about ' + miss + ' below its target temperature.' : 'A zone had less heat-work than planned at the end of the firing.');
+  return '<div class="row kc-live-value">' + head + (ended ? ' The ware in ' + (who ? (named.length > 1 ? 'those zones' : 'that zone') : 'that zone') + ' is probably under-fired: check the witness cones, the elements and the thermocouples. This is not a fault.</div>' : ' The ware may be under-fired, but the longer firing can also have made up for it: check the witness cones, the elements and the thermocouples. This is not a fault.</div>');
 }
-// Peak hold ended on heat work (docs/sim/PEAKWAIT_STUDY.md): weak_release.hold_heat_end_s seconds after every zone had reached the peak, the coldest zone had the planned heat work.
+// Peak hold ended on heat work (docs/sim/PEAKWAIT_STUDY.md): weak_release.hold_heat_end_s seconds after the zones had reached the peak, the planned heat work was reached. 65535 = ended before the median zone arrived: no length.
+// When a zone is behind (status finish_short) the line says so: the missed zone is named by the target-miss notice, so the two lines tell one story.
 function holdHeatEndNoticeHtml(st) {
   var w = st && st.weak_release;
   if (!w || typeof w.hold_heat_end_s !== 'number' || w.hold_heat_end_s <= 0) return '';
   if (st.state !== 'running' && st.state !== 'done') return '';
-  return '<div class="row kc-live-value">Peak hold ended after ' + window.kcDur(Math.max(60, w.hold_heat_end_s)) + ': the planned heat-work was reached.</div>';
+  var behind = st.finish_short === true;
+  var len = w.hold_heat_end_s >= 65535 ? '' : (w.hold_heat_end_s < 60 ? ' after less than a minute' : ' after ' + window.kcDur(w.hold_heat_end_s));
+  var named = [];
+  if (behind && typeof st.finish_short_zones === 'number') { for (var b = 0; b < 3; b++) { if (st.finish_short_zones & (1 << b)) named.push(zoneName(b)); } }
+  var why = !behind ? ': the planned heat-work was reached.' : (named.length ? ' although ' + named.join(' and ') + (named.length > 1 ? ' were behind.' : ' was behind.') : ' although a zone was behind.'); // true for two zones and with a lost thermocouple: it says only what is known
+  return '<div class="row kc-live-value">Peak hold ended' + len + why + '</div>';
 }
 // Lead back-off (docs/sim/WEAKTOP_STUDY.md): while a zone could not keep up, a zone far above the lowest one is controlled lower (own_setpoint_c under the shared target plus its trim).
 // Say why in plain words. Web only: the status already carries zones[].own_setpoint_c, trim_applied_c, the shared target_c and the lagging mask.

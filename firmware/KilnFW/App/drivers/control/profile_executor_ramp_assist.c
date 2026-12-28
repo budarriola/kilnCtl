@@ -59,6 +59,7 @@
 // through -- the constraint holds by construction, not by an added runtime
 // check.
 #include "profile_executor_internal.h"
+#include "profile_trims.h" /* profile_peak_segment_index() */
 
 #include <math.h>
 #include <string.h>
@@ -894,6 +895,9 @@ static bool exec_segment_is_peak(const s_exec_state_t *ex)
  * One criterion for everything the user sees: a firing whose driving zones all reached the planned heat work (within 0.35 cone) is told nothing (finish_short_quiet), whichever internal flag is set; the flags for learning stay. */
 void arrival_gate_peak_end(s_exec_state_t *ex, bool timed_end)
 {
+    /* ARRGATE: one owner for the flag: a time end after the stretch budget ran out, or an end by the median zone's heat work (exec_hold_heat_tick), is judged here; nothing else flags the run */
+    const bool miss_end = (timed_end && ex->arrival_budget_out) || ex->hh_median_end;
+    ex->hh_median_end = false;
     if (!exec_segment_is_peak(ex)) return;
     const bool cone_peak = exec_witness_segment(ex, ex->segment_index); /* its misses are flagged by its own rules (record_short_end, lead rule); the "nothing to tell" judgement below is the same */
     const float seg_target_c = ex->profile.segments[ex->segment_index].target_c;
@@ -911,7 +915,7 @@ void arrival_gate_peak_end(s_exec_state_t *ex, bool timed_end)
             if (miss_c > band_c && miss_c >= EXEC_PEAK_MISS_MIN_C) missed |= (uint8_t)(1u << zi);
         }
     }
-    if (!cone_peak && timed_end && ex->arrival_budget_out && missed != 0u) {
+    if (!cone_peak && miss_end && missed != 0u) {
         ex->finish_short_run = true;
         ex->finish_short_quiet = false;
         ex->finish_short_zones = (missed != driving) ? missed : 0u; /* named only when some zones missed and others did not */
@@ -1192,23 +1196,53 @@ static bool hh_peak_dwell(const s_exec_state_t *ex)
  * set that witness_select_cone_set finds over the ZONE_RAMP schedule (wzr_cone_cache_refresh_z), no witness record for the segment (the witness engine owns that hold), no autotune run, and NO
  * weak-zone release or candidate this run (the weak-zone rule and the time end decide those holds: leads may go up to +0.30 cone so the laggard ends less short). Zones that are not driving
  * (inactive, faulted, riding through, off-run) are skipped; an active zone whose readings are invalid stops accumulating, so it lags and the time end applies. */
-bool exec_hold_heat_end(s_exec_state_t *ex)
+#define HOLD_HEAT_OVER_CONE 0.20 /* the median zone may go this far over the plan before the floor stops counting (ends about +0.2 to +0.3 after the cool-down) */
+#if defined(_MSC_VER)
+#define HH_INLINE __forceinline
+#else
+#define HH_INLINE inline __attribute__((always_inline))
+#endif
+/* ARRGATE: median = true asks the same test of the MEDIAN driving zone (the (n+1)/2-th: 2 of 3, the first of 2, the only zone of 1) instead of every zone, and does not mind a weak-zone candidate that
+ * has not been released (the laggard is exactly why the arrival gate waits); a release still hands the hold to the weak-zone rule. Inlined into both callers: no stack frame is added. */
+static HH_INLINE bool hh_heat_end(s_exec_state_t *ex, bool median, bool over)
 {
     const profile_segment_t *segs = ex->profile.segments;
     const uint8_t si = ex->segment_index;
     if (!hh_peak_dwell(ex)) return false;
-    if (ex->wzr.rel_mask != 0u || ex->wzr_cand_seen != 0u || ex->wzr.held_s > 0.0f) return false; /* candseen: held_s > 0 keeps 'a candidate this run' true after a caught-up zone left wzr_cand_seen */
+    if (ex->wzr.rel_mask != 0u || (!median && (ex->wzr_cand_seen != 0u || ex->wzr.held_s > 0.0f))) return false; /* candseen: held_s > 0 keeps 'a candidate this run' true after a caught-up zone left wzr_cand_seen */
     int n_full = 0;
     float dt_z[WZR_MAX_ZONES];
     for (uint8_t zi = 0; zi < WZR_MAX_ZONES; zi++) dt_z[zi] = weak_release_zone_offset_c(ex, zi);
     if (!wzr_build_schedule(ex, &n_full) || !wzr_cone_cache_refresh_z(&ex->wzr_cones, s_wzr_full, n_full, dt_z)) return false;
-    uint8_t n = 0;
+    uint8_t n = 0, ok = 0;
+    float hi = -99.0f, lo = 99.0f;
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < WZR_MAX_ZONES; zi++) {
         if (!arrival_gate_zone(ex, zi, segs[si].target_c, NULL, NULL)) continue;
-        if (!wzr_hold_work_reached(&ex->wzr_cones, zi, &ex->zones[zi].hw, HOLD_HEAT_FRAC)) return false;
+        if (median) { /* equal miss: how far this zone is over (+) or short of (-) the plan, in cones */
+            const wzr_cone_cache_t *cc = &ex->wzr_cones;
+            double f = ex->zones[zi].hw.f[cc->set.firing];
+            if (cc->dt_z[zi] != 0.0f && f > 0.0) f = witness_f_at_offset(f, ex->zones[zi].hw.s[cc->set.firing], HEATWORK_KINETICS[cc->set.firing].e_j_mol, cc->dt_z[zi]);
+            const float c = (f > 0.0 && cc->f_hold_z[zi] > 0.0 && cc->ln_per_cone > 0.0) ? (float)(log(f / (HOLD_HEAT_FRAC * cc->f_hold_z[zi])) / cc->ln_per_cone) : -99.0f;
+            if (c > hi) hi = c;
+            if (c < lo) lo = c;
+        }
+        if (wzr_hold_work_reached(&ex->wzr_cones, zi, &ex->zones[zi].hw, over ? HOLD_HEAT_FRAC * exp(HOLD_HEAT_OVER_CONE * ex->wzr_cones.ln_per_cone) : HOLD_HEAT_FRAC)) ok++;
+        else if (!median) return false;
         n++;
     }
-    return n > 0;
+    if (median && !(hi >= 0.30f || hi >= -lo)) return false; /* the laggard still gains more than the lead loses: up to the lead cap, as the weak-zone rule */
+    return n > 0 && (!median || ok >= (n + 1) / 2);
+}
+
+bool exec_hold_heat_end(s_exec_state_t *ex) { return hh_heat_end(ex, false, false); }
+
+/* ARRGATE: while the ramp lock holds a peak dwell (a zone more than the lock band low, typically for hours after a pause on a kiln at its limit) the dwelling branch does not run, so exec_hold_heat_tick
+ * never looks. True: the median zone is already HOLD_HEAT_OVER_CONE over the plan and the gate would wait: let this tick through, exec_hold_heat_tick ends the hold on it. */
+bool exec_hold_over_under_lock(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max_pct)
+{
+    if (!ex->ramp_lock_held || !ex->dwelling || !hh_peak_dwell(ex) || profile_peak_segment_index(&ex->profile) != (int)ex->segment_index) return false;
+    if (!arrival_gate_can_wait(ex, ex->segment_index, stretch_on, stretch_max_pct)) return false;
+    return hh_heat_end(ex, true, true);
 }
 
 /* STALLEND: the heat work the stall end compares. For one zone: *f_now = its heat work now at its own cone offset and *f_goal = the heat work at which exec_hold_heat_end finishes the firing
@@ -1236,7 +1270,21 @@ bool exec_stall_heat_work(s_exec_state_t *ex, uint8_t zi, double *f_now, double 
  * (so the cone cache is first built then, not on the first tick of a drying hold). A true result records the hold length for the status note (hh_end_s). */
 bool exec_hold_heat_tick(s_exec_state_t *ex, float dt_s)
 {
+    ex->hh_median_end = false;
     if (!hh_peak_dwell(ex)) return false;
+    /* ARRGATE: the gate waits for a zone at the peak while every zone keeps collecting heat work: the wait is part of the hold. The hold ends when the MEDIAN zone has the plan's heat work to the end of
+     * the hold AND HOLD_HEAT_FLOOR_PCT of the programmed hold has passed since the median zone first arrived (owner ruling, PEAKWAIT_STUDY.md: a kiln slower than the plan arrives with the plan's heat
+     * work already counted, its hold must not shrink to nothing), or at once when the median zone is HOLD_HEAT_OVER_CONE over the plan. */
+    if (ex->arrival_gate_waited && profile_peak_segment_index(&ex->profile) == (int)ex->segment_index) {
+        if (!ex->hh_arrived && (ex->hh_wall_s > 0.0f || arrival_gate_median_arrived(ex))) ex->hh_wall_s += dt_s; /* before the last zone arrives: seconds since the median zone arrived */
+        const float hold_s = (float)(ex->profile.segments[ex->segment_index].dwell_min * 60u);
+        const bool floor_ok = ex->hh_wall_s >= hold_s * (float)HOLD_HEAT_FLOOR_PCT / 100.0f;
+        if (hh_heat_end(ex, true, !floor_ok)) {
+            ex->hh_median_end = true; /* the caller's arrival_gate_peak_end names the zones 0.35 cone short, or tells nothing */
+            ex->hh_end_s = (ex->hh_wall_s < 1.0f) ? (uint16_t)65535u : (uint16_t)(ex->hh_wall_s > 65534.0f ? 65534.0f : ex->hh_wall_s); /* counted from the median zone's arrival (never the ramp stretch); 65535 = it never arrived */
+            return true;
+        }
+    }
     if (!ex->hh_arrived) {
         const float tgt = ex->profile.segments[ex->segment_index].target_c;
         int n = 0, ok = 0;
@@ -1244,14 +1292,14 @@ bool exec_hold_heat_tick(s_exec_state_t *ex, float dt_s)
             bool zone_ok = false;
             if (arrival_gate_zone(ex, zi, tgt, &zone_ok, NULL)) { n++; if (zone_ok) ok++; }
         }
-        if (n > 0 && ok == n) { ex->hh_arrived = true; ex->hh_wall_s = 0.0f; }
+        if (n > 0 && ok == n) ex->hh_arrived = true; /* ARRGATE L1: the clock keeps running from the median zone's arrival (0 when the gate did not wait: it starts here) */
         return false;
     }
     ex->hh_wall_s += dt_s;
     const float hold_s = (float)(ex->profile.segments[ex->segment_index].dwell_min * 60u);
     if (ex->hh_wall_s < hold_s * (float)HOLD_HEAT_FLOOR_PCT / 100.0f) return false;
     if (!exec_hold_heat_end(ex)) return false;
-    const float w = ex->hh_wall_s < 1.0f ? 1.0f : (ex->hh_wall_s > 65535.0f ? 65535.0f : ex->hh_wall_s);
+    const float w = ex->hh_wall_s < 1.0f ? 1.0f : (ex->hh_wall_s > 65534.0f ? 65534.0f : ex->hh_wall_s);
     ex->hh_end_s = (uint16_t)(w + 0.5f);
     return true;
 }

@@ -1185,7 +1185,8 @@ typedef struct {
     float wzr_arr_s[MAX31856_CHANNEL_COUNT]; /* seconds each zone has been not-arrived at the dwell gate (sustained-lag rule for the arrival path) */
     bool hh_arrived;           /* peakfix part H: every driving zone has arrived once in this dwell (latched; cleared at dwell entry, live edit, pause, run start) */
     float hh_wall_s;           /* peakfix part H: seconds of this dwell since that first arrival */
-    uint16_t hh_end_s;         /* peakfix part H: this run's peak hold ended on heat work after this many seconds from the first arrival (0 = it did not); per run */
+    uint16_t hh_end_s;         /* peakfix part H: this run's peak hold ended on heat work after this many seconds from the first arrival (0 = it did not; 65535 = ended by the median zone's heat work before the median zone had arrived: no length is told); per run */
+    bool hh_median_end;        /* ARRGATE: the heat-work tick of THIS tick ended the peak hold through the median zone (read by arrival_gate_peak_end, cleared there and at run start) */
     bool hold_clock_started;   /* witness peak segment: the median zone has arrived, so the hold timer runs although the arrival gate (and the guards) still wait for the laggards */
     bool resume_step;          /* PAUSEFIX: a resume is pending its first tick: the shared setpoint is stepped back to the coldest driven zone once the readings are fresh */
     bool resume_climb;         /* PAUSEFIX: the hold's setpoint is climbing back from the stepped-back value to the hold target; the hold timer waits meanwhile */
@@ -1963,6 +1964,7 @@ uint8_t exec_hold_clock_state(const s_exec_state_t *ex);               /* status
 void arrival_gate_peak_end(s_exec_state_t *ex, bool timed_end);                        /* M1: the PEAK step's dwell ends with a driving zone outside its band: flag the run finish_short (target_shortfall_c) */
 void arrival_gate_record_short_end(s_exec_state_t *ex);                /* B2: the hold ended while the all-zones gate still waited: record the miss as the gate-open path does */
 bool exec_hold_heat_end(s_exec_state_t *ex);                          /* peakfix part H: the heat-work test alone (see profile_executor_ramp_assist.c) */
+bool exec_hold_over_under_lock(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max_pct); /* ARRGATE: the median zone is HOLD_HEAT_OVER_CONE over the plan while the ramp lock keeps the dwell branch from running */
 bool exec_hold_heat_tick(s_exec_state_t *ex, float dt_s);             /* peakfix part H, once per dwelling tick: arrival latch, wall-time floor, then exec_hold_heat_end; true = this hold ends now */
 #define HOLD_HEAT_FRAC 0.98     /* peakfix part H: fraction of the plan's heat work to the end of the peak hold that ends it */
 #ifndef HOLD_HEAT_FLOOR_PCT
