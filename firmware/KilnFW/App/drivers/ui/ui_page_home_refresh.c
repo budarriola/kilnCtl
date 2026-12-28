@@ -721,16 +721,16 @@ void ui_home_refresh_cb(lv_timer_t *timer)
                 char lag_t[24];
                 ui_page_home_format_lag_span(z->ramp_lag_held_s, lag_t, sizeof(lag_t)); /* L9: a lag of hours reads "2 h 00 min", never "7200s" */
                 snprintf(notice_buf, sizeof(notice_buf),
-                         "%s lagging %s: %ld%s/hr cmd vs %ld%s/hr actual",
+                         "%s slow for %s: %ld%s/hr, plan %ld%s/hr",
                          zones_buf[0] ? zones_buf : "Zone", lag_t,
-                         lroundf(unit_pref_convert(z->ramp_lag_commanded_rate_c_per_hr, lag_unit,
+                         lroundf(unit_pref_convert(z->ramp_lag_achieved_rate_c_per_hr, lag_unit,
                                                    UNIT_PREF_KIND_RATE)),
                          lag_sfx,
-                         lroundf(unit_pref_convert(z->ramp_lag_achieved_rate_c_per_hr, lag_unit,
+                         lroundf(unit_pref_convert(z->ramp_lag_commanded_rate_c_per_hr, lag_unit,
                                                    UNIT_PREF_KIND_RATE)),
                          lag_sfx);
             } else {
-                snprintf(notice_buf, sizeof(notice_buf), "Waiting on %s to catch up -- setpoint paused",
+                snprintf(notice_buf, sizeof(notice_buf), "Waiting for %s to catch up",
                          zones_buf[0] ? zones_buf : "a zone");
             }
             ui_label_set_text_if_changed_dots(s_ui_home_lag_notice, notice_buf);
