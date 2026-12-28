@@ -1,0 +1,4 @@
+HOLDCAP data (docs/sim/HOLDCAP_STUDY.md). Host simulation only, no kiln.
+`hc_run.py` fires autotune rows of ownerkiln3 at a hold (peak lowered so the plan is the cone; sim_realexec with RX_FILE/RX_PROF); `hc_gate.py --set ord|plants|weld` is the gate (rows resume, paths of the scratch run), `cmp.py base.csv fix.csv [-v]` compares two gate files, `cap_run.py <exe> <out> <stretch pct>` the cap study.
+Autotune rows (`at_rows.jsonl`, level default / 5 / 018 / 022, tag base and t1000) came from the MIDCURVE review run; their gains lines are in the scratch gains files and are not kept (the run folder was removed). gate_*_base.csv = origin/dev c09b941f0, gate_*_fix1.csv = with the HOLDCAP change.
+Plants: ok2 / ok3 (ownerkiln2 / 3), `_wt85` weak top, large = size_6h_3z, small = size_90min_3z, ok3_1z one zone (gains of docs/sim/data/g3nomodel + logtune2 L.txt).

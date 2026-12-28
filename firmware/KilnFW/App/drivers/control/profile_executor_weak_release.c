@@ -119,6 +119,7 @@ wzr_reason_t wzr_decide(const wzr_state_t *st, const wzr_decide_in_t *in)
     /* Redundant by construction (equal miss needs E >= S >= 0, the backstop E >= 0.30) but kept as the documented intent: a lead short of the plan never ends the heating. */
     if (in->e < 0.0) return WZR_NONE; /* the leads are short of the plan: never end the heating */
     if (in->e >= WZR_BACKSTOP_EXCESS_CONE) return WZR_BACKSTOP;
+    if (in->e_lag_only) return WZR_NONE; /* HOLDCAP: the hottest laggard against itself is no equal miss */
     if (in->s_valid && isfinite(in->s) && in->e >= in->s) return WZR_EQUAL_MISS;
     return WZR_NONE;
 }
@@ -270,17 +271,23 @@ bool wzr_hold_work_reached(const wzr_cone_cache_t *c, int zi, const heatwork_sta
 
 static uint8_t s_wzr_caught; /* candseen: see wzr_forecast_caught_mask (executor task only) */
 uint8_t wzr_forecast_caught_mask(void) { return s_wzr_caught; }
+static bool s_wzr_lag_lead; /* HOLDCAP: see wzr_forecast_lag_lead (executor task only) */
+bool wzr_forecast_lag_lead(void) { return s_wzr_lag_lead; }
+static uint8_t s_wzr_short; /* see wzr_forecast_short_mask (executor task only) */
+uint8_t wzr_forecast_short_mask(void) { return s_wzr_short; }
 
 void wzr_forecast(const wzr_fc_in_t *in, double *e_out, bool *e_valid, double *s_out, bool *s_valid)
 {
     s_wzr_caught = 0;
+    s_wzr_lag_lead = false;
+    s_wzr_short = 0;
     *e_out = 0.0;
     *s_out = 0.0;
     *e_valid = false;
     *s_valid = false;
     if (!in->cones || !in->cones->valid || !(in->cones->ln_per_cone > 0.0) || !(in->cones->f_plan > 0.0) || !isfinite(in->cones->f_plan)) return;
     const double lpc = in->cones->ln_per_cone;
-    double hi_e = -1.0e9, s = 0.0;
+    double hi_e = -1.0e9, hi_lag = -1.0e9, s = 0.0;
     int n_h = 0, n_p = 0;
     bool any_w = false, s_ok = true;
     for (int z = 0; z < in->n_zones && z < WZR_MAX_ZONES; z++) {
@@ -312,13 +319,22 @@ void wzr_forecast(const wzr_fc_in_t *in, double *e_out, bool *e_valid, double *s
             if (n_h == 1 || ez > hi_e) hi_e = ez; /* the first healthy zone replaces any laggard's excess held in hi_e (endrule4) */
         } else {
             any_w = true;
+            if (f < fp) s_wzr_short |= (uint8_t)(1u << z);
+            if (n_h == 0 && !in->cool_thru && isfinite(in->reading_c[z])) { /* HOLDCAP: no cool follows, every zone so far is a laggard: the hottest laggard's excess, coast included, is the lead for the lead cap only (a laggard that already has the plan's heat work plus the cap ends the firing; see wzr_forecast_lag_lead) */
+                const double fc = f + wzr_coast_f(in->cones->set.firing, (double)in->reading_c[z], (double)in->cool_tau_s[z]);
+                hi_lag = fmax(hi_lag, (fc > 0.0) ? log(fc / fp) / lpc + WZR_COAST_CONE : -WZR_CONE_CLAMP);
+            }
             if (n_h == 0 && in->cool_thru) hi_e = fmax(hi_e, (f > 0.0) ? log(f / fp) / lpc + WZR_COAST_CONE : -WZR_CONE_CLAMP); /* endrule4: until a healthy zone is seen, the hottest laggard's excess: the lead when every zone has been held back at some time (a plan with a cool) */
             const double sz = (f > 0.0) ? log(fp / f) / lpc : WZR_CONE_CLAMP;
             if (sz > s) s = sz < WZR_CONE_CLAMP ? sz : WZR_CONE_CLAMP;
         }
     }
     if (n_h == 0 && any_w && in->cool_thru && n_p >= 2) n_h = 1; /* endrule4: every zone is a laggard: the hottest one is the lead (hi_e); a single participating zone is no lead AND laggard (an equal miss would fire at E >= 0) */
-    if (n_h > 0) {
+    if (n_h == 0 && any_w && !in->cool_thru && n_p >= 2 && hi_lag > -1.0e8) { /* HOLDCAP: the whole kiln has been held back at some time and nothing is a lead any more (after a cap release the others became laggards in turn): the lead cap still judges the hottest zone. The equal miss does not (E >= S would compare a zone with itself). */
+        *e_out = hi_lag > WZR_CONE_CLAMP ? WZR_CONE_CLAMP : hi_lag;
+        *e_valid = true;
+        s_wzr_lag_lead = true;
+    } else if (n_h > 0) {
         *e_out = hi_e; /* the hottest participating lead: the cap and the equal miss are per zone (hottest lead against the coldest laggard) */
         if (*e_out > WZR_CONE_CLAMP) *e_out = WZR_CONE_CLAMP;
         *e_valid = true;

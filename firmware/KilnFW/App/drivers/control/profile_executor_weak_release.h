@@ -13,6 +13,8 @@
 //                  released and the schedule runs on.
 //   2. lead cap:   E >= WZR_BACKSTOP_EXCESS_CONE: the heating ends, whatever the shortfall.
 //   3. equal miss: E >= 0 and E >= S: the heating ends. Never while the leads are short (E < 0).
+//   4. HOLDCAP: no lead exists (every zone is or was a laggard: after a cap release the others became laggards in turn) and no programmed cool follows: E is the hottest laggard's excess (coast included)
+//                  and ONLY the lead cap (2.) judges it, never the equal miss. Without it the hold ran on to its time end with the hottest zone up to +0.77 cone (docs/sim/HOLDCAP_STUDY.md).
 // "The heating ends" = the executor finishes the current ramp/dwell at once and goes on to the cool-down ("finishes short", no trip).
 // Evaluated every WZR_EVAL_PERIOD_S of hold-back, and every tick once E is within WZR_NEAR_CONE of the cap or of the shortfall (wzr_state_t::near_eval).
 // The rule judges the heating segments and the plan tail (segments within WZR_PLAN_TAIL_C of the peak); it never acts in a later programmed cool-down.
@@ -115,6 +117,7 @@ bool wzr_advance(wzr_state_t *st, bool held, float dt_s, bool stretch_on, float 
 typedef struct {
     bool stretch_on;
     float cap_s;          // hold-back cap in seconds (stretch_max_pct of planned time)
+    bool e_lag_only;      // HOLDCAP: E is the hottest laggard's (no lead exists): the equal miss is off, the lead cap stays
     bool e_valid;         // lead zones' heat work available
     double e;             // lead excess over the plan, cones (signed)
     bool s_valid;         // weak-zone heat work available
@@ -175,6 +178,10 @@ typedef struct {
 } wzr_fc_in_t;
 // candseen: the zones (bit z) the last wzr_forecast found caught up (soft_mask zones whose heat work had reached the plan): the caller drops them from its remembered laggards, so they stay leads (a zone re-enters only as a new sustained hold-back candidate: the hysteresis).
 uint8_t wzr_forecast_caught_mask(void);
+// HOLDCAP: true when the last wzr_forecast had no lead (every participating zone weak, no programmed cool) and E is the hottest laggard's excess: only the lead cap (WZR_BACKSTOP) may act on it, never the equal miss.
+bool wzr_forecast_lag_lead(void);
+// The weak zones (bit z) whose heat work in the last wzr_forecast was still short of the plan. A lag-only end names (and releases) only these: a laggard that has reached the plan did not fail to keep up.
+uint8_t wzr_forecast_short_mask(void);
 
 // peakfix part H: true when zone zi's heat work (hw, the firing cone, moved to the zone's cone offset like E and S) has reached frac of the plan's heat work to the end of the peak hold.
 // False when the cache is invalid, the plan or the zone's heat work is unavailable (the time end then rules).

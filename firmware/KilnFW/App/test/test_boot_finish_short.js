@@ -21,6 +21,7 @@ check(f(st('idle', 'heatwork_end', 1)).indexOf('heat work of its cone') >= 0 && 
 check(/enough heat work/.test(f(st('idle', 'overfire_end', 1))) && /too slowly to finish within a day/.test(f(st('idle', 'slow_end', 1))) && ['overfire_end', 'slow_end'].every((r) => !/elements/.test(f(st('idle', r, 1))) && /thermocouple that reads low/.test(f(st('idle', r, 1)))), 'LEADBACK: the over-fire and slow ends have their own words, no element advice');
 check(['none', 'equal_miss', 'backstop', 'cap', 'drift_end', 'j7_end', 'plateau_end', 'heatwork_end', 'overfire_end', 'slow_end', 'other'].every((r) => f(st('idle', r, 3)) && !/heat is off/i.test(f(st('idle', r, 3)))), 'no text says that heat is off: a relay may be on again');
 check(f(st('idle', 'other', 1)).indexOf('ended early') >= 0 && f(st('idle', 'other', 1)).indexOf('did not reach') < 0, 'a reason the page does not know says the plain ended-early line');
+check(f(st('idle', 'backstop', 0)).indexOf('every zone already had the heat work') >= 0 && f(st('idle', 'backstop', 4)).indexOf('did not reach') >= 0, 'HOLDCAP: after a reboot a lead-cap end with no zone short says the heat work was there');
 check(f(st('idle', 'drift_end', 1)).indexOf('not a fault') >= 0, 'it says it is not a fault');
 check(f(st('running', 'none')) === '' && f(st('done', 'none')) === '' && f(st('faulted', 'none')) === '', 'only while idle (the live notices cover done)');
 check(f(st('idle')) === '' && f({ state: 'idle' }) === '' && f(null) === '', 'no boot_fs, older firmware, no status: nothing');

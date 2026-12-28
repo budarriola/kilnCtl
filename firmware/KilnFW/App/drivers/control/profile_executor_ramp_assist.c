@@ -1405,6 +1405,7 @@ void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *loc
              /* after a rule end the executor holds the lowered target (min(programmed, it)), not the tail target; the same function the end uses */
           } }
             wzr_forecast(&s_wzr_fc, &din.e, &din.e_valid, &din.s, &din.s_valid);
+            din.e_lag_only = wzr_forecast_lag_lead();
             if (pass != 0u || (wzr_forecast_caught_mask() & ex->wzr_cand_seen) == 0u || ex->wzr_finish_req) break;
             wmask &= (uint8_t)~wzr_forecast_caught_mask();
             wzr_drop_caught(ex, (uint8_t)(wzr_forecast_caught_mask()));
@@ -1418,6 +1419,7 @@ void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *loc
     /* rtclosed (owner 2026-12-22 no ride-through cap): the lead cap and the equal-miss end keep running while a zone rides through, judged on the working zones only (the
      * ride-through zones are masked out of the cone set above). With fewer than two working zones there is no lead and laggard to compare: the rule stays off then. */
     if ((why == WZR_EQUAL_MISS || why == WZR_BACKSTOP) && (ex->at_run || (ridethru_mask() != 0 && wzr_working_count(s_wzr_fc.participates) < 2u))) return;
+    if (din.e_lag_only && why == WZR_BACKSTOP) wmask &= wzr_forecast_short_mask(); /* HOLDCAP: every zone was a laggard at some time; only the ones still short of the plan are named and released (none: the whole kiln has its heat work) */
     wzr_commit(&ex->wzr, why, wmask, din.e, din.s, din.e_valid, din.s_valid);
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
         if (cand & (1u << zi)) wzr_record_short(&ex->wzr, zi, zone_commanded_setpoint_c(&ex->zones[zi], zi) - (ex->zones[zi].actual_c - ex->zones[zi].tc_lag_corr_c)); /* WZNOTE: setpoint minus the reading the dashboard shows (actual_c less the lag lead tc_lag_corr_c); display only, no control or guard code reads short_c */

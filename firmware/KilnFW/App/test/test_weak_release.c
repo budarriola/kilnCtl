@@ -98,6 +98,16 @@ static void test_decide(void)
     TEST_CHECK(decide(true, 600, big, true, 0.0, true, 0.0) == WZR_EQUAL_MISS, "E == 0 with S == 0: both at the plan, the heating ends (E >= 0)");
     TEST_CHECK(decide(true, 600, big, true, -1e-9, true, 0.0) == WZR_NONE, "E < 0 never ends the heating: the leads are short of the plan");
     TEST_CHECK(decide(true, 600, big, true, -0.5, true, 0.0) == WZR_NONE, "E far below 0 never ends it either");
+    {   /* HOLDCAP: E of the hottest laggard (no lead exists): the lead cap ends the heating, the equal miss never does */
+        wzr_state_t st;
+        wzr_reset(&st);
+        wzr_decide_in_t in = {.stretch_on = false, .cap_s = big, .e_valid = true, .e = 0.30, .s_valid = true, .s = 0.10, .e_lag_only = true};
+        TEST_CHECK(wzr_decide(&st, &in) == WZR_BACKSTOP, "HOLDCAP: laggard-only E at the lead cap ends the heating");
+        in.e = 0.299;
+        TEST_CHECK(wzr_decide(&st, &in) == WZR_NONE, "HOLDCAP: laggard-only E just under the cap, E >= S: no equal miss (a zone is not compared with itself)");
+        in.e_lag_only = false;
+        TEST_CHECK(wzr_decide(&st, &in) == WZR_EQUAL_MISS, "HOLDCAP: the same E and S with a real lead is the equal miss");
+    }
     TEST_CHECK(decide(false, 600, big, true, 0.25, true, 0.20) == WZR_EQUAL_MISS, "stretch off: the equal-miss end still applies (the lock holds the schedule with or without stretch)");
     // Lead cap: E >= 0.30 ends the heating whatever the shortfall.
     TEST_CHECK(decide(true, 600, big, true, 0.29, true, 5.0) == WZR_NONE, "0.29 cone: under the lead cap, the shortfall is larger: keep holding");
@@ -223,7 +233,7 @@ static void test_forecast(void)
         TEST_CHECK(evs && wzr_forecast_caught_mask() == 0x4 && fabs(es - e) < 1e-9, "a soft zone over the plan with a healthy lead is a lead: caught, and its excess is the lead excess");
         sc.weak[0] = true; sc.healthy = false;
         wzr_forecast(&sc, &es, &evs, &ss, &svs);
-        TEST_CHECK(wzr_forecast_caught_mask() == 0u && !evs, "no healthy lead (every zone weak, no cool after the peak): nothing is caught and the lead excess stays invalid");
+        TEST_CHECK(wzr_forecast_caught_mask() == 0u && evs && wzr_forecast_lag_lead(), "no healthy lead (every zone weak, no cool after the peak): nothing is caught; E is valid and the lag-only one (HOLDCAP: the lead cap only)");
         sc.weak[0] = false; sc.healthy = true; sc.hw[2] = &mid; /* a soft zone still short of the plan stays a laggard */
         wzr_forecast(&sc, &es, &evs, &ss, &svs);
         TEST_CHECK(wzr_forecast_caught_mask() == 0u, "a soft zone short of the plan is not caught");
@@ -370,9 +380,25 @@ static void test_cool_forecast(void)
         double ea, sa, eo, so;
         bool eva, sva, evo, svo;
         wzr_forecast(&aw, &ea, &eva, &sa, &sva);
-        TEST_CHECK(!eva, "endrule4: every zone a laggard and no cool after the peak: no lead (E invalid, unchanged)");
+        {   /* HOLDCAP: no cool after the peak and every zone a laggard (a cap release made the others laggards in turn): the hottest laggard's excess (coast included) is E for the lead cap ONLY */
+            TEST_CHECK(eva && wzr_forecast_lag_lead(), "HOLDCAP: every zone a laggard, no cool after the peak: E is the hottest laggard's and flagged lag-only");
+            wzr_fc_in_t hot1 = aw;   /* zone 1 hotter: the answer follows the hottest laggard */
+            hot1.reading_c[1] = 1300.0f;
+            double eh1; bool evh1, svh1; double sh1;
+            wzr_forecast(&hot1, &eh1, &evh1, &sh1, &svh1);
+            TEST_CHECK(evh1 && eh1 > ea, "HOLDCAP: a hotter laggard raises E (the hottest weak zone is the lead for the cap)");
+            wzr_fc_in_t lone = aw;   /* a single participating zone is no lead AND laggard: still invalid */
+            lone.participates[0] = false;
+            double el; bool evl, svl; double sl;
+            wzr_forecast(&lone, &el, &evl, &sl, &svl);
+            TEST_CHECK(!evl && !wzr_forecast_lag_lead(), "HOLDCAP: one participating laggard only: no lead, E invalid, flag clear");
+            wzr_forecast(&in, &el, &evl, &sl, &svl);
+            TEST_CHECK(!wzr_forecast_lag_lead(), "HOLDCAP: a healthy lead exists: the flag is clear (a normal E)");
+            wzr_forecast(&aw, &ea, &eva, &sa, &sva);
+        }
         aw.cool_thru = true; aw.cool_rate_c_hr = 80.0f; aw.cool_floor_c = 1135.0f;
         wzr_forecast(&aw, &ea, &eva, &sa, &sva);
+        TEST_CHECK(!wzr_forecast_lag_lead(), "HOLDCAP: with a cool after the peak the endrule4 lead is unchanged (flag clear: equal miss allowed)");
         wzr_fc_in_t one = aw;
         one.weak[0] = false;
         wzr_forecast(&one, &eo, &evo, &so, &svo);

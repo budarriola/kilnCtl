@@ -3750,8 +3750,10 @@ function capReleaseNoticeHtml(st, w) {
 }
 function leadEndNoticeHtml(st) {
   var w = st && st.weak_release;
-  if (!w || !w.mask || (w.reason !== 'equal_miss' && w.reason !== 'backstop' && w.reason !== 'cap')) return '';
+  if (!w || (w.reason !== 'equal_miss' && w.reason !== 'backstop' && w.reason !== 'cap')) return '';
   if (st.state !== 'running' && st.state !== 'done') return '';
+  if (w.reason === 'backstop' && (!w.mask || (typeof w.s === 'number' && w.s >= 0 && w.s < 0.05))) return '<div class="row kc-live-value">The heating ended before the end of the program because every zone already had the heat work of the cone. This is not a fault.</div>';
+  if (!w.mask) return '';
   var names = [];
   for (var zi = 0; zi < 8; zi++) if (w.mask & (1 << zi)) names.push(zoneName(zi));
   if (!names.length) return '';
@@ -3811,6 +3813,7 @@ function bootFinishShortNoticeHtml(st) {
     var all = b.reason === 'plateau_end' && typeof b.mask === 'number' && (b.mask & (b.mask - 1)) !== 0;
     return '<div class="row kc-live-value">The last firing finished short: it was ended early because the kiln stopped climbing at full power. ' + (all ? 'Check the elements of every zone and the thermocouples.' : 'Check the elements and the thermocouples.') + ' This was not a fault.</div>';
   }
+  if (b.reason === 'backstop' && b.mask === 0) return '<div class="row kc-live-value">The last firing ended before the end of the program because every zone already had the heat work of the cone. This was not a fault.</div>'; // HOLDCAP: a lead-cap end that named no zone short
   if (b.reason !== 'none' && b.reason !== 'equal_miss' && b.reason !== 'backstop' && b.reason !== 'cap') return '<div class="row kc-live-value">The last firing ended early and finished short. Check the witness cones, the elements and the thermocouples. This was not a fault.</div>'; // a reason this page does not know (another build stored it)
   return '<div class="row kc-live-value">The last firing finished short: a zone did not reach its target. Check the elements, the thermocouples and the witness cones. This was not a fault.</div>';
 }

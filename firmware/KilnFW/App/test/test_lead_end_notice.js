@@ -30,6 +30,7 @@ check(f(w('backstop', 6, -1)).indexOf('Mid, Top could not keep up') >= 0 && f(w(
 h = f(w('cap', 4, 0.3));
 check(h.indexOf('Top') >= 0 && h.indexOf('without waiting for it') >= 0 && h.indexOf('not a fault') >= 0 && h.indexOf('cones short') < 0, 'a cap release names the zone and says the firing stopped waiting for it');
 check(f(w('none', 0, 0)) === '', 'no release, no notice');
+check(f(w('backstop', 0, 0)).indexOf('every zone already had the heat work') >= 0 && f(w('backstop', 5, 0)).indexOf('could not keep up') < 0, 'HOLDCAP: a lead-cap end with no zone short names no zone');
 check(f({ state: 'idle', weak_release: { mask: 4, reason: 'equal_miss', s: 0.3 } }) === '', 'not shown while idle');
 check(f({ state: 'done', weak_release: { mask: 4, reason: 'equal_miss', s: 0.3 } }) !== '', 'still shown when the firing is done');
 check(f({ state: 'running' }) === '', 'older firmware without weak_release: nothing');

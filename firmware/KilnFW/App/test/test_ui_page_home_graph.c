@@ -550,6 +550,7 @@ void run_test_ui_page_home_graph(void)
             char rb[96];
             TEST_CHECK(ui_page_home_finish_short_boot_text(0, 0, rb, sizeof(rb)) > 0 && strcmp(rb, "Last firing: target not reached, see web page") == 0, "after a reboot: a plain target miss (reason 0) keeps its line");
             TEST_CHECK(ui_page_home_finish_short_boot_text(3, 1, rb, sizeof(rb)) > 0 && strstr(rb, "target not reached") != NULL, "after a reboot: a weak-zone cap release is a target miss, not an early end");
+            TEST_CHECK(ui_page_home_finish_short_boot_text(2, 0, rb, sizeof(rb)) > 0 && strstr(rb, "heat work") != NULL && ui_page_home_finish_short_boot_text(2, 5, rb, sizeof(rb)) > 0 && strstr(rb, "target not reached") != NULL, "HOLDCAP: after a reboot a lead-cap end with no zone short says the heat work was there; with a zone short it is a target miss");
             TEST_CHECK(ui_page_home_finish_short_boot_text(4, 1, rb, sizeof(rb)) > 0 && strcmp(rb, "Last firing ended early. Check elements + thermocouples") == 0, "after a reboot: a drift end says the last firing ended early");
             TEST_CHECK(ui_page_home_finish_short_boot_text(6, 3, rb, sizeof(rb)) > 0 && strstr(rb, "all elements") != NULL, "after a reboot: a plateau end on several zones says all elements");
             TEST_CHECK(ui_page_home_finish_short_boot_text(6, 2, rb, sizeof(rb)) > 0 && strstr(rb, "all elements") == NULL && strstr(rb, "ended early") != NULL, "after a reboot: a plateau end on one zone names no all-elements advice");

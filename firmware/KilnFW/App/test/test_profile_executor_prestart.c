@@ -19009,12 +19009,22 @@ static void test_wzr_review_round(void)
         TEST_CHECK(fin && (ex.wzr.rel_mask & 0x2) == 0 && (ex.wzr_cand_seen & 0x2) == 0, "the end on the catch tick: the caught zone is neither committed as released nor still remembered");
         (void)t_fin;
     }
-    { /* candseen: with every zone remembered (all weak) and no cool after the peak there is no lead: the excess stays invalid, nothing is caught, nothing ends (endrule4 keeps the all-weak rule only for a plan with a cool) */
+    { /* candseen + HOLDCAP: with every zone remembered (all weak) and no cool after the peak there is no lead and nothing is caught; the hottest laggard (90 min at the peak, far over the plan) is judged by the lead cap ONLY, so the firing ends with the lead-cap reason (before HOLDCAP the excess was invalid and nothing ended) */
         wzr_cs_make3(&ex, 12, 90, 12);
         ex.wzr.held_s = WZR_ARM_HELD_S; ex.wzr_cand_seen = 0x7;
         bool fin = false;
         for (int t = 1; t <= 130 && !fin; t++) { uint8_t lg2 = 0; bool lk2 = true; weak_release_exec_tick(&ex, ok3, &lk2, &lg2, true, 100, 1.0f); fin = ex.wzr_finish_req; }
-        TEST_CHECK(!fin && ex.wzr_cand_seen == 0x7, "all zones remembered, no cool: no healthy lead, so no catch (wzr_cand_seen unchanged) and no end");
+        TEST_CHECK(ex.wzr_cand_seen == 0x7, "all zones remembered, no cool: no healthy lead, so no catch (wzr_cand_seen unchanged)");
+        TEST_CHECK(fin && ex.wzr.reason == WZR_BACKSTOP, "HOLDCAP: all zones remembered, no cool, the hottest zone far over the plan: the lead cap ends the heating (reason BACKSTOP), the equal miss is not used");
+        TEST_CHECK(ex.wzr.last_mask == 0x5, "HOLDCAP: the end names only the two zones short of the plan, not the hot one");
+    }
+    { /* HOLDCAP, the executor's e_lag_only line: every zone remembered and over the plan (S = 0), the hottest one under the 0.30 cap: E >= S, but there is no lead, so the equal miss must not end the hold */
+        wzr_cs_make3(&ex, 21, 22, 21);
+        ex.wzr.held_s = WZR_ARM_HELD_S; ex.wzr_cand_seen = 0x7;
+        bool fin = false;
+        for (int t = 1; t <= 130 && !fin; t++) { uint8_t lg2 = 0; bool lk2 = true; weak_release_exec_tick(&ex, ok3, &lk2, &lg2, true, 100, 1.0f); fin = ex.wzr_finish_req; }
+        TEST_CHECK(!fin && ex.wzr.reason == WZR_NONE, "HOLDCAP: laggards only, all over the plan, under the lead cap: no equal-miss end");
+        TEST_CHECK(ex.wzr.near_eval, "HOLDCAP: ... and the excess was judged (near the lead cap or the shortfall), so the missing end is the rule's answer, not a missing look");
     }
     { /* candseen: a released zone is never soft: it stays weak for the evaluation and in wzr_cand_seen even when it is over the plan */
         wzr_cs_make3(&ex, 12, 90, 12);

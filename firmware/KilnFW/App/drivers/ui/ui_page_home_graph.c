@@ -323,6 +323,7 @@ size_t ui_page_home_lead_end_text(uint8_t reason, char *out, size_t out_cap)
     }
     if (reason == 8u) snprintf(out, out_cap, "Enough heat work in one zone. Heat is off");
     else if (reason == 9u) snprintf(out, out_cap, "Kiln too slow to finish in a day. Heat off");
+    else if (reason == 2u) snprintf(out, out_cap, "Every zone had the cone's heat work. Heat is off"); /* HOLDCAP: only used when the end names no zone short (the caller checks the mask) */
     else out[0] = '\0';
     return strlen(out);
 }
@@ -448,7 +449,8 @@ size_t ui_page_home_finish_short_boot_text(uint8_t reason, uint8_t mask, char *o
     /* Own words, not the live line's: "Last firing", and no "heat is off" (a relay may be on again by now). At most 458 px in the strip's font. */
     const char *t;
     switch (reason) {
-    case 0u: case 1u: case 2u: case 3u: t = "Last firing: target not reached, see web page"; break;
+    case 2u: t = mask == 0u ? "Last firing: every zone had the cone's heat work" : "Last firing: target not reached, see web page"; break; /* HOLDCAP: a lead-cap end that names no zone short */
+    case 0u: case 1u: case 3u: t = "Last firing: target not reached, see web page"; break;
     case 4u: case 5u: t = "Last firing ended early. Check elements + thermocouples"; break;
     case 6u: t = (mask & (uint8_t)(mask - 1u)) != 0u ? "Last firing ended early. Check all elements+thermocouples" : "Last firing ended early. Check elements + thermocouples"; break;
     case 7u: t = "Last firing: cone heat work reached, peak not"; break;                 /* not "check elements" */
