@@ -172,12 +172,24 @@ static void safety_sync_cfg_cache(SafetyLinkClass *link)
     (void)safety_cfg_store_maybe_refetch(link, live_crc);
 }
 
+/* M2 (LINKSIL): link_up as safety_link_get_status() would report it, for the owed read-back below. */
+static bool safety_link_up_locked_copy(SafetyLinkClass *link)
+{
+    bool up = false;
+    if (safety_lock(link)) {
+        up = safety_link_up_locked(link);
+        safety_unlock(link);
+    }
+    return up;
+}
+
 static void safety_update_health(SafetyLinkClass *link)
 {
     bool up = false;
     bool policy = false;
     bool version_mismatch = false;
     bool version_known = false;
+    bool version_known_incompatible = false;
     bool update_in_progress = false;
     uint16_t age = SAFETY_LINK_AGE_NEVER;
 
@@ -199,6 +211,7 @@ static void safety_update_health(SafetyLinkClass *link)
          * too old". Unknown and incompatible now both assert the fault. */
         version_mismatch = !link->peer_version_known || !link->peer_version_compatible;
         version_known = link->peer_version_known;
+        version_known_incompatible = link->peer_version_known && !link->peer_version_compatible;
         update_in_progress = link->update_in_progress_quiet;
         safety_unlock(link);
     }
@@ -309,6 +322,33 @@ static void safety_update_health(SafetyLinkClass *link)
         link->version_loud_logged = true;
     } else if (!want_loud) {
         link->version_loud_logged = false;
+    }
+
+    /* H2 (LINKSIL): the source bit above blocks every relay-on from 1.5 s of quiet, but the isolated line (which
+     * the Pico trips S6a on) only follows it from the firing-abort limit, or when the link was never confirmed this
+     * boot, or when the peer is known incompatible. A restarted Pico must not be tripped by the line. */
+    {
+        bool degraded = !up || version_mismatch;
+        uint64_t now_ms = hal_time_now_ms();
+        if (!degraded) {
+            link->degraded_since_valid = false;
+        } else if (!link->degraded_since_valid) {
+            link->degraded_since_ms = now_ms;
+            link->degraded_since_valid = true;
+        }
+        if (!degraded) {
+            safety_link_note_peer_confirmed(link);
+        }
+        bool confirmed = false;
+        if (safety_lock(link)) {
+            confirmed = link->link_ever_confirmed;
+            safety_unlock(link);
+        }
+        bool incompatible_known = version_known_incompatible;
+        uint64_t degraded_ms = link->degraded_since_valid ? (now_ms - link->degraded_since_ms) : 0u;
+        if (degraded_ms > 0xFFFFFFFFu) degraded_ms = 0xFFFFFFFFu;
+        safety_link_set_fault_line_deferred(
+            link, policy && safety_link_fault_line_deferred_decide(confirmed, incompatible_known, age, (uint32_t)degraded_ms));
     }
 
     if (policy) {
@@ -672,11 +712,27 @@ void safety_poll_task(void *arg)
         safety_reset_stale_peer_info_if_link_down(link);
 
         bool peer_version_known = false;
+        bool refresh_version = false;
+        uint32_t version_rx_before = 0u;
+        bool readback_owed = false;
         if (safety_lock(link)) {
             peer_version_known = link->peer_version_known;
+            refresh_version = link->fw_version_refresh_pending;
+            version_rx_before = link->fw_version_rx_count; /* M3: the request stays pending until a FW_VERSION frame is applied */
+            readback_owed = link->cfg_readback_owed;
             safety_unlock(link);
         }
-        if (!peer_version_known) {
+        /* M2 (LINKSIL): a save that ended UNCONFIRMED is read back again, every pass, until a full read works; the cached values and the settings checksum are then right again. */
+        if (readback_owed && safety_link_up_locked_copy(link) && safety_link_readback_try_due(link)) { /* L5 (LINKSIL review): at most one try a second, no limit in number */
+            if (safety_cfg_store_refetch_nonblocking(link, 0u)) {
+                if (safety_lock(link)) {
+                    link->cfg_readback_owed = false;
+                    link->fw_version_refresh_pending = true;
+                    safety_unlock(link);
+                }
+            }
+        }
+        if (!peer_version_known || refresh_version) {
             /* expect_status=false, same as the REQUEST_ENABLE-style calls
              * this parameter already exists for (safety_exchange's own doc
              * comment): folds whatever reply lands within
@@ -690,6 +746,9 @@ void safety_poll_task(void *arg)
              * "retry" this roadmap item asks for, not a separate backoff
              * scheme. */
             (void)safety_exchange(link, fw_version_request, sizeof(fw_version_request), false);
+            if (refresh_version) {
+                safety_link_fw_refresh_settle(link, version_rx_before); /* M3: answered or asked again next pass */
+            }
         }
 
         safety_update_health(link);
@@ -714,13 +773,10 @@ void safety_poll_task(void *arg)
          * reset on the next reply -- poll_period_ms itself (what
          * GET_LINK_STATS reports) is untouched, only how long this
          * particular iteration sleeps. */
-        if (link->no_reply_streak > 0u) {
-            uint32_t backoff_extra = (uint32_t)period * ((1u << (link->no_reply_streak - 1u)) - 1u);
-            if (backoff_extra > SAFETY_LINK_BACKOFF_MAX_EXTRA_MS) {
-                backoff_extra = SAFETY_LINK_BACKOFF_MAX_EXTRA_MS;
-            }
-            sleep_ms += backoff_extra;
-        }
+        /* LINKSIL review: only while the Pico was never confirmed this boot (no Pico fitted). Once it was, a stretched
+         * loop is a safety delay: the 1.5 s heat block, the 30 s line and the return of heat are all decided once per
+         * pass, and the Pico's S3 and S6b need our frames more often than every 5 s. */
+        sleep_ms += safety_link_backoff_extra_ms((uint32_t)period, (uint8_t)link->no_reply_streak, link->link_ever_confirmed);
         /* SAFETY_INBOX_LEN's comment (2026-08-25 measurement): the Pico
          * sustains ~3.7x overproduction against a single per-poll drain, so
          * this gap used to be one flat vTaskDelay() that left the inbox

@@ -109,7 +109,9 @@ void safety_guards_restore_ride_through(safety_guard_state_t *state)
 
 void safety_guards_clear(safety_guard_state_t *state)
 {
+    const bool keep_estop_record = state->estop_during_trip; /* L7: a clear must not erase that the E-stop was pressed during the trip */
     safety_guards_reset(state);
+    state->estop_during_trip = keep_estop_record;
 }
 
 #define S8_POST_MIN_S 5.0f
@@ -898,6 +900,9 @@ bool safety_guards_tick(safety_guard_state_t *state, const safety_guard_cfg_t *c
     state->ct_guards_disabled = in->current_sensing_disabled;
 
     if (state->is_tripped) {
+        if (in->estop_pressed && state->reason != SAFETY_TRIP_ESTOP) {
+            state->estop_during_trip = true; /* L7: S7 cannot take the latch (one reason at a time), so record it */
+        }
         /* AT: time since the per-zone S8 windows froze (clear check, see s8_clear_refuse). */
         for (int z = 0; z < 3; z++) {
             if (state->s8z_window_active[z] && in->dt_s > 0.0f) {
@@ -1048,6 +1053,9 @@ bool safety_guards_tick(safety_guard_state_t *state, const safety_guard_cfg_t *c
             }
         }
         return false; /* already latched -- caller should have de-energized K4 already */
+    }
+    if (in->heat_commanded) {
+        state->estop_during_trip = false; /* L7: the record ends when heat is next commanded */
     }
 
     /* --- S16: config_store RAM integrity corrupted twice this boot ---------
@@ -1925,6 +1933,9 @@ uint16_t safety_guards_warn_mask(const safety_guard_state_t *state)
     }
     if (state->s5_warn) {
         mask |= (uint16_t)(1u << 4);
+    }
+    if (state->estop_during_trip) {
+        mask |= (uint16_t)(1u << 7); /* L7: S7's own slot (code 8 - 1): the E-stop was pressed while another trip was latched */
     }
     if (state->s9_uncommissioned_warn) {
         mask |= (uint16_t)(1u << 9);

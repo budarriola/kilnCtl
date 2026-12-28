@@ -1556,8 +1556,23 @@ neither.
 
 | Silence | Action | Rationale |
 |---|---|---|
-| > **1.5 s** (3 × 500 ms, matching the existing `SAFETY_LINK_UP_PERIODS = 3`) | Assert `SAFETY_FAULT_SRC_SAFETY_LINK`. **All relay-on refused.** Clears automatically on the next good frame | Cheap, reversible, and self-healing. One dropped frame costs nothing |
-| > **30 s** | **Abort the firing** — `profile_executor` faults, relays dropped and retried until the write succeeds | Half a minute of silence is a dead safety processor, not a glitch |
+| > **1.5 s** (3 x 500 ms, matching the existing `SAFETY_LINK_UP_PERIODS = 3`) | Set `SAFETY_FAULT_SRC_SAFETY_LINK` in the ESP's source mask. **All relay-on refused** (heaters off; a running firing holds with its heat blocked and carries on by itself when the Pico is back). **The isolated line stays low** (LINKSIL, 2026-12-28): the line follows this bit only from 30 s of quiet, or when the link was never confirmed this boot, or when the peer's version is known to be incompatible. Clears automatically on the next good frame and a known version | Cheap, reversible, and self-healing. One dropped frame costs nothing, and a Pico that restarts for a few seconds (2250 ms measured, bench 2026-09-06) is not tripped (S6a) by the line |
+| > **30 s** | **Abort the firing** -- `profile_executor` faults, relays dropped and retried until the write succeeds. The isolated line rises at the same moment (`safety_link_fault_line_deferred_decide()`), so the Pico trips S6a | Half a minute of silence is a dead safety processor, not a glitch |
+
+Why the line no longer rises at 1.5 s (LINKSIL H2): until then a quiet of 1.8 s ended the firing with a latched S6a trip, although the rule above says 30 s. What
+the line was protecting is covered without it: heaters are off from 1.5 s (the source bit still blocks every relay-on), a hung ESP is the Pico's own S6b (link
+dead) and the ESP's guard 9, and a welded relay while the Pico is quiet is found by the Pico itself (S3, S9) whatever the line does (`sim_realexec` rows
+"linksil"). A real ESP fault keeps the line (`MANUAL`, `PC_LINK`, `THERMO`, `APP`, `THERMAL_SANITY` are unchanged).
+That argument needs the poll loop to run on time: the old back-off (up to 5 s per pass after missed replies) now applies only to a Pico that was never confirmed this
+boot (`safety_link_backoff_extra_ms`), because the 1.5 s block, the 30 s line and the return of heat are all decided once per pass, and the Pico's S3 and S6b need our
+frames. Known limit (L2): a relay or IO segment that is already ON when the quiet starts is not opened during the 1.5 to 30 s block (only new ONs are gated); zone relays
+cannot be such a target, and before this change S6a ended the run. L3: the all-zones autotune still ends at the first block, and its end text says the safety processor was
+silent. M1: a commit without values answers an error and keeps what is staged. M3: after a commit the ESP repeats its FW_VERSION request every pass until one is answered.
+L5: an owed read-back is tried at most once a second, with no limit in number.
+
+M3 (LINKSIL): a `SET_PARAM` with `param_id` 0xFFFE (`KILNLINK_SET_PARAM_DISCARD_STAGED_ID`, type U8) tells the Pico to discard every staged edit. The ESP sends it
+before a save starts and when it gives up on one before the commit was ACKed. L7: `warn_mask` bit 7 (S7) means the E-stop was pressed while another trip was
+latched; it survives the clear and ends when heat is next commanded.
 
 A single dropped telemetry frame must not abort a twelve-hour firing. Thirty
 seconds of silence must not be survivable.

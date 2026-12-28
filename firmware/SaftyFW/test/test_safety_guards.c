@@ -621,6 +621,42 @@ static void test_s7(void)
         safety_guards_clear(&s);
         TEST_CHECK(!s.is_tripped, "safety_guards_clear() un-latches S7");
     }
+
+    /* L7 (LINKSIL): the E-stop pressed and released while ANOTHER trip is latched leaves a record (warn_mask bit 7) that survives the clear and
+     * ends when heat is next commanded. Without it one Clear removed the trip and nothing said the E-stop had been pressed. */
+    {
+        safety_guard_state_t s;
+        safety_guards_reset(&s);
+        safety_guard_cfg_t cfg = base_cfg();
+        TEST_CHECK(safety_guards_restore_trip(&s, SAFETY_TRIP_OVERTEMP), "sanity: S1 latched");
+        TEST_CHECK((safety_guards_warn_mask(&s) & (1u << 7)) == 0u, "no E-stop record before any press");
+        safety_guard_input_t pressed = base_input();
+        pressed.estop_pressed = true;
+        (void)safety_guards_tick(&s, &cfg, &pressed);
+        TEST_CHECK(s.reason == SAFETY_TRIP_OVERTEMP, "the latched reason stays S1");
+        TEST_CHECK((safety_guards_warn_mask(&s) & (1u << 7)) != 0u, "the press during the trip is recorded (warn bit 7)");
+        safety_guard_input_t released = base_input();
+        (void)safety_guards_tick(&s, &cfg, &released);
+        TEST_CHECK((safety_guards_warn_mask(&s) & (1u << 7)) != 0u, "still recorded after the release");
+        safety_guards_clear(&s);
+        TEST_CHECK(!s.is_tripped, "the clear removes the trip");
+        TEST_CHECK((safety_guards_warn_mask(&s) & (1u << 7)) != 0u, "but the E-stop record survives the clear");
+        safety_guard_input_t heating = base_input();
+        heating.heat_commanded = true;
+        (void)safety_guards_tick(&s, &cfg, &heating);
+        TEST_CHECK((safety_guards_warn_mask(&s) & (1u << 7)) == 0u, "and ends when heat is next commanded");
+    }
+    /* A real S7 trip is not a record (it is the trip itself). */
+    {
+        safety_guard_state_t s;
+        safety_guards_reset(&s);
+        safety_guard_cfg_t cfg = base_cfg();
+        safety_guard_input_t pressed = base_input();
+        pressed.estop_pressed = true;
+        (void)safety_guards_tick(&s, &cfg, &pressed);
+        (void)safety_guards_tick(&s, &cfg, &pressed);
+        TEST_CHECK((safety_guards_warn_mask(&s) & (1u << 7)) == 0u, "an S7 trip itself sets no E-stop record");
+    }
 }
 
 static void test_s11(void)

@@ -2827,6 +2827,12 @@ static void link_task_handle_set_param(const kilnlink_frame_t *frame)
         return;
     }
 
+    if (msg.param_id == KILNLINK_SET_PARAM_DISCARD_STAGED_ID) {
+        // M3 (LINKSIL): the ESP gave up on, or is about to restart, a save. Nothing staged reaches flash or RAM unless a COMMIT follows; drop it all.
+        link_staging_reset(&s_staging);
+        log_task_log(LOG_LEVEL_INFO, "set_param", "staged edits discarded");
+        return;
+    }
     config_store_get_full_record(&s_staging_scratch);
     if (!link_staging_stage(&s_staging, &msg, &s_staging_scratch)) {
         // Name the param so a refusal (unknown id, type mismatch, or a value

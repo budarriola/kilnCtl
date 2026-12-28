@@ -1002,7 +1002,11 @@ static AZ_NOINLINE bool az_rl_guards(az_ws_t *w, bool hi)
 {
     uint32_t src = 0u;
     if (relay_authority_on_blocked(s_at.safety, &src)) {
-        snprintf(w->msg, sizeof(w->msg), "heat is blocked (safety trip, link loss or update), fault sources 0x%02X", (unsigned)src);
+        if ((src & SAFETY_FAULT_SRC_SAFETY_LINK) != 0u) { /* L3 (LINKSIL review): a firing rides out a silence under 30 s; the test does not */
+            snprintf(w->msg, sizeof(w->msg), "the safety processor was silent for 1.5 s or more, so heat was blocked and the test ended (fault sources 0x%02X)", (unsigned)src);
+        } else {
+            snprintf(w->msg, sizeof(w->msg), "heat is blocked (safety trip, link loss or update), fault sources 0x%02X", (unsigned)src);
+        }
         az_rl_end_run(w, false);
         return false;
     }

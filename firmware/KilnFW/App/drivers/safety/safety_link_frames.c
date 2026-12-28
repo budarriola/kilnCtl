@@ -410,6 +410,7 @@ void safety_apply_fw_version(SafetyLinkClass *link, const uart_proto_message_t *
         return;
     }
     link->peer_version_known = true;
+    link->fw_version_rx_count++; /* M3 (LINKSIL review): the poll repeats a version request until one of these arrives */
     link->peer_version_compatible = compatible;
     link->peer_protocol_version = peer_protocol;
     link->peer_min_compatible = peer_min_compatible;

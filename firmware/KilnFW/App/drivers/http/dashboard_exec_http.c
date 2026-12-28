@@ -1051,6 +1051,11 @@ esp_err_t safety_clear_trip_post_handler(httpd_req_t *req)
         return httpd_resp_sendstr(
             req, "{\"ok\":false,\"error\":\"no trip currently latched, or Pico diagnostics are stale\"}");
     }
+    if (err == SAFETY_LINK_CLEAR_REFUSED_ESTOP) {
+        httpd_resp_set_status(req, "409 Conflict");
+        httpd_resp_set_type(req, "application/json");
+        return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"the E-stop is still pressed -- release it, then clear the trip\"}");
+    }
     if (err != ESP_OK) {
         httpd_resp_set_status(req, "500 Internal Server Error");
         httpd_resp_set_type(req, "application/json");

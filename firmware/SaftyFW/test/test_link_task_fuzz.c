@@ -752,6 +752,30 @@ static void scenario_set_param_refusals(void)
     CHECK(g_enable_true == 0, "SET_PARAM granted heat");
 }
 
+// M3 (LINKSIL): a SET_PARAM with the discard id empties the staging area (the ESP gave up, or a new save begins); staged edits left behind by a lost COMMIT can then not be committed by a later save.
+static void scenario_set_param_discard_staged(void)
+{
+    reset_link_state();
+    link_staging_reset(&s_staging);
+    g_cfg_writes = 0;
+    uint8_t v = 7;
+    send_set_param(0x0105u, KILNLINK_PARAM_TYPE_U8, &v, 1);
+    float good = 1300.0f;
+    uint8_t gb[4];
+    memcpy(gb, &good, 4);
+    send_set_param(0x0104u, KILNLINK_PARAM_TYPE_F32, gb, 4);
+    CHECK(link_staging_count(&s_staging) == 2, "two edits staged before the discard, count=%u", (unsigned)link_staging_count(&s_staging));
+    v = 0;
+    send_set_param(KILNLINK_SET_PARAM_DISCARD_STAGED_ID, KILNLINK_PARAM_TYPE_U8, &v, 1);
+    CHECK(link_staging_count(&s_staging) == 0, "the discard id must empty the staging area, count=%u", (unsigned)link_staging_count(&s_staging));
+    send_set_param(KILNLINK_SET_PARAM_DISCARD_STAGED_ID, KILNLINK_PARAM_TYPE_U8, &v, 1);
+    CHECK(link_staging_count(&s_staging) == 0, "a discard on an empty area changes nothing");
+    v = 7;
+    send_set_param(0x0105u, KILNLINK_PARAM_TYPE_U8, &v, 1);
+    CHECK(link_staging_count(&s_staging) == 1, "staging works again after a discard");
+    CHECK(g_cfg_writes == 0, "a discard never writes config");
+}
+
 static void scenario_update_routing(void)
 {
     static const uint8_t cmds[4] = { LINK_FRAME_UPDATE_BEGIN_CMD, LINK_FRAME_UPDATE_DATA_CMD,
@@ -1559,6 +1583,7 @@ int main(void)
     scenario_unknown_commands();
     printf("-> set_param_refusals\n");
     scenario_set_param_refusals();
+    scenario_set_param_discard_staged();
     printf("-> update_routing\n");
     scenario_update_routing();
     scenario_commit_config();

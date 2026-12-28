@@ -262,6 +262,8 @@ static float s_ct_on_a = 14.0f; /* a zone's element current when powered (same c
 static float s_ct_env[NZ];
 static bool rx_ct_env(void) { const char *e = getenv("RX_CT_ENV"); return !(e && *e == '0'); }
 static float s_elem_frac[NZ] = {1.0f, 1.0f, 1.0f};
+static bool s_ls_main_fault; /* LINKSIL: the S6a input, see rx_ls_step */
+static void rx_ls_reset_run(void);
 static safety_guard_state_t s_pico_st;
 static safety_guard_cfg_t s_pico_cfg;
 static double s_last_cmd_on_t = -1.0e9;
@@ -298,6 +300,7 @@ static void rx_configure_ct(int nz, float kiln_max_c)
     s2_cool_floor_reset();
     memset(g_stub_ct_a, 0, sizeof(g_stub_ct_a));
     g_stub_g3_nrows = 0;
+    rx_ls_reset_run(); /* LINKSIL: the dynamic state only; the script s_ls_ev stays */
     if (!rx_use_ct()) return;
     /* committed safety params the executor's CT probe scans: CT installed, presence 3 A, three calibrated channels, one CT per zone */
     g_stub_g3_row[g_stub_g3_nrows].id = 0x0109; g_stub_g3_row[g_stub_g3_nrows].u = 1; g_stub_g3_nrows++;
@@ -305,6 +308,85 @@ static void rx_configure_ct(int nz, float kiln_max_c)
     for (uint16_t c = 0; c < (s_pc.ok4.one_zone ? 1u : 3u); c++) { g_stub_g3_row[g_stub_g3_nrows].id = (uint16_t)(0x0308 + c); g_stub_g3_row[g_stub_g3_nrows].f = 0.01f; g_stub_g3_nrows++; }
     for (int z = 0; z < nz; z++) { g_stub_g3_ct_mask[z] = (uint8_t)(1u << z); g_stub_ctn_measured[z] = true; g_stub_ctn_norm[z] = RX_CT_ON_A; }
 }
+/* ---- LINKSIL (H2): the Pico-to-ESP link goes quiet for a while, or the Pico restarts. The ESP side is the REAL executor, the REAL watchdog decision (profile_executor_wd_decide) and the REAL
+ * pin rule (safety_link_fault_line_deferred_decide, the function safety_link_poll.c calls); the Pico side is the real safety_guards.c with its S6a input (mainFault) taken from that pin. A quiet link blocks every relay-on from
+ * 1.5 s (the SAFETY_LINK source bit, here through g_stub_link_fault_sources) and the version is unknown until a second after the link is back. s_ls_ev[] is a script: each event waits for its phase (0 ramp, 1 peak hold, 2 the
+ * second after a fault injection) and a gap after the previous one. ev.restart: the quiet is a Pico restart (its guard state resets when it returns). Nothing here runs unless a test fills s_ls_ev. */
+typedef struct { int phase; double gap_s, dur_s; bool restart; } ls_ev_t;
+static ls_ev_t s_ls_ev[24]; static int s_ls_n, s_ls_i;
+static double s_ls_a = -1.0, s_ls_b = -1.0, s_ls_prev_end = -1.0e9; /* a: the last frame before the quiet, b: the first frame after it (virtual seconds) */
+static bool s_ls_pico_down, s_ls_cur_restart, s_ls_wd_fault;
+static int s_ls_blocked_ticks, s_ls_pin_ticks, s_ls_events_done, s_ls_pico_trip_t;
+static double s_ls_max_age_s, s_ls_wd_t; static int s_ls_on_while_blocked;
+static void rx_ls_reset_run(void)
+{
+    s_ls_i = 0, s_ls_a = s_ls_b = -1.0, s_ls_prev_end = -1.0e9, s_ls_main_fault = false, s_ls_pico_down = false, s_ls_cur_restart = false, s_ls_wd_fault = false;
+    s_ls_blocked_ticks = s_ls_pin_ticks = s_ls_events_done = 0, s_ls_max_age_s = 0.0, s_ls_wd_t = -1.0, s_ls_pico_trip_t = -1;
+    g_stub_link_fault_sources = 0, g_stub_diag_age_ms = 0, s_ls_on_while_blocked = 0;
+    s_test_relay_authority_zone_blocked = s_test_relay_authority_blocked = false;
+}
+/* the rows before these load another kiln's gains, model and loss fit; rx_configure_zones() only overwrites them, so they stayed in force (+0.18 h, +0.46 cone with no silence at all) */
+static void rx_clear_zone_inputs(void)
+{
+    memset(s_zin, 0, sizeof(s_zin));
+    memset(g_stub_pid_zone_on, 0, sizeof(g_stub_pid_zone_on));
+    memset(g_stub_model_k_dc, 0, sizeof(g_stub_model_k_dc));
+    memset(g_stub_model_tau_s, 0, sizeof(g_stub_model_tau_s));
+    memset(g_stub_model_dead_s, 0, sizeof(g_stub_model_dead_s));
+    memset(g_stub_loss, 0, sizeof(g_stub_loss));
+    s_ctot = 0.0f;
+}
+/* returns true when the Pico must not be ticked this second (restarting) */
+static bool rx_ls_step(double t, bool injected, double inj_t)
+{
+    if (s_ls_n == 0) return false;
+    if (s_ls_a < 0.0 && s_ls_i < s_ls_n && s_exec.state == PROFILE_EXEC_RUNNING) {
+        const ls_ev_t *e = &s_ls_ev[s_ls_i];
+        const bool ok = e->phase == 0 ? (!s_exec.dwelling && t >= 3000.0) : e->phase == 1 ? (s_exec.dwelling && s_exec.segment_index >= 1) : (injected && t - inj_t >= 1.0);
+        if (ok && t - s_ls_prev_end >= e->gap_s) {
+            s_ls_a = t - 0.25, s_ls_b = s_ls_a + e->dur_s, s_ls_cur_restart = e->restart; /* the last frame was a quarter second before this second (the Pico sends every 0.5 s) */
+        }
+    }
+    bool blocked = false, silent = false, pin_high = false, pico_down = false;
+    double age_s = 0.1;
+    if (s_ls_a >= 0.0) {
+        silent = t >= s_ls_a && t < s_ls_b;
+        if (silent) age_s = t - s_ls_a;
+        if (s_ls_cur_restart && silent) pico_down = true;
+        const double deg_s = t - (s_ls_a + 1.5); /* degraded from the first poll after 1.5 s of quiet; ends a second after the first frame back (version request round trip) */
+        blocked = s_ls_b - s_ls_a > 1.5 && t > s_ls_a + 1.5 && t < s_ls_b + 1.0;
+        if (blocked) {
+            const uint16_t age_ms = (uint16_t)(age_s * 1000.0 > 65000.0 ? 65000.0 : age_s * 1000.0);
+            pin_high = !safety_link_fault_line_deferred_decide(true, false, age_ms, deg_s > 0.0 ? (uint32_t)(deg_s * 1000.0) : 0u);
+        }
+        if (silent && age_s > s_ls_max_age_s) s_ls_max_age_s = age_s;
+        if (silent && s_exec.state == PROFILE_EXEC_RUNNING) { /* the watchdog task's decision: 30 s of silence aborts the firing */
+            profile_executor_wd_input_t wi; memset(&wi, 0, sizeof(wi));
+            wi.state_running_or_paused = true, wi.safety_link_silent_30s = safety_link_is_stale((uint16_t)(age_s * 1000.0 > 65000.0 ? 65000.0 : age_s * 1000.0), SAFETY_LINK_FIRING_ABORT_SILENCE_MS);
+            const profile_executor_wd_result_t wr = profile_executor_wd_decide(&wi);
+            if (wr.action == PROFILE_EXECUTOR_WD_ACTION_FAULT) {
+                s_exec.state = PROFILE_EXEC_FAULTED, s_ls_wd_fault = true, s_ls_wd_t = t;
+                snprintf(s_exec.fault_reason, sizeof(s_exec.fault_reason), "%s", wr.fault_reason);
+            }
+        }
+        if (t >= s_ls_b + 1.0) { /* the event is over: link, version and (after a restart) the guard state are back */
+            if (s_ls_cur_restart) safety_guards_reset(&s_pico_st);
+            s_ls_prev_end = t, s_ls_a = -1.0, s_ls_i++, s_ls_events_done++, s_ls_cur_restart = false;
+        }
+    }
+    if (blocked) s_ls_blocked_ticks++;
+    if (pin_high) s_ls_pin_ticks++;
+    s_ls_main_fault = pin_high;
+    g_stub_link_fault_sources = blocked ? SAFETY_FAULT_SRC_SAFETY_LINK : 0u;
+    /* the executor asks relay_authority (fakes here), not the source word: without these four lines no relay was ever blocked by a quiet */
+    s_test_relay_authority_zone_blocked = blocked, s_test_relay_authority_zone_blocked_sources = g_stub_link_fault_sources;
+    s_test_relay_authority_blocked = blocked, s_test_relay_authority_blocked_sources = g_stub_link_fault_sources;
+    if (blocked) for (int z = 0; z < 3; z++) if (s_exec.zones[z].relay_commanded_on) s_ls_on_while_blocked++; /* before this second's tick: one second of delay is allowed for, see the row */
+    g_stub_diag_age_ms = silent ? (uint16_t)(age_s * 1000.0 > 65000.0 ? 65000.0 : age_s * 1000.0) : 100u;
+    s_ls_pico_down = pico_down;
+    return pico_down;
+}
+
 /* one Pico tick from this second's plant and executor state; returns true on a Pico trip (reason in s_pico_st.reason) */
 static bool rx_pico_tick(double t, const float *meas, const float *duty, int nz)
 {
@@ -345,6 +427,7 @@ static bool rx_pico_tick(double t, const float *meas, const float *duty, int nz)
     pi.relay_commanded_continuously = any_on;
     pi.current_sensing_commissioned = true;
     pi.link_up = true;
+    pi.main_fault_asserted = s_ls_main_fault; /* LINKSIL: the isolated fault line as the production rule leaves it (0 in every other run) */
     bool any_cur = false;
     for (int i = 0; i < nz; i++) {
         const float amps = duty[i] > 0.5f ? RX_CT_ON_A * s_elem_frac[i] : 0.0f;
@@ -701,6 +784,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         t = (double)tick;
         g_test_stub_tick += 1000;
         fake_time_advance_ms(1000);
+        const bool ls_pico_down = rx_ls_step(t, injected, inj_t); /* LINKSIL: before the tick, as the poll and the watchdog task run beside the control task */
         rx_one_tick();
         exec_k4_timer_tick(true, (TickType_t)g_test_stub_tick); /* the 3 s contactor timer of watchdog_task_entry (it is not run here); the real firing has K4 closed, so the G12 no-current notice can appear */
         /* PAUSEG4 study (docs/sim/PAUSEG4_STUDY.md), default off: RX_PAUSE_AT_C=<C> pauses through the REAL profile_executor_pause() the first time the hottest reading on the way up reaches <C>
@@ -1074,8 +1158,9 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
                 t2_pd[0] = t2_pd[1] = t2_pd[2] = t2_on[0] = t2_on[1] = t2_on[2] = t2_ct[0] = t2_ct[1] = t2_ct[2] = 0.0, t2_n = 0.0;
             }
         }
-        if (rx_use_pico() && !pico_tripped && rx_pico_tick(t, meas_pico, cur_duty, nz)) {
+        if (rx_use_pico() && !pico_tripped && !ls_pico_down && rx_pico_tick(t, meas_pico, cur_duty, nz)) {
             pico_tripped = true;
+            s_ls_pico_trip_t = (int)t;
             rx_note_trip(t, -1, 100 + (int)s_pico_st.reason, s_pico_st.detail, true);
             o->faulted = true; o->t_end_s = t;
             if (fault != RXF_NONE) printf("FAULTEND t=%.0f s guard %d fault-zone true S %.1f C plan sp %.1f over %+.1f C cone-vs-plan-total %+.2f (zone %d)\n", t, 100 + (int)s_pico_st.reason, (double)s_ps.zone[fault_zone].sensor_node_c, (double)s_exec.target_c, (double)(s_ps.zone[fault_zone].sensor_node_c - s_exec.target_c), rx_off(row, hw, fault_zone), fault_zone);
@@ -1548,7 +1633,7 @@ static int rx_selfcheck(void)
         for (int k = 0; k < 3; k++) {
             rx_row_t row;
             rx_out_t o;
-            memset(s_zin, 0, sizeof(s_zin));
+            rx_clear_zone_inputs();
             s_plant_seen = false;
             s_rx_nz = 1, s_j7 = false;
             s_ntrip = 0, s_refused = false, s_maxramp = 400.0f;
@@ -1583,7 +1668,7 @@ static int rx_selfcheck(void)
         }
         rx_row_t row;
         rx_out_t o;
-        memset(s_zin, 0, sizeof(s_zin));
+        rx_clear_zone_inputs();
         s_plant_seen = false;
         s_rx_nz = NZ, s_j7 = true;
         s_ntrip = 0, s_refused = false, s_maxramp = 400.0f;
@@ -1617,7 +1702,7 @@ static int rx_selfcheck(void)
             }
             rx_row_t row;
             rx_out_t o;
-            memset(s_zin, 0, sizeof(s_zin));
+            rx_clear_zone_inputs();
             s_plant_seen = false;
             s_rx_nz = 1, s_j7 = false;
             s_ntrip = 0, s_refused = false, s_maxramp = 400.0f;
@@ -1662,7 +1747,7 @@ static int rx_selfcheck(void)
             }
             rx_row_t row;
             rx_out_t o;
-            memset(s_zin, 0, sizeof(s_zin));
+            rx_clear_zone_inputs();
             s_plant_seen = false;
             s_rx_nz = 1, s_j7 = false;
             s_ntrip = 0, s_refused = false, s_maxramp = 400.0f;
@@ -1701,7 +1786,7 @@ static int rx_selfcheck(void)
             }
             rx_row_t row;
             rx_out_t o;
-            memset(s_zin, 0, sizeof(s_zin));
+            rx_clear_zone_inputs();
             s_plant_seen = false;
             s_rx_nz = 1, s_j7 = false;
             s_ntrip = 0, s_refused = false, s_maxramp = 400.0f;
@@ -1738,7 +1823,7 @@ static int rx_selfcheck(void)
             }
             rx_row_t row;
             rx_out_t o;
-            memset(s_zin, 0, sizeof(s_zin));
+            rx_clear_zone_inputs();
             s_plant_seen = false;
             s_ntrip = 0, s_refused = false, s_maxramp = 400.0f;
             _putenv("RX_KILN_MAX=1355"); _putenv("RX_MAX_H=100");
@@ -1775,7 +1860,7 @@ static int rx_selfcheck(void)
             }
             rx_row_t row;
             rx_out_t o;
-            memset(s_zin, 0, sizeof(s_zin));
+            rx_clear_zone_inputs();
             s_plant_seen = false;
             s_ntrip = 0, s_refused = false, s_maxramp = 400.0f;
             char pw[40];
@@ -1791,6 +1876,70 @@ static int rx_selfcheck(void)
             for (int z = 0; z < NZ; z++) rx_sc_check("noct: cone error at the end (bot/mid/top)", (double)o.off_end[z], nc[k].cone[z], 0.15);
         }
         remove(fp);
+    }
+    /* LINKSIL (H2, docs/LINK_PROTOCOL.md section 8): the Pico-to-ESP link goes quiet. Before the fix the isolated fault line followed the 1.5 s source, so a quiet of 1.8 s or more tripped S6a on the Pico and ended the
+     * firing; the documented tolerance is 30 s. One c6h10 firing carries silences of 1, 1.8, 2.25, 5 and 29 s and Pico restarts of 0.5, 2.25 and 5 s on the ramp, and a restart, a 29 s and a 5 s silence in the peak hold. */
+    {
+        static const ls_ev_t evs[] = {
+            {0, 300.0, 1.0, false}, {0, 600.0, 1.8, false}, {0, 600.0, 2.25, false}, {0, 600.0, 5.0, false}, {0, 600.0, 29.0, false},
+            {0, 600.0, 0.5, true},  {0, 600.0, 2.25, true}, {0, 600.0, 5.0, true},
+            {1, 0.0, 2.25, true},   {1, 100.0, 29.0, false}, {1, 100.0, 5.0, false},
+        };
+        memcpy(s_ls_ev, evs, sizeof(evs)); s_ls_n = (int)(sizeof(evs) / sizeof(evs[0]));
+        rx_row_t row; rx_out_t o;
+        s_ntrip = 0, s_refused = false, s_maxramp = 300.0f; s_variant = (sim_owner_real_t)0; rx_clear_zone_inputs();
+        const bool ok = rx_make_phase1("c6h10", &row) && rx_fire(&row, RXF_NONE, 2, 600.0f, &o);
+        const int done = s_ls_events_done, blk = s_ls_blocked_ticks, pin = s_ls_pin_ticks;
+        s_ls_n = 0;
+        if (!ok) { printf("  FAIL linksil c6h10 did not start\n"); s_sc_fail++; }
+        else {
+            printf("selfcheck linksil c6h10: end %.0f s hold end %.3f h finished %d faulted %d cone %+.2f %+.2f %+.2f trips %d events %d blocked ticks %d pin-high ticks %d\n", o.t_end_s, o.t_hold_end_s / 3600.0, (int)o.finished, (int)o.faulted, o.off_end[0], o.off_end[1], o.off_end[2], s_ntrip, done, blk, pin);
+            rx_sc_true("linksil: all 11 quiet events ran (8 on the ramp, 3 in the peak hold)", done == 11);
+            rx_sc_true("linksil: relay-on was blocked during the quiet (a few ticks per event) and the isolated fault line never went high (the longest quiet was 29 s)", blk >= 15 && pin == 0);
+            rx_sc_true("linksil: the firing finishes with no trip at all, no S6a on the Pico (before the fix it ended at the first quiet of 1.8 s or more)", o.finished && !o.faulted && s_ntrip == 0 && s_ls_pico_trip_t < 0 && !s_ls_wd_fault);
+            rx_sc_check("linksil: hours (end of hold) against the unperturbed firing (9.134; the blocked seconds cost 17 s)", o.t_hold_end_s / 3600.0, 9.139, 0.02);
+            rx_sc_true("linksil: every zone relay is off from the second after the block starts (at most one second per zone and event)", s_ls_on_while_blocked <= 3 * 11);
+            for (int z = 0; z < NZ; z++) rx_sc_check("linksil: cone error against the unperturbed firing (bot/mid/top)", o.off_end[z], z == 0 ? RX_PIN_C6H10_C0 : z == 1 ? RX_PIN_C6H10_C1 : RX_PIN_C6H10_C2, 0.05);
+        }
+    }
+    /* LINKSIL: 31 s of quiet on the ramp ends the firing at 30 s (the watchdog decision) and the line goes high at the same second (the Pico trips S6a); no tolerance of 29 s survives to 31 s. */
+    {
+        static const ls_ev_t ev31[] = { {0, 0.0, 31.0, false} };
+        memcpy(s_ls_ev, ev31, sizeof(ev31)); s_ls_n = 1;
+        rx_row_t row; rx_out_t o;
+        s_ntrip = 0, s_refused = false, s_maxramp = 300.0f; s_variant = (sim_owner_real_t)0; rx_clear_zone_inputs();
+        const bool ok = rx_make_phase1("c6h10", &row) && rx_fire(&row, RXF_NONE, 2, 600.0f, &o);
+        const bool wd = s_ls_wd_fault; const double wd_t = s_ls_wd_t; const int pin = s_ls_pin_ticks, ptrip = s_ls_pico_trip_t;
+        s_ls_n = 0;
+        if (!ok) { printf("  FAIL linksil 31 s did not start\n"); s_sc_fail++; }
+        else {
+            printf("selfcheck linksil 31 s: end %.0f s faulted %d watchdog fault %d at %.0f s, pin-high ticks %d, Pico trip at %d s (reason %d)\n", o.t_end_s, (int)o.faulted, (int)wd, wd_t, pin, ptrip, (int)s_pico_st.reason);
+            rx_sc_true("linksil 31 s: the firing is faulted by the 30 s silence rule (not at 29 s)", o.faulted && wd && o.t_end_s - 3000.0 >= 30.0 && o.t_end_s - 3000.0 <= 33.0);
+            rx_sc_true("linksil 31 s: the line goes high only at 30 s and the Pico trips S6a (reason 6) the same second or the next", pin >= 1 && ptrip >= 0 && (int)s_pico_st.reason == SAFETY_TRIP_MAIN_FAULT);
+        }
+    }
+    /* LINKSIL: a welded relay while the link is quiet (29 s). The Pico finds it by itself (S3, current with no command); the line stays low. The protection does not depend on the 1.5 s line. */
+    {
+        static const ls_ev_t evw[] = { {2, 0.0, 29.0, false} };
+        memcpy(s_ls_ev, evw, sizeof(evw)); s_ls_n = 1;
+        rx_row_t row; rx_out_t o;
+        s_ntrip = 0, s_refused = false, s_maxramp = 300.0f; s_variant = (sim_owner_real_t)0; rx_clear_zone_inputs();
+        const bool ok = rx_make_phase1("c6h10", &row) && rx_fire(&row, RXF_WELD, 2, 600.0f, &o);
+        const int pin = s_ls_pin_ticks, ptrip = s_ls_pico_trip_t; const int reason = (int)s_pico_st.reason;
+        s_ls_n = 0;
+        if (!ok) { printf("  FAIL linksil weld did not start\n"); s_sc_fail++; }
+        else {
+            printf("selfcheck linksil weld: end %.0f s faulted %d pin-high ticks %d, Pico trip at %d s (reason %d), executor guard %d\n", o.t_end_s, (int)o.faulted, pin, ptrip, reason, (int)s_exec.fault_guard);
+            rx_sc_true("linksil weld: the executor's own guard 3 ends the firing at the welded relay (this row has no Pico link task: the Pico finding it by S3 or S6b is the two-sided link harness' job) and the isolated fault line never went high", o.faulted && pin == 0 && (int)s_exec.fault_guard == 3);
+        }
+    }
+    /* LINKSIL: a real trip (S1) on the Pico while the link is quiet: the guards run by themselves, nothing waits for the line. */
+    {
+        float m[3] = {1340.0f, 1340.0f, 1340.0f}, d[3] = {0.0f, 0.0f, 0.0f};
+        s_ls_main_fault = false; rx_configure_ct(3, 1300.0f);
+        bool trip = false;
+        for (int i = 1; i <= 10 && !trip; i++) trip = rx_pico_tick((double)i, m, d, 3);
+        rx_sc_true("linksil: an S1 over-temperature trips the Pico with the line low (the quiet link and the line play no part)", trip && (int)s_pico_st.reason == SAFETY_TRIP_OVERTEMP);
     }
     printf("sim_realexec selfcheck: %s (%d failed)\n", s_sc_fail ? "FAILED" : "all passed", s_sc_fail);
     return s_sc_fail ? 1 : 0;

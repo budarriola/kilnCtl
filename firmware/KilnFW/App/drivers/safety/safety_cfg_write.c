@@ -39,6 +39,7 @@
 
 #include "estop_verification.h"
 #include "kilnlink/kilnlink_commit_config_rejected.h"
+#include "kilnlink/kilnlink_set_param.h" /* KILNLINK_SET_PARAM_DISCARD_STAGED_ID, M3 */
 #include "safety_ceiling_policy.h" /* safety_ceiling_refusal_class_t */
 #include "safety_ceiling_sync.h"   /* SAFETY_PARAM_ID_ABS_MAX_TEMP_C -- the
                                     * ceiling field apply_package_and_confirm()
@@ -317,7 +318,8 @@ static bool confirm_commit_landed(SafetyLinkClass *link, const safety_cfg_post_p
             } else {
                 snprintf(reason_out, reason_cap,
                          "the safety processor ACKed the commit, but %s (id %u) does not read back "
-                         "as the submitted value -- treating the write as FAILED, not successful (possible cause: staged edits "
+                         "as the submitted value -- the commit was acknowledged, so part of the values may be active on the "
+                         "safety processor: read the current values back before trusting this page (possible cause: staged edits "
                          "are discarded after 5 s without a context frame or an ESP reboot before the commit)",
                          name, (unsigned)pairs[i].param_id);
             }
@@ -658,7 +660,7 @@ static KCFG_NOINLINE void note_commit_send(unsigned opts, bool volatile_install)
  * swap.c's swap-transaction callers (routed through safety_cfg_http_set_
  * and_confirm_f32_volatile()/apply_package_and_confirm(..., true, ...))
  * pass true. */
-static bool apply_pairs_core(SafetyLinkClass *link, const safety_cfg_post_pair_t *pairs, int n_pairs,
+static bool apply_pairs_core_inner(SafetyLinkClass *link, const safety_cfg_post_pair_t *pairs, int n_pairs,
                               bool commit, bool volatile_install, char *reason_out, size_t reason_cap,
                               safety_ceiling_refusal_class_t *out_class, bool nonblocking_refetch, unsigned opts,
                               bool *acked_out)
@@ -730,6 +732,10 @@ static bool apply_pairs_core(SafetyLinkClass *link, const safety_cfg_post_pair_t
         if (acked_out && !rejected) {
             *acked_out = true; /* from here the Pico may have applied it: a later failure is "unconfirmed" */
         }
+        if (!rejected) {
+            /* M2 (LINKSIL): the commit changed the Pico's settings checksum; ask for its FW_VERSION so this board learns it. */
+            safety_link_note_commit_acked(link);
+        }
         if (rejected) {
             if (out_class) {
                 /* Known for certain here (this is the direct, in-window
@@ -783,6 +789,7 @@ static bool apply_pairs_core(SafetyLinkClass *link, const safety_cfg_post_pair_t
          * a live read-back before this function is allowed to report success. */
         if (!confirm_commit_landed(link, pairs, n_pairs, reason_out, reason_cap, out_class, nonblocking_refetch,
                                    /*require_persisted=*/!volatile_install, diag_applied_before_commit)) {
+            safety_link_note_cfg_readback_owed(link); /* M2: an unconfirmed save is read back again until it is known */
             return false;
         }
         if ((opts & APPLY_OPT_REFRESH_SLOT) != 0u && !volatile_install) {
@@ -804,6 +811,51 @@ static bool apply_pairs_core(SafetyLinkClass *link, const safety_cfg_post_pair_t
     }
     reason_out[0] = '\0';
     return true;
+}
+
+/* M3 (LINKSIL): staged values on the Pico are dropped when a save begins and whenever the ESP gives up on one before the commit was ACKed, so a lost COMMIT or SET_PARAM frame cannot leave edits that a later,
+ * unrelated save commits. Best effort (the frame is a broadcast, twice): a lost discard is repaired by the next save's own discard. A save the Pico ACKed already cleared its staging. */
+static void discard_staged_on_pico(SafetyLinkClass *link)
+{
+    kilnlink_param_value_t zero;
+    memset(&zero, 0, sizeof(zero));
+    for (int i = 0; i < 2; i++) {
+        (void)safety_link_send_set_param(link, KILNLINK_SET_PARAM_DISCARD_STAGED_ID, KILNLINK_PARAM_TYPE_U8, zero);
+    }
+}
+
+static bool apply_pairs_core(SafetyLinkClass *link, const safety_cfg_post_pair_t *pairs, int n_pairs,
+                              bool commit, bool volatile_install, char *reason_out, size_t reason_cap,
+                              safety_ceiling_refusal_class_t *out_class, bool nonblocking_refetch, unsigned opts,
+                              bool *acked_out)
+{
+    /* M1 (LINKSIL review): a commit without values is an error, not a success, and it leaves what is staged alone: this
+     * call stages nothing, and the discard below would drop the earlier values and still read back right (zero pairs
+     * always match). Callers send their values in the same request as the commit. */
+    if (link && commit && n_pairs == 0 && (opts & APPLY_OPT_CT_SETUP) == 0u) {
+        snprintf(reason_out, reason_cap, "a commit needs its values in the same request; nothing was committed and anything staged earlier was kept");
+        if (out_class) {
+            *out_class = SAFETY_CEILING_REFUSAL_OTHER;
+        }
+        if (acked_out) {
+            *acked_out = false;
+        }
+        return false;
+    }
+    const bool owns_staging = link && commit && (opts & APPLY_OPT_CT_SETUP) == 0u && !safety_cfg_write_ct_staged_latched();
+    bool acked_local = false;
+    if (owns_staging) {
+        discard_staged_on_pico(link);
+    }
+    const bool ok = apply_pairs_core_inner(link, pairs, n_pairs, commit, volatile_install, reason_out, reason_cap, out_class,
+                                           nonblocking_refetch, opts, &acked_local);
+    if (acked_out) {
+        *acked_out = acked_local;
+    }
+    if (owns_staging && !ok && !acked_local) {
+        discard_staged_on_pico(link);
+    }
+    return ok;
 }
 
 static bool apply_pairs_ex(SafetyLinkClass *link, const safety_cfg_post_pair_t *pairs, int n_pairs,

@@ -382,6 +382,14 @@ void relay_authority_heat_run_active(bool *profile_running_out, bool *autotune_r
     if (autotune_running_out) *autotune_running_out = s_stub_autotune_running;
 }
 
+/* LINKSIL: relay_authority.h now names a version mismatch through this accessor; no link here, so no peer.  */
+esp_err_t safety_link_get_peer_version_status(SafetyLinkClass *link, bool *out_known, bool *out_compatible,
+                                              uint16_t *out_peer_protocol, uint16_t *out_peer_min_compatible)
+{
+    (void)link; (void)out_known; (void)out_compatible; (void)out_peer_protocol; (void)out_peer_min_compatible;
+    return ESP_FAIL;
+}
+
 /* When set, the stub reproduces relay_authority.c's real relay_authority_on_blocked()
  * body (NULL link -> APP source; otherwise blocked iff the link's fault_sources != 0,
  * and an uninitialised link reads 0 -- safety_link_get_fault_sources()). Kept in step by

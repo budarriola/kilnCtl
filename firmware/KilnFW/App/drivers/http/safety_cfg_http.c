@@ -843,8 +843,9 @@ static esp_err_t commissioning_post_locked(httpd_req_t *req)
      * endpoint claiming success for a no-op is exactly the wrong failure
      * direction for the subsystem that stops a runaway.
      *
-     * `commit` alone is legitimate (a bare commit of already-staged values),
-     * so only refuse when there is neither a pair nor a commit. */
+     * `commit` alone is refused further down (apply_pairs: M1, LINKSIL review: a commit sends
+     * its values with it; a bare commit answers an error and keeps what is staged). Here only
+     * the case of neither a pair nor a commit is a 400. */
     if (n == 0 && !commit) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
                             "no recognised id/value pairs in body -- expected id=<decimal>&value=<v>");

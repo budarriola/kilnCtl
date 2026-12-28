@@ -1399,7 +1399,11 @@ static AZ_NOINLINE bool az_climb_end_check(az_ws_t *w, const profile_exec_at_sna
 /* Kept out of az_tick_body so its frame stays small (autotune_engine stack ceiling). */
 AZ_NOINLINE void az_abort_blocked(az_ws_t *w, uint32_t src)
 {
-    snprintf(w->msg, sizeof(w->msg), "heat is blocked (safety trip, link loss or update), fault sources 0x%02X", (unsigned)src);
+    if ((src & SAFETY_FAULT_SRC_SAFETY_LINK) != 0u) { /* L3 (LINKSIL review): a firing rides out a silence under 30 s; the test does not */
+        snprintf(w->msg, sizeof(w->msg), "the safety processor was silent for 1.5 s or more, so heat was blocked and the test ended (fault sources 0x%02X)", (unsigned)src);
+    } else {
+        snprintf(w->msg, sizeof(w->msg), "heat is blocked (safety trip, link loss or update), fault sources 0x%02X", (unsigned)src);
+    }
     az_finish(w, false, w->msg);
 }
 /* The dwell stop rule: one zone's fit per tick (Q12), the verdict after the last. True when the run ended. */

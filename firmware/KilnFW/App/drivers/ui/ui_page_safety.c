@@ -227,6 +227,8 @@ static void clear_action(void *user)
         /* Fire-and-forget: the Pico decides. The state row flips only when a
          * later DIAG frame says so, never from this call's return. */
         lv_label_set_text(s_feedback_label, "Clear sent");
+    } else if (err == SAFETY_LINK_CLEAR_REFUSED_ESTOP) {
+        lv_label_set_text(s_feedback_label, "E-stop still pressed");
     } else if (err == ESP_ERR_INVALID_STATE) {
         lv_label_set_text(s_feedback_label, "Refused: no live trip");
     } else {

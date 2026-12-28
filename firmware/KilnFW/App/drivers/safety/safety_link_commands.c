@@ -120,6 +120,8 @@ esp_err_t safety_link_send_clear_trip(SafetyLinkClass *link)
     }
     bool diag_known = link->cached.diag_ever_received;
     uint16_t trip_mask = link->cached.diag_trip_mask;
+    /* L5 (LINKSIL): the E-stop input is still asserted in the live status: a clear now is pointless (S7 latches again at once), so say so instead of answering ok. */
+    const bool estop_pressed = (link->cached.flags & SAFETY_FLAG_ESTOP) != 0u && safety_link_up_locked(link);
     /* kilnlink audit 2026-10-09 M4: read under the same lock as the mask so
      * both describe the one DIAG frame. */
     bool trip_seq_known = link->cached.diag_trip_seq_known;
@@ -146,6 +148,10 @@ esp_err_t safety_link_send_clear_trip(SafetyLinkClass *link)
         ESP_LOGW(TAG, "clear_trip: refused locally, nothing currently latched (diag_state=%u)",
                  diag_state);
         return ESP_ERR_INVALID_STATE;
+    }
+    if (estop_pressed) {
+        ESP_LOGW(TAG, "clear_trip: refused locally, the E-stop is still pressed");
+        return SAFETY_LINK_CLEAR_REFUSED_ESTOP;
     }
 
     kilnlink_clear_trip_t msg = {

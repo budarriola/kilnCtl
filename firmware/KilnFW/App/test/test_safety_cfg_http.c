@@ -603,6 +603,7 @@ static void reset_rate_guard_stubs(void)
 static esp_err_t s_stub_set_param_result = ESP_OK;
 static esp_err_t s_stub_commit_result = ESP_OK;
 static int s_stub_set_param_calls = 0;
+static int s_stub_discard_calls = 0;
 static uint16_t s_stub_staged_id[16];
 static float s_stub_staged_f32[16];
 static uint8_t s_stub_staged_u8[16];
@@ -619,6 +620,7 @@ esp_err_t safety_link_send_set_param(SafetyLinkClass *link, uint16_t param_id, u
                                       kilnlink_param_value_t value)
 {
     (void)link; (void)type;
+    if (param_id == KILNLINK_SET_PARAM_DISCARD_STAGED_ID) { s_stub_discard_calls++; return ESP_OK; } /* M3: the "drop what is staged" broadcast is not a staged value */
     if (s_stub_staged_n < 16) {
         s_stub_staged_id[s_stub_staged_n] = param_id;
         s_stub_staged_f32[s_stub_staged_n] = value.f32_val;
@@ -848,6 +850,9 @@ esp_err_t safety_link_get_peer_version_status(SafetyLinkClass *link, bool *out_k
     return ESP_OK;
 }
 
+void safety_link_note_commit_acked(SafetyLinkClass *link) { (void)link; }
+void safety_link_note_cfg_readback_owed(SafetyLinkClass *link) { (void)link; }
+
 static bool s_stub_late_rejected = false;
 static uint16_t s_stub_late_reject_param_id = KILNLINK_COMMIT_CONFIG_REJECTED_NO_PARAM_ID;
 static uint8_t s_stub_late_reject_reason = KILNLINK_COMMIT_CONFIG_REJECT_RANGE;
@@ -890,6 +895,7 @@ static void reset_all(void)
     s_stub_set_param_result = ESP_OK;
     s_stub_commit_result = ESP_OK;
     s_stub_set_param_calls = 0;
+    s_stub_discard_calls = 0;
     s_stub_set_param_fail_at = -1;
     s_stub_staged_n = 0;
     s_stub_commit_calls = 0;
@@ -3305,6 +3311,7 @@ static void test_rate_guard_auto_post_handler_dormant_applies_and_tags_auto(void
     TEST_CHECK(strstr(s_stub_last_httpd_resp, "\"ok\":true") != NULL, "reports success");
     TEST_CHECK(strstr(s_stub_last_httpd_resp, "\"applied\":true") != NULL, "reports it actually applied");
     TEST_CHECK(s_stub_set_param_calls == 1, "exactly one SET_PARAM was staged");
+    TEST_CHECK(s_stub_discard_calls >= 1, "M3: the Pico was told to drop anything staged before the new values went out");
     TEST_CHECK(s_stub_commit_calls == 1, "a commit was sent");
     TEST_CHECK(s_stub_rate_guard_meta_set_calls == 1,
                "the provenance record was tagged exactly once, only after the write verified");
@@ -4059,8 +4066,29 @@ static void test_bench_preset_post_handler_refuses_while_async_job_busy(void)
     TEST_CHECK(s_stub_commit_calls == 0, "no commit was issued while busy");
 }
 
+static void test_linksil_review_bare_commit_and_discard_after_failure(void)
+{
+    TEST_SECTION("LINKSIL review M1/L4: a commit without values is an error and keeps what is staged; a save that fails unacked tells the Pico to drop its staged values");
+    reset_all();
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    char why[200] = "";
+    safety_ceiling_refusal_class_t cls;
+    bool ok = safety_cfg_write_apply_pairs(&fake_link, NULL, 0, true, why, sizeof(why), &cls);
+    TEST_CHECK(!ok && strstr(why, "same request") != NULL, "M1: a bare commit answers an error naming the rule");
+    TEST_CHECK(s_stub_discard_calls == 0 && s_stub_commit_calls == 0 && s_stub_set_param_calls == 0, "M1: nothing was discarded, committed or staged");
+    reset_all();
+    safety_cfg_post_pair_t pair = {0x0104, "1000"};
+    s_stub_commit_result = ESP_FAIL;
+    ok = safety_cfg_write_apply_pairs(&fake_link, &pair, 1, true, why, sizeof(why), &cls);
+    TEST_CHECK(!ok, "L4: the commit send failed, the save failed");
+    TEST_CHECK(s_stub_discard_calls >= 4, "L4: discard (sent twice) before staging AND again after the failed, unacked commit");
+    reset_all();
+}
+
 int main(void)
 {
+    test_linksil_review_bare_commit_and_discard_after_failure();
     test_rate_guard_gather_no_zone_identified_is_no_data();
     test_rate_guard_gather_picks_coldest_identified_zone();
     test_rate_guard_gather_measured_offdiag_without_diag_k_dc_is_unproven();

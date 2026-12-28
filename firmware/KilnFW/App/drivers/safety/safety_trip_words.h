@@ -387,6 +387,7 @@ static inline const char *safety_warn_words_short(uint16_t warn_mask, char *buf,
     static const struct { uint16_t bit; const char *word; } bits[] = {
         { 1u << 3,  "S4 load-should-be-off current present" },
         { 1u << 4,  "S5 sensor invalid/missing (pre-trip)" },
+        { 1u << 7,  "S7 E-stop was pressed during an earlier trip" },
         { 1u << 9,  "S9 current present, uncommissioned" },
         { 1u << 10, "S10 safety TC disagrees with zone TCs" },
         { 1u << 12, "S12 enclosure/CJ over-temp (pre-trip)" },

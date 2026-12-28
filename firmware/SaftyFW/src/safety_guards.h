@@ -814,6 +814,9 @@ typedef struct {
      * Non-latching, like every other *_warn level in this struct. */
     bool  ct_guards_disabled;
     bool  trip_ineffective;
+    /* L7 (LINKSIL): the E-stop was pressed while ANOTHER trip was latched (S7 itself could not trip: one reason at a time). Survives safety_guards_clear() so the clear does not
+     * erase the fact; reported as warn_mask bit 7 until heat is next commanded. safety_guards_reset() (a reboot) forgets it. */
+    bool  estop_during_trip;
 
     /* S10: WARN only, sustained-disagreement timer + level. */
     bool  s10_warn;
