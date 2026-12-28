@@ -134,6 +134,8 @@
 #define UPDATE_TASK_STACK_WORDS (configMINIMAL_STACK_SIZE * 6) // page_buf below is 512 bytes
 #define UPDATE_TASK_POLL_MS            100
 #define UPDATE_STATUS_TX_PERIOD_MS     500  // matches link_task.c's own Frame A cadence
+// A complete transfer that never gets UPDATE_END (ESP restarted) gives up after this long, like an unfinished one.
+#define UPDATE_COMPLETE_WAIT_LIMIT_MS  60000u
 #define UPDATE_CONFIRM_TICK_PERIOD_MS  2000 // matches link_task.c's own Frame B cadence
 #define UPDATE_TASK_QUEUE_DEPTH        4
 
@@ -323,6 +325,8 @@ static update_received_ranges_t s_ranges;
 static uint32_t s_gap_cursor = 0;
 static uint32_t s_retransmit_round_count = 0;
 static bool s_pass_had_gap = false;
+// PICOUPD (owner_judge2 Q): status periods spent with every chunk in but no UPDATE_END yet.
+static uint32_t s_complete_wait_ticks = 0;
 static uint8_t s_sticky_error = 0; // latched, non-fatal per-chunk errors (e.g. a program failure); cleared on a new transfer
 
 // --- Confirmation-gate state (PENDING_VERIFY -> VALID, item 10.8) --------
@@ -1160,23 +1164,27 @@ static void update_task_process_begin(const uint8_t *payload, uint8_t length)
     }
     update_task_send_status_now(UPDATE_TASK_STATE_ERASING, 0);
 
-    if (!update_task_erase_slot(s_slot_flash_offset, hdr.length)) {
-        log_task_log(LOG_LEVEL_ERROR, "update", "begin: erase_slot failed");
+    // PICOUPD (owner_judge2 N): record the target slot as STAGED (not bootable, not a rollback target) durably
+    // BEFORE the first sector is erased. A cut anywhere from here on (power loss, restart, failed erase) leaves a
+    // record that never calls a half-erased slot valid, so a later rollback is refused (the other slot is not
+    // bootable) instead of marking the good running slot bad and starting the damaged one. STAGED also gives
+    // UPDATE_ABORT something concrete to revert (EMPTY). A failed persist erases nothing. Same state value as
+    // before, only earlier: an older bootloader or ESP reads it exactly as it read the mid-transfer record.
+    memset(&meta.slots[s_target_slot], 0, sizeof(meta.slots[s_target_slot]));
+    meta.slots[s_target_slot].state = BOOTLOADER_SLOT_STAGED;
+    // Each flash lockout starts with a full hardware watchdog budget: this write can take two sector erases (log
+    // wrap) and the first slot sector follows at once, with no other feed certain to run in between.
+    (void)watchdog_task_feed_if_all_within_deadline();
+    if (!update_task_persist_metadata(&meta, latest)) {
+        log_task_log(LOG_LEVEL_ERROR, "update", "begin: STAGED metadata persist failed (nothing erased)");
         s_erase_active = false;
         update_task_send_status_now(UPDATE_TASK_STATE_FAILED, UPDATE_STATUS_ERR_INTERNAL);
         return;
     }
+    (void)watchdog_task_feed_if_all_within_deadline();
 
-    // Mark the target slot STAGED (erased, not yet holding a complete image)
-    // before accepting any UPDATE_DATA -- this is what gives UPDATE_ABORT
-    // something concrete to revert (EMPTY) if the transfer never completes,
-    // and what a human reading the metadata log over SWD would want to see
-    // mid-transfer rather than a stale record from whatever this slot held
-    // before.
-    memset(&meta.slots[s_target_slot], 0, sizeof(meta.slots[s_target_slot]));
-    meta.slots[s_target_slot].state = BOOTLOADER_SLOT_STAGED;
-    if (!update_task_persist_metadata(&meta, latest)) {
-        log_task_log(LOG_LEVEL_ERROR, "update", "begin: STAGED metadata persist failed");
+    if (!update_task_erase_slot(s_slot_flash_offset, hdr.length)) {
+        log_task_log(LOG_LEVEL_ERROR, "update", "begin: erase_slot failed (slot stays STAGED, not bootable)");
         s_erase_active = false;
         update_task_send_status_now(UPDATE_TASK_STATE_FAILED, UPDATE_STATUS_ERR_INTERNAL);
         return;
@@ -1186,6 +1194,7 @@ static void update_task_process_begin(const uint8_t *payload, uint8_t length)
     s_gap_cursor = 0;
     s_retransmit_round_count = 0;
     s_pass_had_gap = false;
+    s_complete_wait_ticks = 0;
     s_transfer_active = true;
     s_erase_active = false; // hand over to s_transfer_active (set first: never a window with neither)
 
@@ -1490,9 +1499,16 @@ static void update_task_periodic_status(void)
         // retransmit wait and send UPDATE_END at once. UPDATE_END finishes the transfer.
         s_pass_had_gap = false;
         s_gap_cursor = 0;
+        // PICOUPD (owner_judge2 Q): the gap-round cap below only runs while chunks are missing; bound the wait for
+        // UPDATE_END too, with the same clean-up (slot reverted to EMPTY, transfer inactive) and the same message.
+        if (++s_complete_wait_ticks * UPDATE_STATUS_TX_PERIOD_MS >= UPDATE_COMPLETE_WAIT_LIMIT_MS) {
+            update_task_abort_internal(UPDATE_STATUS_ERR_RETRANSMIT_CAP);
+            return;
+        }
         update_task_pack_and_send(UPDATE_TASK_STATE_RECEIVING, 0, NULL, 0);
         return;
     }
+    s_complete_wait_ticks = 0;
 
     uint32_t gaps[UPDATE_STATUS_MAX_GAPS];
     size_t gap_count =
@@ -1672,6 +1688,19 @@ bool update_task_request_rollback(const char **out_reason, uint8_t *out_reason_c
                                                  safety_core_s9_evidence_building(),
                                              latched_mask, estop_pressed, target_s7_persist, out_reason,
                                              out_reason_code)) {
+        return false;
+    }
+
+    // PICOUPD (owner_judge2 N): same transfer gate the reboot has. During a transfer the spare slot is being
+    // erased or filled; rolling back into it would start a partial image.
+    if (update_task_transfer_active()) {
+        if (out_reason) {
+            *out_reason = "refused: a firmware transfer is in progress, rollback would start a partially "
+                          "written slot";
+        }
+        if (out_reason_code) {
+            *out_reason_code = KILNLINK_ROLLBACK_RESULT_REASON_SLOT_INVALID;
+        }
         return false;
     }
 

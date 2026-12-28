@@ -545,7 +545,11 @@ actually bounds. Worked from code, not a capture:
 1. ESP checks its own preconditions, refuses locally if unmet.
 2. `UPDATE_BEGIN` → Pico re-checks its own preconditions, opens the relay if it
    is not already open, and either accepts or refuses with a reason.
-3. Pico erases the staging slot. **This takes seconds** and must not be done
+3. Pico first records the staging slot as STAGED (not bootable, not a rollback target) in the bootloader metadata, durably,
+   and only then erases it (PICOUPD 2026-12-28: a cut during the erase leaves a record that never calls the half-erased
+   slot valid; a rollback is refused while the spare is not a complete checked image and while a transfer runs). A
+   transfer that is complete but gets no `UPDATE_END` gives up after 60 s like an unfinished one (retransmit-cap message).
+   Pico erases the staging slot. **This takes seconds** and must not be done
    inside a frame handler; the response is "erasing", and the ESP waits for
    "ready".
 4. `UPDATE_DATA` streams, written straight through to flash. No RAM buffering of

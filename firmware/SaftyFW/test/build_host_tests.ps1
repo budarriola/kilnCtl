@@ -175,6 +175,7 @@ try {
         # its slot's metadata is flipped active. See update_task_slot_linkage.h.
         (Join-Path $srcDir "tasks\update_task_slot_linkage.c"),
         (Join-Path $testDir "test_update_task_slot_linkage.c"),
+        (Join-Path $testDir "test_update_task_picoupd.c"),
         # 2026-09-21 -- hard refusal to erase/program any flash region
         # overlapping the RUNNING image's own extent (a flat, bootloader-less
         # bench image loaded at XIP_BASE overlapped the metadata sector; see

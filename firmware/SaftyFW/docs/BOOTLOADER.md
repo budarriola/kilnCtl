@@ -106,6 +106,8 @@ loss during a metadata write always leaves one valid copy:
 | `magic`, `format_version` | Refuse anything unrecognised rather than guessing |
 | `active_slot` | A or B |
 | `slot[2].state` | `EMPTY` / `STAGED` / `VALID` / `PENDING_VERIFY` / `BAD` |
+
+Order rule (PICOUPD): the update task writes the target slot's STAGED record before the first erase. `decide_boot` and `decide_rollback` treat STAGED as not bootable, so an interrupted update never makes a rollback pick a damaged slot. Same state values as before; older bootloaders read it unchanged.
 | `slot[2].length`, `slot[2].crc32` | Verified before every boot, not just after an update |
 | `slot[2].version[16]`, `build_commit[20]`, `build_epoch` | Reported over the link |
 | `slot[2].signature[64]` | **Reserved, unused.** Space for an Ed25519 (or similar) signature over `[0, length)` of the slot, so turning on signing later (§6) is a format-version bump inside the *same* record layout, not a new field that has to be squeezed in around existing data. All-zero means "no signature present" and is what every image ships with until signing is turned on. |
