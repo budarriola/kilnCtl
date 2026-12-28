@@ -1,0 +1,73 @@
+{
+ "format": 1,
+ "name": "finished_short",
+ "title": "Finished short",
+ "setup_complete": true,
+ "zones": 3,
+ "zone_names": [
+  "Top",
+  "Middle",
+  "Bottom"
+ ],
+ "thermocouple_lost": [
+  false,
+  false,
+  false
+ ],
+ "safety_link": "ok",
+ "trip": null,
+ "run": {
+  "state": "finished_short",
+  "profile": "Cone 6 glaze",
+  "segment": 4,
+  "segments": 4,
+  "segment_kind": "hold",
+  "setpoint_c": 0.0,
+  "final_c": 1222,
+  "elapsed_s": 62400,
+  "remaining_s": 0,
+  "held_back_zone": null,
+  "finished_short_reason": "The bottom zone could not keep up, so the firing ended 18 C below the target.",
+  "cost": 15.85,
+  "peak_c": 1204
+ },
+ "temps": [
+  {
+   "start_c": 304,
+   "rate_c_per_min": -0.8,
+   "min_c": 20,
+   "max_c": 1275,
+   "wobble_c": 0.3,
+   "duty": 0,
+   "current_a": 0.0
+  },
+  {
+   "start_c": 300,
+   "rate_c_per_min": -0.8,
+   "min_c": 20,
+   "max_c": 1275,
+   "wobble_c": 0.3,
+   "duty": 0,
+   "current_a": 0.0
+  },
+  {
+   "start_c": 296,
+   "rate_c_per_min": -0.8,
+   "min_c": 20,
+   "max_c": 1275,
+   "wobble_c": 0.3,
+   "duty": 0,
+   "current_a": 0.0
+  }
+ ],
+ "cooling": {
+  "rate_c_per_min": -0.8,
+  "safe_open_c": 100
+ },
+ "autotune": null,
+ "update": {
+  "available": false,
+  "version": "1.2.3"
+ },
+ "web": {}
+}

@@ -1,0 +1,130 @@
+"""Every route the pages call is answered, with the field names the handlers send; unknown routes are a clear 404."""
+import glob
+import json
+import os
+import re
+import unittest
+
+from _harness import PREVIEW, STATE, Server, serve
+
+DRV = serve.DRV
+ROUTE_RE = re.compile(r"""['"`](/(?:api/[A-Za-z0-9_/.\-]+|status|scan|networks|wifi|provision|forget|ip_config)[^'"`?\s]*)""")
+
+
+def used_routes():
+    out = {}
+    files = glob.glob(os.path.join(DRV, "http", "*.html")) + glob.glob(os.path.join(DRV, "net", "*.html")) + glob.glob(os.path.join(DRV, "http", "*.js"))
+    for f in files:
+        for m in ROUTE_RE.finditer(open(f, encoding="utf-8").read()):
+            out.setdefault(m.group(1).rstrip("/"), set()).add(os.path.basename(f))
+    return out
+
+
+class Routes(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.s = Server()
+        cls.s.request("POST", "/preview/set", json.dumps({"scenario": "idle_ready", "logged_in": True}), {"Content-Type": "application/json"})
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.s.close()
+
+    def test_every_route_of_the_firmware_table_has_an_answer(self):
+        missing = []
+        for (method, path) in serve.TIERS:
+            if method == "GET" and (path in serve.PAGE_FILES or path in serve.ASSET_FILES):
+                continue
+            if (method, path) not in serve.mock_api.ROUTES:
+                missing.append((method, path))
+        self.assertEqual(missing, [])
+
+    def test_every_route_used_by_the_pages_is_answered(self):
+        used = used_routes()
+        self.assertGreater(len(used), 100)
+        bad = []
+        for path in sorted(used):
+            methods = [m for (m, p) in serve.TIERS if p == path]
+            if not methods:
+                bad.append((path, "not in the firmware route table", sorted(used[path])))
+                continue
+            for m in methods:
+                body = "{}" if m == "POST" else None
+                url = path
+                if (m, path) == ("GET", "/api/profile"):
+                    url = path + "?id=0"  # the firmware answers 400 "id missing" without it
+                if (m, path) == ("POST", "/api/unit_pref"):
+                    body = "unit=C"  # 400 for any other value, as in the firmware
+                self.s.request("POST", "/preview/set", json.dumps({"logged_in": True}), {"Content-Type": "application/json"})  # logout is one of the routes
+                st, h, data = self.s.request(m, url, body, {"Content-Type": "application/json"} if body else None)
+                if st != 200:
+                    bad.append((m, path, st, sorted(used[path])))
+                elif "json" in h.get("content-type", ""):
+                    try:
+                        json.loads(data)
+                    except ValueError:
+                        bad.append((m, path, "not JSON"))
+        self.assertEqual(bad, [])
+
+    def test_logged_out_gate_like_the_firmware(self):
+        s = self.s
+        s.request("POST", "/preview/set", json.dumps({"logged_in": False}), {"Content-Type": "application/json"})
+        try:
+            st, h, _ = s.request("GET", "/settings")
+            self.assertEqual((st, h.get("location")), (302, "/?next=/settings"))
+            st, _, _ = s.request("GET", "/api/zones")
+            self.assertEqual(st, 401)
+            st, _, _ = s.request("GET", "/api/status")
+            self.assertEqual(st, 200)
+            st, _, _ = s.request("GET", "/login")
+            self.assertEqual(st, 200)
+        finally:
+            s.request("POST", "/preview/set", json.dumps({"logged_in": True}), {"Content-Type": "application/json"})
+
+    def test_unknown_route_is_404(self):
+        st, _, body = self.s.request("GET", "/api/does_not_exist")
+        self.assertEqual(st, 404)
+        self.assertIn(b"no example answer", body)
+
+    def test_settings_saved_stay_until_restart_and_unit_follows(self):
+        s = self.s
+        st, _, b = s.request("POST", "/api/settings/display_power", "brightness_percent=55&keep_on_while_firing=false", {"Content-Type": "application/x-www-form-urlencoded"})
+        self.assertEqual(st, 200)
+        self.assertEqual(json.loads(s.request("GET", "/api/settings/display_power")[2])["brightness_percent"], 55)
+        s.request("POST", "/api/unit_pref", "unit=F", {"Content-Type": "application/x-www-form-urlencoded"})
+        self.assertEqual(json.loads(s.request("GET", "/api/status")[2])["temp_unit"], "F")
+        s.request("POST", "/api/unit_pref", "unit=C", {"Content-Type": "application/x-www-form-urlencoded"})
+
+    def test_run_buttons_switch_state(self):
+        s = self.s
+        s.request("POST", "/preview/set", json.dumps({"scenario": "idle_ready"}), {"Content-Type": "application/json"})
+        get = lambda: json.loads(s.request("GET", "/api/profile_exec")[2])["state"]
+        self.assertEqual(get(), "idle")
+        s.request("POST", "/api/profile_exec/start", "{}", {"Content-Type": "application/json"})
+        self.assertEqual(get(), "running")
+        s.request("POST", "/api/profile_exec/pause", "{}", {"Content-Type": "application/json"})
+        self.assertEqual(get(), "paused")
+        s.request("POST", "/api/profile_exec/resume", "{}", {"Content-Type": "application/json"})
+        self.assertEqual(get(), "running")
+        s.request("POST", "/api/profile_exec/stop", "{}", {"Content-Type": "application/json"})
+        self.assertEqual(get(), "done")
+
+    def test_scenarios_load_and_have_the_documented_keys(self):
+        names = [x["name"] for x in serve.list_scenarios()]
+        self.assertEqual(len(names), 19)
+        for n in names:
+            with open(os.path.join(PREVIEW, "scenarios", n + ".json"), encoding="utf-8") as fh:
+                d = json.load(fh)
+            for k in ("format", "name", "title", "setup_complete", "zones", "zone_names", "thermocouple_lost", "safety_link", "trip", "run", "temps", "cooling",
+                      "autotune", "update", "web"):
+                self.assertIn(k, d, n)
+            self.assertEqual(len(d["thermocouple_lost"]), d["zones"], n)
+            self.assertGreaterEqual(len(d["temps"]), d["zones"], n)
+            st, _, body = self.s.request("POST", "/preview/set", json.dumps({"scenario": n}), {"Content-Type": "application/json"})
+            self.assertEqual(st, 200, n)
+            for p in ("/api/status", "/api/profile_exec", "/api/readiness", "/api/autotune"):
+                self.assertEqual(self.s.request("GET", p)[0], 200, (n, p))
+
+
+if __name__ == "__main__":
+    unittest.main()

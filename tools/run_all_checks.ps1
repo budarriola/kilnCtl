@@ -494,6 +494,9 @@ if (Test-Path $uiResponsiveSweepNegativeTest) {
 # in earlier. Added explicitly, same pattern as the hal boundary negative
 # test above; run with plain `python` (no special venv needed, same as the
 # checker they import).
+# UI preview tests (2026-12-28): tools/check_ui_preview.ps1 is found by the glob above and runs
+# tools/ui_preview/tests/test_isolation.py, tools/ui_preview/tests/test_routes.py and
+# tools/ui_preview/lcd/test_lcd.py through tools/ui_preview/run_tests.ps1.
 $saftyfwTestDir = Join-Path $repoRoot "firmware\SaftyFW\test"
 $saftyfwOrphanTests = @("test_regsp_margin_against_declared.py", "test_regsp_stale_literal.py")
 foreach ($name in $saftyfwOrphanTests) {

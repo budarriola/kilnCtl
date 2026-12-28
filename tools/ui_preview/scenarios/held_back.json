@@ -1,0 +1,70 @@
+{
+ "format": 1,
+ "name": "held_back",
+ "title": "Held back by a slow zone",
+ "setup_complete": true,
+ "zones": 3,
+ "zone_names": [
+  "Top",
+  "Middle",
+  "Bottom"
+ ],
+ "thermocouple_lost": [
+  false,
+  false,
+  false
+ ],
+ "safety_link": "ok",
+ "trip": null,
+ "run": {
+  "state": "held_back",
+  "profile": "Cone 6 glaze",
+  "segment": 2,
+  "segments": 4,
+  "segment_kind": "ramp",
+  "setpoint_c": 720.7,
+  "final_c": 1222,
+  "elapsed_s": 15000,
+  "remaining_s": 17400,
+  "held_back_zone": 2,
+  "finished_short_reason": null,
+  "cost": 7.56,
+  "peak_c": null
+ },
+ "temps": [
+  {
+   "start_c": 711.7,
+   "rate_c_per_min": 1.0,
+   "min_c": 20,
+   "max_c": 1275,
+   "wobble_c": 0.8,
+   "duty": 0.35,
+   "current_a": 15.2
+  },
+  {
+   "start_c": 707.7,
+   "rate_c_per_min": 1.0,
+   "min_c": 20,
+   "max_c": 1275,
+   "wobble_c": 0.8,
+   "duty": 0.5,
+   "current_a": 15.2
+  },
+  {
+   "start_c": 646.7,
+   "rate_c_per_min": 2.2,
+   "min_c": 20,
+   "max_c": 1275,
+   "wobble_c": 0.8,
+   "duty": 1.0,
+   "current_a": 15.2
+  }
+ ],
+ "cooling": null,
+ "autotune": null,
+ "update": {
+  "available": false,
+  "version": "1.2.3"
+ },
+ "web": {}
+}
