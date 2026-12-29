@@ -143,14 +143,26 @@ if ($scanText -notmatch 'thermal_guard_input_t') {
     throw "check_thermal_guard_input_producers: no production file even references thermal_guard_input_t -- this check is looking at the wrong tree and would pass vacuously."
 }
 
+# Inputs whose only producer was the one-zone autotune, removed 2026-12-29. They read false on every board, which is the
+# intended value for the executor and the all-zones autotune. Self-expiring: an entry fails the check as soon as the field
+# leaves the struct (delete the entry) or gains a producer again (delete the entry). ROADMAP row GUARDIN-DEAD removes them.
+$retired = @("no_setpoint", "relay_written_off", "progress_rise_check_relaxed")
+
 $missing = @()
+$staleRetired = @($retired | Where-Object { $fields -notcontains $_ })
 foreach ($field in $fields) {
     $escaped = [regex]::Escape($field)
     $assigned = ($scanText -match "\.\s*$escaped\s*=") -or
                 ($scanText -match "->\s*$escaped\s*=")
-    if (-not $assigned) {
+    if ($retired -contains $field) {
+        if ($assigned) { $staleRetired += $field }
+    } elseif (-not $assigned) {
         $missing += $field
     }
+}
+
+if ($staleRetired.Count -gt 0) {
+    throw "check_thermal_guard_input_producers: retired field(s) $($staleRetired -join ', ') left the struct or have a producer again -- remove them from `$retired."
 }
 
 if ($missing.Count -gt 0) {
