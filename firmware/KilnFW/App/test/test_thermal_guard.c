@@ -2363,18 +2363,35 @@ static void test_g4_follow_momentary_drop(void)
                 bool f2 = false, e2 = false;
                 thermal_guard_trip_t r2 = THERMAL_GUARD_TRIP_NONE;
                 const int t2 = g4f_drop_go(40.0f, from, dur[k], kind, &f2, &e2, &r2);
+                const bool brief = dur[k] < 3; /* guard 6 debounces 3 invalid reads (SENSOR_FAULT_DEBOUNCE_TICKS, dt 1 s here) */
                 if (kind == 0) {
-                    /* the guard skips the invalid ticks: dev's own sensor-invalid trip (unchanged, the executor rides through or faults as today), or the same drift trip as the baseline, later by the drop */
-                    snprintf(msg, sizeof msg, "g4follow drop %d s %s %s: only dev's sensor-invalid trip, or the baseline's drift trip no earlier and with the baseline's eligibility (follow_ok, not a finished-short end)", dur[k], pos ? "at the trip tick" : "at the clock start", what);
-                    TEST_CHECK(t > 0 && (reason == THERMAL_GUARD_TRIP_SENSOR_INVALID || (reason == THERMAL_GUARD_TRIP_DRIFT && t >= base && follow && !endok)), msg);
-                    snprintf(msg, sizeof msg, "g4follow drop %d s %s %s on a zone that climbs 40 C per period: no trip from the drop at all, so no hand-off", dur[k], pos ? "at the trip tick" : "at the clock start", what);
-                    TEST_CHECK(t2 < 0 || r2 == THERMAL_GUARD_TRIP_SENSOR_INVALID, msg);
+                    /* sensor_ok false, the only form the executor produces (sensor_ok = valid from thermo_combine, profile_executor.c:1887). Exact guard answers, measured 2026-12-29:
+                     * a 1 s drop changes nothing but delays the baseline's drift trip by the skipped tick (base + 1, hand-off kept) and a climbing zone does not trip; a drop of 3 s or more is guard 6
+                     * SENSOR_INVALID on its 3rd invalid read (tick from + 2), no hand-off. The guard alone does NOT keep a 3 s drop from tripping: the executor bridges it. escalate_guard_trip
+                     * (profile_executor_relay_io.c:1763-1776) turns SENSOR_INVALID into a ride-through: ridethru_try_enter (profile_executor_ridethru.c:164) when another heating zone's thermocouple works,
+                     * for any length; else ridethru_solo_enter (profile_executor_ridethru.c:129-154) holds the zone's own mean duty for RT_SOLO_HOLD_S = 100 s (RT_SOLO_HOLD_J7_S = 30 s on the safety board's own
+                     * thermocouple; profile_executor_internal.h:2358-2360), then the next guard 6 trip faults. 1, 3, 10 and 20 s are inside both holds. */
+                    snprintf(msg, sizeof msg, "g4follow drop %d s %s %s: %s", dur[k], pos ? "at the trip tick" : "at the clock start", what,
+                             brief ? "drift trip one tick late (base + 1), hand-off kept, no end" : "guard 6 SENSOR_INVALID on the 3rd invalid read, no hand-off");
+                    if (brief) {
+                        TEST_CHECK(t == base + 1 && reason == THERMAL_GUARD_TRIP_DRIFT && follow && !endok, msg);
+                    } else {
+                        TEST_CHECK(t == from + 2 && reason == THERMAL_GUARD_TRIP_SENSOR_INVALID && !follow && !endok, msg);
+                    }
+                    snprintf(msg, sizeof msg, "g4follow drop %d s %s %s on a zone that climbs 40 C per period: %s", dur[k], pos ? "at the trip tick" : "at the clock start", what,
+                             brief ? "no trip at all" : "guard 6 SENSOR_INVALID on the 3rd invalid read (the executor rides through), never a drift hand-off");
+                    if (brief) {
+                        TEST_CHECK(t2 < 0, msg);
+                    } else {
+                        TEST_CHECK(t2 == from + 2 && r2 == THERMAL_GUARD_TRIP_SENSOR_INVALID && !f2 && !e2, msg);
+                    }
                 } else {
-                    /* a NaN reading with sensor_ok true: dev refuses the climb relief on that tick (g4below), so dev has a drift trip; it can neither hand off nor finish short */
-                    snprintf(msg, sizeof msg, "g4follow drop %d s %s %s: if a drift trip comes (dev has it too) follow_ok and end_ok are both false: no hand-off and no finished-short end", dur[k], pos ? "at the trip tick" : "at the clock start", what);
-                    TEST_CHECK(t > 0 && !(reason == THERMAL_GUARD_TRIP_DRIFT && (follow || endok)), msg);
-                    snprintf(msg, sizeof msg, "g4follow drop %d s %s %s on a zone that climbs 40 C per period: no hand-off and no finished-short end", dur[k], pos ? "at the trip tick" : "at the clock start", what);
-                    TEST_CHECK(t2 < 0 || !(r2 == THERMAL_GUARD_TRIP_DRIFT && (f2 || e2)), msg);
+                    /* FINDING (TESTAUDIT-7 fix): a NaN reading with sensor_ok true is not producible by the executor, but the guard answers it with a drift trip at tick 600 even for a zone that climbs
+                     * 40 C per period (the climb relief is refused on that tick, g4below). Safe direction (a trip, never a hand-off or a finished-short end). Pinned exactly so a change shows. */
+                    snprintf(msg, sizeof msg, "g4follow drop %d s %s %s: drift trip at the baseline tick, no hand-off, no finished-short end", dur[k], pos ? "at the trip tick" : "at the clock start", what);
+                    TEST_CHECK(t == base && reason == THERMAL_GUARD_TRIP_DRIFT && !follow && !endok, msg);
+                    snprintf(msg, sizeof msg, "g4follow drop %d s %s %s on a zone that climbs 40 C per period: the same drift trip, no hand-off, no finished-short end", dur[k], pos ? "at the trip tick" : "at the clock start", what);
+                    TEST_CHECK(t2 == base && r2 == THERMAL_GUARD_TRIP_DRIFT && !f2 && !e2, msg);
                 }
             }
         }
@@ -3711,7 +3728,7 @@ void run_test_thermal_guard(void)
             tripped = thermal_guard_tick(&s, &cfg, &in);
         }
         TEST_CHECK(tripped, "guard 1 trips when commanded heat produces far less than sanity_rate_c_per_min");
-        TEST_CHECK(!tripped || s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED, "reason is HEATING_FAILED");
+        TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED, "reason is HEATING_FAILED");
     }
 
     /* AUDIT_CONTROL_EXECUTOR MED-1: a pause lets the kiln cool while the guard is not ticked; after
@@ -3812,7 +3829,7 @@ void run_test_thermal_guard(void)
         }
         TEST_CHECK(tripped, "a dead element (no relaxation, no rise at all) must still trip guard 1 -- this "
                             "is the hazard the guard exists to catch and must never be maskable");
-        TEST_CHECK(!tripped || s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED, "reason is HEATING_FAILED");
+        TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED, "reason is HEATING_FAILED");
     }
 
     /* THE RELAXATION ITSELF: the identical dead/flat trace, but with
@@ -3861,7 +3878,7 @@ void run_test_thermal_guard(void)
         }
         TEST_CHECK(tripped, "guard 2 must trip regardless of progress_rise_check_relaxed -- the relaxation "
                             "is scoped to guard 1's rise check only");
-        TEST_CHECK(!tripped || s.reason == THERMAL_GUARD_TRIP_WRONG_DIRECTION, "reason is WRONG_DIRECTION");
+        TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_WRONG_DIRECTION, "reason is WRONG_DIRECTION");
     }
 
     /* BOUNDARY: delta == expected EXACTLY must NOT trip -- guard 1's
@@ -3937,7 +3954,7 @@ void run_test_thermal_guard(void)
             tripped = thermal_guard_tick(&s, &cfg, &in);
         }
         TEST_CHECK(tripped, "guard 2 trips when heating commanded but temperature falls at setpoint");
-        TEST_CHECK(!tripped || s.reason == THERMAL_GUARD_TRIP_WRONG_DIRECTION, "reason is WRONG_DIRECTION");
+        TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_WRONG_DIRECTION, "reason is WRONG_DIRECTION");
     }
 
     /* ---- Guard 2 owner rule 2026-12-14: (a) overshoot exemption, (b) two-window confirmation ---- */
@@ -4194,7 +4211,7 @@ void run_test_thermal_guard(void)
             tripped = thermal_guard_tick(&s, &cfg, &in);
         }
         TEST_CHECK(tripped, "guard 3 trips on sustained rise with commanded_duty==0");
-        TEST_CHECK(!tripped || s.reason == THERMAL_GUARD_TRIP_RUNAWAY, "reason is RUNAWAY");
+        TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_RUNAWAY, "reason is RUNAWAY");
     }
 
     /* SR-10: positive duty rendered as relay OFF for the window arms guard 3;
@@ -4217,7 +4234,7 @@ void run_test_thermal_guard(void)
                 TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_RUNAWAY,
                            "SR-10 guard 3 trips on rise with positive duty but relay held off");
             } else {
-                TEST_CHECK(!tripped || s.reason != THERMAL_GUARD_TRIP_RUNAWAY,
+                TEST_CHECK(!tripped,
                            "SR-10 guard 3 stays disarmed at positive duty when relay is not held off");
             }
         }
@@ -4992,7 +5009,7 @@ void run_test_thermal_guard(void)
             tripped = thermal_guard_tick(&s, &cfg, &in);
         }
         TEST_CHECK(tripped, "guard 4 trips on a sustained excursion after having settled");
-        TEST_CHECK(!tripped || s.reason == THERMAL_GUARD_TRIP_DRIFT, "reason is DRIFT");
+        TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_DRIFT, "reason is DRIFT");
     }
 
     /* Guard 4: before having settled, a SHORT excursion (well under one
@@ -5044,8 +5061,8 @@ void run_test_thermal_guard(void)
             if (tripped) trip_tick = i;
         }
         TEST_CHECK(tripped, "guard 4 eventually trips a zone that starts hot and never settles, once armed by run duration");
-        TEST_CHECK(!tripped || s.reason == THERMAL_GUARD_TRIP_DRIFT, "reason is DRIFT");
-        TEST_CHECK(!tripped || (trip_tick >= 118 && trip_tick <= 121),
+        TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_DRIFT, "reason is DRIFT");
+        TEST_CHECK(tripped && trip_tick >= 118 && trip_tick <= 121,
                    "trips right around 2*DRIFT_PERIOD_S (1200s = tick 120), not early and not late");
     }
 
@@ -5096,7 +5113,7 @@ void run_test_thermal_guard(void)
             tripped = thermal_guard_tick(&s, &cfg, &in);
         }
         TEST_CHECK(tripped, "guard 7 trips when the reading never changes while duty > 0");
-        TEST_CHECK(!tripped || s.reason == THERMAL_GUARD_TRIP_FROZEN, "reason is FROZEN");
+        TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_FROZEN, "reason is FROZEN");
     }
 
     /* Guard 7: a reading that keeps changing never trips, even with duty>0
@@ -5150,7 +5167,7 @@ void run_test_thermal_guard(void)
             tripped = thermal_guard_tick(&s, &cfg, &in);
         }
         TEST_CHECK(tripped, "frozen_window_s override=20 trips guard 7 well before the 600s default would");
-        TEST_CHECK(!tripped || s.reason == THERMAL_GUARD_TRIP_FROZEN, "reason is FROZEN");
+        TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_FROZEN, "reason is FROZEN");
     }
 
     /* runaway_margin_c override: a zone that tightens the margin to 5C trips
@@ -5175,7 +5192,7 @@ void run_test_thermal_guard(void)
             tripped = thermal_guard_tick(&s, &cfg, &in);
         }
         TEST_CHECK(tripped, "runaway_margin_c override=5 trips guard 3 on a rise the 20C default would still tolerate");
-        TEST_CHECK(!tripped || s.reason == THERMAL_GUARD_TRIP_RUNAWAY, "reason is RUNAWAY");
+        TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_RUNAWAY, "reason is RUNAWAY");
     }
 
     /* Defect (1) fix: wrong_dir_window_s must control guard 1
@@ -5276,7 +5293,7 @@ void run_test_thermal_guard(void)
             tripped = thermal_guard_tick(&s, &cfg, &in);
         }
         TEST_CHECK(tripped, "guard 7 still trips a stuck sensor despite +/-0.02C read-to-read dither");
-        TEST_CHECK(!tripped || s.reason == THERMAL_GUARD_TRIP_FROZEN, "reason is FROZEN");
+        TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_FROZEN, "reason is FROZEN");
     }
 
     /* Negative case for the epsilon band: a move clearly above the band
@@ -5325,7 +5342,7 @@ void run_test_thermal_guard(void)
             tripped = thermal_guard_tick(&s, &cfg, &in);
         }
         TEST_CHECK(tripped, "progress_duty_min override=0.1 arms guard 1 at a duty the 0.5 default ignores");
-        TEST_CHECK(!tripped || s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED, "reason is HEATING_FAILED");
+        TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED, "reason is HEATING_FAILED");
     }
     {
         thermal_guard_state_t s;
@@ -5360,7 +5377,7 @@ void run_test_thermal_guard(void)
             tripped = thermal_guard_tick(&s, &cfg, &in);
         }
         TEST_CHECK(tripped, "progress_window_s override=30 trips guard 1 long before the 300s default");
-        TEST_CHECK(!tripped || s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED, "reason is HEATING_FAILED");
+        TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED, "reason is HEATING_FAILED");
     }
     {
         thermal_guard_state_t s;
@@ -5395,7 +5412,7 @@ void run_test_thermal_guard(void)
             tripped = thermal_guard_tick(&s, &cfg, &in);
         }
         TEST_CHECK(tripped, "drift_hysteresis_c override=5 trips guard 4 on a 10C excursion");
-        TEST_CHECK(!tripped || s.reason == THERMAL_GUARD_TRIP_DRIFT, "reason is DRIFT");
+        TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_DRIFT, "reason is DRIFT");
     }
     {
         thermal_guard_state_t s;
@@ -5437,7 +5454,7 @@ void run_test_thermal_guard(void)
             tripped = thermal_guard_tick(&s, &cfg, &in);
         }
         TEST_CHECK(tripped == want_trip, "WP-WZ H1: released zone below-side drift band (40 C ok, 50 C trips, hot side 25 C, unreleased control trips)");
-        TEST_CHECK(!tripped || s.reason == THERMAL_GUARD_TRIP_DRIFT, "WP-WZ H1: the trip is guard 4 DRIFT");
+        TEST_CHECK(want_trip ? (tripped && s.reason == THERMAL_GUARD_TRIP_DRIFT) : !tripped, "WP-WZ H1: the trip is guard 4 DRIFT, and no trip where none is wanted");
     }
 
     /* frozen_eps_c: how much movement still counts as stuck. A sensor
@@ -5456,7 +5473,7 @@ void run_test_thermal_guard(void)
             tripped = thermal_guard_tick(&s, &cfg, &in);
         }
         TEST_CHECK(tripped, "frozen_eps_c override=1.0 calls a 0.5C dither frozen");
-        TEST_CHECK(!tripped || s.reason == THERMAL_GUARD_TRIP_FROZEN, "reason is FROZEN");
+        TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_FROZEN, "reason is FROZEN");
     }
     {
         thermal_guard_state_t s;
@@ -5508,7 +5525,7 @@ void run_test_thermal_guard(void)
             }
             TEST_CHECK(tripped == cases[c].expect_trip, cases[c].what);
             if (cases[c].expect_trip) {
-                TEST_CHECK(!tripped || s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED,
+                TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED,
                            "and the reason is HEATING_FAILED, not some other guard");
             }
         }
@@ -5533,7 +5550,7 @@ void run_test_thermal_guard(void)
             tripped = thermal_guard_tick(&s, &cfg, &in);
         }
         TEST_CHECK(tripped, "a dead element still trips guard 1 at the jig's 0.2 C/min");
-        TEST_CHECK(!tripped || s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED, "reason is HEATING_FAILED");
+        TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED, "reason is HEATING_FAILED");
     }
 
     /* The slow rate must NOT slow the runaway side of the same module.
@@ -5561,7 +5578,7 @@ void run_test_thermal_guard(void)
             tripped = thermal_guard_tick(&s, &cfg, &in);
         }
         TEST_CHECK(tripped, "guard 3 still trips with sanity_rate_c_per_min at 0.2");
-        TEST_CHECK(!tripped || s.reason == THERMAL_GUARD_TRIP_RUNAWAY, "reason is RUNAWAY");
+        TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_RUNAWAY, "reason is RUNAWAY");
         /* Reaction speed, not just eventual detection: the margin path fires at the configured off_settle_s (30 s) plus
          * a tick, while the rate path (300 s floor) is still settling -- the slow dead-element floor and the long
          * rate settle must not delay overheat detection. */
@@ -5626,7 +5643,7 @@ void run_test_thermal_guard(void)
         }
         TEST_CHECK(tripped, "a dead element on a RAMP still trips guard 1 -- the band did not "
                             "disable the guard, it scoped it");
-        TEST_CHECK(!tripped || s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED, "reason is HEATING_FAILED");
+        TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED, "reason is HEATING_FAILED");
     }
 
     /* The band's edge, from the outside. Error just OUTSIDE the default 3 C
@@ -5675,7 +5692,7 @@ void run_test_thermal_guard(void)
         }
         TEST_CHECK(tripped, "an element dying DURING a dwell still trips -- inside the band the zone "
                             "must not fall, even though it need not rise");
-        TEST_CHECK(!tripped || s.reason == THERMAL_GUARD_TRIP_WRONG_DIRECTION, "reason is WRONG_DIRECTION");
+        TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_WRONG_DIRECTION, "reason is WRONG_DIRECTION");
     }
 
     /* progress_band_c is configurable on the same 0-means-default rule as
@@ -6115,7 +6132,7 @@ void run_test_thermal_guard(void)
             }
             TEST_CHECK(tripped, "a genuinely dead element (no real rise, only 1-LSB dither) still trips guard 1 "
                                  "with the derived floor in place");
-            TEST_CHECK(!tripped || s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED, "reason is HEATING_FAILED");
+            TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED, "reason is HEATING_FAILED");
             /* Detection latency cost: this must land close to the derived
              * floor window (~316.6s => tick index ~30 at dt_s=10), not the
              * operator's original 60s (tick index ~5) -- quantifying
@@ -6158,7 +6175,7 @@ void run_test_thermal_guard(void)
             }
         }
         TEST_CHECK(tripped, "H5: TC out of the chamber (flat ambient) at full duty trips guard 1");
-        TEST_CHECK(!tripped || s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED,
+        TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED,
                    "H5: and it is HEATING_FAILED, not another guard");
         TEST_CHECK(trip_tick >= 0 && (float)(trip_tick + 1) * in.dt_s <= 330.0f,
                    "H5: within the default 300 s progress window plus one tick of slack");
@@ -6212,7 +6229,7 @@ void run_test_thermal_guard(void)
             bool tripped = thermal_guard_tick(&s, &cfg, &in);
             TEST_CHECK(tripped == trips[k], "G1 relief: duty>=0.6 AND climb>=0.2 C/min suppresses the trip; "
                                             "min duty 0.59, climb 0.19, dead element, 0.1 C/min all trip");
-            TEST_CHECK(!tripped || s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED, "G1 relief: trip is HEATING_FAILED");
+            TEST_CHECK(trips[k] ? (tripped && s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED) : !tripped, "G1 relief: trip is HEATING_FAILED, and no trip where the relief applies");
         }
     }
 

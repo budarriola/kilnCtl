@@ -197,7 +197,7 @@ static void test_shape_peers(void)
     TEST_CHECK(!plateau_shape_ok_peers(&h, 1140.0f, pc), "still climbing fast: refused");
     /* the two limits at their edges (0.01 C inside and outside) */
     h = hist_climbs(0.0f, 0.0f, -1.2f, -1.2f);
-    pc[0] = pc[1] = 0.0f; pc[2] = pc[3] = -0.95f; /* 0.25 worse is the limit: 0.24 worse */
+    pc[0] = pc[1] = 0.0f; /* 0.25 worse is the limit: the zone falls 1.2: peers at -0.96 leave it 0.24 worse (inside), at -0.94 it is 0.26 worse (outside) */
     pc[2] = pc[3] = -0.96f;
     TEST_CHECK(plateau_shape_ok_peers(&h, 1140.0f, pc), "0.24 C per 10 min worse than the peers: accepted");
     pc[2] = pc[3] = -0.94f;

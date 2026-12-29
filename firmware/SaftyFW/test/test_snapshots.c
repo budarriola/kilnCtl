@@ -1176,7 +1176,7 @@ static void test_j7ride_wiring(void)
         TEST_CHECK(a1 != NULL && a2 != NULL && a3 != NULL && a2 < a3, "LOW-1: the announce handler bumps the proof generation");
         const char *p1 = strstr(l, "snap.proof_gen = s_proof_gen;");
         const char *p2 = p1 ? strstr(p1, "link_task_publish_context(&snap);") : NULL;
-        const char *bump = strstr(l, "s_proof_gen++; /* j7ride: a new ESP session");
+        const char *bump = strstr(l, "s_proof_gen++;"); /* first bump is the new-session one (comment text is stripped) */
         TEST_CHECK(p1 != NULL && p2 != NULL && p2 - p1 < 300 && bump != NULL && bump < p1,
                    "LOW-1: the generation is stamped into the frame right before it is published, after the new-session bump");
         free(l);

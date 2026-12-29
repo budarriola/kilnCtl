@@ -508,36 +508,10 @@ static void test_wrong_linkage(void)
 // state-8 slot-linkage rejection) never touches the watchdog; and the
 // application re-arms it once, before the scheduler, with a shorter timeout.
 
-static void wdsrc_strip_comments(char *s)
-{
-    char *out = s;
-    while (*s) {
-        if (s[0] == '/' && s[1] == '/') {
-            while (*s && *s != '\n') {
-                s++;
-            }
-        } else if (s[0] == '/' && s[1] == '*') {
-            s += 2;
-            while (*s && !(s[0] == '*' && s[1] == '/')) {
-                s++;
-            }
-            if (*s) {
-                s += 2;
-            }
-        } else {
-            *out++ = *s++;
-        }
-    }
-    *out = '\0';
-}
-
 static char *wdsrc_load(const char *anchor_rel, const char *alt1, const char *alt2)
 {
     const char *cands[3] = {anchor_rel, alt1, alt2};
     char *t = test_read_source_anchored(__FILE__, anchor_rel, cands, 3);
-    if (t) {
-        wdsrc_strip_comments(t);
-    }
     return t;
 }
 

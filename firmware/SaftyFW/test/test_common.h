@@ -71,7 +71,53 @@ static inline char *test_read_whole_file(const char *path)
     return buf;
 }
 
-/* Locates a source file for a text-scanning host test regardless of the
+/* Blanks // and block comments in place (newlines kept, so line numbers hold). String and char
+ * literals are skipped, not parsed beyond the quotes. TESTAUDIT-7: a text-scan test must not
+ * match a commented-out safety line. */
+static inline void test_strip_c_comments(char *t)
+{
+    if (!t) {
+        return;
+    }
+    for (char *p = t; *p; p++) {
+        if (*p == '"' || *p == '\'') {
+            const char q = *p++;
+            while (*p && *p != q && *p != '\n') {
+                if (*p == '\\' && p[1]) {
+                    p++;
+                }
+                p++;
+            }
+            if (!*p) {
+                break;
+            }
+        } else if (p[0] == '/' && p[1] == '/') {
+            while (*p && *p != '\n') {
+                *p++ = ' ';
+            }
+            if (!*p) {
+                break;
+            }
+        } else if (p[0] == '/' && p[1] == '*') {
+            *p++ = ' ';
+            *p++ = ' ';
+            while (*p && !(p[0] == '*' && p[1] == '/')) {
+                if (*p != '\n' && *p != '\r') {
+                    *p = ' ';
+                }
+                p++;
+            }
+            if (!*p) {
+                break;
+            }
+            *p++ = ' ';
+            *p = ' ';
+        }
+    }
+}
+
+/* RAW reader (comments kept): only for a test that wants comment text, with a stated reason.
+ * Locates a source file for a text-scanning host test regardless of the
  * working directory the test binary is launched from: first tries the
  * path anchored to this test file's own on-disk location (correct for ANY
  * CWD), then falls back to trying each of `candidates` as given (kept as a
@@ -82,7 +128,7 @@ static inline char *test_read_whole_file(const char *path)
  * "../src/tasks/safety_core.c"). Returns a malloc'd string the caller must
  * free(), or NULL if every candidate failed -- callers must treat NULL as
  * a hard TEST_CHECK(false, ...) failure, never a silent skip. */
-static inline char *test_read_source_anchored(const char *this_file, const char *anchor_rel,
+static inline char *test_read_source_raw_anchored(const char *this_file, const char *anchor_rel,
                                                const char *const *candidates, size_t count)
 {
     char *anchored_path = test_resolve_from_here(this_file, anchor_rel);
@@ -101,6 +147,16 @@ static inline char *test_read_source_anchored(const char *this_file, const char 
     }
     return NULL;
 }
+
+/* Same lookup as the raw reader, comments blanked: use this for every scan of code. */
+static inline char *test_read_source_anchored(const char *this_file, const char *anchor_rel,
+                                               const char *const *candidates, size_t count)
+{
+    char *text = test_read_source_raw_anchored(this_file, anchor_rel, candidates, count);
+    test_strip_c_comments(text);
+    return text;
+}
+
 
 /* Defined once in test_main.c -- each test_*.c includes this header, and a
  * `static` counter here would give every translation unit its own private

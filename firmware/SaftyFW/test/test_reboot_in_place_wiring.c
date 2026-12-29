@@ -58,45 +58,6 @@ static const char *LINK_TASK_CANDIDATES[] = {
     "firmware/SaftyFW/src/tasks/link_task.c",
 };
 
-// Rewrites C comments to spaces, in place. Every scan below runs on stripped
-// text, because these functions are heavily commented and their comments
-// legitimately NAME the very things the code must not DO ("no
-// config_store call", "compare update_task_request_rollback(), which
-// deliberately does"). Scanning raw text would either fail on the comments or
-// force the comments to be written around the test, which is exactly
-// backwards: the comments are the documentation and the test must read the
-// code. Preserves length and line structure so nothing else has to change.
-static void strip_comments(char *text)
-{
-    bool in_block = false;
-    bool in_line = false;
-    for (char *p = text; *p; ++p) {
-        if (in_line) {
-            if (*p == '\n') {
-                in_line = false;
-            } else {
-                *p = ' ';
-            }
-        } else if (in_block) {
-            if (p[0] == '*' && p[1] == '/') {
-                *p++ = ' ';
-                *p = ' ';
-                in_block = false;
-            } else if (*p != '\n') {
-                *p = ' ';
-            }
-        } else if (p[0] == '/' && p[1] == '/') {
-            *p++ = ' ';
-            *p = ' ';
-            in_line = true;
-        } else if (p[0] == '/' && p[1] == '*') {
-            *p++ = ' ';
-            *p = ' ';
-            in_block = true;
-        }
-    }
-}
-
 // Returns a malloc'd copy of the body of the function whose definition line
 // contains `signature`, from its opening brace to the matching closing brace
 // at brace-depth 0. NULL if the signature is absent or the braces never
@@ -155,7 +116,6 @@ static void test_reboot_now_touches_no_configuration(void)
                           "layout moved");
         return;
     }
-    strip_comments(text);
 
     char *body = extract_function_body(text, "void update_task_reboot_now(void)");
     if (!body) {
@@ -219,7 +179,6 @@ static void test_reboot_allowed_is_the_armed_gate_only(void)
         TEST_CHECK(false, "could not locate src/tasks/update_task.c");
         return;
     }
-    strip_comments(text);
 
     char *body = extract_function_body(
         text, "bool update_task_reboot_allowed(const char **out_reason, uint8_t *out_reason_code)");
@@ -265,7 +224,6 @@ static void test_link_task_replies_before_it_reboots(void)
                           "layout moved");
         return;
     }
-    strip_comments(text);
 
     char *body = extract_function_body(text, "static void link_task_handle_reboot(const kilnlink_frame_t *frame)");
     if (!body) {
@@ -325,7 +283,6 @@ static void test_reboot_is_not_a_rollback(void)
         TEST_CHECK(false, "could not locate src/tasks/link_task.c");
         return;
     }
-    strip_comments(text);
 
     char *body = extract_function_body(text, "static void link_task_handle_reboot(const kilnlink_frame_t *frame)");
     if (!body) {
@@ -367,7 +324,6 @@ static char *estop_wiring_body(const char *text, const char *sig)
 {
     char *body = extract_function_body(text, sig);
     if (body) {
-        strip_comments(body);
     }
     return body;
 }
@@ -386,7 +342,6 @@ static void test_pending_restore_holds_scratch(void)
     if (!text) {
         return;
     }
-    strip_comments(text);
     char *set = estop_wiring_body(text, "void safety_core_restore_estop_latch(");
     char *con = estop_wiring_body(text, "safety_core_restore_consume_if_latched(");
     TEST_CHECK(set && strstr(set, "boot_reason_hold_estop(true)") != NULL,
@@ -406,7 +361,6 @@ static void test_estop_update_gates_pass_live_level(void)
     if (!text) {
         return;
     }
-    strip_comments(text);
     char *pre = estop_wiring_body(text, "static void update_task_gather_preconditions(");
     char *rb = estop_wiring_body(text, "bool update_task_request_rollback(");
     char *ra = estop_wiring_body(text, "bool update_task_reboot_allowed(");
@@ -451,7 +405,6 @@ static void test_estop_update_gates_pass_live_level(void)
     char *m = read_file_any(MAIN_CANDIDATES, 3);
     TEST_CHECK(m != NULL, "main.c readable");
     if (m) {
-        strip_comments(m);
         const char *chk = strstr(m, "boot_reason_estop_latched_at_reboot(");
         const char *rest = strstr(m, "safety_core_restore_estop_latch()");
         const char *clr = strstr(m, "boot_reason_clear_trip()");
