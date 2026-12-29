@@ -59,6 +59,7 @@
 // through -- the constraint holds by construction, not by an added runtime
 // check.
 #include "profile_executor_internal.h"
+#include "zone_guard_floor.h" /* ONESETUP */
 #include "profile_trims.h" /* profile_peak_segment_index() */
 
 #include <math.h>
@@ -105,9 +106,9 @@ void ramp_assist_zone_lag_tick_ex(zone_runtime_t *z, bool lagging_now, float dt_
 
 float ramp_assist_drift_band_base_c(float configured_drift_c, float lock_band_c, bool extend)
 {
-    float base = (configured_drift_c > 0.0f) ? configured_drift_c : 25.0f;
-    float lock = (lock_band_c > 0.0f) ? lock_band_c : 25.0f;
-    float ext = lock + 5.0f;
+    float base = (configured_drift_c > 0.0f) ? configured_drift_c : THERMAL_GUARD_DRIFT_HYSTERESIS_C;
+    float lock = (lock_band_c > 0.0f) ? lock_band_c : PROFILE_EXECUTOR_RAMP_LOCK_BAND_C;
+    float ext = lock + THERMAL_GUARD_DRIFT_LOCK_EXTEND_C;
     return (extend && ext > base) ? ext : base;
 }
 
@@ -117,7 +118,7 @@ float ramp_assist_drift_band_base_c(float configured_drift_c, float lock_band_c,
 float ramp_assist_stretch_gap_cap_c(float actual_c, float configured_drift_c, float lock_band_c, float offset_c)
 {
     float off = (offset_c > 0.0f) ? offset_c : 0.0f;
-    float excess = (off > 30.0f) ? (off - 30.0f) : 0.0f;
+    float excess = (off > THERMAL_GUARD_DRIFT_OFFSET_CAP_C) ? (off - THERMAL_GUARD_DRIFT_OFFSET_CAP_C) : 0.0f;
     return actual_c + ramp_assist_drift_band_base_c(configured_drift_c, lock_band_c, true) - 2.0f - excess;
 }
 
@@ -1359,9 +1360,7 @@ float profile_executor_guard_drift_below_band_c(float lock_band_c, float actual_
 HOT_NOINLINE float exec_guard_climb_floor_s(const s_exec_state_t *ex, uint8_t zi)
 {
     const zone_runtime_t *z = &ex->zones[zi];
-    float tube_tau_s = 0.0f;
-    (void)zones_config_get_tc_sheath_tau(zi, &tube_tau_s);
-    return thermal_guard_climb_window_floor_s(z->ff_tau_s, z->ff_dead_time_s, z->ff_enabled, tube_tau_s > 0.0f, z->guard_cfg.progress_window_s);
+    return zone_guard_climb_floor_s(zi, z->ff_tau_s, z->ff_dead_time_s, z->ff_enabled, z->guard_cfg.progress_window_s); /* ONESETUP: shared with the autotune relay phase */
 }
 
 void exec_guard_wire(const s_exec_state_t *ex, uint8_t zi, bool ramp_assist_on, bool arrival_waiting, bool stretched,

@@ -18,6 +18,7 @@
 
 #include "autotune_engine.h"
 #include "unit_pref.h"
+#include "zone_output_setup.h" /* ONESETUP */
 #include "danger_mode.h"
 #include "backup_restore_state.h" /* backup_import_restore_in_flight() -- 2026-09-28
                                     * A4 review follow-up A */
@@ -1529,13 +1530,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
          * firing did before this existed -- see zone_load_model(). */
         (void)zone_load_model(zi);
 
-        float window_ms = 0.0f, min_on_ms = 0.0f, min_off_ms = 0.0f;
-        zones_config_get_heater_cfg(zi, &window_ms, &min_on_ms, &min_off_ms);
-        z->heater_cfg = (heater_output_cfg_t){
-            .window_ms = (window_ms > 0.0f) ? (uint32_t)window_ms : HEATER_WINDOW_MS,
-            .min_on_ms = (min_on_ms > 0.0f) ? (uint32_t)min_on_ms : HEATER_MIN_ON_MS,
-            .min_off_ms = (min_off_ms > 0.0f) ? (uint32_t)min_off_ms : HEATER_MIN_OFF_MS,
-        };
+        z->heater_cfg = zone_heater_cfg_for_zone(zi); /* ONESETUP: the one derivation, shared with the autotune relay phase */
         heater_output_reset(&z->heater_state);
         if ((z->control_mode == ZONE_CONTROL_MODE_PID || z->control_mode == ZONE_CONTROL_MODE_PID_FUZZY) &&
             n_active_zones > 1) {
@@ -1544,67 +1539,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
         }
         active_rank++;
 
-        float max_temp_c = 0.0f, min_temp_c = -20.0f, sanity_rate = 0.0f;
-        float cross_zone_delta_c = 0.0f;
-        zones_config_get_temp_limits(zi, &max_temp_c, &min_temp_c);
-        zones_config_get_sanity_rate(zi, &sanity_rate);
-        zones_config_get_cross_zone_delta(zi, &cross_zone_delta_c);
-        /* TODO.md 6A.3's remaining named thresholds: raw pass-through, 0 and
-         * all, straight from zones_config_get_guard_thresholds() -- unlike
-         * sanity_rate_c_per_min above (whose 0->default substitution happens
-         * HERE, at the caller), these substitute inside thermal_guard.c
-         * itself (effective_f()/effective_ticks()), so there is exactly one
-         * place that owns each fallback constant rather than two copies that
-         * can drift apart. */
-        float wd_window_s = 0.0f, wd_rate = 0.0f, off_settle_s = 0.0f, runaway_rate = 0.0f;
-        float runaway_margin = 0.0f, drift_period_s = 0.0f, debounce_ticks = 0.0f, frozen_window_s = 0.0f;
-        zones_config_get_guard_thresholds(zi, &wd_window_s, &wd_rate, &off_settle_s, &runaway_rate,
-                                          &runaway_margin, &drift_period_s, &debounce_ticks, &frozen_window_s);
-        /* The five v8 overrides, same raw pass-through: thermal_guard.c owns
-         * every 0->default substitution. */
-        float progress_duty_min = 0.0f, progress_window_s = 0.0f, drift_hysteresis_c = 0.0f;
-        float frozen_eps_c = 0.0f, cross_zone_period_s = 0.0f;
-        zones_config_get_guard_extra(zi, &progress_duty_min, &progress_window_s, &drift_hysteresis_c,
-                                     &frozen_eps_c, &cross_zone_period_s);
-        /* Guard 1's arrival band (ZONES_CFG_VERSION 21->22, docs/audits/
-         * consumer_without_producer_2026-09-06.md finding 1): unlike the
-         * five v8 overrides above, this one's own getter already does the
-         * 0->default substitution (same shape as error_band_c/rate_band_c_
-         * per_s, since there is no "no band" answer guard 1's arrival test
-         * can accept) -- so the value handed to thermal_guard_cfg_t here is
-         * already final, and thermal_guard.c's own effective_f(cfg->
-         * progress_band_c, PROGRESS_BAND_C) substitution is now a no-op in
-         * practice for this field (kept anyway, defence in depth, same as
-         * every other guard threshold). */
-        float progress_band_c = 0.0f;
-        zones_config_get_progress_band_c(zi, &progress_band_c);
-        z->guard_cfg = (thermal_guard_cfg_t){
-            .max_temp_c = max_temp_c, .min_temp_c = min_temp_c,
-            .sanity_rate_c_per_min = (sanity_rate > 0.0f) ? sanity_rate : PROFILE_EXECUTOR_DEFAULT_SANITY_RATE_C_PER_MIN,
-            .wrong_dir_window_s = wd_window_s,
-            .wrong_dir_rate_c_per_min = wd_rate,
-            .off_settle_s = off_settle_s,
-            .runaway_rate_c_per_min = runaway_rate,
-            .runaway_margin_c = runaway_margin,
-            .drift_period_s = drift_period_s,
-            .sensor_fault_debounce_ticks = debounce_ticks,
-            .frozen_window_s = frozen_window_s,
-            /* Guard 8: whatever the operator entered on the zones page, and
-             * 0 (the default) still means disabled. No substituted default
-             * here on purpose -- the number is supposed to come from a
-             * measured cross-gain matrix (TODO.md 6A.5's last bullet), so
-             * the firmware offers the field rather than inventing a value.
-             * The period is now an operator field too (v8): 0 still means
-             * thermal_guard.c's CROSS_ZONE_PERIOD_S_DEFAULT (600 s), so a
-             * board that never sets it behaves exactly as before. */
-            .cross_zone_max_delta_c = cross_zone_delta_c,
-            .cross_zone_period_s = cross_zone_period_s,
-            .progress_duty_min = progress_duty_min,
-            .progress_window_s = progress_window_s,
-            .drift_hysteresis_c = drift_hysteresis_c,
-            .frozen_eps_c = frozen_eps_c,
-            .progress_band_c = progress_band_c,
-        };
+        zone_guard_cfg_for_zone(zi, true, &z->guard_cfg); /* ONESETUP: the one guard configuration, shared with the autotune relay phase */
         thermal_guard_reset(&z->guard_state);
         ridethru_zone_reset(z); /* decision 71 */
         /* docs/ON_OFF_ZONE.md sec 5: "Resume starts every on/off device

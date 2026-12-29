@@ -407,8 +407,8 @@ float profile_executor_guard_drift_band_c(float configured_drift_c, float lock_b
     if (!(off > 0.0f)) {
         off = 0.0f;
     }
-    if (off > 30.0f) {
-        off = 30.0f; /* a larger lead/offset must not widen guard 4 without bound */
+    if (off > THERMAL_GUARD_DRIFT_OFFSET_CAP_C) {
+        off = THERMAL_GUARD_DRIFT_OFFSET_CAP_C; /* a larger lead/offset must not widen guard 4 without bound */
     }
     /* EA-12 review: guard 4 reads raw_c while the ramp lock and setpoint use actual_c, so the
      * calibration/lead offset aligns the two frames and is always added (it is not a loosening).

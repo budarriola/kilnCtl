@@ -1160,13 +1160,14 @@ bool zones_config_get_name(uint8_t zone_index, char *out, size_t out_cap)
     return true;
 }
 
+static float g_stub_guard_thr[8]; /* all 0 (nothing configured) in every older test */
 bool zones_config_get_guard_thresholds(uint8_t zone_index, float *o1, float *o2, float *o3, float *o4, float *o5,
                                        float *o6, float *o7, float *o8)
 {
     (void)zone_index;
-    if (o1) *o1 = 0; if (o2) *o2 = 0; if (o3) *o3 = 0; if (o4) *o4 = 0;
-    if (o5) *o5 = 0; if (o6) *o6 = 0; if (o7) *o7 = 0; if (o8) *o8 = 0;
-    return false;
+    if (o1) *o1 = g_stub_guard_thr[0]; if (o2) *o2 = g_stub_guard_thr[1]; if (o3) *o3 = g_stub_guard_thr[2]; if (o4) *o4 = g_stub_guard_thr[3];
+    if (o5) *o5 = g_stub_guard_thr[4]; if (o6) *o6 = g_stub_guard_thr[5]; if (o7) *o7 = g_stub_guard_thr[6]; if (o8) *o8 = g_stub_guard_thr[7];
+    return g_stub_guard_thr[0] > 0.0f;
 }
 
 /* v8 overrides. Settable so a test can prove a configured value actually
@@ -1783,11 +1784,12 @@ bool zones_config_get_relay_mask(uint8_t zone_index, uint8_t *out_mask)
     return mask != 0;
 }
 
+static float g_stub_sanity_rate; /* 0 (not configured) in every older test */
 bool zones_config_get_sanity_rate(uint8_t zone_index, float *out_c_per_min)
 {
     (void)zone_index;
-    if (out_c_per_min) *out_c_per_min = 0.0f;
-    return false;
+    if (out_c_per_min) *out_c_per_min = g_stub_sanity_rate;
+    return g_stub_sanity_rate > 0.0f;
 }
 
 /* Per-zone max_temp_c, settable by test_profile_zones_have_ceiling_* below
@@ -31021,6 +31023,87 @@ static void test_atwin_start_refused_when_zones_apart(void)
     s_test_zones_config_valid = false;
 }
 
+/* ONESETUP: every guard and heater setting of a zone, each with its own value, arrives in its own field at the start of a firing and again by the reload during one. A dropped
+ * or swapped field in the shared functions (zone_output_setup.h) shows here for the firing and the autotune relay phase alike. */
+static void onesetup_check_fields(const char *when, float add)
+{
+    const thermal_guard_cfg_t *g = &s_exec.zones[0].guard_cfg;
+    const heater_output_cfg_t *h = &s_exec.zones[0].heater_cfg;
+    char why[160];
+#define ONESETUP_FIELD(have, want) \
+    do { \
+        snprintf(why, sizeof why, "%s: %s is the stored value (have %.3f, want %.3f)", when, #have, (double)(have), (double)(want)); \
+        TEST_CHECK(fabsf((float)(have) - (float)(want)) < 1e-3f, why); \
+    } while (0)
+    ONESETUP_FIELD(g->wrong_dir_window_s, 301.0f + add);
+    ONESETUP_FIELD(g->wrong_dir_rate_c_per_min, 0.31f + add);
+    ONESETUP_FIELD(g->off_settle_s, 303.0f + add);
+    ONESETUP_FIELD(g->runaway_rate_c_per_min, 0.34f + add);
+    ONESETUP_FIELD(g->runaway_margin_c, 35.0f + add);
+    ONESETUP_FIELD(g->drift_period_s, 606.0f + add);
+    ONESETUP_FIELD(g->sensor_fault_debounce_ticks, 7.0f + add);
+    ONESETUP_FIELD(g->frozen_window_s, 608.0f + add);
+    ONESETUP_FIELD(g->progress_duty_min, 0.41f + add);
+    ONESETUP_FIELD(g->progress_window_s, 702.0f + add);
+    ONESETUP_FIELD(g->drift_hysteresis_c, 43.0f + add);
+    ONESETUP_FIELD(g->frozen_eps_c, 0.44f + add);
+    ONESETUP_FIELD(g->cross_zone_period_s, 505.0f + add);
+    ONESETUP_FIELD(g->cross_zone_max_delta_c, 146.0f + add);
+    ONESETUP_FIELD(g->sanity_rate_c_per_min, 0.27f + add);
+    ONESETUP_FIELD(h->window_ms, 41000.0f + 1000.0f * add);
+    ONESETUP_FIELD(h->min_on_ms, 11000.0f + 1000.0f * add);
+    ONESETUP_FIELD(h->min_off_ms, 5000.0f + 1000.0f * add);
+#undef ONESETUP_FIELD
+}
+
+static void onesetup_store(float add)
+{
+    const float thr[8] = {301.0f, 0.31f, 303.0f, 0.34f, 35.0f, 606.0f, 7.0f, 608.0f};
+    const float ext[5] = {0.41f, 702.0f, 43.0f, 0.44f, 505.0f};
+    for (int i = 0; i < 8; i++) g_stub_guard_thr[i] = thr[i] + add;
+    for (int i = 0; i < 5; i++) g_stub_guard_extra[i] = ext[i] + add;
+    g_stub_guard_extra_present = true;
+    g_stub_cross_delta_c[0] = g_stub_cross_delta_c[1] = 146.0f + add;
+    g_stub_sanity_rate = 0.27f + add;
+    g_stub_heater_window_ms = 41000.0f + 1000.0f * add;
+    g_stub_heater_min_on_ms = 11000.0f + 1000.0f * add;
+    g_stub_heater_min_off_ms = 5000.0f + 1000.0f * add;
+}
+
+static void test_onesetup_every_field_start_and_reload(void)
+{
+    TEST_SECTION("ONESETUP: every guard and heater setting arrives in its own field, at the start and by the reload");
+    monitor_only_tick_setup(false);
+    const uint8_t mask_save0 = g_stub_thermo_mask[0], mask_save1 = g_stub_thermo_mask[1];
+    const bool mode_ok_save = g_stub_control_mode_read_ok;
+    set_test_thermo_reading(0, 100.0f);
+    set_test_thermo_reading(1, 100.0f);
+    onesetup_store(0.0f);
+    g_stub_progress_band_c[0] = 4.5f;
+    char err[300] = {0};
+    s_exec.state = PROFILE_EXEC_IDLE;
+    const bool ok = profile_executor_run(0, err, sizeof err);
+    TEST_CHECK(ok && s_exec.state == PROFILE_EXEC_RUNNING, ok ? "started" : err);
+    onesetup_check_fields("start", 0.0f);
+    TEST_CHECK(s_exec.zones[0].guard_cfg.progress_band_c == 4.5f, "start: the arrival band is the stored value");
+    onesetup_store(1.0f);
+    g_stub_control_mode_read_ok = true; /* the read must SUCCEED, or reload_zone_config() early-returns */
+    (void)reload_zone_config(0);
+    onesetup_check_fields("reload", 1.0f);
+    profile_executor_halt();
+    g_stub_control_mode_read_ok = mode_ok_save;
+    memset(g_stub_guard_thr, 0, sizeof g_stub_guard_thr);
+    memset(g_stub_guard_extra, 0, sizeof g_stub_guard_extra);
+    g_stub_guard_extra_present = false;
+    g_stub_cross_delta_c[0] = g_stub_cross_delta_c[1] = 0.0f;
+    g_stub_sanity_rate = g_stub_progress_band_c[0] = 0.0f;
+    g_stub_heater_window_ms = g_stub_heater_min_on_ms = g_stub_heater_min_off_ms = 0.0f;
+    g_stub_thermo_mask[0] = mask_save0;
+    g_stub_thermo_mask[1] = mask_save1;
+    s_test_profiles_http_get_ok = false;
+    s_test_zones_config_valid = false;
+}
+
 static void test_e3i_start_refusal_and_nominal_dt(void)
 {
     TEST_SECTION("E3i: a bootstrap zone with no valid max temperature refuses the start; the module sees the nominal dt");
@@ -31266,6 +31349,7 @@ static void run_test_e3g(void)
     test_e3i_start_refusal_and_nominal_dt();
     test_atwin_cold_cap_renders_at_zone_timing();
     test_atwin_start_refused_when_zones_apart();
+    test_onesetup_every_field_start_and_reload();
     test_e3i_bumpless_gain_change();
     test_e3i_cap_lift_without_gain_change();
     test_e3i_cold_cap_is_hard();

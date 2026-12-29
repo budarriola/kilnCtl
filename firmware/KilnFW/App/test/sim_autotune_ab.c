@@ -360,8 +360,8 @@ static float mirror_guard_sanity_rate_ex(float configured_c_per_min, float targe
 }
 static float mirror_guard_drift_band_c(float configured_drift_c, float lock_band_c, bool extend)
 {
-    float base = (configured_drift_c > 0.0f) ? configured_drift_c : 25.0f; /* actual - raw offset is 0 in the sim (no calibration offset, no sheath lead) */
-    float ext = ((lock_band_c > 0.0f) ? lock_band_c : 25.0f) + 5.0f;
+    float base = (configured_drift_c > 0.0f) ? configured_drift_c : THERMAL_GUARD_DRIFT_HYSTERESIS_C; /* actual - raw offset is 0 in the sim (no calibration offset, no sheath lead) */
+    float ext = ((lock_band_c > 0.0f) ? lock_band_c : 25.0f /* PROFILE_EXECUTOR_RAMP_LOCK_BAND_C */) + THERMAL_GUARD_DRIFT_LOCK_EXTEND_C;
     return (extend && ext > base) ? ext : base;
 }
 

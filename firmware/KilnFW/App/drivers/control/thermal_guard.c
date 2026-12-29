@@ -55,7 +55,7 @@
 #define GUARD3_MARGIN_UNWIDEN_S 10.0f /* G3MARGIN: current at or above the weld threshold must be sustained this long (ct_weld_s) before the widened margin drops back */
 #define GUARD3_MARGIN_DISABLED_C 1.0e8f /* a configured margin at or above this means the path is disabled; the extra never applies */
 /* GUARD3_CT_DECAY_S / _WAIT_S / _STALE_RESET_S / _SUSTAIN_S live in thermal_guard.h (rtct: the ride-through forced window sizes itself from them). */
-#define DRIFT_HYSTERESIS_C 25.0f
+#define DRIFT_HYSTERESIS_C THERMAL_GUARD_DRIFT_HYSTERESIS_C
 #define DRIFT_PERIOD_S 600.0f
 /* g4cool: an above-band zone with the heat off for a whole drift window is cooling, not drifting, if it fell by at
  * least this fraction of the modelled natural cooling over the window (floor and no-model default below). */
@@ -121,7 +121,7 @@ static bool g4f_peer_far_below(const thermal_guard_input_t *in)
  * margin -- 0.05C clears that with room, while staying far below any real
  * thermal movement accumulated over a whole window (even a slow 0.5C/min
  * drift is >0.05C within about 6s). */
-#define FROZEN_EPS_C 0.05f
+#define FROZEN_EPS_C THERMAL_GUARD_FROZEN_EPS_C
 /* Guard 8's window. Only the *period* has a default -- the delta threshold
  * deliberately does not; see thermal_guard_cfg_t.cross_zone_max_delta_c. */
 #define CROSS_ZONE_PERIOD_S_DEFAULT 600.0f

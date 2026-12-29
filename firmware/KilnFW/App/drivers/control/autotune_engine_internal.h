@@ -119,10 +119,6 @@ extern const char *AT_TAG;
  * boot says everything a reader needs; the hundredth copy says nothing. */
 #define LOG_PRESTART_ONCE(msg)                                                                       do {                                                                                                  static bool s_warned_once = false;                                                                if (!s_warned_once) {                                                                                 s_warned_once = true;                                                                             ESP_LOGW(AT_TAG, msg " (further occurrences this boot are suppressed)");                         }                                                                                              } while (0)
 
-#define HEATER_WINDOW_MS HEATER_DEFAULT_WINDOW_MS
-#define HEATER_MIN_ON_MS HEATER_DEFAULT_MIN_ON_MS
-#define HEATER_MIN_OFF_MS HEATER_DEFAULT_MIN_OFF_MS
-
 /* Same value and meaning as profile_executor.c's FALLBACK_AMBIENT_C (20.0f): a room-temperature default for when no cold-junction reading was
  * available. Not #include-shared because that constant is file-local there. */
 #define AUTOTUNE_FALLBACK_AMBIENT_C 20.0f
@@ -679,7 +675,7 @@ typedef struct az_ws {
     float    rl_zmin[AAZ_MAX_ZONES], rl_zmax[AAZ_MAX_ZONES], rl_obs[AAZ_MAX_ZONES]; /* the zone's swing over its last full heater window (the allowance when no k' is known) */
     uint32_t rl_wtick;
     float    rl_ext[AAZ_MAX_ZONES];         /* the most a zone can rise inside one heater window at its top level (k' x duty x window): the relay limit's allowance */
-    float    rl_climb_floor_s, rl_margin_c, rl_a; /* guard 1 climb-window floor; the T_test margin of the skip rule; half peak-to-peak of the last cycle */
+    float    rl_margin_c, rl_a; /* the T_test margin of the skip rule; half peak-to-peak of the last cycle */
     uint32_t rl_gen;                       /* zones config generation at the hand-over */
     TickType_t rl_stop_tick;
     uint32_t rl_s, rl_cap_sup;             /* relay seconds; load-cap safety-net suppressions (0 when the offsets work) */

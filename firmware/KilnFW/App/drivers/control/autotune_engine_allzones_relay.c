@@ -3,6 +3,8 @@
 #include "backup_restore_state.h" /* backup_import_restore_in_flight() */
 #include "pid_range_model.h" /* the shared range formula (E3u) */
 #include "danger_mode.h"          /* danger_mode_blocks_start() */
+#include "zone_output_setup.h" /* ONESETUP */
+#include "zone_guard_floor.h"
 #include "tc_lag_comp.h"           /* A5: the relay phase tracks the sheath lead for the guards */
 
 /* All-zones (M1) hand-over and relay drive, E3o (docs/AUTOTUNE_ALL_ZONES.md "E3 split", plan section 2.1 step 4).
@@ -150,9 +152,7 @@ static AZ_NOINLINE bool az_rl_pred_tu_k(const az_ws_t *w, const double *kv, doub
     double tau = 0.0, win = 0.0;
     uint8_t n = 0u;
     for (uint8_t k = 0; k < w->nz; k++) {
-        float window_ms = 0.0f, min_on_ms = 0.0f, min_off_ms = 0.0f;
-        zones_config_get_heater_cfg(w->zi[k], &window_ms, &min_on_ms, &min_off_ms);
-        const double ws = (window_ms > 0.0f ? (double)window_ms : (double)HEATER_WINDOW_MS) / 1000.0;
+        const double ws = (double)zone_heater_cfg_for_zone(w->zi[k]).window_ms / 1000.0;
         if (ws > win) win = ws;
         const double kp = az_res_kprime(w, k);
         const double kk = kv ? kv[k] : w->dw_k[k]; /* ATDWELL-A: kv = the dwell's provisional K per zone while dw_k does not exist yet */
@@ -238,9 +238,7 @@ uint32_t az_relay_need_start_s(uint8_t tuned_mask)
     uint8_t n = 0u;
     for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT && z < AAZ_MAX_ZONES; z++) {
         if (!(tuned_mask & (1u << z))) continue;
-        float window_ms = 0.0f, min_on_ms = 0.0f, min_off_ms = 0.0f;
-        zones_config_get_heater_cfg(z, &window_ms, &min_on_ms, &min_off_ms);
-        const double ws = (window_ms > 0.0f ? (double)window_ms : (double)HEATER_WINDOW_MS) / 1000.0;
+        const double ws = (double)zone_heater_cfg_for_zone(z).window_ms / 1000.0;
         if (ws > win) win = ws;
         float k = 0.0f, t = 0.0f, d = 0.0f;
         if (zones_config_get_model(z, &k, &t, &d) && k > 0.0f && t > 0.0f && isfinite(t)) {
@@ -300,8 +298,7 @@ bool az_relay_begin(az_ws_t *w)
     w->rl_k4 = false;
     w->rl_fin = false;
     w->rl_fast = false;
-    /* guard 1's climb window is floored at dead time + tau like the executor's (dead time is not measured here: 0) */
-    w->rl_climb_floor_s = thermal_guard_derive_climb_window_floor_s(w->tau_climb_s, 0.0f, w->tau_climb_s > 0.0f);
+    /* guard 1's climb window is floored like the executor's (dead time is not measured here: 0): set per zone in az_rl_zone_setup */
     w->ph = AZ_P_RELAY;
     w->rl_st = AZ_RL_STOP;
     w->hold_refused = 0u; /* counts the refused executor stops from here */
@@ -373,11 +370,7 @@ static AZ_NOINLINE void az_rl_zone_setup(az_ws_t *w, uint8_t k, double cum_befor
 {
     const uint8_t zi = w->zi[k];
     at_zone_rt_t *zr = &s_at.zr[zi];
-    float window_ms = 0.0f, min_on_ms = 0.0f, min_off_ms = 0.0f;
-    zones_config_get_heater_cfg(zi, &window_ms, &min_on_ms, &min_off_ms);
-    zr->heater_cfg.window_ms = (window_ms > 0.0f) ? (uint32_t)window_ms : HEATER_WINDOW_MS;
-    zr->heater_cfg.min_on_ms = (min_on_ms > 0.0f) ? (uint32_t)min_on_ms : HEATER_MIN_ON_MS;
-    zr->heater_cfg.min_off_ms = (min_off_ms > 0.0f) ? (uint32_t)min_off_ms : HEATER_MIN_OFF_MS;
+    zr->heater_cfg = zone_heater_cfg_for_zone(zi); /* ONESETUP: the firing's derivation */
     heater_output_reset(&zr->heater_state);
     {   /* the delivered duty of this zone is its on-fraction over the last heater window (a boxcar of whole 10 s samples, at least 60 s) */
         const uint32_t n = (zr->heater_cfg.window_ms + 9999u) / 10000u;
@@ -400,32 +393,18 @@ static AZ_NOINLINE void az_rl_zone_setup(az_ws_t *w, uint8_t k, double cum_befor
     const uint32_t start_ms = (uint32_t)(frac * (double)wms + 0.5);
     heater_output_seed_phase(&zr->heater_state, wms, (wms - start_ms % wms) % wms); /* the first window is cut so the on-time starts at start_ms */
 
-    float max_temp_c = 0.0f, min_temp_c = -20.0f, sanity_rate = 0.0f;
-    zones_config_get_temp_limits(zi, &max_temp_c, &min_temp_c);
-    zones_config_get_sanity_rate(zi, &sanity_rate);
-    float wd_window_s = 0.0f, wd_rate = 0.0f, off_settle_s = 0.0f, runaway_rate = 0.0f;
-    float runaway_margin = 0.0f, drift_period_s = 0.0f, debounce_ticks = 0.0f, frozen_window_s = 0.0f;
-    zones_config_get_guard_thresholds(zi, &wd_window_s, &wd_rate, &off_settle_s, &runaway_rate, &runaway_margin, &drift_period_s,
-                                      &debounce_ticks, &frozen_window_s);
-    float progress_band_c = 0.0f;
-    zones_config_get_progress_band_c(zi, &progress_band_c);
-    memset(&zr->guard_cfg, 0, sizeof(zr->guard_cfg));
     thermal_guard_cfg_t *gc = &zr->guard_cfg;
-    gc->max_temp_c = max_temp_c;
-    gc->min_temp_c = min_temp_c;
-    gc->sanity_rate_c_per_min = (sanity_rate > 0.0f) ? sanity_rate : PROFILE_EXECUTOR_DEFAULT_SANITY_RATE_C_PER_MIN;
-    gc->wrong_dir_window_s = wd_window_s;
-    gc->wrong_dir_rate_c_per_min = wd_rate;
-    gc->off_settle_s = off_settle_s;
-    gc->runaway_rate_c_per_min = runaway_rate;
-    gc->runaway_margin_c = runaway_margin;
-    w->rl_g3_base[k] = runaway_margin;
-    gc->drift_period_s = drift_period_s;
-    gc->sensor_fault_debounce_ticks = debounce_ticks;
-    gc->frozen_window_s = frozen_window_s;
-    gc->progress_band_c = progress_band_c;
-    gc->climb_window_floor_s = w->rl_climb_floor_s;
-    zr->guard_cfg.progress_duty_min = AUTOTUNE_PROGRESS_DUTY_MIN_FOR_STEP_TEST; /* the low branch sits under the stock 0.5 (single-zone relay: same override) */
+    zone_guard_cfg_for_zone(zi, false, gc); /* ONESETUP: the firing's guard configuration; guard 8 stays off here on purpose (see the helper) */
+    w->rl_g3_base[k] = gc->runaway_margin_c;
+    /* ONESETUP N4: a declared tube gives the 600 s floor here too. The relay phase's swing test (thermal_guard_tick, relay_min_swing_c > 0) never reads progress_window_s, so an
+     * operator's window neither replaces the tube floor (0 passed here) nor shortens the test (60 s ends healthy slow kilns); a longer one lengthens it. */
+    gc->climb_window_floor_s = fmaxf(zone_guard_climb_floor_s(zi, w->tau_climb_s, 0.0f, w->tau_climb_s > 0.0f, 0.0f), gc->progress_window_s);
+    /* The relay phase holds a constant temperature inside a band of a few degrees, and guard 4 is what ends it when an element dies. A wider drift band (stored for ramps) let the
+     * relay finish and store a tuning measured with a dead element (sim_tube_study: from 40 C on); a wider frozen epsilon (from 3 C) calls the healthy swing itself a stuck sensor.
+     * Narrower values are taken as stored. */
+    if (gc->drift_hysteresis_c > THERMAL_GUARD_DRIFT_HYSTERESIS_C) gc->drift_hysteresis_c = THERMAL_GUARD_DRIFT_HYSTERESIS_C;
+    if (gc->frozen_eps_c > THERMAL_GUARD_FROZEN_EPS_C) gc->frozen_eps_c = THERMAL_GUARD_FROZEN_EPS_C;
+    gc->progress_duty_min = AUTOTUNE_PROGRESS_DUTY_MIN_FOR_STEP_TEST; /* the low branch sits under the stock 0.5 */
     thermal_guard_reset(&zr->guard_state);
 }
 
@@ -980,6 +959,9 @@ static AZ_NOINLINE bool az_rl_guard_zone(az_ws_t *w, uint8_t k, bool hi)
         const float m = (band < 1.0e8f) ? band + 2.0f * w->rl_h : 0.0f;
         gcl.runaway_margin_c = fmaxf(w->rl_g3_base[k] > 0.0f ? w->rl_g3_base[k] : 20.0f, m);
     }
+    /* Guard 4 reads the raw value against the calibrated T_test: a reading corrected UP sits that much below it for good. The band is widened by the correction (capped), as
+     * profile_executor_guard_drift_band_c does for a firing; without it a narrow stored band ends a healthy zone after one drift period. The other sign is inside thermal_guard_tick. */
+    gcl.drift_hysteresis_c = (gcl.drift_hysteresis_c > 0.0f ? gcl.drift_hysteresis_c : THERMAL_GUARD_DRIFT_HYSTERESIS_C) + fminf(fmaxf(g->cal_offset_c + g->lead_c, 0.0f), THERMAL_GUARD_DRIFT_OFFSET_CAP_C);
     if (w->rl_vf) { gcl.runaway_margin_c = 1.0e9f; gcl.runaway_rate_c_per_min = 1.0e9f; } /* the verification window is the weld judge (it ends at the kiln limit at the latest): guard 3 would trip a healthy zone still coasting on its dead time */
     bool g3_trip = thermal_guard_tick(&zr->guard_state, &gcl, g);
     if (w->rl_vf) { /* the verification window judges: a response trip set on the tick it opened (or before) never fires, its count starts over */
@@ -1404,9 +1386,7 @@ static AZ_NOINLINE void az_res_clear(az_result_t *r, uint8_t zone)
 /* The zone's heater window in seconds (the FF dead time is L + one window, the range allowance L + half of it). */
 static AZ_NOINLINE double az_res_window_s(const az_ws_t *w, uint8_t k)
 {
-    float window_ms = 0.0f, min_on_ms = 0.0f, min_off_ms = 0.0f;
-    zones_config_get_heater_cfg(w->zi[k], &window_ms, &min_on_ms, &min_off_ms);
-    return (window_ms > 0.0f ? (double)window_ms : (double)HEATER_WINDOW_MS) / 1000.0;
+    return (double)zone_heater_cfg_for_zone(w->zi[k]).window_ms / 1000.0;
 }
 
 /* The delivered-duty boxcar of slot k in samples (0 = not set: the 60 s default). */

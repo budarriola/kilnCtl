@@ -13,6 +13,7 @@
 
 #include "esp_log.h"
 
+#include "zone_output_setup.h" /* ONESETUP */
 #include "zones_config_accessors.h"
 
 bool reload_zone_config(uint8_t zi)
@@ -165,11 +166,11 @@ bool reload_zone_config(uint8_t zi)
     /* Same 0-means-not-configured substitution as run(), applied before the
      * comparison so an operator clearing a field back to blank reads as
      * "returned to the default", not as a spurious change every reload. */
-    float window_ms = 0.0f, min_on_ms = 0.0f, min_off_ms = 0.0f;
-    if (zones_config_get_heater_cfg(zi, &window_ms, &min_on_ms, &min_off_ms)) {
-        uint32_t w = (window_ms > 0.0f) ? (uint32_t)window_ms : HEATER_WINDOW_MS;
-        uint32_t on = (min_on_ms > 0.0f) ? (uint32_t)min_on_ms : HEATER_MIN_ON_MS;
-        uint32_t off = (min_off_ms > 0.0f) ? (uint32_t)min_off_ms : HEATER_MIN_OFF_MS;
+    {
+        const heater_output_cfg_t hc = zone_heater_cfg_for_zone(zi);
+        uint32_t w = hc.window_ms;
+        uint32_t on = hc.min_on_ms;
+        uint32_t off = hc.min_off_ms;
         if (w != z->heater_cfg.window_ms || on != z->heater_cfg.min_on_ms || off != z->heater_cfg.min_off_ms) {
             ESP_LOGI(PE_TAG, "zone %u heater timing reloaded mid-firing: window %lu->%lums, min_on %lu->%lums, "
                           "min_off %lu->%lums (current window finishes on the old values)",
@@ -226,11 +227,9 @@ bool reload_zone_config(uint8_t zi)
      * own guard_cfg build above, and the same loud-logging-per-field
      * discipline as every other guard threshold in this function. */
     {
-        float wd_window_s = 0.0f, wd_rate = 0.0f, off_settle_s = 0.0f, runaway_rate = 0.0f;
-        float runaway_margin = 0.0f, drift_period_s = 0.0f, debounce_ticks = 0.0f, frozen_window_s = 0.0f;
-        if (zones_config_get_guard_thresholds(zi, &wd_window_s, &wd_rate, &off_settle_s, &runaway_rate,
-                                              &runaway_margin, &drift_period_s, &debounce_ticks,
-                                              &frozen_window_s)) {
+        thermal_guard_cfg_t nc; /* ONESETUP: what a fresh start would load: the same function */
+        zone_guard_cfg_for_zone(zi, true, &nc);
+        {
 #define RELOAD_GUARD_FIELD(field, new_val, fmt)                                                          \
             if ((new_val) != z->guard_cfg.field) {                                                       \
                 ESP_LOGW(PE_TAG, "OPERATOR ACTION MID-FIRING: zone %u guard " #field " " fmt " -> " fmt,     \
@@ -238,28 +237,22 @@ bool reload_zone_config(uint8_t zi)
                 z->guard_cfg.field = (new_val);                                                           \
                 changed = true;                                                                           \
             }
-            RELOAD_GUARD_FIELD(wrong_dir_window_s, wd_window_s, "%.1f")
-            RELOAD_GUARD_FIELD(wrong_dir_rate_c_per_min, wd_rate, "%.3f")
-            RELOAD_GUARD_FIELD(off_settle_s, off_settle_s, "%.1f")
-            RELOAD_GUARD_FIELD(runaway_rate_c_per_min, runaway_rate, "%.3f")
-            RELOAD_GUARD_FIELD(runaway_margin_c, runaway_margin, "%.1f")
-            RELOAD_GUARD_FIELD(drift_period_s, drift_period_s, "%.1f")
-            RELOAD_GUARD_FIELD(sensor_fault_debounce_ticks, debounce_ticks, "%.0f")
-            RELOAD_GUARD_FIELD(frozen_window_s, frozen_window_s, "%.1f")
+            RELOAD_GUARD_FIELD(wrong_dir_window_s, nc.wrong_dir_window_s, "%.1f")
+            RELOAD_GUARD_FIELD(wrong_dir_rate_c_per_min, nc.wrong_dir_rate_c_per_min, "%.3f")
+            RELOAD_GUARD_FIELD(off_settle_s, nc.off_settle_s, "%.1f")
+            RELOAD_GUARD_FIELD(runaway_rate_c_per_min, nc.runaway_rate_c_per_min, "%.3f")
+            RELOAD_GUARD_FIELD(runaway_margin_c, nc.runaway_margin_c, "%.1f")
+            RELOAD_GUARD_FIELD(drift_period_s, nc.drift_period_s, "%.1f")
+            RELOAD_GUARD_FIELD(sensor_fault_debounce_ticks, nc.sensor_fault_debounce_ticks, "%.0f")
+            RELOAD_GUARD_FIELD(frozen_window_s, nc.frozen_window_s, "%.1f")
             {
-                /* The five v8 overrides reload mid-firing on exactly the same
-                 * terms as the eight above -- an operator who widens a window
-                 * during a run must see it take effect, and must see it
-                 * logged. */
-                float progress_duty_min = 0.0f, progress_window_s = 0.0f, drift_hysteresis_c = 0.0f;
-                float frozen_eps_c = 0.0f, cross_zone_period_s = 0.0f;
-                if (zones_config_get_guard_extra(zi, &progress_duty_min, &progress_window_s,
-                                                 &drift_hysteresis_c, &frozen_eps_c, &cross_zone_period_s)) {
-                    RELOAD_GUARD_FIELD(progress_duty_min, progress_duty_min, "%.3f")
-                    RELOAD_GUARD_FIELD(progress_window_s, progress_window_s, "%.1f")
-                    RELOAD_GUARD_FIELD(drift_hysteresis_c, drift_hysteresis_c, "%.1f")
-                    RELOAD_GUARD_FIELD(frozen_eps_c, frozen_eps_c, "%.3f")
-                    RELOAD_GUARD_FIELD(cross_zone_period_s, cross_zone_period_s, "%.1f")
+                /* The five v8 overrides reload mid-firing on exactly the same terms as the eight above: an operator who widens a window during a run must see it take effect, and logged. */
+                {
+                    RELOAD_GUARD_FIELD(progress_duty_min, nc.progress_duty_min, "%.3f")
+                    RELOAD_GUARD_FIELD(progress_window_s, nc.progress_window_s, "%.1f")
+                    RELOAD_GUARD_FIELD(drift_hysteresis_c, nc.drift_hysteresis_c, "%.1f")
+                    RELOAD_GUARD_FIELD(frozen_eps_c, nc.frozen_eps_c, "%.3f")
+                    RELOAD_GUARD_FIELD(cross_zone_period_s, nc.cross_zone_period_s, "%.1f")
                 }
             }
 #undef RELOAD_GUARD_FIELD

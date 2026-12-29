@@ -118,6 +118,11 @@ typedef enum {
  * that one; it's too tight for this guard, see thermal_guard.c's guard-4
  * comment). Guard 1's PROGRESS_WINDOW_S/PROGRESS_DUTY_MIN are likewise still
  * firmware constants -- also not named in TODO.md's list. */
+/* ONESETUP C6: guard 4's drift numbers, named once. The ramp-assist lock band extension and the stretch cap use the same ones, so a change here moves them with it. */
+#define THERMAL_GUARD_DRIFT_HYSTERESIS_C 25.0f /* guard 4's settle/drift band when the zone sets none */
+#define THERMAL_GUARD_FROZEN_EPS_C 0.05f /* guard 7's movement epsilon when the zone sets none */
+#define THERMAL_GUARD_DRIFT_LOCK_EXTEND_C 5.0f /* while the ramp lock holds, the band is at least the lock band plus this */
+#define THERMAL_GUARD_DRIFT_OFFSET_CAP_C 30.0f /* the calibration/lead offset added to the band (actual - raw) is capped here */
 typedef struct {
     float max_temp_c;              /* guard 5 -- mandatory in spirit; 0 means "not set", treated as no ceiling */
     float min_temp_c;               /* guard 5 -- default -20 */

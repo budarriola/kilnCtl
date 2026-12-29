@@ -667,10 +667,11 @@ void relay_cycles_add(uint8_t relay_mask, uint32_t cycles)
 static uint8_t s_stub_max_simultaneous_relays = 0u;
 uint8_t zones_config_get_max_simultaneous_relays(void) { return s_stub_max_simultaneous_relays; }
 
+static float s_stub_apply_cal_c; /* every zone's calibration offset as the engine sees it; 0 in every older test */
 float zones_config_apply_cal(uint8_t zone_index, float raw_c)
 {
     (void)zone_index;
-    return raw_c;
+    return raw_c + s_stub_apply_cal_c;
 }
 
 bool zones_config_get_guard_thresholds(uint8_t zone_index, float *o1, float *o2, float *o3, float *o4, float *o5,

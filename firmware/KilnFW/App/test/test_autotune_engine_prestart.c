@@ -1899,6 +1899,10 @@ static void test_tcdrop_az_relay_cycle_discard(void);
 static void test_e3o_relay_guards_case6(void);
 static void test_e3o_excluded_case8(void);
 static void test_e3o_loadcap_case15(void);
+static void test_onesetup_relay_phase_settings(void);
+static void test_onesetup_relay_tube_floor(void);
+static void test_onesetup_relay_dead_element_wide_band(void);
+static void test_onesetup_relay_narrow_band_with_offset(void);
 static void test_e3o_relay_skip_rules(void);
 static void test_e3o_relay_growth_and_budget(void);
 static void test_atfit(void);
@@ -2059,6 +2063,10 @@ void run_test_autotune_engine_prestart(void)
     test_e3o_relay_guards_case6();
     test_atswrev_phase_check();
     test_e3o_excluded_case8();
+    test_onesetup_relay_phase_settings();
+    test_onesetup_relay_tube_floor();
+    test_onesetup_relay_dead_element_wide_band();
+    test_onesetup_relay_narrow_band_with_offset();
     test_e3o_loadcap_case15();
     test_e3o_relay_skip_rules();
     test_e3o_relay_growth_and_budget();
@@ -5518,6 +5526,119 @@ static void test_e3o_excluded_case8(void)
     TEST_CHECK(s_stub_relay_mask_ever == 0x05 && s_zone_claim_begin_calls == 2, "relays 0 and 2 only: the on/off zone's relay 0x02 is never written");
 }
 
+/* ONESETUP: the relay phase takes a zone's guard and heater settings from the same functions a firing does. */
+static void test_onesetup_relay_phase_settings(void)
+{
+    TEST_SECTION("ONESETUP: a zone with its own guard window, drift hysteresis, frozen epsilon, cross-zone period and heater timing shows them in the relay phase");
+    const float u3[3] = {0.55f, 0.55f, 0.55f};
+    s_o_cfg.window_ms = 40000.0f;
+    TEST_CHECK(o_to_relay(u3), "to the relay phase");
+    g_stub_guard_extra_present = true;
+    g_stub_guard_extra[0] = 0.3f;   /* progress_duty_min: the relay overrides it by design */
+    g_stub_guard_extra[1] = 700.0f; /* progress_window_s */
+    g_stub_guard_extra[2] = 18.0f;  /* drift_hysteresis_c */
+    g_stub_guard_extra[3] = 0.03f;  /* frozen_eps_c */
+    g_stub_guard_extra[4] = 450.0f; /* cross_zone_period_s */
+    s_stub_heater_min_on_ms = 12000.0f;
+    s_stub_heater_min_off_ms = 4000.0f;
+    s_stub_cross_zone_delta_c[0] = 15.0f; /* guard 8 stays off in the relay phase, on purpose */
+    az_ws_t *w = s_at.az_ws;
+    az_rl_init_drive(w);
+    const thermal_guard_cfg_t *gc = &s_at.zr[w->zi[0]].guard_cfg;
+    TEST_CHECK(gc->progress_window_s == 700.0f && gc->drift_hysteresis_c == 18.0f && gc->frozen_eps_c == 0.03f && gc->cross_zone_period_s == 450.0f,
+               "the zone's own progress window, drift hysteresis, frozen epsilon and cross-zone period are in the relay phase's guard configuration");
+    TEST_CHECK(gc->progress_duty_min == AUTOTUNE_PROGRESS_DUTY_MIN_FOR_STEP_TEST, "the progress duty minimum is overridden on purpose");
+    TEST_CHECK(gc->climb_window_floor_s >= 700.0f, "a longer operator progress window lengthens the swing test (the relay phase reads only the floor)");
+    TEST_CHECK(gc->cross_zone_max_delta_c == 0.0f, "guard 8's difference stays off in the relay phase (named argument, with reason)");
+    g_stub_guard_extra[2] = 60.0f; /* wide bands stored for ramps */
+    g_stub_guard_extra[3] = 3.0f;
+    az_rl_init_drive(w);
+    TEST_CHECK(gc->drift_hysteresis_c == THERMAL_GUARD_DRIFT_HYSTERESIS_C, "a drift band wider than the default is held to the default in the relay phase: guard 4 catches a dead element there");
+    TEST_CHECK(gc->frozen_eps_c == THERMAL_GUARD_FROZEN_EPS_C, "a frozen epsilon wider than the default is held to the default: the healthy swing is only a few degrees");
+    const heater_output_cfg_t *hc = &s_at.zr[w->zi[0]].heater_cfg;
+    TEST_CHECK(hc->window_ms == 40000u && hc->min_on_ms == 12000u && hc->min_off_ms == 4000u, "the zone's heater window, minimum on-time and minimum off-time");
+    g_stub_guard_extra_present = false;
+    memset(g_stub_guard_extra, 0, sizeof(g_stub_guard_extra));
+    s_stub_heater_min_on_ms = s_stub_heater_min_off_ms = 0.0f;
+    s_stub_cross_zone_delta_c[0] = 0.0f;
+    autotune_engine_abort("end");
+    (void)autotune_az_task_tick();
+}
+
+/* ONESETUP N4: a zone with a declared protection tube has guard 1's 600 s climbing-window floor in the relay phase, as in a firing; without a tube it keeps the derived floor only. */
+static void test_onesetup_relay_tube_floor(void)
+{
+    TEST_SECTION("ONESETUP N4: a declared protection tube gives the relay phase's guard 1 the 600 s floor, also with a short operator window; no tube does not");
+    const float u3[3] = {0.55f, 0.55f, 0.55f};
+    TEST_CHECK(o_to_relay(u3), "to the relay phase");
+    az_ws_t *w = s_at.az_ws;
+    w->tau_climb_s = 200.0f; /* a derived floor well under 600 s, so that the tube floor is visible (a larger tau would reach the 900 s cap and hide it) */
+    az_rl_init_drive(w);
+    const float bare = thermal_guard_derive_climb_window_floor_s(w->tau_climb_s, 0.0f, w->tau_climb_s > 0.0f);
+    const float tubed = bare > 600.0f ? bare : 600.0f;
+    TEST_CHECK(bare > 0.0f && bare < 600.0f && s_at.zr[w->zi[0]].guard_cfg.climb_window_floor_s == bare, "no tube: the derived floor only (under 600 s)");
+    s_stub_tc_sheath_tau_s[w->zi[0]] = 90.0f;
+    az_rl_init_drive(w);
+    TEST_CHECK(s_at.zr[w->zi[0]].guard_cfg.climb_window_floor_s == tubed, "tube declared on the zone: the larger of the derived floor and 600 s");
+    TEST_CHECK(s_at.zr[w->zi[1]].guard_cfg.climb_window_floor_s == bare, "a zone without a tube keeps the derived floor");
+    g_stub_guard_extra_present = true;
+    g_stub_guard_extra[1] = 200.0f;
+    az_rl_init_drive(w);
+    TEST_CHECK(s_at.zr[w->zi[0]].guard_cfg.climb_window_floor_s == tubed, "a short operator progress window does not take the tube floor away: the swing test never reads that window");
+    TEST_CHECK(s_at.zr[w->zi[1]].guard_cfg.climb_window_floor_s == bare, "nor does it shorten the derived floor of a zone without a tube");
+    g_stub_guard_extra_present = false;
+    g_stub_guard_extra[1] = 0.0f;
+    s_stub_tc_sheath_tau_s[w->zi[0]] = 0.0f;
+    autotune_engine_abort("end");
+    (void)autotune_az_task_tick();
+}
+
+/* A zone's drift band stored wide (for ramps) must not let the relay phase finish on a dead element: same end as with the default band. */
+static void test_onesetup_relay_dead_element_wide_band(void)
+{
+    TEST_SECTION("ONESETUP: an element that dies in the relay phase ends the autotune without a result, also with a wide stored drift band");
+    const float u3[3] = {0.55f, 0.55f, 0.55f};
+    int took[2] = {0, 0};
+    for (int c = 0; c < 2; c++) {
+        g_stub_guard_extra_present = c == 1;
+        g_stub_guard_extra[2] = c == 1 ? 100.0f : 0.0f;
+        TEST_CHECK(o_to_relay(u3), "to the relay phase");
+        for (int i = 0; i < 300 && k_running(); i++) o_tick();
+        TEST_CHECK(k_running(), "the relay runs before the element dies");
+        s_o_k[1] = 0.0f;
+        for (; took[c] < 6000 && k_running(); took[c]++) o_tick();
+        TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 2: ") != NULL, "it ends ABORTED naming the dead zone, no result to store");
+        o_cleanup();
+    }
+    TEST_CHECK(took[0] == took[1], "a wide stored drift band does not make the end later");
+    g_stub_guard_extra_present = false;
+    g_stub_guard_extra[2] = 0.0f;
+}
+
+/* A thermocouple that reads low and is corrected up: the raw value the guards see stays below T_test for the whole relay phase. A narrow stored drift band must not call that a drift. */
+static void test_onesetup_relay_narrow_band_with_offset(void)
+{
+    TEST_SECTION("ONESETUP: a narrow stored drift band with a thermocouple corrected up by more than that band: a healthy relay phase is not ended as a drift");
+    const float u3[3] = {0.55f, 0.55f, 0.55f};
+    g_stub_guard_extra_present = true;
+    g_stub_guard_extra[2] = 12.0f;
+    TEST_CHECK(o_to_relay(u3), "to the relay phase");
+    for (int i = 0; i < 5 && k_running(); i++) o_tick();
+    az_ws_t *w = s_at.az_ws;
+    TEST_CHECK(k_running() && w != NULL && s_at.zr[w->zi[0]].guard_cfg.drift_hysteresis_c == 12.0f, "the narrow band is in force");
+    s_stub_apply_cal_c = 20.0f;
+    for (int k = 0; k < 3; k++) s_o_t[k] -= 20.0f; /* the same true temperature: the raw reading is 20 C low, the correction puts it back */
+    int n = 0;
+    for (; n < 1500 && k_running(); n++) o_tick();
+    TEST_CHECK(n >= 700 && (k_running() || s_at.state == AUTOTUNE_ENGINE_DONE), "the relay phase goes on past the 600 s drift period, or finishes");
+    TEST_CHECK(strstr(s_at.abort_reason, "drifted") == NULL, "no drift trip on the correction");
+    s_stub_apply_cal_c = 0.0f;
+    g_stub_guard_extra_present = false;
+    g_stub_guard_extra[2] = 0.0f;
+    if (k_running()) { autotune_engine_abort("end"); (void)autotune_az_task_tick(); }
+    o_cleanup();
+}
+
 /* Case 15: the cap. Drives the real window code of the three zones at the high level for 20 windows and counts. */
 static void test_e3o_loadcap_case15(void)
 {
@@ -7421,7 +7542,7 @@ static void test_e3p_result(void)
             {   /* ATRELAYL2: the STORED model dead time of a no-relay result on a tangent L is 0.25 x the tangent plus the heater window (as the FULL fallback stores it), not the tangent plus the window; a relay-checked (measured L) result stores L plus the window, unscaled */
                 float wm_ms = 0.0f, mon_ms = 0.0f, mof_ms = 0.0f;
                 zones_config_get_heater_cfg(c->zi[1], &wm_ms, &mon_ms, &mof_ms); /* the window the engine adds (a configured value, else the default) */
-                const double win_exp = (wm_ms > 0.0f ? (double)wm_ms : (double)HEATER_WINDOW_MS) / 1000.0;
+                const double win_exp = (wm_ms > 0.0f ? (double)wm_ms : (double)HEATER_DEFAULT_WINDOW_MS) / 1000.0;
                 const double ff600 = (double)c->rs[1].ff_l_s, win600 = ff600 - 150.0;
                 s_e3u_tan_ovr = 1000.0;
                 az_result_build(c, true);
