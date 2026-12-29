@@ -435,6 +435,7 @@ size_t dashboard_exec_append_weak_release_json(char *json, size_t cap, size_t o,
                             isfinite(wrp->e) ? (double)wrp->e : -1.0, isfinite(wrp->s) ? (double)wrp->s : -1.0);
     if (wrp->lb_deferred) o = json_append_clamped(json, cap, o, ",\"deferred\":true"); /* LEADBACK round 3: the lead back-off was released for the run because a finish-short verdict was deferred (a longer firing; kept after the end for the thermocouple hint) */
     if (wrp->lb_deferred && wrp->lb_why == 2u) o = json_append_clamped(json, cap, o, ",\"deferred_why\":\"creep\""); /* G4SAG-R1: the zone still heats, slowly, toward its peak (no back-off was involved); the page's plain reason */
+    if (wrp->lb_deferred && wrp->lb_dip) o = json_append_clamped(json, cap, o, ",\"deferred_dip\":true"); /* G4SAG-WAIT: the ending is put off while the kiln recovers from a dip (a mains drop, a door); the page's plain reason */
     if (wrp->defer_slow) o = json_append_clamped(json, cap, o, ",\"deferred_about\":true"); /* G4SAG-R1 M6: the remaining time counts from the measured climb: the page says "about" */
     if (wrp->lb_wait) o = json_append_clamped(json, cap, o, ",\"deferred_wait\":true"); /* second review: the firing is still climbing or waiting: the page shows its line about the longer firing only then */
     if (wrp->hold_heat_end_s) o = json_append_clamped(json, cap, o, ",\"hold_heat_end_s\":%u", (unsigned)wrp->hold_heat_end_s); /* peakfix part H: emitted only when this run's peak hold ended on heat work */

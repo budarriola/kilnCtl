@@ -3810,6 +3810,7 @@ function leadEndNoticeHtml(st) {
 function leadbackDeferNoticeHtml(st) {
   var w = st && st.weak_release;
   if (!w || !w.deferred || !w.deferred_wait || !st || st.state !== 'running') return ''; // deferred_wait: still climbing or waiting for a zone (not in a timed hold, not in a programmed cool)
+  if (w.deferred_dip) return '<div class="row kc-live-value">The temperature stopped rising for a while, for instance because the mains voltage dropped or the door was open. The controller gives the kiln up to 1 h to recover, so the firing goes on and takes longer.</div>'; // G4SAG-WAIT: the ending is put off, at most 60 minutes in all
   if (w.deferred_why === 'creep') return '<div class="row kc-live-value">The kiln is close to its power limit. A zone still heats, slowly, toward the peak, so the firing goes on and takes longer. It ends when the cone is reached or the zone stops heating.</div>'; // G4SAG-R1: PLATEAU-KNIFE, no lead back-off involved
   return '<div class="row kc-live-value">The kiln is close to its power limit. All zones now get full heat, so the firing takes longer.</div>';
 }

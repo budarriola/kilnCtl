@@ -216,7 +216,7 @@ static void telemetry_log_task(void *arg)
             profile_executor_get_weak_release(&lbw);
             if (telemetry_leadback_event_due(&lb_prev, lbw.lb_deferred, true)) {
                 char lbnote[EVENT_LOG_NOTE_LEN];
-                snprintf(lbnote, sizeof(lbnote), lbw.lb_why == 2u ? "creep z%d" : "lb off z%d", (int)lbw.lb_zone + 1); /* G4SAG-R1: the zone creeps toward its peak (the knife rule), no lead back-off involved */
+                snprintf(lbnote, sizeof(lbnote), lbw.lb_why == 3u ? "dip z%d" : lbw.lb_why == 2u ? "creep z%d" : "lb off z%d", (int)lbw.lb_zone + 1); /* G4SAG-R1: the zone creeps toward its peak (the knife rule), no lead back-off involved */
                 event_log_emit(LOG_STORE_KIND_FIRING, EVENT_LOG_SEV_WARN, EVENT_LOG_SRC_FIRING, EVENT_CODE_FIRING_LEADBACK_DEFER, lbw.lb_zone, 0, lbnote);
             }
         } else {

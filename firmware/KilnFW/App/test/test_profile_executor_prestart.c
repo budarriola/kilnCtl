@@ -2989,6 +2989,14 @@ static void test_stallend_pause_resume(void)
     TEST_CHECK(profile_executor_pause() && s_exec.state == PROFILE_EXEC_PAUSED, "pause from RUNNING");
     TEST_CHECK(profile_executor_resume() && s_exec.state == PROFILE_EXEC_RUNNING, "resume from PAUSED");
     TEST_CHECK(!s_exec.stall_end.open && s_exec.stall_end.n == 0 && s_exec.stall_end.acc_s == 0.0f, "resume leaves the window empty (nothing from before the pause is kept)");
+    { /* dropmark (G4SAG-WAIT review): the same, through the real calls: the kiln cools 40 C during the pause, that is no slipped thermocouple */
+      float raw[MAX31856_CHANNEL_COUNT] = { 1000.0f, 1000.0f, 1000.0f };
+      ridethru_zone_reset(&s_exec.zones[0]); s_exec.zones[0].active = true; s_exec.zones[0].tc_held = false; s_exec.at_run = false;
+      for (int t = 0; t < 300; t++) dropmark_tick(0, raw, ok, 1.0f);
+      TEST_CHECK(profile_executor_pause() && profile_executor_resume() && s_exec.state == PROFILE_EXEC_RUNNING, "pause and resume");
+      raw[0] = 960.0f;
+      for (int t = 0; t < 900; t++) dropmark_tick(0, raw, ok, 1.0f);
+      TEST_CHECK(!s_exec.zones[0].ds_marked && !s_exec.zones[0].ds_pending, "dropmark: a reading 40 C lower after a pause is not marked as a slipped thermocouple"); }
     s_exec.dwelling = false; s_exec.ramp_lock_held = true; s_exec.target_c = 1200.0f;
     for (uint8_t zi = 0; zi < 3; zi++) s_exec.zones[zi].duty = 1.0f; /* pause opened the relays; the executor loop would drive the duty again on the first tick */
     TEST_CHECK(!se_exec_run(5000.0f, ok) && s_exec.state == PROFILE_EXEC_RUNNING, "1.4 h after the resume the run is still running (without the restart it would have ended at 6.4 h in all)");
@@ -6770,7 +6778,9 @@ static void test_intband_arrival_gate_waited_is_clear_at_the_next_start(void)
     (void)arrival_gate_tick(&s_exec, true, 100, 1.0f);
     TEST_CHECK(s_exec.arrival_gate_waited, "setup: the real arrival gate left its waiting flag set in firing 1 (the zone is 150 C short of the segment target)");
     profile_executor_halt();
+    s_exec.sagw_used_s = 1800.0f; s_exec.sagw_last_s = 500.0f; s_exec.sagw_mask = 1u; /* G4SAG-WAIT: as if left behind by the last firing (its end clears them too, tested on its own) */
     TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "firing 2 starts through the real start, no state cleared by hand");
+    TEST_CHECK(s_exec.sagw_used_s == 0.0f && s_exec.sagw_last_s < 0.0f && s_exec.sagw_mask == 0u, "a new firing has its own 60 minutes for a dip and no wait left over");
     TEST_CHECK(!s_exec.arrival_gate_waited, "the flag is clear at the start of firing 2");
     profile_executor_halt();
 }
@@ -18140,6 +18150,7 @@ static void gr1_setup(thermal_guard_state_t *gs, int zones)
     s_exec.profile.segment_count = 1; s_exec.profile.segments[0].seg_kind = PROFILE_SEG_KIND_ZONE_RAMP; s_exec.profile.segments[0].target_c = 1222.0f;
     s_exec.profile.segments[0].ramp_c_per_hr = 100.0f; s_exec.profile.segments[0].dwell_min = 10; s_exec.run_start_c = 20.0f; s_exec.segment_index = 0;
     s_exec.lb_seg = 0; s_exec.lb_verdict_mask = 0; s_exec.lb_defer_tick = false; s_exec.pk_defer = false; s_exec.lb_deferred_run = false; s_exec.lb_why = 0u; s_exec.dwelling = false;
+    s_exec.sagw_used_s = 0.0f; s_exec.sagw_last_s = -1.0f; s_exec.sagw_mask = 0u; s_exec.total_elapsed_s = 20000u; /* G4SAG-WAIT: no wait outlives a setup */
     for (int zi = 0; zi < zones; zi++) { g4c_set_climbs((uint8_t)zi, 6.7f, 5.0f, 3.4f, 3.0f); s_exec.zones[zi].lead_backoff_c = 0.0f; s_exec.zones[zi].trim_applied_c = 0.0f; }
     g_stub_cal_offset_c = 0.0f;
 }
@@ -18178,6 +18189,140 @@ static void test_g4sag_r1(void)
           TEST_CHECK(k[i].want == 1 ? (ends && s_exec.state == PROFILE_EXEC_DONE && s_exec.wzr.reason == WZR_PLATEAU_END) : (!ends && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped == (k[i].want == 0)), k[i].what);
       }
       s_exec.zones[0].ff_enabled = false; }
+    /* G4SAG-PREQUAL: a zone with no remembered verdict (a mains drop hours before the top, on a one-zone kiln that was at its power ceiling) is judged by the same sag rules. Model 24000 s, natural cooling about 2.45 C/min.
+     * Real faults stay: a kiln that still climbed hard, one that did not climb 20 to 30 minutes ago, heating never proven, a fall in the newest minutes of half the natural cooling (a half-dead element: the 10 minute
+     * climb still looks like a dip), a dead element (current gone), several zones. The same newest-minutes fall does not matter once the verdict is remembered (unchanged). */
+    { static const struct { float c0, c1, c2, c3, fast_c, best_c, under_c; int zones; int mask; float oncur_age; int want; const char *what; } q[] = { /* fast_c > 0: the last 5 minute step down is this many C; want 1 = finished short, 0 = the fault stays */
+          { 4.0f, 4.0f, -2.0f, -4.0f, 0.0f, 30.0f, 1.0f, 1, 0, 0.0f, 1, "prequal: a mains dip before the first verdict (0.4 C/min fall) on a one-zone kiln at its ceiling: finished short, no fault" },
+          { 12.0f, 12.0f, -2.0f, -4.0f, 0.0f, 30.0f, 1.0f, 1, 0, 0.0f, 0, "prequal: the kiln still climbed 1.2 C/min 30 minutes ago (power to spare): the fault stays" },
+          { 4.0f, -0.5f, -2.0f, -4.0f, 0.0f, 30.0f, 1.0f, 1, 0, 0.0f, 0, "prequal: it did not climb 20 to 30 minutes ago: the fault stays" },
+          { 4.0f, 4.0f, -2.0f, -4.0f, 0.0f, 5.0f, 1.0f, 1, 0, 0.0f, 0, "prequal: heating never proven (best climb 0.5 C/min): the fault stays" },
+          { 4.0f, 4.0f, -2.0f, -8.0f, 6.0f, 30.0f, 1.0f, 1, 0, 0.0f, 0, "prequal: the newest 5 minutes fell 1.2 C/min (half the natural cooling, a half-dead element) though the 10 minute fall looks like a dip: the fault stays" },
+          { 4.0f, 4.0f, -2.0f, -8.0f, 2.5f, 30.0f, 1.0f, 1, 0, 0.0f, 1, "prequal: the newest 5 minutes fell 0.5 C/min (0.2 of the model's natural cooling, 0.37 of the default's): finished short" },
+          { 4.0f, 4.0f, -2.0f, -8.0f, 3.5f, 30.0f, 1.0f, 1, 0, 0.0f, 0, "prequal: the newest 5 minutes fell 0.7 C/min: 0.29 of the model's natural cooling, but 0.51 of the no-model default's (a model too fast for the kiln, or a heavy load, hides a dead element): the fault stays" },
+          { 4.0f, 4.0f, -2.0f, -8.0f, 6.0f, 30.0f, 1.0f, 1, 1, 0.0f, 1, "prequal: with a remembered verdict the newest-minutes test is not asked (unchanged): finished short" },
+          { 4.0f, 4.0f, -2.0f, -4.0f, 0.0f, 30.0f, 1.0f, 1, 0, 8.0f, 0, "prequal: the element stopped carrying current 8 s before: the fault stays" },
+          { 4.0f, 4.0f, -2.0f, -4.0f, 0.0f, 30.0f, 1.0f, 3, 0, 0.0f, 0, "prequal: three zones (peers judge): the fault stays" },
+          { 4.0f, 4.0f, -2.0f, -4.0f, 0.0f, 30.0f, 9.5f, 1, 0, 0.0f, 0, "prequal: 9.5 C under the last mean (a slipped thermocouple): the fault stays" },
+          { 4.0f, 4.0f, -0.5f, -1.2f, 0.0f, 30.0f, 0.5f, 1, 0, 0.0f, 0, "prequal: a fall of 1.2 C per 10 minutes (a thermocouple sliding slowly, the ONEZONE-G1 pin): the fault stays" } };
+      for (unsigned i = 0; i < sizeof(q) / sizeof(q[0]); i++) {
+          gr1_setup(&gs, q[i].zones); g4c_set_climbs(0, q[i].c0, q[i].c1, q[i].c2, q[i].c3); s_exec.sagw_used_s = 3600.0f; s_exec.sagw_last_s = 19000.0f; /* G4SAG-WAIT: the budget is spent, the old ending shows */
+          s_exec.plateau[0].best_climb_c = q[i].best_c; s_exec.lb_verdict_mask = (uint8_t)q[i].mask;
+          if (q[i].fast_c > 0.0f) s_exec.plateau[0].mean_c[PLATEAU_BUCKETS - 2u] = s_exec.plateau[0].mean_c[PLATEAU_BUCKETS - 1u] + q[i].fast_c;
+          if (q[i].oncur_age > 0.0f) s_exec.g4_oncur_age_s[0] = q[i].oncur_age;
+          s_exec.ambient_c = 20.0f; s_exec.zones[0].ff_enabled = true; s_exec.zones[0].ff_k_dc = 1000.0f; s_exec.zones[0].ff_tau_s = 24000.0f;
+          const bool ends = finish_short_plateau_end(0, &gs, true, s_exec.plateau[0].mean_c[PLATEAU_BUCKETS - 1u] - q[i].under_c);
+          TEST_CHECK(q[i].want == 1 ? (ends && s_exec.state == PROFILE_EXEC_DONE && s_exec.wzr.reason == WZR_PLATEAU_END && !s_exec.zones[0].faulted && g_relay_release_calls == 1)
+                                    : (!ends && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped && !s_exec.finish_short_run), q[i].what);
+      }
+      /* G4SAG-WAIT: the same dip is not ended at once: the ending is put off, heat on, judged again at each trip (every 900 s), at most 60 minutes in all: four put-offs, the fifth trip ends finished short, heat off. The unqualified
+       * tests (the climbs 20 to 40 minutes ago) are asked at the start of a wait only: a dip that already lasts longer must not turn into a fault; the newest-minutes fall is asked at every judgement. */
+      float sv_used = 0.0f, sv_last = -1.0f; uint8_t sv_mask = 0u; /* a new trip each time: the setup builds it, the wait's own state is carried over by hand */
+      for (int k = 0; k < 5; k++) {
+          gr1_setup(&gs, 1); g4c_set_climbs(0, k == 0 ? 4.0f : -3.0f, k == 0 ? 4.0f : -3.0f, -2.0f, -4.0f); /* the dip lasts: from the second trip the climbs 20 to 40 minutes ago are negative */
+          s_exec.ambient_c = 20.0f; s_exec.zones[0].ff_enabled = true; s_exec.zones[0].ff_k_dc = 1000.0f; s_exec.zones[0].ff_tau_s = 24000.0f;
+          s_exec.sagw_used_s = sv_used; s_exec.sagw_last_s = sv_last; s_exec.sagw_mask = sv_mask; s_exec.total_elapsed_s = 20000u + (uint32_t)(900 * k);
+          s_exec.plateau[0].best_climb_c = 30.0f;
+          const bool ends = finish_short_plateau_end(0, &gs, true, s_exec.plateau[0].mean_c[PLATEAU_BUCKETS - 1u] - 1.0f);
+          sv_used = s_exec.sagw_used_s; sv_last = s_exec.sagw_last_s; sv_mask = s_exec.sagw_mask;
+          if (k < 4) TEST_CHECK(!ends && s_exec.state == PROFILE_EXEC_RUNNING && !gs.is_tripped && s_exec.lb_defer_tick && s_exec.lb_deferred_run && s_exec.lb_why == 3u && g_relay_release_calls == 0 && exec_sagw_active() && s_exec.sagw_used_s == 900.0f * (float)k && !s_exec.zones[0].faulted, "wait: the dip is put off, heat on, the time used counts the judgements");
+          else TEST_CHECK(ends && s_exec.state == PROFILE_EXEC_DONE && s_exec.wzr.reason == WZR_PLATEAU_END && !s_exec.zones[0].faulted && g_relay_release_calls == 1, "wait: after 60 minutes the dip ends finished short, heat off");
+      }
+      gr1_setup(&gs, 1); g4c_set_climbs(0, -3.0f, -3.0f, -2.0f, -4.0f); s_exec.plateau[0].best_climb_c = 30.0f;
+      s_exec.ambient_c = 20.0f; s_exec.zones[0].ff_enabled = true; s_exec.zones[0].ff_k_dc = 1000.0f; s_exec.zones[0].ff_tau_s = 24000.0f;
+      TEST_CHECK(!finish_short_plateau_end(0, &gs, true, s_exec.plateau[0].mean_c[PLATEAU_BUCKETS - 1u] - 1.0f) && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped && !exec_sagw_active(), "wait: a dip that never qualified (the climbs 20 to 40 minutes ago negative) does not start a wait: the old fault");
+      /* the other ends: a marked zone, the heat work of the cone, a spent budget, a fall as steep as with the heat off, a gap (the climb was back to normal) starts a new wait that counts no time */
+      for (int k = 0; k < 5; k++) {
+          gr1_setup(&gs, 1); g4c_set_climbs(0, 4.0f, 4.0f, -2.0f, -4.0f); s_exec.plateau[0].best_climb_c = 30.0f;
+          s_exec.ambient_c = 20.0f; s_exec.zones[0].ff_enabled = true; s_exec.zones[0].ff_k_dc = 1000.0f; s_exec.zones[0].ff_tau_s = 24000.0f;
+          if (k == 0) s_exec.zones[0].ds_marked = true;
+          if (k == 1) peak_end_set_cones(0, 0.0);
+          if (k == 2) { s_exec.sagw_used_s = 2700.0f; s_exec.sagw_last_s = 19100.0f; s_exec.sagw_mask = 1u; }
+          if (k == 4) s_exec.zones[0].ff_tau_s = 50000.0f; /* a slower stored model (natural cooling about 1.2 C/min): the same 0.4 C/min fall is 0.34 of it: over 0.2, under 0.42 */
+          if (k == 3) { s_exec.sagw_used_s = 1800.0f; s_exec.sagw_last_s = 10000.0f; s_exec.sagw_mask = 1u; }
+          const bool ends = finish_short_plateau_end(0, &gs, true, s_exec.plateau[0].mean_c[PLATEAU_BUCKETS - 1u] - 1.0f);
+          if (k == 0) TEST_CHECK(!ends && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped && !exec_sagw_active(), "wait: a marked zone (a slipped thermocouple) is not waited for: the old ending");
+          if (k == 1) TEST_CHECK(ends && s_exec.state == PROFILE_EXEC_DONE && g_relay_release_calls == 1 && s_exec.sagw_used_s == 0.0f, "wait: the zone has the heat work of the cone: no wait, finished short, heat off");
+          if (k == 2) TEST_CHECK(ends && s_exec.state == PROFILE_EXEC_DONE && g_relay_release_calls == 1, "wait: 2700 s used and 900 s since the last judgement: the budget is spent, finished short, heat off");
+          if (k == 4) TEST_CHECK(ends && s_exec.state == PROFILE_EXEC_DONE && g_relay_release_calls == 1 && !exec_sagw_active(), "wait: the newest minutes fall at 0.34 of the natural cooling (a thermocouple sliding at 1 C/min looks like this): no wait, finished short as before");
+          if (k == 3) TEST_CHECK(!ends && s_exec.state == PROFILE_EXEC_RUNNING && !gs.is_tripped && s_exec.sagw_used_s == 2700.0f && exec_sagw_active(), "wait: the last judgement was 10000 s ago (the climb was back to normal): a new wait, the last window of the wait before it is counted");
+      }
+      /* G4SAG-WAIT review: a pause of the user restarts the guard's window, so the next judgement of a running wait comes up to two windows after the last one: still the same wait (the climbs 20 to 40 minutes ago are not asked again), its time counts */
+      gr1_setup(&gs, 1); g4c_set_climbs(0, -3.0f, -3.0f, -2.0f, -4.0f); s_exec.plateau[0].best_climb_c = 30.0f; s_exec.ambient_c = 20.0f; s_exec.zones[0].ff_enabled = true; s_exec.zones[0].ff_k_dc = 1000.0f; s_exec.zones[0].ff_tau_s = 24000.0f;
+      s_exec.sagw_last_s = 18500.0f; s_exec.sagw_mask = 1u;
+      TEST_CHECK(!finish_short_plateau_end(0, &gs, true, s_exec.plateau[0].mean_c[PLATEAU_BUCKETS - 1u] - 1.0f) && s_exec.state == PROFILE_EXEC_RUNNING && !gs.is_tripped && s_exec.sagw_used_s == 1500.0f, "wait: 1500 s since the last judgement (a pause between): the same wait goes on, 1500 s counted");
+      /* G4SAG-WAIT review: many short waits (each over before its second judgement) are paid for too: five sags 5000 s apart, the fifth ends finished short */
+      sv_used = 0.0f; sv_last = -1.0f; sv_mask = 0u;
+      for (int k = 0; k < 5; k++) {
+          gr1_setup(&gs, 1); g4c_set_climbs(0, 4.0f, 4.0f, -2.0f, -4.0f); s_exec.plateau[0].best_climb_c = 30.0f; s_exec.ambient_c = 20.0f; s_exec.zones[0].ff_enabled = true; s_exec.zones[0].ff_k_dc = 1000.0f; s_exec.zones[0].ff_tau_s = 24000.0f;
+          s_exec.sagw_used_s = sv_used; s_exec.sagw_last_s = sv_last; s_exec.sagw_mask = sv_mask; s_exec.total_elapsed_s = 20000u + (uint32_t)(5000 * k);
+          const bool ends = finish_short_plateau_end(0, &gs, true, s_exec.plateau[0].mean_c[PLATEAU_BUCKETS - 1u] - 1.0f);
+          sv_used = s_exec.sagw_used_s; sv_last = s_exec.sagw_last_s; sv_mask = s_exec.sagw_mask;
+          TEST_CHECK(k < 4 ? (!ends && s_exec.state == PROFILE_EXEC_RUNNING && !gs.is_tripped && exec_sagw_active()) : (ends && s_exec.state == PROFILE_EXEC_DONE && g_relay_release_calls == 1), k < 4 ? "wait: up to four separate sags in a run are put off" : "wait: the fifth separate sag of a run ends finished short: at most 60 minutes in all");
+      }
+      /* G4SAG-WAIT review: a usable safety thermocouple that says the zone reads false-low (over 35 C apart, or itself at the plan) is asked before the heat is left on; one that agrees does not stop the wait. k 3 and 4: the sag that is put off once (0.45 of the natural cooling over 10 minutes) */
+      for (int k = 0; k < 5; k++) {
+          gr1_setup(&gs, 1); g4c_set_climbs(0, 4.0f, 4.0f, -2.0f, k >= 3 ? -11.0f : -4.0f); s_exec.plateau[0].best_climb_c = 30.0f; s_exec.ambient_c = 20.0f; s_exec.zones[0].ff_enabled = true; s_exec.zones[0].ff_k_dc = 1000.0f; s_exec.zones[0].ff_tau_s = 24000.0f;
+          if (k >= 3) s_exec.lb_verdict_mask = 0x01u;
+          memset(&s_exec.j7w, 0, sizeof(s_exec.j7w)); j7w_feed(k == 0 || k == 3 ? 1060.0f : k == 1 ? 1200.0f : 1022.0f, 0.0f, 300);
+          const bool ends = finish_short_plateau_end(0, &gs, true, s_exec.plateau[0].mean_c[PLATEAU_BUCKETS - 1u] - 1.0f);
+          const bool waits = k == 2 || k == 4;
+          TEST_CHECK(!ends && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped == !waits && s_exec.lb_defer_tick == waits && exec_sagw_active() == (k == 2), waits ? "wait: the safety thermocouple agrees that the kiln is short: put off" : "wait: the safety thermocouple says the zone reads too low: no wait, the fault at once");
+          s_exec.lb_defer_tick = false; memset(&s_exec.j7w, 0, sizeof(s_exec.j7w));
+      }
+      /* G4SAG-WAIT review: a stored time constant 2.5 times too short (natural cooling 6 C/min instead of 2.4) must not start a wait at 0.5 C/min (a sliding thermocouple); the ending is the finished short of the sag rules */
+      gr1_setup(&gs, 1); g4c_set_climbs(0, 4.0f, 4.0f, -2.0f, -8.0f); s_exec.plateau[0].best_climb_c = 30.0f; s_exec.ambient_c = 20.0f; s_exec.zones[0].ff_enabled = true; s_exec.zones[0].ff_k_dc = 1000.0f; s_exec.zones[0].ff_tau_s = 9600.0f; s_exec.plateau[0].mean_c[PLATEAU_BUCKETS - 2u] = s_exec.plateau[0].mean_c[PLATEAU_BUCKETS - 1u] + 2.5f;
+      TEST_CHECK(finish_short_plateau_end(0, &gs, true, s_exec.plateau[0].mean_c[PLATEAU_BUCKETS - 1u] - 1.0f) && s_exec.state == PROFILE_EXEC_DONE && g_relay_release_calls == 1, "wait: a model too fast for the kiln does not let a sliding thermocouple start a wait");
+      /* G4SAG-WAIT review: the wait is over and the zone then creeps toward its peak (PLATEAU-KNIFE): the page's reason changes from the dip to the creep, not to the lead back-off's text */
+      gr1_setup(&gs, 1); peak_end_set_cones(0, -0.40); s_exec.lb_deferred_run = true; s_exec.lb_why = 3u; s_exec.zones[0].ff_enabled = false;
+      TEST_CHECK(!finish_short_plateau_end(0, &gs, true, 1020.0f) && s_exec.pk_defer && s_exec.lb_why == 2u, "wait: a creep after a dip is told as a creep");
+      /* the status: the page's dip line is on while the wait lasts and off after a gap or a run end */
+      gr1_setup(&gs, 1); s_exec.sagw_last_s = 19500.0f; s_exec.sagw_mask = 1u; s_exec.total_elapsed_s = 20000u;
+      { profile_exec_weak_release_t wd; s_exec.lb_deferred_run = true; s_exec.lb_why = 3u; profile_executor_get_weak_release(&wd);
+        TEST_CHECK(wd.lb_dip && wd.lb_wait && wd.lb_deferred, "wait: the status says the ending is put off while the dip lasts");
+        s_exec.state = PROFILE_EXEC_PAUSED; profile_executor_get_weak_release(&wd); TEST_CHECK(!wd.lb_dip && !wd.lb_wait, "wait: a paused firing is not told as waiting for the kiln"); s_exec.state = PROFILE_EXEC_RUNNING;
+        s_exec.total_elapsed_s = 21200u; profile_executor_get_weak_release(&wd);
+        TEST_CHECK(!wd.lb_dip, "wait: the status line is off 1100 s after the last judgement"); }
+      /* the open 5 minute bucket (240 s in) against the last closed one: 2 C lower = 0.44 C/min (0.33 of the default natural cooling): finished short; 6 C lower = 1.33 C/min: the fault stays */
+      for (int o = 0; o < 2; o++) {
+          gr1_setup(&gs, 1); g4c_set_climbs(0, 4.0f, 4.0f, -2.0f, -4.0f); s_exec.plateau[0].best_climb_c = 30.0f; s_exec.sagw_used_s = 3600.0f; s_exec.sagw_last_s = 19000.0f;
+          s_exec.plateau[0].acc_s = 240.0f; s_exec.plateau[0].acc_c_s = 240.0f * (s_exec.plateau[0].mean_c[PLATEAU_BUCKETS - 1u] - (o == 0 ? 2.0f : 6.0f));
+          s_exec.ambient_c = 20.0f; s_exec.zones[0].ff_enabled = true; s_exec.zones[0].ff_k_dc = 1000.0f; s_exec.zones[0].ff_tau_s = 24000.0f;
+          const bool ends = finish_short_plateau_end(0, &gs, true, s_exec.plateau[0].mean_c[PLATEAU_BUCKETS - 1u] - (o == 0 ? 2.0f : 6.0f));
+          TEST_CHECK(o == 0 ? (ends && s_exec.state == PROFILE_EXEC_DONE) : (!ends && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped), o == 0 ? "prequal: the open bucket 2 C under the last closed one: finished short" : "prequal: the open bucket 6 C under the last closed one (0.54 of the natural cooling): the fault stays");
+      }
+      /* prequal review: who is asked, and that the heat goes off on the tick of the trip. k 0: a second zone that is an on/off device (no heater) does not make it a kiln with peers; 1: that second zone heats, its reading is held on the tick of the trip (no peer climbs to judge by): the kiln still has two zones,
+       * the fault stays; 2: the zone reads the safety thermocouple (J7), so the kiln is not a plain one-zone kiln: the fault stays; 3: the firing still recovers from a pause: the end is not put off (it was a fault before);
+       * 4: the same recovery with a remembered verdict: put off, as before this package */
+      for (int k5 = 0; k5 < 6; k5++) { /* k5 5 = case 3 again with the wait budget spent */
+          const int k = k5 == 5 ? 3 : k5;
+          gr1_setup(&gs, k <= 1 ? 2 : 1); if (k5 == 0 || k5 == 5) { s_exec.sagw_used_s = 3600.0f; s_exec.sagw_last_s = 19000.0f; } /* G4SAG-WAIT: where the old ending is asked the budget is spent */ g4c_set_climbs(0, 4.0f, 4.0f, -2.0f, -4.0f); if (k <= 1) g4c_set_climbs(1, 4.0f, 4.0f, 4.0f, 4.0f);
+          s_exec.plateau[0].best_climb_c = 30.0f; s_exec.ambient_c = 20.0f; s_exec.zones[0].ff_enabled = true; s_exec.zones[0].ff_k_dc = 1000.0f; s_exec.zones[0].ff_tau_s = 24000.0f;
+          if (k == 0) g_stub_zone_is_on_off[1] = true;
+          if (k == 1) s_exec.zones[1].tc_held = true;
+          if (k == 2) g_stub_thermo_mask[0] = THERMO_MASK_SAFETY_TC;
+          if (k >= 3) s_exec.lb_reheat = true;
+          if (k == 4) s_exec.lb_verdict_mask = 0x01u;
+          const bool ends = finish_short_plateau_end(0, &gs, true, s_exec.plateau[0].mean_c[PLATEAU_BUCKETS - 1u] - 1.0f);
+          static const char *const what[5] = { "prequal: the other zone is an on/off device: judged as a one-zone kiln, finished short", "prequal: the other zone heats, its reading is held at the trip: not a one-zone kiln, the fault stays", "prequal: the zone reads the safety thermocouple: the fault stays",
+              "wait: during the recovery from a pause the dip is put off, heat on (the wait covers the pause rows of G4SAG-PREQUAL review 1)", "a remembered verdict during the recovery from a pause: put off, as before" };
+          const bool ended = ends && s_exec.state == PROFILE_EXEC_DONE && s_exec.wzr.reason == WZR_PLATEAU_END && g_relay_release_calls == 1;
+          TEST_CHECK(k5 == 0 || k5 == 5 ? ended : k == 3 ? (!ends && s_exec.state == PROFILE_EXEC_RUNNING && !gs.is_tripped && g_relay_release_calls == 0 && exec_sagw_active()) : (!ends && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped == (k != 4)), what[k]);
+          s_exec.lb_reheat = false; s_exec.pause_end_waited = false; s_exec.lb_defer_tick = false; g_stub_zone_is_on_off[1] = false; g_stub_thermo_mask[0] = 0; s_exec.zones[1].tc_held = false;
+      }
+      /* a reading that has not moved for 300 s is a stuck thermocouple; an open bucket of under 2 minutes is not used (its few readings are too noisy): the last two closed ones decide */
+      gr1_setup(&gs, 1); g4c_set_climbs(0, 4.0f, 4.0f, -2.0f, -4.0f); s_exec.plateau[0].best_climb_c = 30.0f; gs.frozen_elapsed_s = 300.0f;
+      s_exec.ambient_c = 20.0f; s_exec.zones[0].ff_enabled = true; s_exec.zones[0].ff_k_dc = 1000.0f; s_exec.zones[0].ff_tau_s = 24000.0f;
+      TEST_CHECK(!finish_short_plateau_end(0, &gs, true, s_exec.plateau[0].mean_c[PLATEAU_BUCKETS - 1u] - 1.0f) && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped, "prequal: the reading has not moved for 300 s: the fault stays");
+      gr1_setup(&gs, 1); g4c_set_climbs(0, 4.0f, 4.0f, -2.0f, -4.0f); s_exec.plateau[0].best_climb_c = 30.0f; s_exec.sagw_used_s = 3600.0f; s_exec.sagw_last_s = 19000.0f;
+      s_exec.plateau[0].acc_s = 60.0f; s_exec.plateau[0].acc_c_s = 60.0f * (s_exec.plateau[0].mean_c[PLATEAU_BUCKETS - 1u] - 6.0f);
+      s_exec.ambient_c = 20.0f; s_exec.zones[0].ff_enabled = true; s_exec.zones[0].ff_k_dc = 1000.0f; s_exec.zones[0].ff_tau_s = 24000.0f;
+      TEST_CHECK(finish_short_plateau_end(0, &gs, true, s_exec.plateau[0].mean_c[PLATEAU_BUCKETS - 1u] - 6.0f) && s_exec.state == PROFILE_EXEC_DONE, "prequal: an open bucket of 60 s that reads 6 C lower is not used: the closed ones (0.4 C/min) say finished short");
+      /* a model slower than the default (86400 s, natural cooling 0.68 C/min) keeps its own, lower limit (0.29 C/min): the newest 5 minutes fell 0.4 C/min */
+      gr1_setup(&gs, 1); g4c_set_climbs(0, 4.0f, 4.0f, -2.0f, -2.0f); s_exec.plateau[0].best_climb_c = 30.0f; s_exec.plateau[0].mean_c[PLATEAU_BUCKETS - 2u] = s_exec.plateau[0].mean_c[PLATEAU_BUCKETS - 1u] + 2.0f;
+      s_exec.ambient_c = 20.0f; s_exec.zones[0].ff_enabled = true; s_exec.zones[0].ff_k_dc = 1000.0f; s_exec.zones[0].ff_tau_s = 86400.0f;
+      TEST_CHECK(!finish_short_plateau_end(0, &gs, true, s_exec.plateau[0].mean_c[PLATEAU_BUCKETS - 1u] - 1.0f) && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped, "prequal: a slow kiln's model keeps its own lower limit: the fault stays");
+      s_exec.zones[0].ff_enabled = false; }
     /* G4SAG-R2: without a heat-work figure nothing stops an over-fire during a creep of up to 12 h: no deferral (the same rule as the lead back-off's L2) */
     gr1_setup(&gs, 1); peak_end_set_cones(0, -0.40); for (int h = 0; h < HEATWORK_KINETICS_COUNT; h++) s_exec.zones[0].hw.f[h] = NAN;
     TEST_CHECK(finish_short_plateau_end(0, &gs, true, 1020.0f) && s_exec.state == PROFILE_EXEC_DONE && s_exec.wzr.reason == WZR_PLATEAU_END && !s_exec.pk_defer, "no heat-work figure: the climbing zone is not put off, the firing ends finished short as before");
@@ -18204,6 +18349,41 @@ static void test_g4sag_r1(void)
           }
           TEST_CHECK(s_exec.zones[0].ds_marked == (d[i].want == 1), d[i].what);
       }
+      /* G4SAG-WAIT: the mark is withdrawn when the reading comes back (an open door that closes), not for a slipped thermocouple. Fall 30 C at t=0 (1000 C level), marked at 300 s; then: 0 = jumps back at 900 s, 1 = creeps back
+       * over 20 minutes to 3 C under the old level, 2 = stays 14 C down for 2 h (a slip), 3 = jumps back after 70 minutes (too late), 4 = a slip of 10 C with 8 C noise (heater steps) for 2 h, 5 = jumps back by 22 C after 29 minutes (later than the 20 minutes of the slow return) to 8 C under the old level */
+      for (int k = 0; k < 6; k++) {
+          gr1_setup(&gs, 1); ridethru_zone_reset(&s_exec.zones[0]);
+          s_exec.zones[0].active = true; s_exec.zones[0].tc_held = false; s_exec.zones[0].rt_active = false; s_exec.at_run = false; s_exec.state = PROFILE_EXEC_RUNNING;
+          float raw[MAX31856_CHANNEL_COUNT] = { 1000.0f }; bool ok[MAX31856_CHANNEL_COUNT] = { true };
+          for (int t = 0; t < 120; t++) dropmark_tick(0, raw, ok, 1.0f);
+          bool was_marked = false;
+          for (int t = 0; t < 7300; t++) {
+              float v = 1000.0f - (k == 2 ? 14.0f : k == 4 ? 10.0f : 30.0f);
+              if (k == 0 && t >= 900) v = 1000.0f;
+              if (k == 1 && t >= 900) v = fminf(997.0f, v + (float)(t - 900) * (27.0f / 600.0f));
+              if (k == 3 && t >= 4200) v = 1000.0f;
+              if (k == 4) v += ((t / 2) & 1) ? 4.0f : -4.0f;
+              if (k == 5 && t >= 2000) v = 992.0f; /* a jump of 22 C, 29 minutes after the mark, to 8 C under the old level: only the jump can withdraw it */
+              raw[0] = v; dropmark_tick(0, raw, ok, 1.0f);
+              if (t == 800) was_marked = s_exec.zones[0].ds_marked;
+          }
+          TEST_CHECK(was_marked, "dropmark: the fall was marked before the reading came back");
+          TEST_CHECK(s_exec.zones[0].ds_marked == (k >= 2 && k != 5), k == 5 ? "dropmark: the reading jumps back by 22 C after 29 minutes and stays 8 C under the old level: the mark is withdrawn by the jump alone" : k == 0 ? "dropmark: the reading jumps back after 15 minutes (a door closed): the mark is withdrawn" : k == 1 ? "dropmark: the reading creeps back to within 5 C of the old level: the mark is withdrawn" : k == 2 ? "dropmark: a slip of 14 C that stays 2 h: the mark stays" : k == 3 ? "dropmark: the reading comes back after 70 minutes: the mark stays (an hour at most)" : "dropmark: a slip of 10 C with 8 C steps on it for 2 h: the mark stays");
+      }
+      /* G4SAG-WAIT review: what must not withdraw the mark of a slip of 30 C. k 0: a creep to 3 C under the old level that ends 40 minutes after the mark (the slow return counts for 20 minutes only); 1: an invalid sample and 2: a held one at the old level; 3: the old level during a pause */
+      for (int k = 0; k < 4; k++) {
+          gr1_setup(&gs, 1); ridethru_zone_reset(&s_exec.zones[0]);
+          s_exec.zones[0].active = true; s_exec.zones[0].tc_held = false; s_exec.zones[0].rt_active = false; s_exec.at_run = false; s_exec.state = PROFILE_EXEC_RUNNING;
+          float raw[MAX31856_CHANNEL_COUNT] = { 1000.0f }; bool ok[MAX31856_CHANNEL_COUNT] = { true };
+          for (int t = 0; t < 120; t++) dropmark_tick(0, raw, ok, 1.0f);
+          for (int t = 0; t < 3000; t++) {
+              const bool now = t >= 600 && t < 660; /* the odd minute of k 1 to 3 */
+              raw[0] = k == 0 ? fminf(997.0f, 970.0f + (t > 1500 ? (float)(t - 1500) * 0.025f : 0.0f)) : now ? 1000.0f : 970.0f;
+              ok[0] = !(k == 1 && now); s_exec.zones[0].tc_held = k == 2 && now; s_exec.state = k == 3 && now ? PROFILE_EXEC_PAUSED : PROFILE_EXEC_RUNNING;
+              dropmark_tick(0, raw, ok, 1.0f);
+          }
+          TEST_CHECK(s_exec.zones[0].ds_marked, k == 0 ? "dropmark: a creep back 40 minutes after the mark: the mark stays" : k == 1 ? "dropmark: an invalid sample does not withdraw the mark" : k == 2 ? "dropmark: a held reading does not withdraw the mark" : "dropmark: a reading during a pause does not withdraw the mark");
+      }
       /* on a ramp (4 C/min) the reading passes the old level by itself within 5 minutes: a step of 20 C that stays is marked, a step of 10.5 C found while climbing too (the mean lags the reading), a spike of 30 C that comes back after 100 s is not */
       for (int k = 0; k < 4; k++) {
           gr1_setup(&gs, 1); ridethru_zone_reset(&s_exec.zones[0]); s_exec.zones[0].active = true; s_exec.state = PROFILE_EXEC_RUNNING;
@@ -18228,7 +18408,17 @@ static void test_g4sag_r1(void)
       TEST_CHECK(!finish_short_plateau_end(0, &gs, true, s_exec.plateau[0].mean_c[PLATEAU_BUCKETS - 1u] - 3.0f) && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped, "dropmark: a marked zone's sag is not put off once: the fault stays");
       s_exec.zones[0].ff_enabled = false;
       gr1_setup(&gs, 1); ridethru_zone_reset(&s_exec.zones[0]); s_exec.zones[0].ds_marked = true; ridethru_zone_reset(&s_exec.zones[0]);
-      TEST_CHECK(!s_exec.zones[0].ds_marked && !s_exec.zones[0].ds_pending, "dropmark: the mark is reset at the start of a run"); }
+      TEST_CHECK(!s_exec.zones[0].ds_marked && !s_exec.zones[0].ds_pending, "dropmark: the mark is reset at the start of a run");
+      /* prequal review: the end of the run clears it too, and an autotune (its steps move the reading on purpose) never sets it */
+      gr1_setup(&gs, 1); s_exec.zones[0].ds_marked = s_exec.zones[0].ds_pending = true; exec_enter_terminal_state(PROFILE_EXEC_DONE);
+      TEST_CHECK(!s_exec.zones[0].ds_marked && !s_exec.zones[0].ds_pending, "dropmark: the mark is reset at the end of a run");
+      gr1_setup(&gs, 1); s_exec.sagw_used_s = 1800.0f; s_exec.sagw_last_s = 19500.0f; s_exec.sagw_mask = 1u; exec_enter_terminal_state(PROFILE_EXEC_DONE);
+      TEST_CHECK(s_exec.sagw_used_s == 0.0f && s_exec.sagw_last_s < 0.0f && s_exec.sagw_mask == 0u, "wait: no wait outlives the run");
+      gr1_setup(&gs, 1); ridethru_zone_reset(&s_exec.zones[0]); s_exec.at_run = true;
+      { float raw[MAX31856_CHANNEL_COUNT] = { 1000.0f }; bool ok[MAX31856_CHANNEL_COUNT] = { true };
+        for (int t = 0; t < 900; t++) { raw[0] = t < 300 ? 1000.0f : 970.0f; dropmark_tick(0, raw, ok, 1.0f); }
+        TEST_CHECK(!s_exec.zones[0].ds_marked && !s_exec.zones[0].ds_pending, "dropmark: an autotune run never marks a zone"); }
+      s_exec.at_run = false; }
     /* M1: a one-zone kiln with a separate safety thermocouple that agrees the kiln is short: the same rule */
     gr1_setup(&gs, 1); peak_end_set_cones(0, -0.40); memset(&s_exec.j7w, 0, sizeof(s_exec.j7w)); j7w_feed(1025.0f, 0.0f, 300);
     TEST_CHECK(!finish_short_g1_end(0, &gs, true, 1020.0f, 0.0f) && s_exec.state == PROFILE_EXEC_RUNNING && !gs.is_tripped && s_exec.pk_defer && leadback_verdict_valid(0), "M1: one zone with a safety thermocouple, still climbing: goes on");

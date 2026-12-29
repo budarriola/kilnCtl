@@ -562,6 +562,14 @@ static void test_weak_release_json(void)
     o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
     buf[o] = '\0';
     TEST_CHECK(o > 0 && strstr(buf, ",\"deferred\":true,\"deferred_why\":\"creep\",\"deferred_about\":true,\"deferred_wait\":true") != NULL, "G4SAG-R1: the knife deferral adds the plain reason \"creep\", \"about\" for the finish time, and the wait flag");
+    wr = (profile_exec_weak_release_t){.zone = -1, .lb_deferred = true, .lb_wait = true, .lb_zone = 0, .lb_why = 3, .lb_dip = true};
+    o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
+    buf[o] = '\0';
+    TEST_CHECK(o > 0 && strstr(buf, ",\"deferred\":true,\"deferred_dip\":true,\"deferred_wait\":true") != NULL && strstr(buf, "deferred_why") == NULL && strstr(buf, "deferred_about") == NULL, "G4SAG-WAIT: the ending put off for a dip adds \"deferred_dip\":true, no creep reason, no \"about\"");
+    wr = (profile_exec_weak_release_t){.zone = -1, .lb_deferred = true, .lb_wait = true, .lb_zone = 0, .lb_why = 3};
+    o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
+    buf[o] = '\0';
+    TEST_CHECK(o > 0 && strstr(buf, "deferred_dip") == NULL, "G4SAG-WAIT: the dip wait is over (lb_dip false): no \"deferred_dip\" key, whatever lb_why says");
     wr = (profile_exec_weak_release_t){.zone = 1, .mask = 0x2, .reason = 1};
     o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
     buf[o] = '\0';

@@ -149,6 +149,11 @@ const creep = ld(dwc('running', 'creep'));
 check(creep.indexOf('The kiln is close to its power limit.') >= 0 && creep.indexOf('still heats, slowly, toward the peak') >= 0 && creep.indexOf('All zones now get full heat') < 0, 'G4SAG-R1: a creeping zone: the power-limit line with its own reason, not the back-off text');
 check(ld(dwc('running', undefined)).indexOf('All zones now get full heat') >= 0, 'G4SAG-R1: no reason given (the lead back-off): the old text');
 check(ld(dwc('done', 'creep')) === '' && ld(dwc('paused', 'creep')) === '', 'G4SAG-R1: the creep line shows only while running');
+// G4SAG-WAIT: the ending is put off while the kiln recovers from a dip (mains drop, open door): its own plain reason, only while running and waiting
+const dwd = (state, wait) => ({ state, weak_release: { zone: -1, mask: 0, reason: 'none', deferred: true, deferred_wait: wait, deferred_dip: true } });
+const dip = ld(dwd('running', true));
+check(dip.indexOf('The temperature stopped rising for a while, for instance because the mains voltage dropped or the door was open.') >= 0 && dip.indexOf('up to 1 h to recover') >= 0 && dip.indexOf('All zones now get full heat') < 0 && dip.indexOf('still heats, slowly') < 0, 'G4SAG-WAIT: the dip line with its own reason');
+check(ld(dwd('done', false)) === '' && ld(dwd('paused', true)) === '' && ld(dwd('running', false)) === '', 'G4SAG-WAIT: the dip line shows only while running and waiting');
 h = f({ state: 'done', weak_release: { zone: 2, mask: 4, reason: 'equal_miss', held_min: 10, e: 0.2, s: 0.5, deferred: true } });
 check(h.indexOf('check the thermocouples') >= 0 && h.indexOf('not a fault') >= 0 && h.indexOf('about 0.5 cones short') >= 0, 'LEADBACK: an equal-miss end that follows a deferral also tells the user to check the thermocouples');
 // the end of the firing: the firmware keeps `deferred` (run flag) and drops `deferred_wait`: the hint stays, the line about the longer firing is gone

@@ -508,7 +508,7 @@ bool profile_executor_resume(void)
     s_exec.wzr_backoff_mask = 0;
     s_exec.arrival_gate_waited = false;
     arrival_finish_short_clear_all(&s_exec);
-    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) zone_duty_mean_reset(&s_exec.zones[zi]); /* WP7a L6 */
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) { zone_duty_mean_reset(&s_exec.zones[zi]); /* WP7a L6 */ s_exec.zones[zi].ds_ema_c = NAN; s_exec.zones[zi].ds_pending = false; } /* dropmark: the control task does not tick it while PAUSED, so the level is taken again here: what the kiln cooled during the pause is no slipped thermocouple */
     /* Bumpless transfer (TODO.md 6A.2): each active PID-mode zone resumes
      * as if it had been driving u=0 the whole pause (relays were off),
      * rather than an integral that jumps on the first post-resume tick.
@@ -1754,6 +1754,7 @@ void profile_executor_get_weak_release(profile_exec_weak_release_t *out)
     out->exec_state = (uint8_t)s_exec.state;
     out->lb_deferred = s_exec.lb_deferred_run;
     out->lb_wait = (s_exec.lb_seg != 0u || s_exec.pk_defer) && s_exec.state == PROFILE_EXEC_RUNNING && (leadback_waiting() || (!s_exec.dwelling && !exec_guard_sp_cooling(&s_exec, &s_exec.zones[0]))); /* L5: waiting (the same test as the executor's), or climbing in a ramp; not a timed hold, not a cool */
+    out->lb_dip = exec_sagw_active(); out->lb_wait = out->lb_wait || out->lb_dip; /* G4SAG-WAIT */
     out->lb_zone = s_exec.lb_zone;
     out->lb_why = s_exec.lb_why;
     { float dr, dp, dd; out->defer_slow = exec_defer_estimate(&dr, &dp, &dd); }

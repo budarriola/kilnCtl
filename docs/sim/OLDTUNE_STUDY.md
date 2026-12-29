@@ -45,3 +45,32 @@ Seed scatter of the firing rig: a second set of 10 seeds moved a mean by 0.01 to
 ## Verdict
 
 No plant shows an older run that worked at the same level and left the all-zones result more than 0.15 cone worse or faulted, apart from nominal STEP at cone 6 (+0.13 to +0.21 on a common +1.3 cone rig bias) and the `small` plant at cone 6 where the all-zones run is refused by its own rules (relay phase reaches the kiln limit) and no older run worked at that level. This is a plant with 78 C between test level and kiln limit; the all-zones refusal there is the engine's existing "kiln limit" rule, not something a small fix should change. Phase 2 (the removal) proceeds; the `small` case is an open point for the coordinator (kilns whose cone 6 test level is within about 80 C of their maximum).
+
+## Addendum 2026-12-29: the cone 6 faults of the owner kilns, re-measured (G4PQ item A)
+
+The driver `sim_oldtune_study.c` was never committed, so its firing check is not available. Gains: the all-zones autotune on the one-zone plants (`sim_tube_study`, `KILN_TUBE_PART=ownerreal KILN_ONEZONE=1 KILN_TUBE_CT=1 KILN_TUBE_KILNMAX=1355 KILN_TUBE_TTEST=1222.2`, variants 4 = ownerkiln2 and 5 = ownerkiln3): ownerkiln2 DONE 13.2 h, level lowered by the detector to 1117 C, K 1263 / tau 14594 / L 226 s, Kp 0.0175 / Ti 4378 s; ownerkiln3 DONE 12.0 h, level 1123 C, K 1270 / tau 12410 / L 234 s, Kp 0.0164 / Ti 3723 s (the study's own runs: Kp 0.0174 / 0.0158, K 1271 / 1272, so the same result within the noise). Firings: `sim_realexec`, one zone, 15 min hold, supply walk 2 %, sensor noise 0.3 C, seeds 1 to 5, builds d8c606890 and origin/dev (a0ade3aeb; no G4SAG there). Cone error at the heat-work estimator, run time, ending:
+
+| plant | cone | seed | d8c606890 (cone error, run, ending) | origin/dev |
+|---|---|---|---|---|
+| ownerkiln2 | 6 | 1 | +0.31 13.0 h finished short | -0.34 12.3 h finished short |
+| ownerkiln2 | 6 | 2 | -0.34 13.0 h finished short | -1.05 12.3 h finished short |
+| ownerkiln2 | 6 | 3 | +0.14 13.1 h finished | -0.06 12.9 h finished short |
+| ownerkiln2 | 6 | 4 | +0.20 13.2 h finished | +0.20 13.2 h finished |
+| ownerkiln2 | 6 | 5 | +0.31 13.8 h finished short | -1.88 11.6 h finished short |
+| ownerkiln2 | 04 | 1 | +0.05 10.6 h finished | +0.05 10.6 h finished |
+| ownerkiln2 | 04 | 2 | +0.01 10.7 h finished | +0.01 10.7 h finished |
+| ownerkiln2 | 04 | 3 | +0.05 10.6 h finished | +0.05 10.6 h finished |
+| ownerkiln2 | 04 | 4 | -0.08 10.6 h finished | -0.08 10.6 h finished |
+| ownerkiln2 | 04 | 5 | -0.02 10.6 h finished | -0.02 10.6 h finished |
+| ownerkiln3 | 6 | 1 | +0.14 11.4 h finished | +0.14 11.4 h finished |
+| ownerkiln3 | 6 | 2 | +0.18 12.2 h finished | +0.10 12.1 h finished short |
+| ownerkiln3 | 6 | 3 | +0.34 12.2 h finished | +0.34 12.2 h finished |
+| ownerkiln3 | 6 | 4 | +0.33 12.2 h finished | +0.33 12.2 h finished |
+| ownerkiln3 | 6 | 5 | +0.33 12.3 h finished | -0.67 11.4 h finished short |
+| ownerkiln3 | 04 | 1 | -0.11 10.1 h finished | -0.11 10.1 h finished |
+| ownerkiln3 | 04 | 2 | +0.01 10.3 h finished | +0.01 10.3 h finished |
+| ownerkiln3 | 04 | 3 | +0.01 10.3 h finished | +0.01 10.3 h finished |
+| ownerkiln3 | 04 | 4 | -0.08 10.2 h finished | -0.08 10.2 h finished |
+| ownerkiln3 | 04 | 5 | -0.02 10.2 h finished | -0.02 10.2 h finished |
+
+Result: **no firing faults, on either build, either plant, either cone** (40 of 40; also none without the supply walk, 40 more rows). The 5-of-5 faults of the table above do not reproduce in `sim_realexec`; they belong to the study's own firing rig (`sim_firing_eval`, no executor), whose driver is gone. Cone 04 is identical on both builds. At cone 6 the builds differ only where the supply walk pulls the kiln down: origin/dev ends finished short at -0.34 to -1.88 cone in 6 of 10 rows, d8c606890 at -0.34 in 1 of 10 (the others +0.10 to +0.34). No guard fired, so there is no guard state to report.

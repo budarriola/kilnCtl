@@ -955,6 +955,7 @@ typedef struct {
     uint8_t lb_zone;    /* the zone of that verdict (valid while lb_deferred) */
     uint8_t lb_why;     /* G4SAG-R1: 1 = the lead back-off withheld heat, 2 = the zone creeps toward its peak (PLATEAU-KNIFE); 0 = not deferred */
     bool defer_slow;    /* G4SAG-R1 M6: the finish time is now counted from the deferred zone's measured climb to the peak (profile_executor_get_defer_estimate): the page and the LCD say "about" */
+    bool lb_dip;        /* G4SAG-WAIT: the ending is put off because the kiln lost climb for a while (a mains drop, a door): the page says so */
     bool lb_wait;       /* second review M4/L3: the firing is running after the deferral and still climbing or waiting for a zone (not in a timed hold, not in a programmed cool): the dashboard line about the longer firing shows only then */
     uint8_t exec_state; /* profile_exec_state_t read under the same lock as the fields above (finshort: the telemetry end note must not mix a state and a release of two different moments) */
     uint8_t boot_fs;     /* FSNOTICE-REBOOT: 1 = the executor is IDLE after a reboot and the last run (stored in the run-state record) ended finished short; set by the dashboard route, 0 from the getter */

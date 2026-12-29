@@ -291,6 +291,9 @@ def profile_exec(req):
     if dv and st in ("heating", "held_back"):
         d["weak_release"] = {"zone": -1, "mask": 0, "reason": "none", "held_min": 0.0, "e": -1.0, "s": -1.0, "deferred": True, "deferred_wait": True, "deferred_about": True}
         if dv == "creep": d["weak_release"]["deferred_why"] = "creep"
+        if dv == "dip":   # G4SAG-WAIT: the ending is put off while the kiln recovers from a dip
+            d["weak_release"]["deferred_dip"] = True
+            del d["weak_release"]["deferred_about"]
         d["remaining_is_estimate"] = True
     return d
 

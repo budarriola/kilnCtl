@@ -68,7 +68,7 @@ void ridethru_zone_reset(zone_runtime_t *z)
     z->rt_ratio = 1.0f;
     z->rt_ratio_sp_c = NAN;
     z->rt_ratio_nb = -1;
-    z->ds_ema_c = NAN; z->ds_ref_c = NAN; z->ds_age_s = 0.0f; z->ds_slope_c_s = z->ds_rise_c_s = 0.0f; z->ds_pending = z->ds_marked = false; /* G4SAG M4: the mark is per firing */
+    z->ds_ema_c = NAN; z->ds_ref_c = NAN; z->ds_age_s = 0.0f; z->ds_slope_c_s = z->ds_rise_c_s = 0.0f; z->ds_pending = z->ds_marked = false; z->ds_mk_age_s = z->ds_mk_drop_c = 0.0f; /* G4SAG M4: the mark is per firing */
     z->ts_n = 0; /* tcstep: the notice is per firing */
     z->ts_contig = false;
     z->ts_prev_c = NAN;
@@ -401,11 +401,34 @@ RT_NOINLINE void ridethru_tc_hold_tick(void)
 #define DS_TAU_S 20.0f
 #define DS_SLOPE_TAU_S 120.0f
 #define DS_PAR_S 120.0f
+/* G4SAG-WAIT (study 10.8): the mark is withdrawn when the reading comes back: a door that closes, a draught that stops, a heater step that ends. A jump back (the reading 20 s ago, an exponential mean, is DS_JUMP_FRAC of the fall or at least DS_JUMP_MIN_C
+ * below the reading now) or a return to within DS_BACK_C of the old level that moved on at its climb, within DS_WITHDRAW_S of the mark. A slipped thermocouple stays parallel under the old level and does not come back. */
+#define DS_WITHDRAW_S 3600.0f /* a jump back counts for an hour after the mark */
+#define DS_RETURN_S 1200.0f /* the slow return to the old level only for 20 minutes after the mark: the old level moves on at a climb measured over 3 minutes, an error that grows with time (a slip on a ramp that speeds up passed 5 C under it after 33 minutes) */
+#define DS_JUMP_MIN_C 5.0f
+#define DS_JUMP_FRAC 0.6f /* of the fall when it was found (a heater step of 8 to 12 C comes back by the same size) */
+RT_NOINLINE static void dropmark_withdraw_tick(uint8_t zi, float v, bool ok, float dt_s)
+{
+    zone_runtime_t *z = &s_exec.zones[zi];
+    if (s_exec.state != PROFILE_EXEC_RUNNING || s_exec.at_run || !z->active || z->rt_active || !isfinite(dt_s) || dt_s <= 0.0f || z->tc_held || !ok || !isfinite(v)) { z->ds_ema_c = NAN; return; } /* a pause, a dropout: nothing is judged, the age does not count */
+    z->ds_mk_age_s += dt_s;
+    if (z->ds_mk_age_s > DS_WITHDRAW_S) return;
+    if (!isfinite(z->ds_ema_c)) { z->ds_ema_c = v; return; }
+    const float jump = fmaxf(DS_JUMP_MIN_C, DS_JUMP_FRAC * z->ds_mk_drop_c);
+    const float moved_old = z->ds_ref_c + z->ds_rise_c_s * z->ds_mk_age_s;
+    if (v >= z->ds_ema_c + jump || (z->ds_mk_age_s <= DS_RETURN_S && v >= moved_old - DS_BACK_C)) {
+        z->ds_marked = false; z->ds_pending = false; z->ds_ema_c = v; z->ds_slope_c_s = 0.0f;
+        ESP_LOGW(PE_TAG, "zone %u: the reading came back (%.0f C): the mark of the sudden fall is withdrawn", (unsigned)zi + 1u, (double)v);
+        return;
+    }
+    z->ds_ema_c += (dt_s >= DS_TAU_S ? 1.0f : dt_s / DS_TAU_S) * (v - z->ds_ema_c);
+}
+
 RT_NOINLINE void dropmark_tick(uint8_t zi, const float *raw_c, const bool *sensor_ok, float dt_s)
 {
     zone_runtime_t *z = &s_exec.zones[zi];
     const float v = raw_c[zi];
-    if (z->ds_marked) return;
+    if (z->ds_marked) { dropmark_withdraw_tick(zi, v, sensor_ok[zi], dt_s); return; }
     if (s_exec.state != PROFILE_EXEC_RUNNING || s_exec.at_run || !z->active || z->rt_active || !isfinite(dt_s) || dt_s <= 0.0f) { z->ds_ema_c = NAN; z->ds_pending = false; return; } /* a pause (the kiln cools), an autotune or a ride-through: the level is taken again afterwards */
     if (z->tc_held || !sensor_ok[zi] || !isfinite(v)) { z->ds_ema_c = NAN; z->ds_pending = false; return; } /* a dropout or a held reading: the level is taken again (a lost reading is no slip; it has its own rules) */
     if (z->ds_pending) {
@@ -415,7 +438,10 @@ RT_NOINLINE void dropmark_tick(uint8_t zi, const float *raw_c, const bool *senso
         if (age0 < DS_PAR_S && z->ds_age_s >= DS_PAR_S) z->ds_mid_c = v; /* the reading two minutes after the fall (a momentary fall is over by then) */
         if (z->ds_age_s >= DS_BACK_S) {
             if (z->ds_rise_c_s > 0.0f && v - z->ds_mid_c < 0.75f * z->ds_rise_c_s * (z->ds_age_s - DS_PAR_S)) { z->ds_pending = false; z->ds_ema_c = NAN; return; } /* the climb of the old level stopped (the ramp ended during the fall): the old level it is compared with is no longer a prediction; not a slip that stays parallel to it */
-            z->ds_marked = true;
+            { /* the old level at the mark and its climb since the fall (the reading's own climb from 2 minutes after the fall: a slip climbs on parallel to it, a door that is still open too): the level moves on at this climb from now on */
+                const float mid_rise = z->ds_age_s > DS_PAR_S ? (v - z->ds_mid_c) / (z->ds_age_s - DS_PAR_S) : 0.0f;
+                z->ds_ref_c += z->ds_rise_c_s * z->ds_age_s; z->ds_rise_c_s = mid_rise > 0.0f ? mid_rise : 0.0f;
+                z->ds_marked = true; z->ds_mk_age_s = 0.0f; z->ds_ema_c = v; z->ds_slope_c_s = 0.0f; }
             ESP_LOGW(PE_TAG, "zone %u: the reading fell %.0f C within seconds and has not come back in %.0f minutes: no put-off ending for this zone in this run (a slipped thermocouple?)", (unsigned)zi + 1u, (double)(z->ds_ref_c - v), (double)(DS_BACK_S / 60.0f));
         }
         return;
@@ -423,7 +449,7 @@ RT_NOINLINE void dropmark_tick(uint8_t zi, const float *raw_c, const bool *senso
     if (!isfinite(z->ds_ema_c)) { z->ds_ema_c = v; z->ds_slope_c_s = 0.0f; return; }
     const float rise = z->ds_slope_c_s > 0.0f ? z->ds_slope_c_s : 0.0f;
     const float lvl = z->ds_ema_c + rise * DS_TAU_S; /* the mean lags a climbing reading by climb x tau */
-    if (v <= lvl - DS_DROP_C) { z->ds_pending = true; z->ds_ref_c = lvl; z->ds_rise_c_s = rise; z->ds_age_s = 0.0f; return; }
+    if (v <= lvl - DS_DROP_C) { z->ds_pending = true; z->ds_ref_c = lvl; z->ds_rise_c_s = rise; z->ds_age_s = 0.0f; z->ds_mk_drop_c = lvl - v; return; }
     const float e0 = z->ds_ema_c;
     z->ds_ema_c += (dt_s >= DS_TAU_S ? 1.0f : dt_s / DS_TAU_S) * (v - z->ds_ema_c);
     z->ds_slope_c_s += (dt_s >= DS_SLOPE_TAU_S ? 1.0f : dt_s / DS_SLOPE_TAU_S) * ((z->ds_ema_c - e0) / dt_s - z->ds_slope_c_s);

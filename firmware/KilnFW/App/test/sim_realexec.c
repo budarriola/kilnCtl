@@ -1532,7 +1532,7 @@ static void rx_sc_g4sag_onezone(void)
      * stored gains' model (L_oz), cone 6 from 18 C, seed 1. Each row finishes with no fault and ends within +0.35 cone of the goal (over-firing is as bad as under-firing); the knife row (98 % power) is pinned to its cone. */
     {
         static const char *const g1_z = "RXZ 0 kp 0.0092487523 ki 1.07020511e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 2724.5625 tau 28806.7905 dead 223.75 fzon 1 fit_t 948.5 fit_a 23.8 lsrc 2 alpha 0.000247938674 beta 4.96155344e-14 tamb 23.8 tlo 717.2 thi 948.5\n";
-        static const struct { const char *tag; int variant; const char *pwr; const char *ctot; const char *drop_t; const char *drop_x; const char *lid_t; double cone, tol; int reason; double end_s; rx_fault_t f; const char *ft; int guard; } g1r[] = {
+        static const struct { const char *tag; int variant; const char *pwr; const char *ctot; const char *drop_t; const char *drop_x; const char *lid_t; double cone, tol; int reason; double end_s; rx_fault_t f; const char *ft; int guard; const char *step_c, *drop_len, *xenv; } g1r[] = { /* step_c: the size of an RXF_TC_STEP row (C); drop_len: seconds the mains drop lasts (NULL = 600) */
             { "knife own2_1z 0.98", 4, "0.98", "", "", "", "", 0.04, 0.12, 7, 50781.0 },
             { "weaker own2_1z 0.96", 4, "0.96", "", "", "", "", -0.06, 0.15, 6, 54980.0 },
             { "weaker own2_1z 0.94", 4, "0.94", "", "", "", "", -1.50, 0.40, 6, 51991.0 },
@@ -1542,12 +1542,22 @@ static void rx_sc_g4sag_onezone(void)
             { "mains -15 % for 10 min during the deferral, ok3_1z 0.95", 5, "0.95", "", "44500", "0.85", "", -1.42, 0.40, 6, 44975.0 },
             { "door open 30 min during the deferral, own2_1z 0.96", 4, "0.96", "", "", "", "45500", -1.98, 0.40, 6, 45970.0 },
             /* G4SAG-R2 H2: a sag after the zone qualified ends finished short (a healthy kiln shows these); a real fault in the same state still faults, at the second it faulted before */
-            { "R2 mains -20 % for 60 min at 44750 s (deferral from 44074 s), ok3_1z 0.95", 5, "0.95", "", "44750", "0.80", "", -1.26, 0.40, 6, 45876.0 },
+            { "R2 mains -20 % for 10 min at 44750 s (deferral from 44074 s), ok3_1z 0.95", 5, "0.95", "", "44750", "0.80", "", -1.26, 0.40, 6, 45876.0 },
             { "R2 mains -10 % for 10 min at 46000 s, ok3_1z 0.95", 5, "0.95", "", "46000", "0.90", "", -0.97, 0.40, 6, 46777.0 },
             { "R2 door open 30 min at 45750 s (deferral from 45970 s), own2_1z 0.96", 4, "0.96", "", "", "", "45750", -1.79, 0.40, 6, 46776.0 },
             { "R2 half-dead element (50 %) from 44100 s: a fault, as before", 5, "0.95", "", "", "", "", -1.55, 0.40, 0, 44757.0, RXF_WEAK, "44100", 4 },
             { "R2 dead element, current sensor, from 44600 s: a fault, as before", 5, "0.95", "", "", "", "", -1.46, 0.40, 0, 44975.0, RXF_DEAD_ELEMENT, "44600", 1 },
-            { "R2 slipped thermocouple (-40 C) from 45100 s: a fault, as before", 5, "0.95", "", "", "", "", -1.21, 0.40, 0, 45700.0, RXF_TC_STEP, "45100", 4 },
+            { "R2 slipped thermocouple (-40 C) from 45100 s: a fault, as before", 5, "0.95", "", "", "", "", -1.21, 0.40, 0, 45700.0, RXF_TC_STEP, "45100", 4, "-40" },
+            /* G4SAG-PREQUAL: a mains dip hours before the first verdict (guard 1 or 4 faulted the healthy kiln before); a half-dead element at the same second is still a fault; M4: a thermocouple that slipped 20 C at 700 C is marked, its firing is not put off (without the mark it ends at 48649 s) */
+            { "WAIT mains -15 % for 30 min at 36000 s, no verdict yet: put off, finishes at the goal, ok3_1z 0.95", 5, "0.95", "", "36000", "0.85", "", -0.03, 0.15, 7, 53983.0, RXF_NONE, NULL, 0, NULL, "1800" },
+            { "PREQUAL half-dead element (50 %) from 36000 s, no verdict yet: a fault, as before", 5, "0.95", "", "", "", "", -4.99, 0.40, 0, 36663.0, RXF_WEAK, "36000", 4 },
+            /* G4SAG-WAIT (study 10.8): an open door (all zones -25 C for 7 minutes) is waited out and the mark withdrawn: the end is that of the undisturbed firing (-0.03, 51282 s); a dead element during the wait is a fault at the second it was one without the wait */
+            { "WAIT open door -25 C for 420 s at 36000 s: mark withdrawn, ends as the undisturbed firing, ok3_1z 0.95", 5, "0.95", "", "", "", "", -0.03, 0.10, 7, 51282.0, RXF_TC_STEP, "36000", 0, "-25", NULL, "RX_STEP_DUR=420;RX_STEP_FALL_S=20;RX_STEP_ALL=1" },
+            { "WAIT dead element (current sensor) from 36300 s during a mains dip of 30 min at 36000 s: a fault, as without the wait", 5, "0.95", "", "36000", "0.85", "", -4.94, 0.40, 0, 36874.0, RXF_DEAD_ELEMENT, "36300", 1, NULL, "1800" },
+            /* G4SAG-WAIT review: a thermocouple that read lower and lower for hours (0.05 C/min) while the kiln's own safety thermocouple did not: the fault comes at the dip as it did without the wait (the wait held it off for 9002 s of full heat); a user pause of 5 minutes is no slipped thermocouple (it ended the firing short at -1.79, 45610 s) */
+            { "WAIT slide 0.05 C/min from 6000 s, own safety thermocouple, mains dip of 30 min at 36000 s: a fault at once, no wait", 5, "0.95", "", "36000", "0.85", "", -4.79, 0.40, 0, 36874.0, RXF_SLIDE, "6000", 1, NULL, "1800", "RX_SLIDE_CPM=0.05;RX_J7SRC=1;RX_J7_SHADOW=1" },
+            { "WAIT pause of 300 s at 1050 C: no mark, ends at the goal, ok3_1z 0.95", 5, "0.95", "", "", "", "", 0.05, 0.10, 7, 53719.0, RXF_NONE, NULL, 0, NULL, NULL, "RX_PAUSE_AT_C=1050;RX_PAUSE_S=300" },
+            { "M4 slipped thermocouple (-20 C) from 16500 s: marked, not put off, ok3_1z 0.95", 5, "0.95", "", "", "", "", -1.69, 0.40, 6, 44144.0, RXF_TC_STEP, "16500", 0, "-20" },
         };
         const char *fp = "rx_selfcheck_g4sag.tmp";
         for (size_t k = 0; k < sizeof g1r / sizeof g1r[0]; k++) {
@@ -1563,7 +1573,7 @@ static void rx_sc_g4sag_onezone(void)
             snprintf(b, sizeof b, "RX_PWR_X=%s", g1r[k].pwr); _putenv(b);
             snprintf(b, sizeof b, "RX_CTOT_X=%s", g1r[k].ctot); _putenv(b);
             snprintf(b, sizeof b, "RX_PWRDROP_AT_S=%s", g1r[k].drop_t); _putenv(b);
-            if (*g1r[k].drop_t) { snprintf(b, sizeof b, "RX_PWRDROP_X=%s", g1r[k].drop_x); _putenv(b); _putenv("RX_PWRDROP_LEN_S=600"); }
+            if (*g1r[k].drop_t) { snprintf(b, sizeof b, "RX_PWRDROP_X=%s", g1r[k].drop_x); _putenv(b); snprintf(b, sizeof b, "RX_PWRDROP_LEN_S=%s", g1r[k].drop_len != NULL ? g1r[k].drop_len : "600"); _putenv(b); }
             snprintf(b, sizeof b, "RX_LID_AT_S=%s", g1r[k].lid_t); _putenv(b);
             if (*g1r[k].lid_t) { _putenv("RX_LID_FRAC=0.2"); _putenv("RX_LID_LEN_S=1800"); }
             rx_row_t row;
@@ -1573,11 +1583,13 @@ static void rx_sc_g4sag_onezone(void)
             s_rx_nz = NZ, s_j7 = true;
             rx_apply_onezone_env();
             s_ntrip = 0, s_refused = false, s_maxramp = 300.0f;
-            if (g1r[k].f != RXF_NONE) { snprintf(b, sizeof b, "RX_FAULT_T=%s", g1r[k].ft); _putenv(b); if (g1r[k].f == RXF_WEAK) _putenv("RX_FAULT_FRAC=0.5"); }
+            if (g1r[k].xenv != NULL) { char xe[160]; snprintf(xe, sizeof xe, "%s", g1r[k].xenv); for (char *tk = strtok(xe, ";"); tk != NULL; tk = strtok(NULL, ";")) _putenv(_strdup(tk)); }
+            s_step_all = getenv("RX_STEP_ALL") != NULL && *getenv("RX_STEP_ALL") ? atoi(getenv("RX_STEP_ALL")) : 0; s_step_dur_s = getenv("RX_STEP_DUR") != NULL && *getenv("RX_STEP_DUR") ? atof(getenv("RX_STEP_DUR")) : 0.0; s_step_fall_s = getenv("RX_STEP_FALL_S") != NULL && *getenv("RX_STEP_FALL_S") ? atof(getenv("RX_STEP_FALL_S")) : 0.0; /* read once at the start of a file run elsewhere: set here for the rows */
+            if (g1r[k].f != RXF_NONE) { snprintf(b, sizeof b, "RX_FAULT_T=%s", g1r[k].ft); _putenv(b); if (g1r[k].f == RXF_WEAK) _putenv("RX_FAULT_FRAC=0.5"); if (g1r[k].step_c != NULL) { snprintf(b, sizeof b, "RX_STEP_C=%s", g1r[k].step_c); _putenv(b); } }
             const bool started = ff != NULL && rx_load_file(fp, 15, &row) && rx_fire(&row, g1r[k].f, 0, 0.0f, &o);
-            _putenv("RX_FAULT_T="); _putenv("RX_FAULT_FRAC=");
+            _putenv("RX_FAULT_T="); _putenv("RX_FAULT_FRAC="); _putenv("RX_STEP_C="); _putenv("RX_STEP_DUR="); _putenv("RX_STEP_FALL_S="); _putenv("RX_STEP_ALL="); s_step_all = 0; s_step_dur_s = 0.0; s_step_fall_s = 0.0; _putenv("RX_SLIDE_CPM="); _putenv("RX_J7SRC="); _putenv("RX_J7_SHADOW="); _putenv("RX_PAUSE_AT_C="); _putenv("RX_PAUSE_S=");
             printf("selfcheck g4sag-r1 (%s): end %.0f s = %.3f h finished %d faulted %d wzr reason %d cone %+.2f trips %d\n", g1r[k].tag, o.t_end_s, o.t_end_s / 3600.0, (int)o.finished, (int)o.faulted, (int)s_exec.wzr.reason, (double)o.off_run[0], s_ntrip);
-            if (g1r[k].f != RXF_NONE) { /* a real fault in the deferral's state: still a fault, by the pinned guard, at its second */
+            if (g1r[k].guard > 0) { /* a real fault in the deferral's state: still a fault, by the pinned guard, at its second */
                 const double ft = rx_sc_first_trip_s(true, g1r[k].guard);
                 rx_sc_true("g4sag-r2: the real fault in the put-off state still ends the firing as a fault, by the pinned guard", started && o.faulted && !o.finished && ft > 0.0);
                 rx_sc_check("g4sag-r2: the fault is found at the second it was found before", o.t_end_s, g1r[k].end_s, 3.0);

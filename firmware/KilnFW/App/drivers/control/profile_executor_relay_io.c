@@ -1710,7 +1710,7 @@ void exec_enter_terminal_state(profile_exec_state_t st)
     s_exec.schedule_held = false;
     s_exec.wzr_cand = 0;
     s_exec.wzr_backoff_mask = 0;
-    s_exec.lb_seg = 0; s_exec.lb_verdict_mask = 0; s_exec.lb_defer_tick = false; s_exec.pause_end_waited = false; s_exec.pk_defer = false; /* LEADBACK round 3: no latch outlives the run */
+    s_exec.lb_seg = 0; s_exec.lb_verdict_mask = 0; s_exec.lb_defer_tick = false; s_exec.pause_end_waited = false; s_exec.pk_defer = false; s_exec.sagw_used_s = 0.0f; s_exec.sagw_last_s = -1.0f; s_exec.sagw_mask = 0u; /* LEADBACK round 3: no latch outlives the run */
     s_exec.wzr_low_c = 0.0f;
     s_exec.wzr_nocand_s = 1.0e9f;
     s_exec.wzr_finish_req = false; /* weaktop: a pending heating end never outlives the run */
@@ -2566,7 +2566,7 @@ J7W_NOINLINE static plateau_go_t plateau_goes_on_now(uint8_t zi, float meas_c, t
     s_exec.lb_defer_tick = true;
     if (!s_exec.pk_defer) ESP_LOGW(PE_TAG, "zone %u: the firing would end finished short, but the zone still climbs enough to reach its peak (%.0f C, reading %.0f C): it goes on", (unsigned)zi + 1u, (double)peak_c, (double)cal_c);
     s_exec.pk_defer = true; s_exec.pk_zone = zi;
-    if (!s_exec.lb_deferred_run) { s_exec.lb_deferred_run = true; s_exec.lb_zone = zi; s_exec.lb_why = 2u; } /* the status and the one event of the deferral (the telemetry task writes it) */
+    if (!s_exec.lb_deferred_run || s_exec.lb_why == 3u) { s_exec.lb_deferred_run = true; s_exec.lb_zone = zi; s_exec.lb_why = 2u; } /* the status and the one event of the deferral (the telemetry task writes it) */
     return PLATEAU_GO;
 }
 
@@ -2591,17 +2591,89 @@ bool exec_defer_estimate(float *rate_c_per_hr, float *peak_c, float *reading_c)
  * put off with the heat on; if the previous 10 minutes were falling too, it is a fault. Only a zone with no driving peer: with peers the peer-relative test judges. */
 #define SAG_HEALTHY_FRAC 0.42f
 #define SAG_STEEP_FRAC 0.50f
+#define SAG_PREQ_MIN_FALL_C 1.5f /* G4SAG-PREQUAL: an unqualified zone is judged by the sag rules only once its newest 10 minute climb is at least this far below zero (a mains drop at the ceiling pulls 2 to 5 C); a slower fall keeps the old ending: the one-zone pins of ONEZONE-G1 (a fall of 1.2 C per 10 minutes is a fault) */
 typedef enum { DEFER_SAG_FAULT = 0, DEFER_SAG_END, DEFER_SAG_WAIT } defer_sag_t;
+/* G4SAG-WAIT (study 10.8): a zone that has not qualified yet and that the sag test calls healthy (a mains drop, a door) is not ended at once: at most SAGW_BUDGET_S in all per run the ending is put off with the heat on, judged again at every guard
+ * trip (about every SAGW_WINDOW_S). The wait is over (the minutes used stay used) when the test no longer says "healthy" (the same defer_sag_verdict, so every sign of a real fault ends it as before), when the zone or another one has its
+ * heat work (the over-fire bound of the lead back-off), when the zone is marked (a slipped thermocouple) or when the budget is spent: then the ending is the finished short of the sag rules, heat off. A gap longer than SAGW_GAP_MAX_S since the last
+ * judgement (the climb was back to normal) starts a new wait: its first judgement counts one window for the wait before it, so every put-off is paid for and there are at most four per run. Never a fault; the heat stays on only. */
+#define SAGW_BUDGET_S 3600.0f
+#define SAGW_WINDOW_S 900.0f
+#define SAGW_GAP_MAX_S 1790.0f /* just under two windows: a longer gap holds a whole window that passed, so the climb was back; a pause or a dropout restarts the window, the next judgement is then up to two windows after the last (a 30 s pause during a wait ended a healthy kiln in guard 1) */
+#define SAGW_SHOW_S 1100.0f /* the page says "waiting" this long after a judgement */
+#define SAGW_START_FRAC 0.20f /* a wait starts only when the newest minutes fall under this share of the natural cooling rate: mains drops of 10 to 15 % show 0.04 to 0.16, a thermocouple sliding at 1 C/min 0.23 (it waited 15 minutes and over-fired 0.5 cone) */
+static float defer_sag_fast_fall(const plateau_hist_t *h);
+static bool sagw_on(uint8_t zi)
+{
+    return zi < 8u && (s_exec.sagw_mask & (uint8_t)(1u << zi)) != 0u && s_exec.sagw_last_s >= 0.0f && (float)s_exec.total_elapsed_s >= s_exec.sagw_last_s && (float)s_exec.total_elapsed_s - s_exec.sagw_last_s <= SAGW_GAP_MAX_S;
+}
+bool exec_sagw_active(void)
+{
+    if (s_exec.state != PROFILE_EXEC_RUNNING || s_exec.sagw_mask == 0u || !(s_exec.sagw_last_s >= 0.0f)) return false;
+    return (float)s_exec.total_elapsed_s >= s_exec.sagw_last_s && (float)s_exec.total_elapsed_s - s_exec.sagw_last_s <= SAGW_SHOW_S;
+}
+J7W_NOINLINE static bool sagw_over_heat_work(uint8_t zi)
+{
+    for (uint8_t pi = 0; pi < MAX31856_CHANNEL_COUNT; pi++) {
+        double f_now = 0.0, f_goal = 0.0;
+        const zone_runtime_t *pz = &s_exec.zones[pi];
+        if (!pz->active || (pi != zi && (pz->faulted || pz->rt_active || !profile_executor_zone_drives_run(pi)))) continue;
+        if (!exec_stall_heat_work(&s_exec, pi, &f_now, &f_goal) || !(f_goal > 0.0)) { if (pi == zi) return true; continue; } /* no heat-work figure for the zone: nothing bounds an over-fire, no wait */
+        if (pi == zi && f_now >= f_goal) return true;
+        if (f_now > 0.0 && s_exec.wzr_cones.ln_per_cone > 0.0 && log(f_now * HOLD_HEAT_FRAC / f_goal) >= LB_OVER_CONE * s_exec.wzr_cones.ln_per_cone) return true;
+    }
+    return false;
+}
+/* true = put the ending off (the trip is cleared, the heat stays on); false = end now. */
+J7W_NOINLINE static bool sagw_hold(uint8_t zi, thermal_guard_state_t *gs, float meas_c)
+{
+    if (zi >= 8u || s_exec.zones[zi].ds_marked || sagw_over_heat_work(zi)) return false;
+    if (!sagw_on(zi)) { /* the start of a wait: the newest minutes must fall like a mains drop (the later judgements are asked by defer_sag_verdict alone) */
+        const float nat = fminf(exec_zone_natural_cool_rate(&s_exec.zones[zi], meas_c, s_exec.ambient_c), 1.5f * thermal_guard_natural_cool_rate(meas_c, s_exec.ambient_c, 0.0f)); /* the stored model's rate, but not more than 1.5 times the no-model default's: a stored time constant that is too short for the kiln waited for a sliding thermocouple */
+        const float ff = defer_sag_fast_fall(&s_exec.plateau[zi]);
+        if (!isfinite(ff) || !(nat > 0.0f) || ff >= SAGW_START_FRAC * nat) return false;
+    }
+    const float now = (float)s_exec.total_elapsed_s;
+    float used = s_exec.sagw_used_s;
+    if (s_exec.sagw_last_s >= 0.0f && now > s_exec.sagw_last_s) used += sagw_on(zi) ? now - s_exec.sagw_last_s : SAGW_WINDOW_S; /* the first judgement of the run counts no time; one that starts a new wait counts the window the wait before it was given last (it ended without a judgement), so many short waits stay within the budget too */
+    if (used + SAGW_WINDOW_S > SAGW_BUDGET_S) return false; /* the next judgement would be later than the budget: end now */
+    s_exec.sagw_used_s = used; s_exec.sagw_last_s = now; s_exec.sagw_mask |= (uint8_t)(1u << zi);
+    thermal_guard_clear(gs); s_exec.lb_defer_tick = true;
+    if (!s_exec.lb_deferred_run) { s_exec.lb_deferred_run = true; s_exec.lb_zone = zi; s_exec.lb_why = 3u; } /* the status and the one event of the deferral */
+    ESP_LOGW(PE_TAG, "zone %u: the kiln lost climb like a mains drop or an open door: the ending is put off (%.0f of %.0f min used)", (unsigned)zi + 1u, (double)(used / 60.0f), (double)(SAGW_BUDGET_S / 60.0f));
+    return true;
+}
+/* G4SAG-PREQUAL: a zone that has not qualified yet (no remembered verdict) is judged by the same sag rules when it is the only driving zone of a one-zone kiln that was at its power ceiling before the sag: its two
+ * oldest 10 minute climbs (30 to 40 and 20 to 30 minutes ago) were positive and under PLATEAU_MAX_CLIMB_C (1 C/min: a kiln that still climbs hard has power to spare, a fall from there is no mains dip) and
+ * heating was proven once (best_climb_c). Every other evidence of a real fault in defer_sag_verdict is asked as before. */
+J7W_NOINLINE static bool defer_sag_unqualified_ok(uint8_t zi, const plateau_hist_t *h)
+{
+    float c[4];
+    if (j7w_has_peer(zi) || !j7w_kiln_is_one_zone() || !plateau_climbs(h, c) || h->best_climb_c < PLATEAU_PROVEN_CLIMB_C) return false;
+    for (unsigned k = 0; k < 2u; k++) if (!(c[k] > 0.0f) || c[k] >= PLATEAU_MAX_CLIMB_C) return false;
+    return true;
+}
+
+/* G4SAG-PREQUAL: the fall of the last minutes, fresh (the 10 minute climb of lb_climb10 is up to 10 minutes old at the trip, so a half-dead element still shows a mains-dip-sized fall there). The open 5 minute
+ * bucket (from 2 minutes) against the last closed one, else the last two closed ones. C per minute, positive = falling; NAN when the history is too short. */
+static float defer_sag_fast_fall(const plateau_hist_t *h)
+{
+    if (h->n >= 2u && h->acc_s >= 120.0f) return (h->mean_c[h->n - 1u] - h->acc_c_s / h->acc_s) / ((150.0f + 0.5f * h->acc_s) / 60.0f);
+    if (h->n >= 3u) return (h->mean_c[h->n - 2u] - h->mean_c[h->n - 1u]) / (300.0f / 60.0f);
+    return NAN;
+}
+
 J7W_NOINLINE static defer_sag_t defer_sag_verdict(uint8_t zi, const thermal_guard_state_t *gs, bool ct_ev, float meas_c)
 {
     const plateau_hist_t *h = &s_exec.plateau[zi];
     float own;
     if (s_exec.zones[zi].ds_marked) return DEFER_SAG_FAULT; /* G4SAG M4: a slipped reading is no evidence of a healthy sag: the old ending */
-    if (!leadback_verdict_valid(zi) || !(meas_c >= PLATEAU_MIN_C) || h->n == 0u || !lb_climb10(zi, &own)) return DEFER_SAG_FAULT; /* a LEADBACK put-off empties the history once, so it may be short: three 5 minute means (10 to 15 minutes) are enough */
+    if ((!leadback_verdict_valid(zi) && !sagw_on(zi) && !defer_sag_unqualified_ok(zi, h)) || !(meas_c >= PLATEAU_MIN_C) || h->n == 0u || !lb_climb10(zi, &own)) return DEFER_SAG_FAULT; /* a LEADBACK put-off empties the history once, so it may be short: three 5 minute means (10 to 15 minutes) are enough */
     if (gs->frozen_elapsed_s >= 300.0f) return DEFER_SAG_FAULT;
     if ((s_exec.g4_seen_mask & (uint8_t)(1u << zi)) != 0u && !plateau_current_ok(true, ct_ev, s_exec.g4_oncur_age_s[zi])) return DEFER_SAG_FAULT;
     const float nat = exec_zone_natural_cool_rate(&s_exec.zones[zi], meas_c, s_exec.ambient_c); /* C per minute */
     if (!isfinite(nat) || !(nat > 0.0f)) return DEFER_SAG_FAULT;
+    if (!leadback_verdict_valid(zi)) { const float ff = defer_sag_fast_fall(h); if (!isfinite(ff) || ff >= SAG_HEALTHY_FRAC * fminf(nat, thermal_guard_natural_cool_rate(meas_c, s_exec.ambient_c, 0.0f)) || (!sagw_on(zi) && !(own <= -SAG_PREQ_MIN_FALL_C))) return DEFER_SAG_FAULT; } /* G4SAG-PREQUAL: an unqualified zone must not fall faster than a mains dip can pull it, measured on the newest minutes. The natural rate is the slower of the stored model's and the no-model default's: a stored time constant that is too short for the kiln (a heavy load, a poor fit) named half-dead and dead elements finished short */
     /* a fall faster than the history shows (the newest 5 minute mean is up to 7.5 minutes old): LB_DROP_C plus the measured fall rate times 7.5 minutes, but never less than the fall SAG_HEALTHY_FRAC itself calls healthy: a mains drop that began a few minutes before the trip is not in the means yet */
     if (meas_c < h->mean_c[h->n - 1u] - fmaxf(LB_DROP_C + (own < 0.0f ? -0.75f * own : 0.0f), 7.5f * SAG_HEALTHY_FRAC * nat)) return DEFER_SAG_FAULT;
     const float fall = -own / 10.0f; /* C per minute over the last 10 minutes */
@@ -2622,6 +2694,7 @@ bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev,
      * climbs above PLATEAU_ONEZONE_DECAY_FLOOR_C, a stop from a ramp stays a fault. Every other clause is unchanged. */
     const uint8_t alone_lost = alone_end_ok(zi, gs, ct_ev, meas_c); /* TCTWO-ALONE: the lost zones, 0 = not this case */
     const bool alone = alone_lost != 0u;
+    bool unq_sag = false; /* G4SAG-PREQUAL review: this end comes from the sag rules without a remembered verdict: the trip was a fault before, so the heat goes off on this tick (no wait for a pause) */
     float decay_floor_c = PLATEAU_DECAY_FLOOR_C;
     if (!have_peers && !j7w_has_peer(zi) && j7w_kiln_is_one_zone()) decay_floor_c = PLATEAU_ONEZONE_DECAY_FLOOR_C;
     /* LEADBACK round 3: a zone whose verdict was already justified in this run (deferred while the back-off withheld heat) needs no plateau shape: the sag after the release is the kiln's own, the evidence of a real fault is unchanged */
@@ -2630,14 +2703,17 @@ bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev,
         if (!((leadback_verdict_valid(zi) && leadback_reading_ok(zi, meas_c))
               || plateau_shape_ok_floor(&s_exec.plateau[zi], meas_c, have_peers ? peer_climb : NULL, decay_floor_c))) {
             const defer_sag_t sag = have_peers ? DEFER_SAG_FAULT : defer_sag_verdict(zi, gs, ct_ev, meas_c); /* G4SAG-R2 H2: with peers the peer-relative test above is the evidence (a zone that falls alone while they climb is a sliding thermocouple) */
+            if (sag != DEFER_SAG_FAULT && j7w_kiln_is_one_zone() && !j7w_has_peer(zi) && j7w_testifies_against(zi, true)) return false; /* the test below, asked before the heat is left on for a wait: a usable safety thermocouple that says the zone reads false-low keeps the fault at once */
             if (sag == DEFER_SAG_WAIT) { thermal_guard_clear(gs); s_exec.lb_defer_tick = true; return false; }
             if (sag != DEFER_SAG_END) return false;
+            if (!leadback_verdict_valid(zi) && sagw_hold(zi, gs, meas_c)) return false; /* G4SAG-WAIT: the dip may be over soon: the ending is put off, heat on */
+            unq_sag = !leadback_verdict_valid(zi);
         }
     }
     if (j7w_kiln_is_one_zone() && !j7w_has_peer(zi) && j7w_testifies_against(zi, true)) return false; /* one-zone kiln only: a usable safety thermocouple at or over plan, or far from the zone, says the zone reading is false-low: a fault. Cost: a sliding zone thermocouple on a multi-zone kiln ends finished short */
     if (!alone && have_peers && plateau_reading_stuck(&s_exec.plateau[zi], peer_climb)) return false; /* G4SAG-R1 M3: a reading flat over the whole history while the other zones move is a stuck thermocouple, never put off: a fault, as before */
     if (leadback_defer_end(zi, gs)) return false; /* LEADBACK round 3: the verdict is deferred, the guard chain clears the trip */
-    if (leadback_pause_recovering(zi)) { s_exec.pause_end_waited = true; thermal_guard_clear(gs); s_exec.lb_defer_tick = true; return false; } /* PAUSELIM: the firing is still recovering from a pause (below its reading before it, and the 5 minute means still climb): no early end */
+    if (!unq_sag && leadback_pause_recovering(zi)) { s_exec.pause_end_waited = true; thermal_guard_clear(gs); s_exec.lb_defer_tick = true; return false; } /* PAUSELIM: the firing is still recovering from a pause (below its reading before it, and the 5 minute means still climb): no early end */
     const plateau_go_t goes_on = alone ? PLATEAU_GO_END : plateau_goes_on_now(zi, meas_c, gs); /* PLATEAU-KNIFE: a zone that still climbs enough to reach the peak within PLATEAU_GOON_NEED_MAX_S and lacks heat work goes on (the guard trips again when that no longer holds) */
     if (goes_on == PLATEAU_GO) return false;
     const int guard = gs->reason == THERMAL_GUARD_TRIP_DRIFT ? 4 : 1;

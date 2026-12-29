@@ -175,9 +175,16 @@ class Routes(unittest.TestCase):
         self.assertEqual(w["deferred_why"], "creep")
         self.assertTrue(d["remaining_is_estimate"])
 
+    def test_deferred_dip_scenario_reports_the_plain_reason(self):
+        s = self.s
+        s.request("POST", "/preview/set", json.dumps({"scenario": "deferred_dip"}), {"Content-Type": "application/json"})
+        w = json.loads(s.request("GET", "/api/profile_exec")[2])["weak_release"]
+        self.assertTrue(w["deferred"] and w["deferred_wait"] and w["deferred_dip"])
+        self.assertNotIn("deferred_why", w)
+
     def test_scenarios_load_and_have_the_documented_keys(self):
         names = [x["name"] for x in serve.list_scenarios()]
-        self.assertEqual(len(names), 35)
+        self.assertEqual(len(names), 36)
         for n in names:
             with open(os.path.join(PREVIEW, "scenarios", n + ".json"), encoding="utf-8") as fh:
                 d = json.load(fh)

@@ -732,6 +732,8 @@ typedef struct {
     float    ds_rise_c_s;  /* that climb when the fall was found: the old level moves on at it */
     float    ds_mid_c;     /* the reading two minutes after the fall (a slip climbs on parallel to the old level at about its climb, a ramp that ended or a plateau does not) */
     bool     ds_pending; /* a fall of DS_DROP_C or more: waiting for the reading to come back */
+    float    ds_mk_age_s;  /* seconds since the mark (valid readings only): the mark is withdrawn when the reading comes back within an hour */
+    float    ds_mk_drop_c; /* the size of the fall that was marked */
     bool     ds_marked;  /* the fall did not come back within DS_BACK_S: no put-off ending for this zone in this run (never a fault, a stop or a duty change) */
     float    lead_backoff_c;    /* weaktop lead back-off (profile_executor_weak_release.h WZR_LEAD_BACKOFF_C): <= 0, added to this zone's commanded setpoint while a lagging zone holds the schedule and this zone reads far above the lowest; 0 otherwise (zone_commanded_setpoint_c) */
 
@@ -1162,6 +1164,9 @@ typedef struct {
     bool lb_defer_tick;        /* LEADBACK round 3: the guard chain of this tick deferred a verdict: the trip is cleared, not escalated */
     bool pk_defer;             /* G4SAG-R1 (M6): PLATEAU-KNIFE deferred a verdict in this run (the zone still creeps toward the peak): the status shows the longer firing and the finish time uses the measured climb. One owner: the executor task writes it under the lock (finish_short_*_end), clears it at a run start, a run end and a live plan edit; get_weak_release only reads it */
     uint8_t pk_zone;           /* the zone of that deferral (valid while pk_defer) */
+    float sagw_used_s;         /* G4SAG-WAIT: seconds this run has already waited out a dip (at most SAGW_BUDGET_S in all) */
+    float sagw_last_s;         /* run time of the last wait judgement (-1 = none); a gap above SAGW_GAP_MAX_S starts a new wait (the climb was back to normal in between) */
+    uint8_t sagw_mask;         /* the zones waiting out a dip now (valid while sagw_last_s is recent) */
     uint8_t lb_why;            /* why lb_deferred_run was first set: 1 = the lead back-off withheld heat (LEADBACK), 2 = the kiln creeps toward its peak (PLATEAU-KNIFE); picks the dashboard text and the event note */
     float wzr_arr_s[MAX31856_CHANNEL_COUNT]; /* seconds each zone has been not-arrived at the dwell gate (sustained-lag rule for the arrival path) */
     bool hh_arrived;           /* peakfix part H: every driving zone has arrived once in this dwell (latched; cleared at dwell entry, live edit, pause, run start) */
@@ -1780,6 +1785,7 @@ bool leadback_exec_tick(const bool *sensor_ok, const bool *exempt, float dt_s); 
 /* STALLEND: end the firing finished short (same state and texts as the plateau end, not a fault) because no driving zone climbed in 3 h of full duty under the ramp lock. */
 bool finish_short_stall_end(uint8_t zi, bool goal_reached);
 bool finish_short_end_with(uint8_t zi, wzr_reason_t reason, const char *why); /* M2: the same end with the given release reason (WZR_OVERFIRE_END, WZR_SLOW_END, ...) */
+bool exec_sagw_active(void); /* G4SAG-WAIT: the firing waits for the kiln to recover from a dip (a judgement of the last 1100 s put the ending off). Lock held. */
 bool leadback_waiting(void); /* L5: the firing waits for the kiln (ramp lock, or a hold at the arrival gate; not a programmed cool) */
 bool finish_short_stall_end_why(uint8_t zi, bool goal_reached, const char *why); /* the same end, the log line names `why` (NULL: the 3 h of full duty under the ramp lock) */ /* goal_reached: every driving zone already has the heat work of its goal (reason WZR_HEATWORK_END: the cone was reached, the peak was not) */
 bool stallend_exec_tick(const bool *sensor_ok, const bool *exempt, float dt_s); /* one executor tick of the stall window; true = it ended the run */
