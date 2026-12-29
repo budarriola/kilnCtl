@@ -66,6 +66,7 @@
 #define G4_TAIL_RISE_C 1.0f
 #define G4_TAIL_KEEP_FRAC 0.5f /* the second window must rise at least this fraction of the first (catch-up decays, real heating does not) */
 #define G4_COOL_PULSE_S 120.0f /* INTBAND review 3: two relay windows: the longest the last pulses can outlive the band exit (the PID range edge is passed a little after the guard band edge; 60 s left one large kiln faulting) */
+#define G4_FRAME_MAX_C 30.0f /* the largest calibration + lead correction guard 4 follows above the setpoint (the same cap as profile_executor_guard_drift_band_c) */
 #define G4_TAIL_MEAN_S 60.0f /* the window ends are 60 s means (not single samples) */
 /* g4below (2026-12-21): below the band, a zone that sat at its rail on EVERY tick of one drift period (duty / rail >= THERMAL_GUARD_G12_AT_RAIL_FRAC, relay not
  * held off) and whose reading rose by at least this much (60 s means at both ends, the tail rule's own measure) is slow, not drifting: the drift clock restarts.
@@ -1702,6 +1703,12 @@ g1_probe_requested:
         if (in->measurement_c < in->setpoint_c && cfg->drift_below_hysteresis_c > drift_band_c) {
             drift_band_c = cfg->drift_below_hysteresis_c; /* WP-WZ: below-setpoint side only */
         }
+        if (in->measurement_c > in->setpoint_c) {
+            /* COOLFIX review: the PID judges its range on the calibrated, lead-corrected reading, this guard on the raw one. A reading that is corrected DOWN (a negative calibration offset, the lead while cooling)
+             * left the band here minutes before the PID stopped heating. Above the setpoint the band is widened by that correction so both leave together (the other sign: profile_executor_guard_drift_band_c). */
+            const float down = -(in->cal_offset_c + in->lead_c);
+            if (down > 0.0f) drift_band_c += fminf(down, G4_FRAME_MAX_C);
+        }
         float drift_period_cfg = effective_f(cfg->drift_period_s, DRIFT_PERIOD_S);
         bool settled_or_timed_out = state->at_setpoint_window_active || (state->idle_elapsed_s >= drift_period_cfg);
         const bool g4b_was_in_band = state->drift_in_band;
@@ -1817,6 +1824,8 @@ g1_probe_requested:
                                 state->cool_rise_prev_c = (rose && pass) ? rise : 0.0f;
                             }
                         }
+                        /* COOLFIX review: a window the drift clock waited for must really have fallen: the grace for a rising or flat window would hide a real fault for another 10 to 20 minutes, or for good when a pulse every 11 minutes restarts it */
+                        if (state->at_setpoint_elapsed_s > state->cool_elapsed_s + 0.5f * in->dt_s && (state->cool_tail ? rose : -rise < state->cool_need_c)) pass = false;
                         if (pass) {
                             state->at_setpoint_elapsed_s = 0.0f;
                             state->cool_active = false; /* next tick starts the next window */

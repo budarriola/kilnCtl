@@ -361,6 +361,53 @@ static void g4c_tests(void)
             TEST_CHECK(trip == k[c].trip, k[c].what);
         }
     }
+    /* COOLFIX review: a window the clock waited for gets no grace. A rising reading (0.5 C/min, a welded relay without a current sensor) with a 30 s pulse tail trips when the window ends; with no tail the
+     * 10 minute grace is unchanged; a 10 s pulse every 650 s does not hide it. */
+    {
+        static const struct { int on, every, trip; const char *what; } k[] = {
+            {3, 0, 63, "a pulse tail, then rising: trips when the awaited window ends, no grace"},
+            {0, 0, 120, "no pulse tail, rising: the grace window is unchanged"},
+            {1, 65, 61, "a pulse every 650 s, rising: still trips at the first awaited window"},
+        };
+        for (unsigned c = 0; c < sizeof(k) / sizeof(k[0]); c++) {
+            thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f};
+            thermal_guard_state_t s;
+            thermal_guard_reset(&s);
+            thermal_guard_input_t in = base_input();
+            in.setpoint_c = 500.0f, in.measurement_c = 500.0f, in.commanded_duty = 0.25f;
+            (void)thermal_guard_tick(&s, &cfg, &in);
+            float t = 526.0f;
+            int trip = -1;
+            for (int i = 1; i <= 400 && trip < 0; i++) {
+                in.commanded_duty = (k[c].every ? (i - 1) % k[c].every : i - 1) < k[c].on ? 0.25f : 0.0f;
+                t += 0.5f / 6.0f;
+                in.measurement_c = t;
+                if (thermal_guard_tick(&s, &cfg, &in)) trip = i;
+            }
+            TEST_CHECK(trip == k[c].trip && s.reason == THERMAL_GUARD_TRIP_DRIFT, k[c].what);
+        }
+    }
+    /* COOLFIX review: above the setpoint the band follows a downward correction (calibration + lead), capped at 30 C; below it and for an upward one it does not. */
+    {
+        static const struct { float cal, lead, err; bool in_band; const char *what; } k[] = {
+            {-8.0f, 0.0f, 32.0f, true, "offset -8: 32 C over raw is 24 C over for the PID, in the band"},
+            {-8.0f, 0.0f, 34.0f, false, "offset -8: 34 C over is out of the band"},
+            {-5.0f, -3.0f, 32.0f, true, "offset -5 and lead -3 add up"},
+            {8.0f, 0.0f, 26.0f, false, "offset +8: nothing is added here"},
+            {-8.0f, 0.0f, -26.0f, false, "below the setpoint the band is unchanged"},
+            {-50.0f, 0.0f, 54.0f, true, "offset -50: 30 C are added"},
+            {-50.0f, 0.0f, 56.0f, false, "offset -50: never more than 30 C"},
+        };
+        for (unsigned c = 0; c < sizeof(k) / sizeof(k[0]); c++) {
+            thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f};
+            thermal_guard_state_t s;
+            thermal_guard_reset(&s);
+            thermal_guard_input_t in = base_input();
+            in.setpoint_c = 500.0f, in.measurement_c = 500.0f + k[c].err, in.cal_offset_c = k[c].cal, in.lead_c = k[c].lead;
+            (void)thermal_guard_tick(&s, &cfg, &in);
+            TEST_CHECK(s.drift_in_band == k[c].in_band, k[c].what);
+        }
+    }
 
     /* non-finite reading: never a falling zone */
     {
