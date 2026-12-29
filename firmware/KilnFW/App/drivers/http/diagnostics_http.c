@@ -16,6 +16,7 @@
 
 #include "MAX31856.h"
 #include "cfg_fs.h"
+#include "flash_worker.h" /* uart_bridge_ext_run_on_flash_worker(), uart_bridge_ext_is_on_flash_worker() */
 #include "cfg_fs_refusal_http.h"
 #include "cfg_fs_mount.h"
 #include "cfg_fs_status.h"
@@ -2014,9 +2015,6 @@ static void cfgfs_file_write_job(void *arg)
     cfgfs_file_write_job_t *job = (cfgfs_file_write_job_t *)arg;
     job->result = cfg_fs_write_atomic(job->name, job->bytes, job->len);
 }
-
-extern esp_err_t uart_bridge_ext_run_on_flash_worker(void (*fn)(void *arg), void *arg);
-extern bool uart_bridge_ext_is_on_flash_worker(void);
 
 /* POST /api/cfgfs/file?name=<file>[&raw=1] (ROUTE_TIER_ADMIN, restore primitive).
  * Audit M7: the body is validated by the firmware's own loader for that file

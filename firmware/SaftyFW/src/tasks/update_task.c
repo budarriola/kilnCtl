@@ -117,6 +117,7 @@
                                       // on update_task_running_image_flash_range() below
 
 #include "kilnlink/kilnlink_frame.h" // KILNLINK_FRAME_MAX_PAYLOAD
+#include "kilnlink/kilnlink_update.h" // update protocol constants shared with the ESP side
 #include "kilnlink/kilnlink_reboot_result.h" // kilnlink_reboot_result_reason_t, for update_task_reboot_allowed()'s out_reason_code
 #include "kilnlink/kilnlink_rollback_result.h" // kilnlink_rollback_result_reason_t, for update_task_request_rollback()'s out_reason_code
 
@@ -216,8 +217,8 @@ _Static_assert(BOOTLOADER_SLOT_FLASH_SIZE % UPDATE_TASK_ERASE_CHUNK_SIZE == 0,
 //     11     4  received_chunks (u32 LE)
 //     15     1  gap_count (0..UPDATE_STATUS_MAX_GAPS, how many indices follow)
 //     16   2*N  gap chunk indices (u16 LE each)
-#define UPDATE_STATUS_HEADER_LEN 16u
-#define UPDATE_STATUS_MAX_GAPS   32u
+#define UPDATE_STATUS_HEADER_LEN KILNLINK_UPDATE_STATUS_HEADER_LEN
+#define UPDATE_STATUS_MAX_GAPS   KILNLINK_UPDATE_STATUS_MAX_GAPS
 
 typedef enum {
     UPDATE_TASK_STATE_IDLE = 0,
@@ -1312,8 +1313,8 @@ static void update_task_process_data(const uint8_t *payload, uint8_t length)
 // bootloader/app_slot.ld.in's linker script (see the header comment above),
 // XIP_BASE confirmed against flash_layout.h's own offsets, which are already
 // expressed relative to it.
-#define UPDATE_TASK_SLOT_LINKAGE_SRAM_BASE 0x20000000u
-#define UPDATE_TASK_SLOT_LINKAGE_SRAM_END  0x20042000u
+#define UPDATE_TASK_SLOT_LINKAGE_SRAM_BASE KILNLINK_UPDATE_SRAM_BASE
+#define UPDATE_TASK_SLOT_LINKAGE_SRAM_END  KILNLINK_UPDATE_SRAM_END
 #define UPDATE_TASK_SLOT_LINKAGE_XIP_BASE  0x10000000u
 
 static bool update_task_slot_linkage_plausible(const void *slot_data_ptr, uint32_t target_slot_offset,

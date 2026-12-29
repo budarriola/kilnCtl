@@ -270,6 +270,24 @@ static void raw_set(const char *key, const void *buf, size_t len)
     hal_kv_close(&h);
 }
 
+static void test_old_stored_secret_blob_still_loads(void)
+{
+    TEST_SECTION("totp_config -- a secret blob stored by an earlier build (former local CRC-32) still loads");
+    reset_all();
+    // version 1 (u32 LE), secret bytes 0..19, 4 reserved zero bytes, then
+    // 0xFA4C7701 = zlib CRC-32 of those 28 bytes (computed independently).
+    uint8_t blob[32];
+    memset(blob, 0, sizeof(blob));
+    blob[0] = 1;
+    for (uint8_t i = 0; i < TOTP_SECRET_LEN; i++) blob[4 + i] = i;
+    blob[28] = 0x01; blob[29] = 0x77; blob[30] = 0x4C; blob[31] = 0xFA;
+    raw_set("totp_secret", blob, sizeof(blob));
+    totp_config_ram_reset();
+    uint8_t got[TOTP_SECRET_LEN];
+    TEST_CHECK(totp_config_load_secret(got) == TOTP_CONFIG_LOAD_OK && got[19] == 19 && got[5] == 5,
+               "the old stored secret blob verifies and loads");
+}
+
 static void test_wrong_version_and_oversize_are_unreadable(void)
 {
     TEST_SECTION("totp_config -- wrong version (valid CRC) / oversize / truncated counter are UNREADABLE");
@@ -384,6 +402,7 @@ void run_test_totp_config_persist(void)
     test_read_error_is_unreadable_not_absent();
     test_unreadable_counter_fails_closed();
     test_clear_keeps_counter_when_secret_erase_fails();
+    test_old_stored_secret_blob_still_loads();
     test_wrong_version_and_oversize_are_unreadable();
     test_verify_and_consume();
 }

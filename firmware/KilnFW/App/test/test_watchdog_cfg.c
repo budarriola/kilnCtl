@@ -2,7 +2,7 @@
 // disabled the task-watchdog panic" switch behind the owner's bench-
 // debugging request. #includes watchdog_cfg.c directly (same convention as
 // test_boot_guard.c/test_kiln_cfg_store.c) to reach its static
-// crc32_compute()/record_crc()/record_is_valid()/persist_disabled_flag()/
+// record_crc()/record_is_valid()/persist_disabled_flag()/
 // load_disabled_flag() helpers and its s_wd file-scope state directly.
 //
 // esp_task_wdt_reconfigure() itself is NOT exercised here -- there is no
@@ -41,8 +41,19 @@ static void simulate_reboot(void)
 static void test_crc32_reference_vector(void)
 {
     // Standard CRC32 (IEEE 802.3/zlib) test vector: crc32("123456789") == 0xCBF43926.
-    uint32_t crc = crc32_compute("123456789", 9);
-    TEST_CHECK(crc == 0xCBF43926u, "crc32_compute reference vector");
+    uint32_t crc = kiln_crc32_le(0, (const uint8_t *)"123456789", 9);
+    TEST_CHECK(crc == 0xCBF43926u, "CRC-32 reference vector");
+}
+
+static void test_record_crc_old_stored_value_still_verifies(void)
+{
+    // 0x983AD24E = zlib CRC-32 of 01 01 00 00, what the former local CRC-32 stored.
+    watchdog_cfg_record_t rec;
+    memset(&rec, 0, sizeof(rec));
+    rec.version = WATCHDOG_CFG_RECORD_VERSION;
+    rec.panic_disabled = 1;
+    rec.crc32 = 0x983AD24Eu;
+    TEST_CHECK(record_is_valid(&rec), "stored watchdog record from an old build verifies");
 }
 
 static void test_record_crc_detects_corruption(void)
@@ -177,6 +188,7 @@ static void test_set_panic_disabled_reaches_hal_wdt(void)
 void run_test_watchdog_cfg(void)
 {
     test_crc32_reference_vector();
+    test_record_crc_old_stored_value_still_verifies();
     test_record_crc_detects_corruption();
     test_default_is_panic_enabled_on_empty_nvs();
     test_persistence_round_trip();

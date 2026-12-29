@@ -37,8 +37,6 @@
 #include "cfg_fs.h" /* cfg_fs_read(), cfg_fs_is_available() */
 #include "persist_scratch.h"
 #include "witness_offsets_store.h" /* witness_offsets_clear_all() -- WP8b M1 */
-/* zones_http_internal.h cannot be included here (it declares its own nvs_partition_init); this is its only use */
-extern bool zone_normals_invalidate_mask(uint8_t zone_mask);
 #include "kiln_cfg_store_cfg_fs.h"
 #include "kiln_package.h" /* kiln_package_capture_pico_half()/_compute_hash() -- explicit even
                             * though kiln_cfg_store_internal.h already drags this in transitively,

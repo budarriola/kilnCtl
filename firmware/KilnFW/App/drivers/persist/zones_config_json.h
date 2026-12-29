@@ -117,7 +117,7 @@ extern "C" {
  * must get EXACTLY this, matching the removed #define's own value, so
  * behaviour is identical on every board until an operator deliberately
  * changes it. Also what the 0 sentinel above resolves to. */
-#define ZONE_EASE_OFF_WINDOW_MULT_DEFAULT 2.0f
+/* ZONE_EASE_OFF_WINDOW_MULT_DEFAULT (2.0f) is defined in zones_config_accessors.h, next to the getter. */
 
 /* Bounds for zone_cfg_t::approach_rate_cap_c_per_hr (ZONES_CFG_VERSION 17->18,
  * 2026-09-04, PID_EXPANSION_PLAN.md sec 3.6d, PER_ZONE_TARGET_DESIGN_STUDY.md
@@ -2280,7 +2280,7 @@ bool zones_config_json_parse_timing_profile_fields(const char *body, uint8_t p, 
  * zones_config_set_coupling_diag_k_dc() documents, since silently clamping an
  * A/B campaign's requested value to a different one would corrupt the
  * experiment without telling anyone. */
-bool zones_config_get_ease_off_window_mult(uint8_t zone_index, float *out_mult);
+/* zones_config_get_ease_off_window_mult() is declared in zones_config_accessors.h. */
 bool zones_config_set_ease_off_window_mult(uint8_t zone_index, float mult);
 
 bool zones_config_set_ease_off_window_mult_no_save(uint8_t zone_index, float mult);
@@ -2307,7 +2307,7 @@ bool zones_config_set_ease_off_window_mult_no_save(uint8_t zone_index, float mul
  * NVS save) a non-finite value or one outside {0.0f} union
  * [ZONE_APPROACH_RATE_CAP_C_PER_HR_MIN, ZONE_APPROACH_RATE_CAP_C_PER_HR_MAX]
  * -- refused, never clamped, same discipline as every setter in this file. */
-bool zones_config_get_approach_rate_cap_c_per_hr(uint8_t zone_index, float *out_cap_c_per_hr);
+/* zones_config_get_approach_rate_cap_c_per_hr() is declared in zones_config_accessors.h. */
 bool zones_config_set_approach_rate_cap_c_per_hr(uint8_t zone_index, float cap_c_per_hr);
 
 bool zones_config_set_approach_rate_cap_c_per_hr_no_save(uint8_t zone_index, float cap_c_per_hr);

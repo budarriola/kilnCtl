@@ -2344,6 +2344,16 @@ bool zones_get_safety_pico_tc_offset_c(float *out_c);
  * false 0.0 A baseline. See zones_current_sweep_task.c's definition. */
 bool zones_get_safety_pico_i_normal_a(uint8_t zi, float *out_a);
 
+/* Declared here (not in zones_config_json.h / zones_http_internal.h) so the control tier can include them without
+ * the zone blob layouts. Documented at their definitions: zones_config_accessors.c, zones_config_store.c. */
+#define ZONE_EASE_OFF_WINDOW_MULT_DEFAULT 2.0f /* the default, and what the 0 sentinel resolves to */
+bool zones_config_get_ease_off_window_mult(uint8_t zone_index, float *out_mult);
+bool zones_config_get_approach_rate_cap_c_per_hr(uint8_t zone_index, float *out_cap_c_per_hr);
+/* true = the zones blob re-read from the cfg file right now equals the in-RAM config byte for byte. For a
+ * caller that must know a write really landed (a RAM-only read-back cannot see a failed save). */
+bool zones_config_persisted_equals_ram(void);
+bool zone_normals_invalidate_mask(uint8_t zone_mask);
+
 #ifdef __cplusplus
 }
 #endif

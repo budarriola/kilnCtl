@@ -102,6 +102,7 @@ bool uart_log_bridge_relay_safety(uint8_t level, const char *text, uint8_t text_
  * generated on every build... not built this pass"), KilnFW already has
  * this, so the ANNOUNCE_VERSION frame reports real values, not a stub. */
 #include "build_info.h"
+#include "flash_worker.h" /* uart_bridge_ext_post_on_flash_worker() */
 
 
 static const char *TAG = "safety_link";
@@ -364,7 +365,6 @@ static void safety_update_health(SafetyLinkClass *link)
  * unbounded duration of some other caller's flash job (a profile import, a
  * cfg_fs write) would stall the GET_STATUS poll the Pico's S6b LINK_DEAD
  * guard watches for. */
-esp_err_t uart_bridge_ext_post_on_flash_worker(void (*fn)(void *arg));
 
 /* How often to log a refused post. A refusal is a normal "not yet", and the
  * poll below runs every SAFETY_POLL_RECAPTURE_INTERVAL_MS, so logging every

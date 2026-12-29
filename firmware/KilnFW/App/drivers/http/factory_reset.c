@@ -39,19 +39,11 @@
 #include "system_mode_gate.h" /* SYS_ACTION_FACTORY_RESET -- owner decision Q3, 2026-09-25 */
 #include "system_mode_gate_http.h" /* system_mode_gate_http_send_refusal() */
 #include "wifi_provision_http.h"
+#include "flash_worker.h"
 
 static const char *TAG = "factory_reset";
 
-/* Hand-declared rather than #include "uart_bridge.h"/"flash_worker.h" -- same
- * reasoning as relay_cycles.c's/safety_cfg_store.c's identical block: that
- * header pulls in hardware-bridge task declarations this file needs none of,
- * and which are not part of this module's host-test stub surface. Keep in
- * sync with uart_bridge.h/flash_worker.h by hand if either signature ever
- * changes. Used by execute_scope() (see below) so the NVS erase runs on
- * bx_flash_worker's own stack, not the caller's (system_uart_bridge or
- * httpd_worker). */
-esp_err_t uart_bridge_ext_run_on_flash_worker(void (*fn)(void *arg), void *arg);
-bool uart_bridge_ext_is_on_flash_worker(void);
+/* uart_bridge_ext_* flash worker calls: declared once in flash_worker.h. */
 
 /* TODO.md 8.1: "reset kiln config" is a per-partition operation now that
  * wifi_nvs/kiln_nvs/profiles_nvs are split -- the whole point of the split

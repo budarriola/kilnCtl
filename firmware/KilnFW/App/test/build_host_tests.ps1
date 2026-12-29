@@ -426,6 +426,8 @@ try {
         # link needs; its psa/crypto.h host stub needs exactly one
         # g_stub_psa_import_key_result definition, added in test_backup_import.c.
         (Join-Path $driversDir "persist/web_auth_store.c"),
+        # persist records route their CRC-32 through the shared kiln_crc32_le()
+        (Join-Path $testDir "..\..\..\CommonFW\src\kiln_crc32.c"),
         # docs/TOTP_PASSWORD_RESET_PLAN.md WT-A: totp.c is pure (no ESP-IDF/
         # mbedtls/PSA dependency -- see its own header comment for why it
         # hand-rolls SHA-1/HMAC rather than going through the PSA stub that
@@ -1099,6 +1101,7 @@ try {
             # "already host-tested elsewhere, needs its real symbols to link"
             # reasoning used everywhere else these four files travel together.
             "`"$(Join-Path $driversDir 'persist/web_auth_store.c')`" `"$(Join-Path $driversDir 'net/web_auth_session.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $testDir 'stubs/http_auth_link_stub.c')`" " +
             # system_mode_gate wiring (docs/SYSTEM_MODE_GATE.md,
             # gate-slices-2/4/5, 2026-09-25): zones_http_post.c (#included
@@ -1175,6 +1178,7 @@ try {
             # "already host-tested elsewhere, needs its real symbols to link"
             # reasoning used everywhere else these four files travel together.
             "`"$(Join-Path $driversDir 'persist/web_auth_store.c')`" `"$(Join-Path $driversDir 'net/web_auth_session.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             # web_auth_store.c needs the host hal_kv backend (fake_kv.c) --
             # not otherwise linked into this executable (its own
             # safety_cfg_store fake is separate and does not touch hal_kv).
@@ -1218,6 +1222,7 @@ try {
             $hopStubFull +
              "`"$(Join-Path $hwAbsDir 'host\fake_kv.c')`" " +
              "`"$(Join-Path $driversDir 'persist\web_auth_store.c')`" " +
+             "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
              "`"$(Join-Path $hwAbsDir 'common\hal_status.c')`" `"$(Join-Path $hwAbsDir 'esp\common\hal_esp_common.c')`""
     # web_auth_store.c added for docs/WEB_AUTH_PLAN.md item 12b: linked in for
     # REAL (public header, no static internals this file needs) so this
@@ -1489,6 +1494,7 @@ try {
             # "already host-tested elsewhere, needs its real symbols to link"
             # reasoning used everywhere else these four files travel together.
             "`"$(Join-Path $driversDir 'persist/web_auth_store.c')`" `"$(Join-Path $driversDir 'net/web_auth_session.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             # http_session_iface.c needs hal_time_now_ms() -- not otherwise
             # linked into this executable.
             "`"$(Join-Path $hwAbsDir 'host/fake_time.c')`" " +
@@ -1688,6 +1694,7 @@ try {
             "`"$(Join-Path $testDir '..\..\..\CommonFW\src\saftyfw_image_identity.c')`" " +
             "`"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
             "`"$(Join-Path $driversDir 'persist/web_auth_store.c')`" `"$(Join-Path $driversDir 'net/web_auth_session.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_auth_http.c')`" `"$(Join-Path $driversDir 'http/http_auth_enforce.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_auth_policy_iface.c')`" `"$(Join-Path $driversDir 'http/http_session_iface.c')`" " +
             "`"$(Join-Path $testDir 'stubs/wifi_prov_unprovisioned_stub.c')`" " +
@@ -1775,6 +1782,7 @@ try {
             "`"$(Join-Path $testDir '..\..\..\CommonFW\src\saftyfw_image_identity.c')`" " +
             "`"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
             "`"$(Join-Path $driversDir 'persist/web_auth_store.c')`" `"$(Join-Path $driversDir 'net/web_auth_session.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_auth_http.c')`" `"$(Join-Path $driversDir 'http/http_auth_enforce.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_auth_policy_iface.c')`" `"$(Join-Path $driversDir 'http/http_session_iface.c')`" " +
             "`"$(Join-Path $testDir 'stubs/wifi_prov_unprovisioned_stub.c')`" " +
@@ -1828,6 +1836,7 @@ try {
             # asserted against the real function rather than a copy of it.
             "`"$(Join-Path $driversDir 'hw/touch_dev.c')`" " +
             "`"$(Join-Path $driversDir 'persist/web_auth_store.c')`" `"$(Join-Path $driversDir 'net/web_auth_session.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_auth_http.c')`" `"$(Join-Path $driversDir 'http/http_auth_enforce.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_auth_policy_iface.c')`" `"$(Join-Path $driversDir 'http/http_session_iface.c')`" " +
             "`"$(Join-Path $testDir 'stubs/wifi_prov_unprovisioned_stub.c')`" " +
@@ -2552,6 +2561,7 @@ try {
             # "already host-tested elsewhere, needs its real symbols to link"
             # reasoning used everywhere else these four files travel together.
             "`"$(Join-Path $driversDir 'persist/web_auth_store.c')`" `"$(Join-Path $driversDir 'net/web_auth_session.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             # web_auth_store.c needs the host hal_kv backend (fake_kv.c);
             # http_session_iface.c needs hal_time_now_ms() (fake_time.c) --
             # neither otherwise linked into this executable.
@@ -2955,6 +2965,7 @@ try {
             # "already host-tested elsewhere, needs its real symbols to link"
             # reasoning used everywhere else these four files travel together.
             "`"$(Join-Path $driversDir 'persist/web_auth_store.c')`" `"$(Join-Path $driversDir 'net/web_auth_session.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             # web_auth_store.c needs the host hal_kv backend (fake_kv.c);
             # http_session_iface.c needs hal_time_now_ms() (fake_time.c) --
             # neither otherwise linked into this executable.
@@ -3059,6 +3070,7 @@ try {
             "`"$(Join-Path $driversDir 'persist/cfg_fs_format_gate.c')`" " +
             "`"$(Join-Path $driversDir 'persist/flash_worker_wait.c')`" " +
             "`"$(Join-Path $driversDir 'persist/boot_guard.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $driversDir 'common/startup_faults.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'common/hal_status.c')`" " +
             "`"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`" " +
@@ -3176,6 +3188,7 @@ try {
             # "already host-tested elsewhere, needs its real symbols to link"
             # reasoning used everywhere else these four files travel together.
             "`"$(Join-Path $driversDir 'persist/web_auth_store.c')`" `"$(Join-Path $driversDir 'net/web_auth_session.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             # web_auth_store.c needs the host hal_kv backend (fake_kv.c);
             # http_session_iface.c needs hal_time_now_ms() (fake_time.c) --
             # neither otherwise linked into this executable.
@@ -3375,6 +3388,7 @@ try {
     New-Item -ItemType Directory -Force -Path $waObjDir | Out-Null
     $cmd43 = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$waObjDir\\`" /Fe:`"$exe43`" `"$(Join-Path $testDir 'test_web_auth_store.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" " +
             "`"$(Join-Path $hwAbsDir 'common/hal_status.c')`" `"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
 
@@ -3396,6 +3410,7 @@ try {
     New-Item -ItemType Directory -Force -Path $lcbObjDir | Out-Null
     $cmd44 = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$lcbObjDir\\`" /Fe:`"$exe44`" `"$(Join-Path $testDir 'test_lcd_credential_bridge.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" " +
             "`"$(Join-Path $hwAbsDir 'common/hal_status.c')`" `"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
 
@@ -3425,6 +3440,7 @@ try {
     New-Item -ItemType Directory -Force -Path $walhObjDir | Out-Null
     $cmd45 = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$walhObjDir\\`" /Fe:`"$exe45`" `"$(Join-Path $testDir 'test_web_auth_login_http.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_session_iface.c')`" `"$(Join-Path $driversDir 'net/web_auth_session.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_auth_http.c')`" `"$(Join-Path $driversDir 'http/http_auth_enforce.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_auth_policy_iface.c')`" `"$(Join-Path $testDir 'stubs/wifi_prov_unprovisioned_stub.c')`" " +
@@ -3453,6 +3469,7 @@ try {
             "`"$(Join-Path $driversDir 'net/login_backoff.c')`" `"$(Join-Path $driversDir 'net/web_auth_login.c')`" " +
             "`"$(Join-Path $driversDir 'http/login_ip_scope.c')`" `"$(Join-Path $driversDir 'net/totp.c')`" " +
             "`"$(Join-Path $driversDir 'persist/totp_config.c')`" `"$(Join-Path $driversDir 'http/totp_http_core.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'host/fake_sysinfo.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_time.c')`" " +
             "`"$(Join-Path $hwAbsDir 'common/hal_status.c')`" `"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
@@ -3477,6 +3494,7 @@ try {
             "`"$(Join-Path $driversDir 'net/login_backoff.c')`" `"$(Join-Path $driversDir 'net/web_auth_login.c')`" " +
             "`"$(Join-Path $driversDir 'http/login_ip_scope.c')`" `"$(Join-Path $driversDir 'net/totp.c')`" " +
             "`"$(Join-Path $driversDir 'persist/totp_config.c')`" `"$(Join-Path $driversDir 'http/totp_http_core.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'host/fake_sysinfo.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_time.c')`" " +
             "`"$(Join-Path $hwAbsDir 'common/hal_status.c')`" `"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
@@ -3614,6 +3632,7 @@ try {
             "/Fo:`"$rcdObjDir\\`" /Fe:`"$exe46`" " +
             "`"$(Join-Path $testDir 'test_readiness_crash_disclosure.c')`" " +
             "`"$(Join-Path $driversDir 'persist/web_auth_store.c')`" `"$(Join-Path $driversDir 'net/web_auth_session.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_auth_http.c')`" `"$(Join-Path $driversDir 'http/http_auth_enforce.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_auth_policy_iface.c')`" `"$(Join-Path $driversDir 'http/http_session_iface.c')`" " +
             "`"$(Join-Path $testDir 'stubs/wifi_prov_unprovisioned_stub.c')`" " +
@@ -3641,6 +3660,7 @@ try {
             "/Fo:`"$wpsdObjDir\\`" /Fe:`"$exe47`" " +
             "`"$(Join-Path $testDir 'test_wifi_prov_status_disclosure.c')`" " +
             "`"$(Join-Path $driversDir 'persist/web_auth_store.c')`" `"$(Join-Path $driversDir 'net/web_auth_session.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_auth_http.c')`" `"$(Join-Path $driversDir 'http/http_auth_enforce.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_auth_policy_iface.c')`" `"$(Join-Path $driversDir 'http/http_session_iface.c')`" " +
             "`"$(Join-Path $testDir 'stubs/wifi_prov_unprovisioned_stub.c')`" " +
@@ -3775,6 +3795,7 @@ try {
     $cmdWb = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$wbObjDir\\`" /Fe:`"$exeWb`" `"$(Join-Path $testDir 'test_security_backend_web_auth.c')`" " +
             "`"$(Join-Path $driversDir 'persist/web_auth_store.c')`" `"$(Join-Path $driversDir 'net/web_auth_session.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $driversDir 'http/security_backend_placeholder.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'host/fake_time.c')`" `"$(Join-Path $hwAbsDir 'host/fake_sysinfo.c')`" " +
             "`"$(Join-Path $hwAbsDir 'common/hal_status.c')`" `"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""

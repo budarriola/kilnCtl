@@ -12,6 +12,7 @@
 #include "hal_kv.h"
 #include "nvs_key_check.h"
 #include "hal_wdt.h"
+#include "kiln/kiln_crc32.h"
 
 static const char *TAG = "watchdog_cfg";
 
@@ -57,29 +58,10 @@ typedef struct {
 
 static watchdog_cfg_ctx_t s_wd;
 
-/* Table-less CRC32 (IEEE 802.3/zlib polynomial), reimplemented locally
- * rather than pulling in esp_rom_crc.h -- same reasoning and same algorithm
- * as boot_guard.c's crc32_compute(): this module's own host tests build and
- * run entirely off-target with no ESP-IDF ROM available. Verified against
- * the standard CRC32 test vector ("123456789" -> 0xCBF43926) in
- * test_watchdog_cfg.c. */
-static uint32_t crc32_compute(const void *data, size_t len)
-{
-    const uint8_t *p = (const uint8_t *)data;
-    uint32_t crc = 0xFFFFFFFFu;
-    for (size_t i = 0; i < len; i++) {
-        crc ^= p[i];
-        for (int b = 0; b < 8; b++) {
-            uint32_t mask = -(crc & 1u);
-            crc = (crc >> 1) ^ (0xEDB88320u & mask);
-        }
-    }
-    return ~crc;
-}
 
 static uint32_t record_crc(const watchdog_cfg_record_t *rec)
 {
-    return crc32_compute(rec, offsetof(watchdog_cfg_record_t, crc32));
+    return kiln_crc32_le(0, (const uint8_t *)rec, offsetof(watchdog_cfg_record_t, crc32));
 }
 
 /* Pure predicate, no I/O -- exercised directly by test_watchdog_cfg.c. */

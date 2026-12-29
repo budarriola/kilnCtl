@@ -29,21 +29,7 @@
 #include "ota_state.h" /* ota_http_heat_blocked_by_update() -- heat_interlock.h's own doc comment */
 #include "profile_executor_live_pickup.h"
 #include "profile_executor_at_boot_pi.h" /* E3i */
-/* profiles_validate_candidate() lives in profiles_http_internal.h, which pulls
- * in esp_http_server.h -- NOT host-safe, and test_profile_executor_prestart.c
- * #includes this whole file directly (host-only translation unit). Declared
- * locally instead, matching that header's real signature exactly (types come
- * from profiles_types.h, already visible), so this stays a thin extern
- * reference rather than dragging the httpd tier into a control-tier file.
- * LOW (review, 2026-09-19): the two enums (this one and the real
- * profile_validate_mode_t) cannot be the same C type across this TU
- * boundary, so their VALUES are pinned instead by a _Static_assert in
- * profiles_http_internal.h, the TU that owns the real enum -- if that
- * assert ever fires, PROFILE_VALIDATE_HARD_LOCAL below must be updated to
- * match. */
-typedef enum { PROFILE_VALIDATE_ADVISORY_LOCAL = 0, PROFILE_VALIDATE_HARD_LOCAL = 1 } profile_validate_mode_local_t;
-extern bool profiles_validate_candidate(const profile_t *candidate, int mode, char *warnings_json,
-                                         size_t warnings_json_cap, char *err_msg, size_t err_cap);
+#include "profiles_validate.h" /* profiles_validate_candidate(), profile_validate_mode_t */
 #include "pid.h"
 #include "pid_fuzzy.h"
 #include "ramp_assist_cfg.h"
@@ -72,15 +58,6 @@ extern bool profiles_validate_candidate(const profile_t *candidate, int mode, ch
 #include "zones_config_accessors.h"
 #include "ct_topology.h"
 #include "safety_cfg_store.h" /* g3lag: guard 3 CT evidence reads committed i_present_a / k_ct */
-
-/* PID_EXPANSION_PLAN.md sec 3.6d / PER_ZONE_TARGET_DESIGN_STUDY.md option
- * (b): declared here rather than pulled in via zones_config_json.h (this
- * pass's touched-files list does not include this file's own header chain
- * gaining a new #include), same local-forward-declaration convention
- * profile_executor_feedforward.c already uses for zones_config_get_ease_
- * off_window_mult() -- see that file's own comment. Keep this in sync with
- * zones_config_json.h's own declaration. */
-bool zones_config_get_approach_rate_cap_c_per_hr(uint8_t zone_index, float *out_cap_c_per_hr);
 
 const char *PE_TAG = "profile_executor";
 
@@ -947,7 +924,7 @@ static GUARD3_NOINLINE bool live_edit_running_over_ceiling(const profile_t *cand
 static bool live_pickup_validate_hard(void *ctx, const profile_t *candidate, char *err_msg, size_t err_cap)
 {
     (void)ctx;
-    return profiles_validate_candidate(candidate, (int)PROFILE_VALIDATE_HARD_LOCAL, NULL, 0, err_msg, err_cap);
+    return profiles_validate_candidate(candidate, PROFILE_VALIDATE_HARD, NULL, 0, err_msg, err_cap);
 }
 
 /* Fuzzy gain scheduling is frozen (plain cfg gains) in an adaptive-tune harvest window and for the whole of an

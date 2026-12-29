@@ -1055,7 +1055,7 @@ static void arm_live_edit_pickup(const profile_t *candidate)
 }
 
 #ifndef PEX_STORE_LINK_TEST /* real one lives in profiles_edit_http.c via profiles_http.c */
-bool profiles_validate_candidate(const profile_t *candidate, int mode, char *warnings_json, size_t warnings_json_cap,
+bool profiles_validate_candidate(const profile_t *candidate, profile_validate_mode_t mode, char *warnings_json, size_t warnings_json_cap,
                                   char *err_msg, size_t err_cap)
 {
     (void)candidate;

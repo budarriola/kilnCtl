@@ -1,6 +1,8 @@
 #ifndef UART_TASK_IDS_H
 #define UART_TASK_IDS_H
 
+#include "kilnlink/kilnlink_update.h"
+
 /* Shared uart_protocol task_id numbering. Both the ESP firmware and the PC
  * side must agree on these -- see tools/PcTools/src/kilnctrl/protocol.py for the
  * matching Python constants and command payload (de)serialization. */
@@ -1027,11 +1029,11 @@
  *                      (that file's own header comment: "invented here
  *                      since nothing else in this codebase defines it").
  */
-#define SAFETY_CMD_UPDATE_BEGIN   0x10u
-#define SAFETY_CMD_UPDATE_DATA    0x11u
-#define SAFETY_CMD_UPDATE_END     0x12u
-#define SAFETY_CMD_UPDATE_ABORT   0x13u
-#define SAFETY_CMD_UPDATE_STATUS  0x14u
+#define SAFETY_CMD_UPDATE_BEGIN   KILNLINK_UPDATE_CMD_BEGIN
+#define SAFETY_CMD_UPDATE_DATA    KILNLINK_UPDATE_CMD_DATA
+#define SAFETY_CMD_UPDATE_END     KILNLINK_UPDATE_CMD_END
+#define SAFETY_CMD_UPDATE_ABORT   KILNLINK_UPDATE_CMD_ABORT
+#define SAFETY_CMD_UPDATE_STATUS  KILNLINK_UPDATE_CMD_STATUS
 
 /* See SAFETY_CMD_GET_DIAG's doc comment above for both GET_DIAG and
  * GET_TRIP_EVENT's payload layouts -- 0x15 is the next free id after the

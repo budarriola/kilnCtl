@@ -43,11 +43,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "kilnlink/kilnlink_update.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define UPDATE_IMAGE_HEADER_MAGIC 0x53414655u // "SAFU" -- distinct from
+#define UPDATE_IMAGE_HEADER_MAGIC KILNLINK_UPDATE_IMAGE_MAGIC // "SAFU" -- distinct from
                                                 // BOOTLOADER_METADATA_MAGIC
                                                 // ("KLN1") and from kilnlink's
                                                 // own frame delimiter/CRC --
@@ -56,14 +58,14 @@ extern "C" {
                                                 // specifically, not a flash
                                                 // metadata record or a
                                                 // kilnlink wire frame.
-#define UPDATE_IMAGE_HEADER_VERSION 1u
+#define UPDATE_IMAGE_HEADER_VERSION KILNLINK_UPDATE_IMAGE_VERSION
 
 // Refuses an ESP image outright (UPDATE_PROTOCOL.md's own example of why
 // `target` matters) -- only one value exists today because only one other
 // processor exists in this system, but the field is there so a third
 // target can be refused just as cleanly later, the same reason kilnlink's
 // device-id byte exists rather than assuming exactly two peers forever.
-#define UPDATE_IMAGE_TARGET_RP2040 1u
+#define UPDATE_IMAGE_TARGET_RP2040 KILNLINK_UPDATE_IMAGE_TARGET_RP2040
 
 // --- Wire layout, 36 bytes total (comfortably inside the 253-byte payload
 // cap, LINK_PROTOCOL.md section 3) ---

@@ -14,11 +14,11 @@
 #include "http_session_iface.h"  // http_auth_session_status()
 #include "web_auth_session.h"    // web_auth_session_in_prompt_window(), WEB_AUTH_*
 #include "wifi_provision_http.h" // wifi_provision_http_get_server()
+#include "ota_client_ip.h" /* ota_http_get_client_ip*() */
 
 // GET client IP -- same extraction helper other routes forward-declare
 // against ota_http.c's real (non-static) definition (see e.g.
 // web_auth_login_http.c's identical forward declaration and comment).
-void ota_http_get_client_ip(httpd_req_t *req, char *out, size_t out_len);
 
 static const char *TAG = "web_auth_session_status_http";
 

@@ -1,6 +1,7 @@
 #include "autotune_engine.h"
 #include "autotune_az_result_ok.h"
-#include "zones_config_accessors.h"
+#include "zones_config_accessors.h" /* zones_config_persisted_equals_ram() */
+#include "kiln_cfg_swap.h" /* kiln_cfg_swap_zone_edits_at_risk() */
 #include "zones_config_json.h"
 #include "persist_scratch.h"
 #include <math.h>
@@ -20,10 +21,6 @@ bool autotune_az_result_acceptable(const az_result_t *r)
 {
     return autotune_az_result_acceptable_inl(r);
 }
-
-/* Prototypes of two persistence queries (zones_http_internal.h / kiln_cfg_swap.h are too heavy for this unit). */
-bool kiln_cfg_swap_zone_edits_at_risk(void);
-bool zones_config_persisted_equals_ram(void);
 
 /* Pass-1 bound check of one tuned zone against every bound the store's setters enforce (a value the store would refuse must refuse the set up front,
  * with a message naming the zone and the value, not as an anonymous store rejection after zone 1 was written). */

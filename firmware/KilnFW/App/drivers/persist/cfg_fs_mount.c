@@ -64,12 +64,7 @@ static void cfg_fs_install_device_write_fns(void)
     cfg_fs_assert_device_write_fns_installed();
 }
 
-/* Hand-declared rather than #include "uart_bridge.h" -- same reasoning as
- * factory_reset.c's identical block: that header pulls in hardware-bridge
- * task declarations this file needs none of. Keep in sync with
- * uart_bridge.h by hand if the signature ever changes. */
-bool uart_bridge_ext_is_on_flash_worker(void);
-bool uart_bridge_ext_flash_worker_started(void);
+/* uart_bridge_ext_* flash worker calls: declared once in flash_worker.h. */
 
 #define CFG_FS_PARTITION_LABEL "cfg"
 #define CFG_FS_SCAN_CHUNK_BYTES 4096

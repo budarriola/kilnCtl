@@ -1,0 +1,39 @@
+/* Pins every value in kilnlink_update.h to the literal each of the five
+ * former copies held. A change here is a wire-protocol change. */
+#include <stdio.h>
+#include "kilnlink/kilnlink_update.h"
+
+/* Array-size form (a negative size fails the build): this builds with MSVC without /std:c11 too. */
+#define PIN_CAT2(a, b) a##b
+#define PIN_CAT(a, b) PIN_CAT2(a, b)
+#define PIN(name, val) typedef char PIN_CAT(pin_value_unchanged_, __LINE__)[((name) == (val)) ? 1 : -1]
+PIN(KILNLINK_UPDATE_CMD_BEGIN, 0x10u);
+PIN(KILNLINK_UPDATE_CMD_DATA, 0x11u);
+PIN(KILNLINK_UPDATE_CMD_END, 0x12u);
+PIN(KILNLINK_UPDATE_CMD_ABORT, 0x13u);
+PIN(KILNLINK_UPDATE_CMD_STATUS, 0x14u);
+PIN(KILNLINK_UPDATE_DEVICE_ESP, 0u);
+PIN(KILNLINK_UPDATE_DEVICE_SAFETY, 2u);
+PIN(KILNLINK_UPDATE_TASK_ID_SAFETY, 7u);
+PIN(KILNLINK_UPDATE_IMAGE_MAGIC, 0x53414655u);
+PIN(KILNLINK_UPDATE_IMAGE_VERSION, 1u);
+PIN(KILNLINK_UPDATE_IMAGE_TARGET_RP2040, 1u);
+PIN(KILNLINK_UPDATE_BEGIN_HEADER_LEN, 36u);
+PIN(KILNLINK_UPDATE_VERSION_LEN, 16u);
+PIN(KILNLINK_UPDATE_CHUNK_LEN, 248u);
+PIN(KILNLINK_UPDATE_STATUS_HEADER_LEN, 16u);
+PIN(KILNLINK_UPDATE_STATUS_MAX_GAPS, 32u);
+PIN(KILNLINK_UPDATE_STATUS_SLOT_TRAILER_LEN, 2u);
+PIN(KILNLINK_UPDATE_STATUS_SLOT_UNKNOWN, 0xFFu);
+PIN(KILNLINK_UPDATE_SLOT_SIZE, 0x000D0000u);
+PIN(KILNLINK_UPDATE_XIP_BASE, 0x10000000u);
+PIN(KILNLINK_UPDATE_SLOT_A_OFFSET, 0x00011000u);
+PIN(KILNLINK_UPDATE_SLOT_B_OFFSET, 0x000E1000u);
+PIN(KILNLINK_UPDATE_SRAM_BASE, 0x20000000u);
+PIN(KILNLINK_UPDATE_SRAM_END, 0x20042000u);
+
+int main(void)
+{
+    puts("test_update_constants: all values pinned at compile time");
+    return 0;
+}

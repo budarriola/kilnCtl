@@ -230,7 +230,7 @@ size_t rpp_pack_begin(uint8_t *payload, uint32_t length, uint32_t crc32, const c
     const uint16_t min_compatible = (uint16_t)RPP_ANNOUNCE_MIN_COMPATIBLE;
     uint8_t *h = payload + 1;
     payload[0] = RPP_CMD_UPDATE_BEGIN;
-    put_u32_le(h, 0x53414655u);
+    put_u32_le(h, KILNLINK_UPDATE_IMAGE_MAGIC);
     h[4] = 1;
     h[5] = 1;
     h[6] = (uint8_t)protocol_version;

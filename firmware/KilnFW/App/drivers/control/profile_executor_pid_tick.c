@@ -19,13 +19,6 @@
 #include "zones_config_accessors.h"
 #include "zones_config_json.h" /* zones_config_get_fuzzy_strength_pct(), MAX31856_CHANNEL_COUNT */
 
-/* PID_EXPANSION_PLAN.md sec 3.6d / PER_ZONE_TARGET_DESIGN_STUDY.md option
- * (b): declared locally, same convention profile_executor_feedforward.c
- * already uses for zones_config_get_ease_off_window_mult() -- this pass's
- * touched-files list does not include zones_http.h, and the real
- * declaration lives in zones_config_json.h (keep this in sync with it). */
-bool zones_config_get_approach_rate_cap_c_per_hr(uint8_t zone_index, float *out_cap_c_per_hr);
-
 /* Resolves what THIS zone's control loop should treat as its own commanded
  * setpoint this tick: the shared s_exec.target_c when uncapped (this zone's
  * approach_rate_cap_c_per_hr reads 0 -- the default, and every zone before

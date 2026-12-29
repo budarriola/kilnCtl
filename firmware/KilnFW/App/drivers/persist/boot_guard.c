@@ -10,6 +10,8 @@
 #include "hal_kv.h"
 #include "nvs_key_check.h"
 #include "startup_faults.h"
+#include "kiln/boot_guard_layout.h" /* the layout recovery decodes by hand */
+#include "kiln/kiln_crc32.h"
 
 static const char *TAG = "boot_guard";
 
@@ -20,7 +22,7 @@ static const char *TAG = "boot_guard";
 /* CURRENT namespace. Was its own "boot_guard" namespace until 2026-09-08 --
  * see NVS_KEY_REC below for why the record moved into the namespace every
  * other small kiln_nvs value already lives in. */
-#define NVS_NAMESPACE "kiln_cfg"
+#define NVS_NAMESPACE BOOT_GUARD_NVS_NAMESPACE
 #define NVS_NAMESPACE_LEGACY "boot_guard"
 
 /* CURRENT record key. Was "count" until 2026-09-08; see NVS_KEY_REC_LEGACY.
@@ -43,7 +45,7 @@ static const char *TAG = "boot_guard";
  * reboot, while "kiln_cfg" writes on the very same boots do. The record
  * therefore lives in "kiln_cfg" now, alongside unit_pref/ramp_assist/
  * relay_cycles/kiln_cfg_store, under its own key. */
-#define NVS_KEY_REC "bootguard"
+#define NVS_KEY_REC BOOT_GUARD_NVS_KEY
 
 /* The pre-2026-09-08 location, "boot_guard"/"count". Still READ (as a
  * fallback) so a board upgrading from an older firmware does not silently
@@ -56,11 +58,9 @@ NVS_KEY_LEN_CHECK(NVS_KEY_REC);
 NVS_KEY_LEN_CHECK(NVS_KEY_REC_LEGACY);
 NVS_KEY_LEN_CHECK(NVS_NAMESPACE_LEGACY);
 
-/* Bumped whenever boot_guard_record_t's layout changes. Same "discard rather
- * than migrate" convention as run_state.h -- a lost boot-guard record across
- * a firmware update costs at most one boot's worth of recovery-tracking
- * accuracy, never a reason to mis-parse an old layout. */
-#define BOOT_GUARD_RECORD_VERSION 1
+/* BOOT_GUARD_RECORD_VERSION (kiln/boot_guard_layout.h) is bumped whenever boot_guard_record_t's layout changes. Same
+ * "discard rather than migrate" convention as run_state.h -- a lost boot-guard record across a firmware update costs at
+ * most one boot's worth of recovery-tracking accuracy, never a reason to mis-parse an old layout. */
 
 /* Persisted verbatim as one fixed-size NVS blob. crc32 covers every byte of
  * the struct up to (not including) itself -- see run_state.c for why a
@@ -80,7 +80,11 @@ typedef struct {
  * both by the ESP-IDF (C11-capable) toolchain and, unmodified, by MSVC's
  * default C compiler for the host tests (build_host_tests.ps1), which
  * rejects a bare _Static_assert() at file scope outside of /std:c11. */
-typedef char boot_guard_record_size_check[(sizeof(boot_guard_record_t) == 12) ? 1 : -1];
+typedef char boot_guard_record_size_check[(sizeof(boot_guard_record_t) == BOOT_GUARD_REC_LEN) ? 1 : -1];
+/* Recovery decodes the stored record by the offsets in kiln/boot_guard_layout.h. */
+typedef char boot_guard_layout_version_check[(offsetof(boot_guard_record_t, version) == BOOT_GUARD_REC_OFF_VERSION) ? 1 : -1];
+typedef char boot_guard_layout_count_check[(offsetof(boot_guard_record_t, boot_count) == BOOT_GUARD_REC_OFF_COUNT) ? 1 : -1];
+typedef char boot_guard_layout_crc_check[(offsetof(boot_guard_record_t, crc32) == BOOT_GUARD_REC_OFF_CRC) ? 1 : -1];
 
 typedef struct {
     SemaphoreHandle_t lock;
@@ -153,31 +157,11 @@ bool boot_guard_counter_is_stuck(uint32_t rtc_magic, uint32_t rtc_marked_healthy
     return rtc_magic == BOOT_GUARD_RTC_MAGIC && rtc_marked_healthy != 0u && loaded_count != 0u;
 }
 
-/* Table-less CRC32 (IEEE 802.3/zlib polynomial, same algorithm
- * esp_rom_crc32_le() implements) reimplemented locally rather than pulling
- * in esp_rom_crc.h: this module's own host tests (App/test/test_boot_guard.c)
- * build and run entirely off-target with no ESP-IDF ROM available, and a
- * dozen lines of portable C is cheaper than adding a new ROM-CRC stub header
- * just for this one caller. Verified against the standard CRC32 test vector
- * ("123456789" -> 0xCBF43926) in test_boot_guard.c. */
-static uint32_t crc32_compute(const void *data, size_t len)
-{
-    const uint8_t *p = (const uint8_t *)data;
-    uint32_t crc = 0xFFFFFFFFu;
-    for (size_t i = 0; i < len; i++) {
-        crc ^= p[i];
-        for (int b = 0; b < 8; b++) {
-            uint32_t mask = -(crc & 1u);
-            crc = (crc >> 1) ^ (0xEDB88320u & mask);
-        }
-    }
-    return ~crc;
-}
 
 /* CRC covers every field except crc32 itself, i.e. offsetof(boot_guard_record_t, crc32) bytes. */
 static uint32_t record_crc(const boot_guard_record_t *rec)
 {
-    return crc32_compute(rec, offsetof(boot_guard_record_t, crc32));
+    return kiln_crc32_le(0, (const uint8_t *)rec, offsetof(boot_guard_record_t, crc32));
 }
 
 /* Pure predicate, no I/O -- exercised directly by test_boot_guard.c. A

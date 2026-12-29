@@ -20,6 +20,7 @@
 #include "nvs_flash.h"
 
 #include "recovery_image_check.h"
+#include "kiln/boot_guard_layout.h"
 #include "recovery_io.h"
 #include "recovery_lcd_policy.h"
 #include "recovery_passphrase.h"
@@ -525,11 +526,11 @@ static void gather_status(void)
     // wrong size/version/CRC is "invalid"; any other NVS error is "unreadable".
     if (nvs_flash_init_partition("kiln_nvs") == ESP_OK) {
         nvs_handle_t h;
-        esp_err_t oerr = nvs_open_from_partition("kiln_nvs", "kiln_cfg", NVS_READONLY, &h);
+        esp_err_t oerr = nvs_open_from_partition("kiln_nvs", BOOT_GUARD_NVS_NAMESPACE, NVS_READONLY, &h);
         if (oerr == ESP_OK) {
-            uint8_t rec[12];
+            uint8_t rec[BOOT_GUARD_REC_LEN];
             size_t len = sizeof(rec);
-            esp_err_t gerr = nvs_get_blob(h, "bootguard", rec, &len);
+            esp_err_t gerr = nvs_get_blob(h, BOOT_GUARD_NVS_KEY, rec, &len);
             rlcd_get_rc_t rc = gerr == ESP_OK ? RLCD_GET_OK
                              : gerr == ESP_ERR_NVS_NOT_FOUND ? RLCD_GET_NOT_FOUND
                              : gerr == ESP_ERR_NVS_INVALID_LENGTH ? RLCD_GET_BAD_LENGTH

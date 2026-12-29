@@ -33,6 +33,7 @@ if (-not $vcvars) {
 # vcvarsall runs ONCE here, outside the build gate; the gate then covers only cl.
 Import-KilnVcvarsEnv -Vcvars $vcvars
 
+$commonInc = (Resolve-Path (Join-Path $here "..\..\CommonFW\include")).Path
 $work = Join-Path $env:TEMP "recovery_image_check_$PID"
 if (Test-Path $work) { Remove-Item -Recurse -Force $work }
 New-Item -ItemType Directory -Path $work | Out-Null
@@ -43,7 +44,7 @@ function Build-And-Run {
     $obj = Join-Path $work $Tag
     New-Item -ItemType Directory -Path $obj -Force | Out-Null
     $test = Join-Path $here "test_recovery_image_check.c"
-    $cmd = "set `"PATH=%PATH%;C:\Program Files (x86)\Microsoft Visual Studio\Installer`" && cl /nologo /W3 /WX /std:c11 /I`"$here`" `"$test`" `"$ImplC`" /Fe:`"$exe`" /Fo:`"$obj\\`""
+    $cmd = "set `"PATH=%PATH%;C:\Program Files (x86)\Microsoft Visual Studio\Installer`" && cl /nologo /W3 /WX /std:c11 /I`"$here`" /I`"$commonInc`" `"$test`" `"$ImplC`" /Fe:`"$exe`" /Fo:`"$obj\\`""
     $gate = Enter-KilnBuildGate -Label "recovery_image_check" -Lane light
     try {
         $ErrorActionPreference = "Continue"

@@ -3,12 +3,9 @@
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "flash_worker.h"
 
-/* Hand-declared rather than #include "uart_bridge.h" -- same reasoning as
- * cfg_fs_mount.c's/factory_reset.c's identical block: that header pulls in
- * hardware-bridge task declarations this file needs none of. Keep in sync
- * with uart_bridge.h by hand if the signature ever changes. */
-bool uart_bridge_ext_flash_worker_started(void);
+/* uart_bridge_ext_* flash worker calls: declared once in flash_worker.h. */
 
 bool flash_worker_wait_until_started(bool (*started_fn)(void), uint32_t poll_ms, uint32_t ceiling_ms)
 {

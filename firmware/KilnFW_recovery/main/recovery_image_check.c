@@ -3,6 +3,8 @@
 
 #include <string.h>
 
+#include "kiln/boot_guard_layout.h"
+
 static uint32_t rd32(const uint8_t *p)
 {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
@@ -84,12 +86,12 @@ uint32_t ric_crc32(const uint8_t *data, size_t len)
 
 int ric_boot_guard_decode(const uint8_t *blob, size_t len, uint32_t *count)
 {
-    if (len != 12 || blob[0] != 1) {
+    if (len != BOOT_GUARD_REC_LEN || blob[BOOT_GUARD_REC_OFF_VERSION] != BOOT_GUARD_RECORD_VERSION) {
         return 0;
     }
-    if (rd32(blob + 8) != ric_crc32(blob, 8)) {
+    if (rd32(blob + BOOT_GUARD_REC_OFF_CRC) != ric_crc32(blob, BOOT_GUARD_REC_OFF_CRC)) {
         return 0;
     }
-    *count = rd32(blob + 4);
+    *count = rd32(blob + BOOT_GUARD_REC_OFF_COUNT);
     return 1;
 }

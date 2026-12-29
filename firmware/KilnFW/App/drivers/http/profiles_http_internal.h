@@ -45,6 +45,7 @@
  * names to match the original file's own vocabulary. */
 
 #include "profiles_http.h"
+#include "profiles_validate.h"
 
 #include <stdio.h>
 
@@ -361,51 +362,7 @@ bool validate_on_off_rules_in_state(const profile_t *candidate, const profile_va
 bool profiles_parse_profile_fields(const char *body, profile_t *p, const profile_t *carry, bool *trims_cleared,
                                    char *err_msg, size_t err_cap);
 
-/* Selects which rule profiles_validate_candidate() applies to a ZONE_RAMP
- * segment's target_c against its zone's CURRENTLY configured max_temp_c
- * (docs/LIVE_PROFILE_EDIT.md section 7). PROFILE_VALIDATE_ADVISORY is
- * today's save-time behavior (profile_exceeds_zone_ceiling(): a profile
- * exceeding the live ceiling still saves, with a warning -- profiles are
- * portable between kilns, and only *starting* one enforces the ceiling).
- * PROFILE_VALIDATE_HARD is the live-edit rule: a target above the zone's
- * max_temp_c, or a ramp above the zone's max_ramp_c_per_hr, or a zone with
- * max_temp_c == 0 (uncommissioned -- no ceiling to check against, and a
- * missing ceiling must never read as an infinite one), is refused outright.
- * The two modes share every other check (segment_count, target/ramp/dwell
- * bounds, IO-segment validation, on/off-rule validation) identically. */
-typedef enum {
-    PROFILE_VALIDATE_ADVISORY = 0, /* save-time: over-ceiling warns, does not refuse */
-    PROFILE_VALIDATE_HARD = 1,     /* live-edit accept/pickup: over-ceiling refuses */
-} profile_validate_mode_t;
-
-/* LOW (review, 2026-09-19): profile_executor.c cannot #include this header
- * (it pulls in esp_http_server.h, which is not host-test-safe, and
- * test_profile_executor_prestart.c #includes profile_executor.c directly as
- * a host-only translation unit) -- it declares its own host-safe
- * profile_validate_mode_local_t/extern instead, matching this real
- * enum/prototype by hand. That duplication cannot be reached by the
- * compiler across the two TUs, so pin the one thing that actually has to
- * stay in sync -- the numeric values -- with a static assert here, in the
- * TU that owns the real enum. If this ever fails, profile_executor.c's
- * PROFILE_VALIDATE_HARD_LOCAL must be updated to match. */
-_Static_assert(PROFILE_VALIDATE_ADVISORY == 0, "profile_executor.c's local profile_validate_mode_local_t duplicate is out of sync");
-_Static_assert(PROFILE_VALIDATE_HARD == 1, "profile_executor.c's local profile_validate_mode_local_t duplicate is out of sync");
-
-/* The one place a candidate profile_t is checked before it is written
- * anywhere. Called by profile_post_handler() (mode ADVISORY, unchanged
- * behavior), the live-edit POST handler (mode HARD, docs/LIVE_PROFILE_EDIT.md
- * section 7), and the executor's pickup re-check (mode HARD, against the
- * *live* zone config, under s_exec.lock) -- three call sites, one rule.
- * Reads zone config; touches no httpd state, so it host-tests directly
- * without a request context. `warnings_json` (may be NULL to skip) receives
- * a JSON array of advisory warning strings (ramp within 20% of a zone
- * ceiling, or -- ADVISORY mode only -- a target above the current zone
- * ceiling); `err_msg`/`err_cap` receive the refusal reason on a `false`
- * return. Returns false on the first hard violation encountered (segment
- * index named in `err_msg`); a HARD-mode over-ceiling target/ramp is such a
- * violation, an ADVISORY-mode one is not (it becomes a warning instead). */
-bool profiles_validate_candidate(const profile_t *candidate, profile_validate_mode_t mode, char *warnings_json,
-                                  size_t warnings_json_cap, char *err_msg, size_t err_cap);
+/* profile_validate_mode_t and profiles_validate_candidate() are declared in profiles_validate.h. */
 
 /* ---- profiles_catalog_http.c ----------------------------------------------
  * Registered by profiles_http_start() in profiles_http.c. */

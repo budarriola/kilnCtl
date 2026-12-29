@@ -9,6 +9,7 @@
 #include "freertos/semphr.h"
 #include "hal_kv.h"
 #include "nvs_key_check.h"
+#include "kiln/kiln_crc32.h"
 
 // Same namespace as web_auth_store.c (kiln_auth) -- deliberate: TOTP is
 // part of the same administrator-credential concept, gets the same
@@ -66,28 +67,10 @@ static void state_lock_give(void)
     (void)xSemaphoreGive(s_state_lock);
 }
 
-// --- CRC32 (IEEE 802.3 / zlib polynomial), table-less -----------------------
-// Identical construction to web_auth_store.c's crc32_compute() / boot_guard.c's
-// -- deliberately re-derived here rather than shared via a common header,
-// same as those two already do independently; see either file's host test
-// for the "123456789" -> 0xCBF43926 vector.
-static uint32_t crc32_compute(const void *data, size_t len)
-{
-    const uint8_t *p = (const uint8_t *)data;
-    uint32_t crc = 0xFFFFFFFFu;
-    for (size_t i = 0; i < len; i++) {
-        crc ^= p[i];
-        for (int b = 0; b < 8; b++) {
-            uint32_t mask = -(int32_t)(crc & 1u);
-            crc = (crc >> 1) ^ (0xEDB88320u & mask);
-        }
-    }
-    return ~crc;
-}
 
 static uint32_t secret_blob_crc(const totp_secret_blob_t *b)
 {
-    return crc32_compute(b, offsetof(totp_secret_blob_t, crc32));
+    return kiln_crc32_le(0, (const uint8_t *)b, offsetof(totp_secret_blob_t, crc32));
 }
 
 // --- Generic load/verify-write helpers, same discipline as web_auth_store.c -

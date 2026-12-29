@@ -9,6 +9,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 
+#include "profile_executor.h" /* profile_executor_last_run_started_unix_s() */
 #include "profile_feasibility.h"
 #include "profiles_builtin.h"
 #include "profiles_favorites.h"
@@ -31,7 +32,6 @@
  * header this needs) implements it next to profile_executor_get_firing_history(),
  * and test_profiles_http.c supplies its own fake, same convention as every
  * other faked symbol in that file. */
-uint32_t profile_executor_last_run_started_unix_s(uint8_t profile_id);
 
 /* TODO.md 10.6a: embedded pre-gzipped (CMakeLists.txt gzips it at configure
  * time before idf_component_register runs), hence the "_gz" in both the

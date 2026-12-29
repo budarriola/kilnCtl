@@ -236,9 +236,7 @@ uint32_t zones_config_rev_for_test(void); /* the in-RAM rev floor the next save 
 void zones_config_load_fault_reset_for_test(void); /* clears the boot-latched zones_cfg_load_fault_t */
 esp_err_t nvs_save(void);
 
-/* true = the zones blob re-read from the cfg file right now equals the in-RAM config byte for byte. For a
- * caller that must know a write really landed (a RAM-only read-back cannot see a failed save). */
-bool zones_config_persisted_equals_ram(void);
+/* zones_config_persisted_equals_ram() is declared in zones_config_accessors.h. */
 
 /* RELAY_LIFE_BUDGET.md: pushes s_zones.cfg.zones[zone_index]'s
  * relay_type out to relay_cycles_set_type() for every relay named in that
@@ -328,7 +326,7 @@ _Static_assert(sizeof(zone_normals_cfg_t) <= PREF_CFG_FS_MAX_ITEM,
 
 void zone_normals_load(void);
 bool zone_normals_set(uint8_t zone_index, float amps);
-bool zone_normals_invalidate_mask(uint8_t zone_mask);
+/* zone_normals_invalidate_mask() is declared in zones_config_accessors.h. */
 
 /* Read-only dual-write status for GET /api/cfgfs's "zone_normals" row -- same
  * contract as profiles_builtin_get_dualwrite_status() (fresh re-read of both

@@ -29,20 +29,13 @@
 #include "tc_reading_hold.h"
 #include "thermo_channel_read.h" /* LCDIDLE: kiln_log_feed() */
 #include "thermo_combine.h"
+#include "flash_worker.h"
 
 /* TCNOISE: the zone latch bits live in the noise field (PE_TC_NOISE_MASK, three bits): a fourth zone would need a wider field. */
 _Static_assert(MAX31856_CHANNEL_COUNT <= 3, "the noise field holds three zones");
 _Static_assert(((PE_TC_NOISE_MASK / PE_TC_NOISE_BIT0) & (PE_TC_NOISE_MASK / PE_TC_NOISE_BIT0 + 1u)) == 0u, "the noise bits are one contiguous field");
 
-/* Hand-declared rather than #include "uart_bridge.h" -- same reasoning as
- * relay_cycles.c's/safety_cfg_store.c's identical block: that header pulls
- * in ILI9488.h/screen_idle.h/kiln_io.h for hardware-bridge task
- * declarations this file needs none of, and which are not part of this
- * module's host-test stub surface (test_profile_executor_prestart.c
- * #includes bx_worker_stub.h for these instead). Used by profile_executor_
- * fault_halt() below -- see its own comment for why. */
-esp_err_t uart_bridge_ext_run_on_flash_worker(void (*fn)(void *arg), void *arg);
-bool uart_bridge_ext_is_on_flash_worker(void);
+/* uart_bridge_ext_* flash worker calls: declared once in flash_worker.h. */
 
 /* Asks a running all-zones engine to end (outside s_exec.lock). Its own frame, so exec_halt_impl's stays small (executor stack budget). An operator Stop
  * of a live run is labelled as one; everything else is a fault abort (the engine then refuses the result). */

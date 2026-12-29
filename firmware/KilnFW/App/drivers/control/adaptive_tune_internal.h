@@ -45,14 +45,7 @@
  * adaptive_tune.c's top comment for the full reasoning. Narrow header
  * (esp_err.h only), not the hand-declaration this used to carry. */
 
-// True iff the calling task IS bx_flash_worker already -- see
-// adaptive_tune.c's adaptive_tune_clear_ki_baseline() for why this matters:
-// autotune_engine_accept() can reach that function while already running on
-// this worker (UART bridge accept path), and dispatching a second job onto
-// a busy, non-recursive-mutex-guarded, depth-1-queue worker from inside the
-// first one deadlocks the board permanently. Declared by hand for the same
-// reason the function above is.
-bool uart_bridge_ext_is_on_flash_worker(void);
+/* uart_bridge_ext_* flash worker calls: declared once in flash_worker.h. */
 
 extern const char *ADAPTIVE_TUNE_TAG;
 

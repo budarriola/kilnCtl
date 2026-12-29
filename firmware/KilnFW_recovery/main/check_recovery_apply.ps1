@@ -66,7 +66,7 @@ function Build-And-Run {
     New-Item -ItemType Directory -Path $obj -Force | Out-Null
     $test = Join-Path $here "test_recovery_apply.c"
     $srcs = ($Impls | ForEach-Object { "`"$_`"" }) -join " "
-    $cmd = "set `"PATH=%PATH%;C:\Program Files (x86)\Microsoft Visual Studio\Installer`" && cl /nologo /W3 /WX /std:c11 /I`"$here`" /I`"$updateDir`" /I`"$httpDir`" `"$test`" $srcs /Fe:`"$exe`" /Fo:`"$obj\\`" /Fd:`"$obj\\`""
+    $cmd = "set `"PATH=%PATH%;C:\Program Files (x86)\Microsoft Visual Studio\Installer`" && cl /nologo /W3 /WX /std:c11 /I`"$here`" /I`"$here\..\..\CommonFW\include`" /I`"$updateDir`" /I`"$httpDir`" `"$test`" $srcs /Fe:`"$exe`" /Fo:`"$obj\\`" /Fd:`"$obj\\`""
     $gate = Enter-KilnBuildGate -Label "recovery_apply" -Lane light
     try {
         $ErrorActionPreference = "Continue"

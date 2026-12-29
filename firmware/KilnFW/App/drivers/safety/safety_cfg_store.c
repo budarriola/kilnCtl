@@ -18,23 +18,9 @@
                               * file's callers already branch on */
 
 #include "kilnlink/kilnlink_config_page.h"
+#include "flash_worker.h"
 
-/* uart_bridge_ext.c's existing internal-SRAM-stack "flash-safe executor"
- * (bx_flash_worker) -- see this file's nvs_save_store()/safety_cfg_store_
- * flush_if_dirty() comments below for why this driver's own NVS write is
- * routed through it rather than executed directly on whatever task calls
- * safety_cfg_store_refetch(). Same mechanism, same precedent,
- * uart_bridge_ext.c:104-127's HAZARD block.
- *
- * Declared here by hand rather than via #include "uart_bridge.h": that
- * header pulls in ILI9488.h/screen_idle.h/kiln_io.h for its many OTHER
- * hardware bridge task declarations, none of which this file needs or wants
- * as a build dependency -- and which are not part of this file's host-test
- * stub surface (App/test/stubs/), so pulling them in broke test_safety_cfg_
- * store.c's direct #include of this .c file. The real declaration and its
- * full doc comment live in uart_bridge.h; this one must be kept in sync with
- * it by hand if that signature ever changes. */
-esp_err_t uart_bridge_ext_run_on_flash_worker(void (*fn)(void *arg), void *arg);
+/* uart_bridge_ext_* flash worker calls: declared once in flash_worker.h. */
 
 static const char *TAG = "safety_cfg_store";
 

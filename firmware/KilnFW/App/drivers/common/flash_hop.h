@@ -11,10 +11,6 @@
 extern "C" {
 #endif
 
-/* Hand-declared (same prototype as bridge/uart_bridge.h) so a persist module
- * does not have to pull in the whole UART bridge API, as relay_cycles.c does. */
-bool uart_bridge_ext_is_on_flash_worker(void);
-
 /* flash_hop_run(): the one sanctioned way for a guarded NVS/cfg writer to be
  * reachable from a task whose stack is in PSRAM (executor, executor watchdog,
  * kiln_cfg_swap worker, LVGL, safety_poll, ...). Owner decision 2026-10-16:

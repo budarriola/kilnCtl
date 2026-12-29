@@ -159,6 +159,7 @@
 #include "freertos/task.h"
 
 #include "kilnlink/kilnlink_frame.h"
+#include "kilnlink/kilnlink_update.h"
 #include "kilnlink/kilnlink_ct_auto_zero_status.h"
 #include "kilnlink/kilnlink_stack_margin.h"
 #include "kilnlink/kilnlink_test_trip.h"
@@ -781,8 +782,8 @@ static inline uint32_t safety_link_backoff_extra_ms(uint32_t period_ms, uint8_t 
  * byte-for-byte since KilnFW cannot #include SaftyFW's header (a separate
  * repository/build target). See uart_task_ids.h's SAFETY_CMD_UPDATE_* block
  * for the five command ids this section works with. */
-#define SAFETY_LINK_UPDATE_STATUS_HEADER_LEN 16u
-#define SAFETY_LINK_UPDATE_STATUS_MAX_GAPS   32u
+#define SAFETY_LINK_UPDATE_STATUS_HEADER_LEN KILNLINK_UPDATE_STATUS_HEADER_LEN
+#define SAFETY_LINK_UPDATE_STATUS_MAX_GAPS   KILNLINK_UPDATE_STATUS_MAX_GAPS
 
 /* update_task_wire_state_t, SaftyFW src/tasks/update_task.c -- mirrored,
  * same reasoning as above. */

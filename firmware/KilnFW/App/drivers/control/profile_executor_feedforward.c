@@ -16,23 +16,11 @@
 
 #include "zones_config_accessors.h"
 
-/* zones_config_get_ease_off_window_mult() (zones_config_json.h/
- * zones_config_accessors.c) and its ZONE_EASE_OFF_WINDOW_MULT_DEFAULT
- * fallback constant -- forward-declared here rather than #include
- * "zones_config_json.h" deliberately: that header pulls in zones_cfg_t and
- * its _Static_assert()-guarded historical layouts (zone_cfg_v9_t..v14_t),
- * which test_profile_executor_prestart.c's host-test translation unit
- * compiles WITHOUT /std:c11 (unlike test_zones_http.c's own build, which
- * does) -- MSVC's default (pre-C11) mode does not recognize _Static_assert
- * as a keyword there, and every one of those asserts breaks the build. A
- * bare prototype and one small constant is a far smaller seam to duplicate
- * than moving a compiler-standard flag around a shared test script. Keep
- * this in sync with zones_config_json.h's own declaration/definition;
- * ZONE_EASE_OFF_WINDOW_MULT_DEFAULT's value (2.0f) must keep matching that
- * header's own #define -- see this field's ZONES_CFG_VERSION 15->16 doc
- * comment there for why. */
-#define ZONE_EASE_OFF_WINDOW_MULT_DEFAULT 2.0f
-bool zones_config_get_ease_off_window_mult(uint8_t zone_index, float *out_mult);
+/* zones_config_get_ease_off_window_mult() and ZONE_EASE_OFF_WINDOW_MULT_DEFAULT come from zones_config_accessors.h above. */
+
+/* The PID range cap is the highest temperature a zone can be set to (the Pico ceiling, CONFIG_PARAMS_ABS_MAX_TEMP_MAX_C, is 2500 C as well and may never be lower). */
+/* (array-size form: this unit also builds in an MSVC host test without /std:c11) */
+typedef char pid_range_max_equals_zone_max_check[((int)PID_RANGE_MODEL_MAX_C == (int)ZONE_MAX_TEMP_C_MAX) ? 1 : -1];
 
 /* Terminal ease-off taper window, as a multiple of a zone's own identified
  * dead time -- see zone_taper_climb_rate()'s doc comment. Was a compile-time

@@ -631,8 +631,6 @@ static void zones_witness_report_live(void)
 
 /* WP8b M3: queued by witness_offsets_set/import/clear_all after a failed write: a flush retry on the flash worker (inline when
  * already on it). Never reached under the witness save lock. */
-#include "flash_worker.h" /* uart_bridge_ext_run_on_flash_worker / _post_*_on_flash_worker prototypes */
-bool uart_bridge_ext_is_on_flash_worker(void);
 static void zones_witness_flush_job(void *arg)
 {
     (void)arg;
@@ -923,11 +921,7 @@ esp_err_t nvs_load(bool *out_found, bool *out_valid)
     return err;
 }
 
-/* Hand-declared, same convention relay_cycles.c/safety_cfg_store.c/
- * factory_reset.c/diagnostics_http.c already use (see flash_worker.h's own
- * doc comment) -- avoids pulling in the whole UART bridge API for one call.
- * (WP8b: the two prototypes now sit above zones_witness_request_flush().)
- */
+/* (WP8b: the flash worker prototypes now come from flash_worker.h.) */
 
 /* Job body for nvs_save()'s auto-save dispatch, immediately below --
  * `arg` is unused (kiln_cfg_store_autosave_from_live() reads the live

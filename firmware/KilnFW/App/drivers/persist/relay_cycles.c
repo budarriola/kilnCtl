@@ -15,6 +15,7 @@
 #include "cfg_fs_status.h" /* cfg_fs_status_item_diverged() -- relay_cycles_get_dualwrite_status() below */
 #include "flash_worker_wait.h" /* bounded wait for the flash-safe worker -- see relay_cycles_init()'s
                                  * call site below and flash_worker_wait.h's header comment */
+#include "flash_worker.h"
 
 static const char *TAG = "relay_cycles";
 
@@ -30,22 +31,7 @@ static const char *TAG = "relay_cycles";
  * to resolve, so "still true" after boot correctly means "still NVS-only". */
 static bool s_migration_worker_wait_deferred = false;
 
-/* Hand-declared rather than #include "uart_bridge.h" -- same reasoning as
- * safety_cfg_store.c's identical block: that header pulls in
- * ILI9488.h/screen_idle.h/kiln_io.h for hardware-bridge task declarations
- * this file needs none of, and which are not part of this module's
- * host-test stub surface. Keep in sync with uart_bridge.h by hand if either
- * signature ever changes. Used by relay_cycles_reset() (RELAY_LIFE_BUDGET_
- * PLAN.md step 5) to persist a reset immediately from whichever task calls
- * it -- the LCD diagnostics page's two-tap confirm runs on the LVGL task,
- * whose stack is PSRAM-backed (DRAM_PSRAM_PLAN.md), so it cannot call
- * persist_locked() directly any more than relay_cycles_flush() can. */
-esp_err_t uart_bridge_ext_run_on_flash_worker(void (*fn)(void *arg), void *arg);
-bool uart_bridge_ext_is_on_flash_worker(void);
-/* Bounded-wait sibling (flash_worker.h) used by relay_cycles_reset_timeout()
- * below -- same hand-declaration reasoning as the unbounded call above. */
-esp_err_t uart_bridge_ext_run_on_flash_worker_timeout(void (*fn)(void *arg), void *arg,
-                                                       uint32_t timeout_ms);
+/* uart_bridge_ext_* flash worker calls: declared once in flash_worker.h. */
 
 /* Same namespace as the rest of this board's configuration (zones_http.c,
  * rules_http.c) but its own key -- deliberately NOT folded into the

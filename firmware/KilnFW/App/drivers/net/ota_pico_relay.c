@@ -76,21 +76,22 @@
 #include "stack_margin.h"
 #include "relay_authority.h" // relay_authority_heat_run_active(): no-firing gate for the post-update Pico reboot
 #include "uart_task_ids.h"
+#include "kilnlink/kilnlink_update.h"
 
 static const char *TAG = "ota_pico_relay";
 
 // --- UPDATE_BEGIN wire constants (see this file's header comment) ---------
-#define UPDATE_IMAGE_HEADER_MAGIC     0x53414655u // "SAFU"
-#define UPDATE_IMAGE_TARGET_RP2040    1u
-#define UPDATE_IMAGE_HEADER_VERSION   1u
-#define UPDATE_IMAGE_HEADER_WIRE_LEN  36u
-#define UPDATE_IMAGE_VERSION_LEN      16u
+#define UPDATE_IMAGE_HEADER_MAGIC     KILNLINK_UPDATE_IMAGE_MAGIC // "SAFU"
+#define UPDATE_IMAGE_TARGET_RP2040    KILNLINK_UPDATE_IMAGE_TARGET_RP2040
+#define UPDATE_IMAGE_HEADER_VERSION   KILNLINK_UPDATE_IMAGE_VERSION
+#define UPDATE_IMAGE_HEADER_WIRE_LEN  KILNLINK_UPDATE_BEGIN_HEADER_LEN
+#define UPDATE_IMAGE_VERSION_LEN      KILNLINK_UPDATE_VERSION_LEN
 
 // UPDATE_DATA's per-frame image payload -- UPDATE_PROTOCOL.md section 4:
 // "UART_PROTO_MAX_PAYLOAD is 253, so 248 bytes of image per frame after the
 // 4-byte offset". Confirmed against SaftyFW's src/update/received_ranges.h
 // UPDATE_CHUNK_LEN, same value.
-#define UPDATE_CHUNK_LEN 248u
+#define UPDATE_CHUNK_LEN KILNLINK_UPDATE_CHUNK_LEN
 
 // No real build identity is available for a Pico image relayed through a
 // raw (non-multipart) HTTP body -- there is no filename, and this code does
