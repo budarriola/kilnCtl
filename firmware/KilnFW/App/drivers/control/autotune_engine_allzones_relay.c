@@ -438,6 +438,7 @@ static AZ_NOINLINE void az_rl_init_drive(az_ws_t *w)
     w->rs_cyc = 0u;
     w->rs_trip = 0u;
     memset(w->rs_miss, 0, sizeof(w->rs_miss));
+    memset(w->rl_ct_none_s, 0, sizeof(w->rl_ct_none_s));
     w->rl_n = 0u;
     w->rl_acc_n = 0u;
     w->rl_hi_n = 0u;
@@ -492,9 +493,25 @@ void az_relay_release(az_ws_t *w)
 
 /* ---- hand-over ------------------------------------------------------------------------------------------------ */
 
-/* Helpers never call az_finish: they set the verdict (rl_fin) and the text, and az_relay_tick ends the run once. */
+/* RLDEAD: the slot whose relay was on for AZ_RL_CT_NONE_S s without its own current sensor reading current, or -1. The sensor must have shown current earlier this run
+ * (counted in az_rl_guard_zone): one that never did is no evidence. */
+static int az_rl_no_current_slot(const az_ws_t *w)
+{
+    for (uint8_t k = 0; k < w->nz; k++)
+        if (w->rl_ct_none_s[k] >= AZ_RL_CT_NONE_S) return (int)k;
+    return -1;
+}
+
+/* Helpers never call az_finish: they set the verdict (rl_fin) and the text, and az_relay_tick ends the run once. RLDEAD: every exit that would leave a result (measured or Quick) comes
+ * through here with ok = true, so the no-current test sits here once: a dead element ends the run without a result, whatever the exit. */
 static AZ_NOINLINE void az_rl_end_run(az_ws_t *w, bool ok)
 {
+    const int dead = ok ? az_rl_no_current_slot(w) : -1;
+    if (dead >= 0) {
+        w->flags &= ~(AUTOTUNE_AZ_FLAG_RELAY_DONE | AUTOTUNE_AZ_FLAG_RELAY_LIMIT | AUTOTUNE_AZ_FLAG_RELAY_SHORT | AUTOTUNE_AZ_FLAG_RELAY_WINDOW); /* the notes of the result that is not given */
+        snprintf(w->msg, sizeof(w->msg), "zone %u: element weak or dead during the relay (no current, relay on %u s): no result", (unsigned)w->zi[dead] + 1u, (unsigned)w->rl_ct_none_s[dead]);
+        ok = false;
+    }
     w->rl_fin = true;
     w->rl_fin_ok = ok;
 }
@@ -947,6 +964,11 @@ static AZ_NOINLINE bool az_rl_guard_zone(az_ws_t *w, uint8_t k, bool hi)
     /* atrelayct: the executor's CT evidence (same code, latch and drift advice): a CT reading current with this window rendered fully off (relay_held_off, or the
      * verification window with every relay commanded off) trips guard 3 after its 30 s wait and 60 s sustain; the CT's own fall of about 10 s after a window ends is inside that wait. */
     profile_executor_at_g3_evidence(g, zi, zr->heater_state.relay_on, g->dt_s);
+    if (g->ct_evidence && g->ct_live_run && zr->heater_state.relay_on && !w->rl_vf) { /* RLDEAD: relay-on seconds since the zone's own sensor last read current: guard 4's absolute floor and its proof
+                                                                                        * that the sensor showed current this run, never ct_weld_threshold_a (it can come from a stored normal current) */
+        if (g->ct_current_a >= g->ct_g4_threshold_a) w->rl_ct_none_s[k] = 0u;
+        else if (w->rl_ct_none_s[k] < 0xFFFFu) w->rl_ct_none_s[k]++;
+    }
     g->relay_min_swing_c = az_rl_swing_bar(w);
     /* E3r: guard 3 (heat commanded off, temperature rose) judges the rise from where the off window began. In the relay a zone commanded to its low
      * level (a duty under the heater's minimum on-time renders OFF) coasts and takes its neighbours' heat inside the band the relay itself allows (M4's
@@ -1164,10 +1186,52 @@ static AZ_NOINLINE bool az_rl_edge(az_ws_t *w)
     return false;
 }
 
+/* RLDEAD: the zone whose own element died in the relay gives a measurement that is not its own. Judged where the relay would finish, on the four whole cycles the fit uses (the five newest
+ * rising edges of the commanded level, found as aaz_relay_fit_ex finds them; without five there is no fit either). A settled relay repeats its cycles; a zone without its heater cools
+ * through them. It is ended when its cycle mean fell by more than AZ_RL_FALL_BASE_C + AZ_RL_FALL_SWING x its own swing (peak to peak) AND was still falling in the last cycle: a reading that
+ * stepped down once and stayed (a thermocouple that moved, the 5-8 C steps of the real kiln's top reading) is no dead element. True: the run ended. */
+static AZ_NOINLINE bool az_rl_dead_zone(az_ws_t *w)
+{
+    enum { NC = AZ_RELAY_CYCLES };
+    const int n = (int)w->rl_n;
+    if (n < 16) return false;
+    float lo = w->rl_store[0][8], hi = lo;
+    for (int i = 1; i < n; i++) {
+        lo = fminf(lo, w->rl_store[i][8]);
+        hi = fmaxf(hi, w->rl_store[i][8]);
+    }
+    const float mid = 0.5f * (lo + hi);
+    int e[NC + 1], ne = 0;
+    for (int i = n - 1; i >= 1 && ne <= NC; i--)
+        if (w->rl_store[i][8] >= mid && w->rl_store[i - 1][8] < mid) e[NC - ne++] = i; /* e[0] oldest */
+    if (ne <= NC) return false;
+    for (uint8_t k = 0; k < w->nz; k++) {
+        float mean[NC], swing = 0.0f;
+        for (int c = 0; c < NC; c++) {
+            float sum = 0.0f, mn = 1.0e9f, mx = -1.0e9f;
+            for (int i = e[c]; i < e[c + 1]; i++) {
+                const float t = w->rl_store[i][2 + k];
+                sum += t;
+                mn = fminf(mn, t);
+                mx = fmaxf(mx, t);
+            }
+            mean[c] = sum / (float)(e[c + 1] - e[c]);
+            swing += (mx - mn) / (float)NC;
+        }
+        const float fall = mean[0] - mean[NC - 1];
+        if (!(fall > AZ_RL_FALL_BASE_C + AZ_RL_FALL_SWING * swing) || !(mean[NC - 2] - mean[NC - 1] > AZ_RL_FALL_LAST * fall)) continue;
+        snprintf(w->msg, sizeof(w->msg), "zone %u: element weak or dead, or thermocouple moved (reading fell %.0f" UT_DELTA "): no result", (unsigned)w->zi[k] + 1u, (double)fall);
+        az_rl_end_run(w, false);
+        return true;
+    }
+    return false;
+}
+
 /* The relay is done once the closing edge is in the store (the fit finds its five rising edges there). */
 static AZ_NOINLINE bool az_rl_done_check(az_ws_t *w)
 {
     if (w->rl_end_wait == 0u || --w->rl_end_wait != 0u) return false;
+    if (az_rl_no_current_slot(w) < 0 && az_rl_dead_zone(w)) return true; /* RLDEAD: a zone without current is named by az_rl_end_run below (the surer evidence) */
     w->flags |= AUTOTUNE_AZ_FLAG_RELAY_DONE;
     if (w->rl_cap_sup > 0u) ESP_LOGW(AT_TAG, "all-zones relay: the load-cap safety net suppressed %u zone-ticks", (unsigned)w->rl_cap_sup);
     snprintf(w->msg, sizeof(w->msg), "relay measured: four settled cycles (cap suppressed %u)", (unsigned)w->rl_cap_sup);

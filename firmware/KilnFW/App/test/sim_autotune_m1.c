@@ -67,10 +67,10 @@ static unsigned s_nofit_mask = 0u; /* test knob: bit i set = zone i's grey-box s
 
 /* G1AT study (docs/sim/G1SLOW_STUDY.md, section 13), default off: KILN_G1AT_RLFAULT=<kind>:<zone>[:<rate C/min>] injects a fault KILN_G1AT_RLAT seconds (default 900) after the relay phase began.
  * kinds: dead (element of the zone), k4 (all elements: the contactor opened), weld (relay welded shut), pulled (the zone's reading falls to ambient at once), slide (the reading slides low at the rate),
- * stuck (the reading is held at its value at the injection), drift (atswrev: the reading stops following the zone: it is its value at the injection, moved by rate C/min (negative = up),
+ * step (the reading drops by rate C once and then follows the zone again: a thermocouple that moved), stuck (the reading is held at its value at the injection), drift (atswrev: the reading stops following the zone: it is its value at the injection, moved by rate C/min (negative = up),
  * plus gaussian-like noise of KILN_G1AT_NOISE C (default 0.3); the 9.5 residual of ATHIGH_STUDY.md). The CT hook reads 0 A for a dead element (and for every zone after k4). */
 static struct { bool on, injected; int kind; int zone; float rate; int at_s; int tick; float hold_c; unsigned dead_mask; float true_peak[SIM_KILN_MAX_ZONES]; int inj_tick; } s_g1at;
-enum { G1AT_DEAD = 1, G1AT_K4, G1AT_WELD, G1AT_PULLED, G1AT_SLIDE, G1AT_STUCK, G1AT_DRIFT };
+enum { G1AT_DEAD = 1, G1AT_K4, G1AT_WELD, G1AT_PULLED, G1AT_SLIDE, G1AT_STUCK, G1AT_DRIFT, G1AT_STEP };
 static void g1at_parse(void)
 {
     memset(&s_g1at, 0, sizeof(s_g1at));
@@ -80,10 +80,11 @@ static void g1at_parse(void)
     int z = 0;
     float r = 0.0f;
     sscanf(e, "%15[a-z0-9]:%d:%f", k, &z, &r);
-    s_g1at.kind = !strcmp(k, "dead") ? G1AT_DEAD : !strcmp(k, "k4") ? G1AT_K4 : !strcmp(k, "weld") ? G1AT_WELD : !strcmp(k, "pulled") ? G1AT_PULLED : !strcmp(k, "slide") ? G1AT_SLIDE : !strcmp(k, "stuck") ? G1AT_STUCK : !strcmp(k, "drift") ? G1AT_DRIFT : 0;
+    s_g1at.kind = !strcmp(k, "dead") ? G1AT_DEAD : !strcmp(k, "k4") ? G1AT_K4 : !strcmp(k, "weld") ? G1AT_WELD : !strcmp(k, "pulled") ? G1AT_PULLED : !strcmp(k, "slide") ? G1AT_SLIDE : !strcmp(k, "stuck") ? G1AT_STUCK : !strcmp(k, "drift") ? G1AT_DRIFT : !strcmp(k, "step") ? G1AT_STEP : 0;
     s_g1at.on = s_g1at.kind != 0, s_g1at.zone = z, s_g1at.rate = r;
     s_g1at.at_s = getenv("KILN_G1AT_RLAT") ? atoi(getenv("KILN_G1AT_RLAT")) : 900;
 }
+static uint8_t s_stub_relay_state; /* defined below; the relay-phase reading stub reads it (KILN_G1AT_TOPSTEP) */
 esp_err_t MAX31856_read_all(MAX31856BusClass *bus, MAX31856Reading *out, size_t max_readings, size_t *out_count)
 {
     (void)bus;
@@ -103,10 +104,17 @@ esp_err_t MAX31856_read_all(MAX31856BusClass *bus, MAX31856Reading *out, size_t 
             memset(&out[n], 0, sizeof(out[n]));
             out[n].channel = (uint8_t)z;
             out[n].tc_temperature_c = sim_kiln_reading_c(gs, gc, z);
+            { /* RLDEAD study (default off): KILN_G1AT_TCOFF=<c0>,<c1>,<c2> a reading offset per zone from the relay start (the worst case of a calibration offset: it appears at the hand-over);
+               * KILN_G1AT_TOPSTEP=<c> the top zone's reading steps up by c while its relay is on (the 5-8 C steps of the real top thermocouple) */
+                const char *eo = getenv("KILN_G1AT_TCOFF"), *es = getenv("KILN_G1AT_TOPSTEP");
+                if (eo) { float o[3] = {0.0f, 0.0f, 0.0f}; sscanf(eo, "%f,%f,%f", &o[0], &o[1], &o[2]); if (z < 3) out[n].tc_temperature_c += o[z]; }
+                if (es && z == s_nz - 1 && ((s_stub_relay_state >> z) & 1u) != 0u) out[n].tc_temperature_c += (float)atof(es);
+            }
             if (s_g1at.on && s_g1at.injected && z == s_g1at.zone) {
                 const float dt_min = (float)(s_g1at.tick - s_g1at.inj_tick) / 60.0f;
                 if (s_g1at.kind == G1AT_PULLED) out[n].tc_temperature_c = s_amb_c;
                 else if (s_g1at.kind == G1AT_SLIDE) out[n].tc_temperature_c -= s_g1at.rate * dt_min;
+                else if (s_g1at.kind == G1AT_STEP) out[n].tc_temperature_c -= s_g1at.rate;
                 else if (s_g1at.kind == G1AT_STUCK) out[n].tc_temperature_c = s_g1at.hold_c;
                 else if (s_g1at.kind == G1AT_DRIFT) {
                     static uint32_t lcg = 12345u;
@@ -422,7 +430,9 @@ static void m1_ct_hook(thermal_guard_input_t *gin, uint8_t zi, bool relay_on, fl
     (void)dt_s;
     const bool welded = s_m1_weld_started && s_m1_weld_relay > 0 && (int)zi == s_m1_weld_relay - 1;
     const bool g1at_dead = s_g1at.on && ((s_g1at.dead_mask >> zi) & 1u) != 0u; /* G1AT: a dead element carries no current */
-    const float target = (relay_on || welded) && (welded || !g1at_dead) ? 10.0f : 0.0f;
+    const char *blind_env = getenv("KILN_M1_CT_BLIND"); /* RLDEAD: KILN_M1_CT_BLIND=<zone 0-based>: that zone's sensor reads 0 A in the whole run although the element is good */
+    const bool blind = blind_env && blind_env[0] != '\0' && atoi(blind_env) == (int)zi;
+    const float target = !blind && (relay_on || welded) && (welded || !g1at_dead) ? 10.0f : 0.0f;
     float *c = &s_m1_ct_a[zi];
     *c += (target - *c) * (target > *c ? 1.0f : 0.2f);
     gin->ct_evidence = true;
@@ -430,6 +440,8 @@ static void m1_ct_hook(thermal_guard_input_t *gin, uint8_t zi, bool relay_on, fl
     gin->ct_veto = false; /* no latch modelled: the rate path is never stood down (the stricter case) */
     gin->ct_current_a = *c;
     gin->ct_weld_threshold_a = 1.5f;
+    gin->ct_g4_threshold_a = 1.5f; /* GUARD3_CT_MIN_ABS_A, as guard3_ct_apply passes it */
+    gin->ct_live_run = !blind; /* the climb (not run through this hook) showed current, unless the sensor never worked */
 }
 
 static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1_out_t *o)

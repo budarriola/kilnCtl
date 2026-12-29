@@ -484,6 +484,13 @@ typedef enum { AZ_P_RAMP = 0, AZ_P_HOLD, AZ_P_CLIMB, AZ_P_SETTLE, AZ_P_DWELL, AZ
  * the count. A cycle is judged only when it has no overflow, at least AZ_RL_RESP_MIN_PTS points and valid points covering AZ_RL_RESP_COVER_F of its length; otherwise it neither counts nor
  * resets. The first AZ_RL_RESP_ARM full cycles only arm the check. */
 #define AZ_RL_RESP_N 3u
+/* RLDEAD (docs/sim/G1SLOW_STUDY.md section 13, item 6; az_rl_dead_zone): the fall of a zone's cycle mean over the four fit cycles that ends the run, as a base plus a share of the zone's own swing
+ * (healthy rows reach 0.70 of it, the dead rows that change the stored gains by more than 7 % start at 1.30 of it), and the share of that fall the last cycle must still show (a one-time step of
+ * the reading: at most 0.12; the same dead rows: 0.21 and more). */
+#define AZ_RL_FALL_BASE_C 3.5f
+#define AZ_RL_FALL_SWING 0.35f
+#define AZ_RL_FALL_LAST 0.15f
+#define AZ_RL_CT_NONE_S 60u /* RLDEAD (az_rl_no_current_slot): relay-on seconds without current of the zone's own, proven sensor */
 #define AZ_RL_RESP_STEP 5u
 #define AZ_RL_RESP_PTS 400u
 #define AZ_RL_RESP_MIN_PTS 12u
@@ -706,6 +713,7 @@ typedef struct az_ws {
     uint16_t rs_n[AAZ_MAX_ZONES];                    /* atswrev2: points kept */
     uint8_t  rs_tick[AAZ_MAX_ZONES];                 /* atswrev2: valid ticks since the last point */
     uint8_t  rs_miss[AAZ_MAX_ZONES];                 /* atswrev2: consecutive no-response cycles */
+    uint16_t rl_ct_none_s[AAZ_MAX_ZONES];            /* RLDEAD: relay-on seconds since the zone's own current sensor last read current (a sensor that showed current this run only) */
     uint8_t  rs_over, rs_trip;                       /* atswrev2: bit k: the cycle overflowed (not judged); bit k: the zone's no-response count reached AZ_RL_RESP_N (the guard pass ends the run) */
     uint8_t  rs_cyc;                                 /* atswrev2: full cycles closed (saturating) */
     bool     rs_on;                                  /* atswrev2: a first flip to high was seen: the cycles are recorded from there */
