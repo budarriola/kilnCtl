@@ -154,7 +154,7 @@ void apply_relay(uint8_t zi, bool want_on)
         if (s_exec.io) {
             esp_err_t off_err = kiln_io_owner_command_set_relay_mask_authorized(fb, 0);
             if (off_err == ESP_OK) {
-                relay_off_tracker_note_write(fb, 0);
+                /* off time: stamped by the recorder in kiln_io.c (RELAYREC) */
             } else {
                 /* Fail-safe: nothing is assumed open. The mask stays pending
                  * and zone_off_pending_retry() re-drives OFF every tick. */
@@ -242,7 +242,7 @@ void apply_relay(uint8_t zi, bool want_on)
                           "state for zone %u is unknown",
                      esp_err_to_name(err), zi);
         } else {
-            relay_off_tracker_note_write(mask, want_on ? mask : 0);
+            /* off time: stamped by the recorder in kiln_io.c (RELAYREC) */
             s_exec.zone_off_pending_mask &= (uint8_t)~mask;
         }
         if (err != ESP_OK && !want_on) {
@@ -673,7 +673,7 @@ void zone_off_pending_retry(void)
     }
     esp_err_t off_err = kiln_io_owner_command_set_relay_mask_authorized(mask, 0);
     if (off_err == ESP_OK) {
-        relay_off_tracker_note_write(mask, 0);
+        /* off time: stamped by the recorder in kiln_io.c (RELAYREC) */
         s_exec.zone_off_pending_mask = 0;
     } else {
         /* Fail-safe: the bits stay pending (mask NOT cleared) so the next
@@ -721,7 +721,7 @@ void zone_off_pending_retry_running(TickType_t now)
     }
     esp_err_t off_err = kiln_io_owner_command_set_relay_mask_authorized(mask, 0);
     if (off_err == ESP_OK) {
-        relay_off_tracker_note_write(mask, 0);
+        /* off time: stamped by the recorder in kiln_io.c (RELAYREC) */
         s_exec.zone_off_pending_mask &= (uint8_t)~mask;
     } else {
         ESP_LOGE(PE_TAG, "pending relay OFF retry during run (mask 0x%02X) failed: %s -- will retry",
@@ -760,7 +760,7 @@ void force_all_relays_off(void)
                 if (m != 0) {
                     esp_err_t off_err = kiln_io_owner_command_set_relay_mask_authorized(m, 0);
                     if (off_err == ESP_OK) {
-                        relay_off_tracker_note_write(m, 0);
+                        /* off time: stamped by the recorder in kiln_io.c (RELAYREC) */
                     } else {
                         s_exec.zone_off_pending_mask |= m;
                     }
@@ -881,7 +881,7 @@ bool aux_apply_relay_pico(uint8_t aux_idx, bool want_on, bool pico_tripped)
             }
         } else {
             s_write_fail_logged_mask &= (uint8_t)~mask;
-            relay_off_tracker_note_write(mask, want_on ? mask : 0);
+            /* off time: stamped by the recorder in kiln_io.c (RELAYREC) */
         }
     }
     /* Review 4 L1: a failed write is not a transition and commanded_on keeps its last confirmed value. */
@@ -890,10 +890,6 @@ bool aux_apply_relay_pico(uint8_t aux_idx, bool want_on, bool pico_tripped)
     }
     if (s_exec.aux[aux_idx].commanded_on != want_on) {
         ESP_LOGI(PE_TAG, "aux relay %u -> %s", (unsigned)aux_idx + 1u, want_on ? "ON" : "OFF");
-        /* Contact-wear accounting, same "count any transition" rule as the
-         * zone relays (heater_output.c note_transition()): an aux relay
-         * switching is a contact cycle like any other. */
-        relay_cycles_add(mask, 1u);
         /* switch_count is the dashboard's "it switched" figure: a failed write (state unknown) must
          * not report a switch that never happened (review L3). */
         if (want_on && write_ok) s_exec.aux[aux_idx].switch_count++;
@@ -941,7 +937,7 @@ void force_aux_relays_off(void)
             ESP_LOGE(PE_TAG, "aux run-end OFF write failed (mask 0x%02X): %s -- will retry", (unsigned)mask,
                      esp_err_to_name(err));
         } else {
-            relay_off_tracker_note_write(mask, 0);
+            /* off time: stamped by the recorder in kiln_io.c (RELAYREC) */
         }
     }
     for (uint8_t i = 0; i < AUX_OUTPUTS_COUNT; i++) {
@@ -1018,8 +1014,7 @@ void profile_executor_aux_fault_drop(bool pico_tripped)
             /* manual (unclaimed) aux: plain authorized OFF write */
             esp_err_t err = kiln_io_owner_command_set_relay_mask_authorized(bit, 0);
             if (err == ESP_OK) {
-                relay_off_tracker_note_write(bit, 0);
-                relay_cycles_add(bit, 1u);
+                /* off time: stamped by the recorder in kiln_io.c (RELAYREC) */
                 s_exec.aux[i].commanded_on = false;
             } else {
                 off_ok = false;

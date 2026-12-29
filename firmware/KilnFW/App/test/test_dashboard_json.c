@@ -826,8 +826,8 @@ static bool render_worst_case_status_json(char *json, size_t cap, size_t channel
     STATUS_APPEND(",\"relay_life\":[");
     for (uint8_t r = 0; r < RELAY_CYCLES_COUNT; r++) {
         STATUS_APPEND(
-            "%s{\"relay\":%u,\"type\":\"%s\",\"cycles\":%lu,\"rated\":%s,\"percent\":%s,\"tier\":\"%s\"}",
-            r == 0 ? "" : ",", 4u, "contactor", (unsigned long)0xFFFFFFFFu, "4294967295",
+            "%s{\"relay\":%u,\"type\":\"%s\",\"cycles\":%lu,\"uses\":%lu,\"rated\":%s,\"percent\":%s,\"tier\":\"%s\"}",
+            r == 0 ? "" : ",", 4u, "contactor", (unsigned long)0xFFFFFFFFu, (unsigned long)0xFFFFFFFFu, "4294967295",
             "4294967.30", "error");
     }
     STATUS_APPEND("]");

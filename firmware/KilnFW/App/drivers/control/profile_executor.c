@@ -3137,14 +3137,13 @@ void executor_task_entry(void *arg)
                  * zone whose control_mode was still PID ran the whole PWM
                  * chain and both this mirror and heater_output.c advanced
                  * the same counter), so z->heater_state.cycle_count is otherwise NEVER touched
-                 * for an on/off zone and relay_cycles_add() below (unchanged
-                 * code) would silently attribute it zero cycles for a whole
+                 * for an on/off zone and its switch count would stay zero for a whole
                  * firing regardless of how often its relay actually
-                 * switched. Mirrored from heater_output.c's own note_
+                 * switched (relay wear itself is counted by the recorder in kiln_io.c, RELAYREC).
+                 * Mirrored from heater_output.c's own note_
                  * transition() (same struct, same counter, same "count any
-                 * transition" rule) so the existing unchanged accounting
-                 * code just below picks this up for free -- no separate
-                 * on/off relay-life code path to drift from the heater one. */
+                 * transition" rule) so the dashboard's switch count and the guards that read it see
+                 * it, with no separate on/off code path to drift from the heater one. */
                 if (actuated_on != z->heater_state.relay_on) {
                     z->heater_state.cycle_count++;
                     z->heater_state.relay_on = actuated_on;
@@ -3179,18 +3178,6 @@ void executor_task_entry(void *arg)
                 s_exec.at_on_ticks[zi]++;
             }
 
-            /* Contact-cycle accounting (TODO.md 6A.1): hand relay_cycles.c
-             * only what this zone has switched since the last tick. Its
-             * relays switch as a group, so every relay in the mask takes the
-             * same count. */
-            uint32_t cycles_now = z->heater_state.cycle_count;
-            if (cycles_now != z->cycles_reported) {
-                uint8_t mask = 0;
-                if (zones_config_get_relay_mask(zi, &mask) && mask != 0) {
-                    relay_cycles_add(mask, cycles_now - z->cycles_reported);
-                }
-                z->cycles_reported = cycles_now;
-            }
         }
 
         if (!run_faulted_this_tick && leadback_exec_tick(sensor_ok, zone_guard_exempt, dt_s)) {
@@ -3370,6 +3357,26 @@ void executor_task_entry(void *arg)
     }
 }
 
+/* RELAYREC: the wear save of a tick with no firing. Idle: only on change and at most every 2 h (owner rule). While an autotune
+ * drives the relays (it switches faster than a firing) the firing interval of 10 min applies, and the end of the run saves once. The
+ * flash write stays HERE, on the executor task outside its lock: the autotune and relay owner tasks never write flash. */
+static EXEC_NOINLINE void exec_wear_save_idle(void)
+{
+    static bool s_at_was_active;         /* executor task only */
+    static uint16_t s_end_save_retry_s; /* executor task only: ticks (1 s) until a failed end save is tried again, 0 = none pending */
+    bool at_active = autotune_engine_is_active(); /* outside s_exec.lock, so taking the autotune lock here is the allowed order */
+    if (at_active) {
+        relay_cycles_maybe_persist();
+    } else if (s_at_was_active || s_end_save_retry_s == 1u) {
+        /* logs its own failure; a failed or busy save must not wait for the 2 h idle rule */
+        s_end_save_retry_s = relay_cycles_flush() == ESP_OK ? 0u : (uint16_t)RELAY_CYCLES_PERSIST_INTERVAL_S;
+    } else {
+        if (s_end_save_retry_s > 1u) s_end_save_retry_s--;
+        relay_cycles_maybe_persist_idle();
+    }
+    s_at_was_active = at_active;
+}
+
 /* STACK32: the not-RUNNING tail of an executor tick (heat-enable backstop, aux drop, run-end stats and tune, idle wear save), out of line so its
  * firing record is not part of executor_task_entry()'s frame (check_executor_task_stack_budget). Called with s_exec.lock held; releases it. */
 static EXEC_NOINLINE void exec_not_running_tick_tail(bool pre_lock_pico_tripped)
@@ -3415,10 +3422,10 @@ static EXEC_NOINLINE void exec_not_running_tick_tail(bool pre_lock_pico_tripped)
         s_exec.run_end_busy = false;
         xSemaphoreGive(s_exec.lock);
     }
-    /* Idle/paused/done ticks too: wear counts from non-firing activity (K4 arming, CT setup/guided
-     * cal heat windows, manual relay tests) used to persist only if a firing ticked. Outside
-     * s_exec.lock (released above), same rule as the RUNNING-tick call; idle interval (2 h), dirty only. */
-    relay_cycles_maybe_persist_idle();
+    /* Idle/paused/done ticks too: wear from non-firing activity (autotune, current sweep and guided calibration, manual relay
+     * tests, all-offs, chip repairs) is counted by the relay recorder in kiln_io.c (RELAYREC) whatever the source, and
+     * persists here: outside s_exec.lock (released above), idle interval 2 h and dirty only, 10 min during an autotune. */
+    exec_wear_save_idle();
 }
 
 /* ---- watchdog task (guard 9) ------------------------------------------------ */

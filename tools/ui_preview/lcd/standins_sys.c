@@ -140,7 +140,7 @@ void board_temps_get_live(board_temps_t *out)
     for (int i = 0; i < 3; i++) { out->thermo_cj_valid[i] = i < g_sc.zones; out->thermo_cj_c[i] = 33.0f + (float)i; }
 }
 void relay_cycles_budget(uint8_t relay, relay_cycles_budget_t *out)
-{ (void)relay; memset(out, 0, sizeof(*out)); out->has_budget = true; out->cycles = 18250; out->rated = 100000; out->percent = 18.25f; out->tier = RELAY_BUDGET_TIER_NONE; }
+{ (void)relay; memset(out, 0, sizeof(*out)); out->has_budget = true; out->cycles = 36500; out->uses = 18250; out->rated = 100000; out->percent = 18.25f; out->tier = RELAY_BUDGET_TIER_NONE; }
 void relay_cycles_get_type(uint8_t relay, relay_type_t *type, uint32_t *rated_override) { (void)relay; *type = RELAY_TYPE_CONTACTOR; if (rated_override) *rated_override = 0; }
 relay_budget_tier_t relay_cycles_max_budget_tier(void) { return RELAY_BUDGET_TIER_NONE; }
 

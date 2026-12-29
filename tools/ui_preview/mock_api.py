@@ -124,7 +124,7 @@ def status(req):
     d = {"ok": True, "io_ready": True,
          "relays": [{"relay": r, "on": (r <= n and P.duty(r - 1) > 0.5)} for r in range(1, 9)],
          "relay_cycles": [1200 + 40 * r for r in range(8)],
-         "relay_life": [{"relay": r, "type": "ssr", "cycles": 1200 + 40 * r, "rated": None, "percent": None, "tier": "ok"} for r in range(1, 4)],
+         "relay_life": [{"relay": r, "type": "ssr", "cycles": 1200 + 40 * r, "uses": 600 + 20 * r, "rated": None, "percent": None, "tier": "ok"} for r in range(1, 4)],
          "relay_life_tier": "ok",
          "thermo_ready": True, "thermo_spi_wedged": False, "flush_last_us": 410, "flush_max_us": 980, "flush_count": 5120,
          "channels": [_channel(i) for i in range(3)],

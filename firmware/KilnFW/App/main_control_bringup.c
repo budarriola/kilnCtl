@@ -382,6 +382,9 @@ void main_control_bringup(main_boot_ctx_t *ctx)
         startup_fault_note(STARTUP_FAULT_RELAY_CYCLES);
     }
 
+    // RELAYREC: relay wear is fetched from the recorder in kiln_io.c (one counter per relay, written under the io lock).
+    relay_cycles_set_edge_source(kiln_io_relay_edges(&ctx->kio));
+
     main_heap_stage("safety+io_owner");
 
     // --- Profile executor (TODO.md section 6) -------------------------------

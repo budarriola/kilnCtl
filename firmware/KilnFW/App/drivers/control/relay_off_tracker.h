@@ -14,8 +14,8 @@
 // one is on record, ON_OFF_HOLD_SETTLED_S when the relay has not been ON since
 // boot, 0 while it is physically ON.
 //
-// Fed from every OFF write: kiln_io_owner's relay funnel (manual, bridge,
-// authorized and all-off writes) and the executor's own zone/aux writes.
+// Fed from one place: the relay recorder in kiln_io.c, at every verified change
+// of the known relay state, whatever caused it (RELAYREC).
 // A write that turns OFF a relay the tracker never saw ON records nothing.
 // Never persisted: a power cycle gives a relay time to rest on its own.
 #ifndef RELAY_OFF_TRACKER_H

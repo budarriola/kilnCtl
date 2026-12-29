@@ -109,10 +109,12 @@ esp_err_t MAX31856_read_all(MAX31856BusClass *bus, MAX31856Reading *out, size_t 
 static unsigned s_stub_relay_writes = 0;
 static uint8_t s_stub_relay_mask_ever = 0, s_stub_relay_state = 0, s_stub_relay_last_mask = 0, s_stub_relay_last_value = 0;
 static bool s_stub_relay_write_fail = false; /* OLDTUNE-R1 L6: every write answers ESP_FAIL and changes nothing */
+static uint32_t s_stub_relay_edges[8]; /* RELAYREC: stands in for the recorder in kiln_io.c: one count per relay whose state changed */
 static void reset_relay_write_recorder(void)
 {
     s_stub_relay_writes = 0;
     s_stub_relay_mask_ever = s_stub_relay_state = s_stub_relay_last_mask = s_stub_relay_last_value = 0;
+    memset(s_stub_relay_edges, 0, sizeof(s_stub_relay_edges));
     s_stub_relay_write_fail = false;
 }
 esp_err_t kiln_io_owner_command_set_relay_mask_authorized(uint8_t mask, uint8_t value)
@@ -122,7 +124,9 @@ esp_err_t kiln_io_owner_command_set_relay_mask_authorized(uint8_t mask, uint8_t 
     s_stub_relay_mask_ever = (uint8_t)(s_stub_relay_mask_ever | mask);
     s_stub_relay_last_mask = mask;
     s_stub_relay_last_value = value;
+    uint8_t before = s_stub_relay_state;
     s_stub_relay_state = (uint8_t)((s_stub_relay_state & ~mask) | (value & mask));
+    for (unsigned r = 0; r < 8u; r++) if ((before ^ s_stub_relay_state) & (1u << r)) s_stub_relay_edges[r]++;
     return ESP_OK;
 }
 #endif

@@ -2023,7 +2023,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
                  * operator left it until the first rule decision. */
                 s_exec.aux_off_pending = true;
             } else {
-                relay_off_tracker_note_write(aux_take, 0);
+                /* off time: stamped by the recorder in kiln_io.c (RELAYREC) */
             }
         }
     }

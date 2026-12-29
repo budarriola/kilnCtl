@@ -91,7 +91,7 @@ static owner_result_t d_relay(uint8_t relay, bool on)
 static owner_result_t d_mask(int type, uint8_t mask, uint8_t value)
 {
     owner_cmd_t c; memset(&c, 0, sizeof(c));
-    c.type = type; c.args.set_relay_mask.mask = mask; c.args.set_relay_mask.value = value;
+    c.type = type; c.args.set_relay_mask.mask = mask; c.args.set_relay_mask.value = value; c.off_epoch = kiln_io_relay_off_epoch(); /* decided just now: not stale */
     return dispatch(c);
 }
 static owner_result_t d_reset(bool hard)
@@ -281,6 +281,84 @@ static void test_relay_on_refusal_branches(void)
     TEST_CHECK(r.relay_result == KILN_IO_OWNER_RELAY_ERR_SAFETY, "safety fault reported first");
 }
 
+/* RELAYREC: every source that reaches the relays through the owner task is counted once by the recorder in kiln_io.c, with the
+ * owner itself no longer stamping or counting. Sources: manual relay, manual mask (web, LCD, PC), authorized mask (firing zone,
+ * relay step, spare output, autotune relay phase, current sweep, guided calibration all use it), all-off, expander reset. */
+static uint32_t rec_edges(void)
+{
+    uint32_t t = 0;
+    for (unsigned r = 0; r < KILN_IO_RELAY_COUNT; r++) t += g_io.relay_edges[r];
+    return t;
+}
+static void test_recorder_counts_one_change_for_each_owner_source(void)
+{
+    TEST_SECTION("RELAYREC: one change counted for each owner source; nothing for a refusal, a failed write or a repeat");
+    fresh();
+    (void)d_relay(1, true);
+    TEST_CHECK(g_io.relay_edges[0] == 1, "manual relay ON: one change");
+    (void)d_relay(1, true);
+    TEST_CHECK(g_io.relay_edges[0] == 1, "the same command again: nothing");
+    fake_time_advance_ms(1000u);
+    (void)d_relay(1, false);
+    TEST_CHECK(g_io.relay_edges[0] == 2, "manual relay OFF: second change");
+    fake_time_advance_ms(2000u);
+    TEST_CHECK(relay_off_tracker_held_s(0x01) == 2.0f, "off time stamped once, by the recorder");
+
+    fresh();
+    (void)d_mask(CMD_SET_RELAY_MASK, 0x06, 0x06);
+    TEST_CHECK(g_io.relay_edges[1] == 1 && g_io.relay_edges[2] == 1 && rec_edges() == 2, "manual mask: one change per relay");
+
+    fresh();
+    for (int zones = 1; zones <= 3; zones++) { /* a one-zone kiln and a three-zone kiln: zone n drives relay n */
+        fresh();
+        for (int z = 0; z < zones; z++) (void)d_mask(CMD_SET_RELAY_MASK_AUTHORIZED, (uint8_t)(1u << z), (uint8_t)(1u << z));
+        TEST_CHECK(rec_edges() == (uint32_t)zones, "authorized (firing, step, autotune, sweep): one closing per zone relay");
+        s_safety_blocked = true; /* a safety fault: the authorized OFF still goes through, and is counted */
+        for (int z = 0; z < zones; z++) (void)d_mask(CMD_SET_RELAY_MASK_AUTHORIZED, (uint8_t)(1u << z), 0);
+        s_safety_blocked = false;
+        TEST_CHECK(rec_edges() == (uint32_t)(2 * zones), "and one opening per zone relay");
+    }
+
+    fresh();
+    (void)d_mask(CMD_SET_RELAY_MASK_AUTHORIZED, 0x0F, 0x0F);
+    owner_cmd_t c; memset(&c, 0, sizeof(c));
+    c.type = CMD_ALL_RELAYS_OFF;
+    (void)dispatch(c);
+    TEST_CHECK(rec_edges() == 8, "all-off: four openings after four closings");
+    (void)dispatch(c);
+    TEST_CHECK(rec_edges() == 8, "a repeated all-off counts nothing");
+
+    fresh();
+    (void)d_mask(CMD_SET_RELAY_MASK_AUTHORIZED, 0x03, 0x03);
+    (void)d_reset(false);
+    TEST_CHECK(rec_edges() == 4, "expander reset: the two openings are counted");
+
+    /* refusals and failures */
+    fresh();
+    s_owned_mask = 0x01;
+    (void)d_relay(1, true);
+    s_owned_mask = 0; s_safety_blocked = true;
+    (void)d_relay(2, true);
+    s_safety_blocked = false; s_updating = true;
+    (void)d_mask(CMD_SET_RELAY_MASK, 0x04, 0x04);
+    s_updating = false;
+    F.fail_forever = 1;
+    (void)d_mask(CMD_SET_RELAY_MASK_AUTHORIZED, 0x08, 0x08);
+    F.fail_forever = 0;
+    TEST_CHECK(rec_edges() == 0, "refused (owned, safety fault, update) and failed writes count nothing");
+
+    /* stale authorized ON (an all-off ran since the caller decided): dropped, counted as nothing */
+    fresh();
+    {
+        owner_cmd_t sc; memset(&sc, 0, sizeof(sc));
+        sc.type = CMD_SET_RELAY_MASK_AUTHORIZED;
+        sc.args.set_relay_mask.mask = 0x01; sc.args.set_relay_mask.value = 0x01;
+        sc.off_epoch = kiln_io_relay_off_epoch() - 1u;
+        (void)dispatch(sc);
+        TEST_CHECK(rec_edges() == 0 && chip_relays_logical() == 0, "a stale authorized ON is dropped and counts nothing");
+    }
+}
+
 int main(void)
 {
     g_test_stub_semaphore_take_default = 1;
@@ -289,6 +367,7 @@ int main(void)
     test_sx_reset_dispatch();
     test_all_off_command_notes_tracker_only_on_ok();
     test_relay_on_refusal_branches();
+    test_recorder_counts_one_change_for_each_owner_source();
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     return g_test_failures > 0 ? 1 : 0;
 }

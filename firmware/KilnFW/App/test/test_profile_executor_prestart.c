@@ -362,6 +362,9 @@ esp_err_t kiln_io_owner_command_set_relay_mask_authorized(uint8_t mask, uint8_t 
     if (!g_relay_write_fail && g_shadow_follows_writes) {
         g_stub_relay_shadow = (uint8_t)((g_stub_relay_shadow & ~mask) | (value & mask));
     }
+    /* RELAYREC: the recorder in kiln_io.c, not the executor, stamps the off time of a relay that really changed; this stub stands
+     * in for it on a successful write (a write the kiln_io layer would have refused or failed stamps nothing). */
+    if (!g_relay_write_fail) relay_off_tracker_note_write(mask, value);
     return g_relay_write_fail ? ESP_FAIL : ESP_OK;
 }
 /* LOW-E: tests bump g_fake_off_epoch to model an all-off between a caller's gate decision and its post. */
@@ -717,9 +720,13 @@ void relay_cycles_maybe_persist_idle(void)
     }
 }
 
+static int g_relay_cycles_flush_calls = 0;
+static bool g_relay_cycles_flush_fail = false;
 esp_err_t relay_cycles_flush(void)
 {
-    return ESP_OK;
+    g_relay_cycles_flush_calls++;
+    g_relay_cycles_persist_last_give_count = g_test_stub_give_count;
+    return g_relay_cycles_flush_fail ? ESP_FAIL : ESP_OK;
 }
 
 void relay_cycles_flush_logged(const char *why)
@@ -23598,7 +23605,7 @@ static void test_aux_apply_relay_failed_write_is_not_a_transition(void)
     TEST_CHECK(n <= 1, "write-failed warning is rate-limited across retry ticks");
     g_relay_write_fail = false;
     profile_executor_aux_fault_drop(false);
-    TEST_CHECK(g_relay_cycles_calls == 1 && !s_exec.aux[0].commanded_on, "successful OFF counts one cycle");
+    TEST_CHECK(g_relay_cycles_calls == 0 && !s_exec.aux[0].commanded_on, "RELAYREC: the executor no longer counts wear (the recorder in kiln_io.c does, at the change)");
     s_test_relay_authority_blocked = false;
 }
 
@@ -24657,7 +24664,7 @@ static void test_aux_switch_count_ignores_failed_write(void)
 
 static void test_aux_contact_cycles_are_counted(void)
 {
-    TEST_SECTION("aux WP-3: every aux relay transition adds a contact cycle for that relay's mask");
+    TEST_SECTION("aux WP-3 / RELAYREC: the executor adds no contact cycle itself; wear is fetched from the recorder in kiln_io.c");
     char err[192];
     g_relay_cycles_calls = 0;
     g_relay_cycles_total = 0;
@@ -24665,13 +24672,12 @@ static void test_aux_contact_cycles_are_counted(void)
     TEST_CHECK(aux_test_start_run(err, sizeof(err)), "run starts");
     aux_test_settle();
     TEST_CHECK(s_exec.aux[0].commanded_on, "aux ON");
-    TEST_CHECK(g_relay_cycles_total == 1 && g_relay_cycles_last_mask == 0x01,
-               "the OFF->ON transition counted once against mask 0x01");
+    TEST_CHECK(g_relay_cycles_total == 0 && g_relay_cycles_calls == 0, "the OFF->ON transition adds nothing from the executor");
     int before = g_relay_cycles_calls;
     aux_test_settle();
     TEST_CHECK(g_relay_cycles_calls == before, "a steady tick adds nothing");
     profile_executor_halt();
-    TEST_CHECK(g_relay_cycles_total >= 1, "run-end OFF never undercounts");
+    TEST_CHECK(g_relay_cycles_total == 0 && g_relay_cycles_calls == 0, "and neither does the run-end OFF (counted once, by the recorder)");
 }
 
 static void test_aux_handoff_write_failure_sets_pending(void)
@@ -27006,6 +27012,39 @@ static void test_relay_cycles_persist_runs_on_idle_tick(void)
     TEST_CHECK(g_relay_cycles_persist_calls == 0, "idle tick does not use the 600 s RUNNING persist");
     TEST_CHECK(g_relay_cycles_persist_last_give_count > gives_before,
                "idle-tick persist runs after s_exec.lock was given back (never under it)");
+
+    /* RELAYREC: while an autotune drives the relays (executor IDLE) the 10 min interval applies, not the 2 h one; the tick after the
+     * run ended saves once, whatever ended it; after that the idle rule is back. */
+    g_relay_cycles_persist_calls = g_relay_cycles_persist_idle_calls = g_relay_cycles_flush_calls = 0;
+    g_stub_engine_active = true;
+    aux_test_run_task_ticks(3);
+    TEST_CHECK(g_relay_cycles_persist_calls == 3 && g_relay_cycles_persist_idle_calls == 0 && g_relay_cycles_flush_calls == 0,
+               "autotune active: every idle tick uses the 10 min save, no forced save");
+    g_stub_engine_active = false;
+    const int gives_end = g_test_stub_give_count;
+    aux_test_run_task_ticks(1);
+    TEST_CHECK(g_relay_cycles_flush_calls == 1 && g_relay_cycles_persist_calls == 3 && g_relay_cycles_persist_idle_calls == 0,
+               "the first tick after the autotune ended saves once");
+    TEST_CHECK(g_relay_cycles_persist_last_give_count > gives_end, "and that save runs outside s_exec.lock");
+    aux_test_run_task_ticks(2);
+    TEST_CHECK(g_relay_cycles_flush_calls == 1 && g_relay_cycles_persist_calls == 3 && g_relay_cycles_persist_idle_calls == 2,
+               "after it the 2 h idle rule applies again");
+
+    /* A failed end save is tried again after 10 min, not after the 2 h idle interval, and once it succeeded not again. */
+    g_stub_engine_active = true;
+    aux_test_run_task_ticks(1);
+    g_stub_engine_active = false;
+    g_relay_cycles_flush_calls = 0;
+    g_relay_cycles_flush_fail = true;
+    aux_test_run_task_ticks(1);
+    TEST_CHECK(g_relay_cycles_flush_calls == 1, "the end save is tried and fails");
+    g_relay_cycles_flush_fail = false;
+    aux_test_run_task_ticks(RELAY_CYCLES_PERSIST_INTERVAL_S - 1);
+    TEST_CHECK(g_relay_cycles_flush_calls == 1, "no second try inside the 10 min");
+    aux_test_run_task_ticks(1);
+    TEST_CHECK(g_relay_cycles_flush_calls == 2, "the failed end save is tried again after 10 min");
+    aux_test_run_task_ticks(RELAY_CYCLES_PERSIST_INTERVAL_S + 5);
+    TEST_CHECK(g_relay_cycles_flush_calls == 2, "a save that succeeded is not repeated");
 }
 
 /* Run-start baseline / warm-start pick must ignore a monitor-only zone

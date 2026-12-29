@@ -761,7 +761,7 @@ if(c&&a)c.addEventListener('change',function(){a.setAttribute('href','/api/diag/
         rows += '<tr>' +
           '<td>' + window.kcEscapeHtml(name) + '</td>' +
           '<td>' + window.kcEscapeHtml(r.type) + '</td>' +
-          '<td>' + r.cycles.toLocaleString() + '</td>' +
+          '<td>' + (r.uses != null ? r.uses : r.cycles).toLocaleString() + '</td>' + /* uses: one closing plus one opening is one use (r.cycles stays the stored count, for backups) */
           '<td>' + ratedStr + '</td>' +
           '<td style="color:' + tierColor + '">' + pctStr + '</td>' +
           '<td><button type="button" class="relay-reset-btn" data-relay="' + r.relay + '">Reset count</button></td>' +
@@ -774,7 +774,7 @@ if(c&&a)c.addEventListener('change',function(){a.setAttribute('href','/api/diag/
       // reachable on a narrow phone. See the .relay-life-table CSS comment
       // above for the full story.
       card.innerHTML = '<div class="table-scroll"><table class="relay-life-table"><thead><tr>' +
-        '<th>Relay</th><th>Type</th><th>Cycles</th><th>Rated life</th><th>% of rated</th><th></th>' +
+        '<th>Relay</th><th>Type</th><th>Uses</th><th>Rated life</th><th>% of rated</th><th></th>' +
         '</tr></thead><tbody>' + rows + '</tbody></table></div>';
       return;
     }
@@ -784,7 +784,7 @@ if(c&&a)c.addEventListener('change',function(){a.setAttribute('href','/api/diag/
     }
     var html = '';
     for (var i = 0; i < cycles.length; i++) {
-      var n = cycles[i];
+      var n = Math.floor(cycles[i] / 2); /* old firmware without relay_life: counted closings and openings, shown as uses */
       var pct = Math.round((n / RELAY_CYCLE_BUDGET_ORDER) * 100);
       html += '<div class="row"><span class="label">Relay R' + i + '</span><span class="value kc-live-value">' +
               n.toLocaleString() + ' cycles (~' + pct + '% of the ~10^5-cycle budget)</span></div>';

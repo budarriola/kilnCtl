@@ -418,8 +418,8 @@ esp_err_t dashboard_status_get_handler(httpd_req_t *req)
             snprintf(rated_buf, sizeof(rated_buf), "null");
             snprintf(percent_buf, sizeof(percent_buf), "null");
         }
-        APPEND("%s{\"relay\":%u,\"type\":\"%s\",\"cycles\":%lu,\"rated\":%s,\"percent\":%s,\"tier\":\"%s\"}",
-               r == 0 ? "" : ",", r, type_str, (unsigned long)b->cycles, rated_buf, percent_buf, tier_str);
+        APPEND("%s{\"relay\":%u,\"type\":\"%s\",\"cycles\":%lu,\"uses\":%lu,\"rated\":%s,\"percent\":%s,\"tier\":\"%s\"}",
+               r == 0 ? "" : ",", r, type_str, (unsigned long)b->cycles, (unsigned long)b->uses, rated_buf, percent_buf, tier_str);
     }
     APPEND("]");
     {

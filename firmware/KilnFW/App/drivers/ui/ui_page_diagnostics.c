@@ -1237,13 +1237,13 @@ static void refresh_cb(lv_timer_t *timer)
         char rl_buf[40];
         if (rl_b.has_budget) {
             snprintf(rl_buf, sizeof(rl_buf), "%c  %lu cyc  %.0f%%", rl_type_letter,
-                     (unsigned long)rl_b.cycles, (double)rl_b.percent);
+                     (unsigned long)rl_b.uses, (double)rl_b.percent);
         } else {
             /* ssr (or a table/override of 0, treated the same by
              * relay_cycles_budget()) -- "the plan's own "percent reported as
              * null" wording, an em dash on this display rather than a JSON
              * null. */
-            snprintf(rl_buf, sizeof(rl_buf), "%c  %lu cyc  --", rl_type_letter, (unsigned long)rl_b.cycles);
+            snprintf(rl_buf, sizeof(rl_buf), "%c  %lu cyc  --", rl_type_letter, (unsigned long)rl_b.uses);
         }
         ui_label_set_text_if_changed(s_rl_value_label[r], rl_buf);
         lv_obj_set_style_text_color(s_rl_value_label[r],

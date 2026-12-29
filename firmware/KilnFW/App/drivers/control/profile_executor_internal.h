@@ -591,12 +591,6 @@ typedef struct {
      * this tick, which bounds how far the trim may unwind in a controlled-rate ramp outside trim_seg. */
     float trim_prev_base_c;
 
-    /* Contact-cycle accounting (TODO.md 6A.1): heater_output counts relay
-     * transitions per zone in RAM; this is how much of that count has
-     * already been handed to relay_cycles.c, so each tick only reports the
-     * delta. Kept here rather than in heater_output.c because that module is
-     * pure and owns no persistence. */
-    uint32_t cycles_reported;
 
     bool     faulted;         /* this zone's own per-zone guard trip */
     bool     per_zone_blocked; /* true if this run set relay_authority_set_zone_blocked() for it */

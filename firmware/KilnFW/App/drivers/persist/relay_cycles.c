@@ -111,6 +111,9 @@ typedef struct {
     int64_t           last_persist_us;
     bool              initialized;
     uint32_t          rev; /* cfg-filesystem dual-write rev counter, see NVS_KEY_CYCLES_REV above */
+    /* RELAYREC: the recorder's change counters (kiln_io), and what this module last took from them. Both zero at start. */
+    const volatile uint32_t *edge_src;
+    uint32_t          edge_seen[KILN_IO_RELAY_COUNT];
 } relay_cycles_t;
 
 static relay_cycles_t s_rc;
@@ -274,6 +277,42 @@ static void migrate_from_default_partition(void)
     } else {
         ESP_LOGW(TAG, "relay cycle count migration to '%s' failed: %s", KILN_NVS_PARTITION, hal_status_to_name(err));
     }
+}
+
+/* RELAYREC: take the changes the recorder (kiln_io.c, under its own lock) counted since the last fetch. Caller holds s_rc.lock,
+ * never the io lock: the counters are read whole, so this waits for nothing the relay path holds. A counter that went
+ * backwards (kiln_io_init() again) is only re-seen, never subtracted. Saturates like relay_cycles_add(). */
+static bool ensure_lock(void);
+static void fetch_edges_locked(void)
+{
+    if (!s_rc.edge_src) {
+        return;
+    }
+    for (uint8_t r = 0; r < KILN_IO_RELAY_COUNT; r++) {
+        uint32_t e = s_rc.edge_src[r];
+        uint32_t d = (e >= s_rc.edge_seen[r]) ? (e - s_rc.edge_seen[r]) : 0u;
+        s_rc.edge_seen[r] = e;
+        if (d != 0u) {
+            s_rc.counts[r] = (s_rc.counts[r] > UINT32_MAX - d) ? UINT32_MAX : s_rc.counts[r] + d;
+            s_rc.dirty = true;
+        }
+    }
+}
+
+void relay_cycles_set_edge_source(const volatile uint32_t *edges)
+{
+    if (!ensure_lock()) {
+        return;
+    }
+    xSemaphoreTake(s_rc.lock, portMAX_DELAY);
+    s_rc.edge_src = edges;
+    memset(s_rc.edge_seen, 0, sizeof(s_rc.edge_seen));
+    xSemaphoreGive(s_rc.lock);
+}
+
+uint32_t relay_cycles_display_count(uint32_t cycles)
+{
+    return cycles / 2u; /* one closing plus one opening is one use (owner 2026-12-28); stored counts stay as counted */
 }
 
 static bool ensure_lock(void)
@@ -556,6 +595,7 @@ void relay_cycles_get(uint32_t *out)
         return;
     }
     xSemaphoreTake(s_rc.lock, portMAX_DELAY);
+    fetch_edges_locked();
     memcpy(out, s_rc.counts, sizeof(uint32_t) * KILN_IO_RELAY_COUNT);
     xSemaphoreGive(s_rc.lock);
 }
@@ -570,6 +610,7 @@ void relay_cycles_get_all(uint32_t *out)
         return;
     }
     xSemaphoreTake(s_rc.lock, portMAX_DELAY);
+    fetch_edges_locked();
     memcpy(out, s_rc.counts, sizeof(s_rc.counts));
     xSemaphoreGive(s_rc.lock);
 }
@@ -639,6 +680,7 @@ void relay_cycles_budget(uint8_t relay, relay_cycles_budget_t *out)
     }
 
     xSemaphoreTake(s_rc.lock, portMAX_DELAY);
+    fetch_edges_locked();
     uint32_t cycles = s_rc.counts[relay];
     relay_type_t type = (relay_type_t)s_rc.types[relay];
     uint32_t override_val = s_rc.rated_overrides[relay];
@@ -652,6 +694,7 @@ void relay_cycles_budget(uint8_t relay, relay_cycles_budget_t *out)
          * cycles must still be the real live count -- only percent/rated/
          * tier/has_budget are null for SSR (dashboard_status_http.c). */
         out->cycles = cycles;
+        out->uses = relay_cycles_display_count(cycles);
         return;
     }
 
@@ -666,11 +709,12 @@ void relay_cycles_budget(uint8_t relay, relay_cycles_budget_t *out)
 
     out->has_budget = true;
     out->cycles = cycles;
+    out->uses = relay_cycles_display_count(cycles);
     out->rated = rated;
     /* Computed on read, never stored, per the plan. Saturates past 100%
      * rather than wrapping -- a relay well past its rated life should read
      * as, say, 140%, not wrap back toward 0. */
-    out->percent = ((float)cycles / (float)rated) * 100.0f;
+    out->percent = ((float)out->uses / (float)rated) * 100.0f; /* the shown count: both the 80 and 90 percent tiers follow it */
     if (out->percent >= 90.0f) {
         out->tier = RELAY_BUDGET_TIER_ERROR;
     } else if (out->percent >= 80.0f) {
@@ -823,6 +867,7 @@ static bool relay_cycles_reset_snapshot(unsigned relay, reset_persist_job_arg_t 
         return false;
     }
     xSemaphoreTake(s_rc.lock, portMAX_DELAY);
+    fetch_edges_locked(); /* first: changes still waiting must not be added to the fresh counter later */
     *out_old_count = s_rc.counts[relay];
     s_rc.counts[relay] = 0;
     relay_cycles_fill_snapshot_locked(snap);
@@ -1042,6 +1087,7 @@ bool relay_cycles_restore_all(const uint32_t counts[RELAY_CYCLES_COUNT], uint8_t
     relay_cycles_restore_result_t local_result;
     uint32_t before[RELAY_CYCLES_COUNT]; /* CFGOWN: put back when the write fails */
     xSemaphoreTake(s_rc.lock, portMAX_DELAY);
+    fetch_edges_locked(); /* first, so the live count the monotonic guard compares with is complete */
     memcpy(before, s_rc.counts, sizeof(before));
     /* MONOTONIC GUARD (2026-09-20 review finding): the ceiling loop above is
      * the only validation that used to run -- a value below s_rc.counts[r]
@@ -1189,6 +1235,7 @@ static hal_status_t persist_snapshot_now(uint32_t persist_lock_wait_ms)
 
     reset_persist_job_arg_t snap;
     xSemaphoreTake(s_rc.lock, portMAX_DELAY);
+    fetch_edges_locked();
     relay_cycles_fill_snapshot_locked(&snap);
     xSemaphoreGive(s_rc.lock);
 
@@ -1230,6 +1277,7 @@ static void maybe_persist_every(int interval_s)
         return;
     }
     xSemaphoreTake(s_rc.lock, portMAX_DELAY);
+    fetch_edges_locked();
     bool due = s_rc.dirty &&
                ((int64_t)hal_time_now_us() - s_rc.last_persist_us) >= (int64_t)interval_s * 1000000;
     xSemaphoreGive(s_rc.lock);
@@ -1265,6 +1313,7 @@ esp_err_t relay_cycles_flush(void)
         return ESP_ERR_NO_MEM;
     }
     xSemaphoreTake(s_rc.lock, portMAX_DELAY);
+    fetch_edges_locked();
     bool dirty = s_rc.dirty;
     xSemaphoreGive(s_rc.lock);
 

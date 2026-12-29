@@ -2002,7 +2002,8 @@ try {
     $cmdKsx = "cl @`"$hostTestsRsp`" /std:c11 /DCONFIG_KILNCTL_SX1509_I2C_ADDR=0x3E " +
             "/Fo:`"$ksxObjDir\\`" /Fe:`"$exeKsx`" " +
             "`"$(Join-Path $testDir 'test_kiln_io_sx_fake.c')`" `"$(Join-Path $driversDir 'owners/kiln_io.c')`" " +
-            "`"$(Join-Path $driversDir 'hw/SX1509.c')`" `"$(Join-Path $hwAbsDir 'host/fake_time.c')`" `"$(Join-Path $driversDir 'common/stack_margin.c')`""
+            "`"$(Join-Path $driversDir 'hw/SX1509.c')`" `"$(Join-Path $hwAbsDir 'host/fake_time.c')`" `"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
+            "`"$(Join-Path $driversDir 'control/relay_off_tracker.c')`""
     Invoke-HostTestExe -Name "kiln_io_sx_fake" -ExePath $exeKsx -BuildCmd $cmdKsx
 
     # ---- test_sx1509_reset_first.c: SX1509_start() pulses ~RESET before any I2C (boot audit MED-2)

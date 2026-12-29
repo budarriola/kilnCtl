@@ -27,6 +27,7 @@ int g_test_count = 0;
 #define SX1509_OWNER_BUILD
 #include "SX1509_internal.h"
 #include "settings.h"
+#include "relay_off_tracker.h"
 
 /* ---- fake chip ---------------------------------------------------------- */
 static struct {
@@ -634,6 +635,161 @@ static void test_sx_reset_failure_is_reported(void)
 }
 
 
+/* ---- RELAYREC: the recorder in kiln_io.c (change counter per relay + off-time stamp) ---------------------------------- */
+static uint32_t edges_sum(void)
+{
+    const volatile uint32_t *e = kiln_io_relay_edges(&g_io);
+    uint32_t t = 0;
+    for (unsigned r = 0; r < KILN_IO_RELAY_COUNT; r++) t += e[r];
+    return t;
+}
+static uint32_t edge_of(unsigned relay1) { return kiln_io_relay_edges(&g_io)[relay1 - 1u]; }
+static void rec_setup(void)
+{
+    relay_off_tracker_reset_all();
+    setup_ready();
+}
+
+static void test_recorder_counts_closing_and_opening_for_every_relay(void)
+{
+    for (unsigned n = 1; n <= 4; n++) {
+        rec_setup();
+        TEST_CHECK(edges_sum() == 0, "nothing recorded by a clean init");
+        TEST_CHECK(kiln_io_set_relay(&g_io, (uint8_t)n, true) == ESP_OK && edge_of(n) == 1 && edges_sum() == 1,
+                   "a closing is one change of that relay only");
+        TEST_CHECK(relay_off_tracker_held_s((uint8_t)(1u << (n - 1u))) == 0.0f, "the off-time tracker sees it ON");
+        fake_time_advance_ms(4000u);
+        TEST_CHECK(kiln_io_set_relay(&g_io, (uint8_t)n, false) == ESP_OK && edge_of(n) == 2 && edges_sum() == 2,
+                   "the opening is the second change");
+        fake_time_advance_ms(1000u);
+        TEST_CHECK(relay_off_tracker_held_s((uint8_t)(1u << (n - 1u))) == 1.0f, "off time stamped at the opening, once");
+    }
+}
+
+static void test_recorder_mask_write_counts_each_changed_relay_once(void)
+{
+    rec_setup();
+    TEST_CHECK(kiln_io_set_relay_mask(&g_io, 0x05, 0x05) == ESP_OK, "relays 1 and 3 on");
+    TEST_CHECK(edge_of(1) == 1 && edge_of(3) == 1 && edge_of(2) == 0 && edge_of(4) == 0, "exactly the two changed relays counted");
+    TEST_CHECK(kiln_io_set_relay_mask(&g_io, 0x07, 0x06) == ESP_OK, "mask 1..3: relay 1 off, relay 2 on, relay 3 stays on");
+    TEST_CHECK(edge_of(1) == 2 && edge_of(2) == 1 && edge_of(3) == 1, "relay 3 was only named, not changed: not counted");
+}
+
+static void test_recorder_repeated_refused_and_failed_commands_count_nothing(void)
+{
+    rec_setup();
+    TEST_CHECK(kiln_io_set_relay(&g_io, 1, true) == ESP_OK, "on");
+    uint32_t base = edges_sum();
+    TEST_CHECK(kiln_io_set_relay(&g_io, 1, true) == ESP_OK && edges_sum() == base, "the same command again counts nothing");
+    TEST_CHECK(kiln_io_set_relay_mask(&g_io, 0x0F, 0x01) == ESP_OK && edges_sum() == base, "a mask that keeps the state counts nothing");
+    TEST_CHECK(kiln_io_set_relay(&g_io, 3, false) == ESP_OK && edges_sum() == base, "OFF of an off relay counts nothing");
+
+    /* refused ON: the relay state is unknown */
+    g_io.relay_state_unknown = true;
+    TEST_CHECK(kiln_io_set_relay(&g_io, 2, true) == ESP_ERR_INVALID_STATE && edges_sum() == base, "a refused ON counts nothing");
+    g_io.relay_state_unknown = false;
+    /* refused ON: board not initialised */
+    g_io.initialized = false;
+    TEST_CHECK(kiln_io_set_relay(&g_io, 2, true) == ESP_ERR_INVALID_STATE && edges_sum() == base, "an ON on a half-initialised board counts nothing");
+    g_io.initialized = true;
+    /* failed write, chip unchanged */
+    F.fail_forever = 1;
+    TEST_CHECK(kiln_io_set_relay(&g_io, 2, true) != ESP_OK, "dead bus: failure reported");
+    TEST_CHECK(edges_sum() == base, "a failed write with the relay unchanged counts nothing");
+    F.fail_forever = 0;
+    TEST_CHECK(chip_relays_logical() == 0x01, "chip still has relay 1 only");
+}
+
+static void test_recorder_write_that_landed_but_failed_is_counted_once_from_the_chip(void)
+{
+    rec_setup();
+    F.land_then_fail = 1;
+    TEST_CHECK(kiln_io_set_relay(&g_io, 1, true) != ESP_OK, "write lands, then reports an error");
+    F.land_then_fail = 0;
+    TEST_CHECK(g_io.relay_shadow == 0x01 && chip_relays_logical() == 0x01, "the re-read shows the relay did move");
+    TEST_CHECK(edge_of(1) == 1 && edges_sum() == 1, "that change is recorded, once");
+    TEST_CHECK(relay_off_tracker_held_s(0x01) == 0.0f, "and the tracker knows it is on");
+}
+
+static void test_recorder_all_off_counts_the_relays_that_were_on(void)
+{
+    rec_setup();
+    TEST_CHECK(kiln_io_set_relay_mask(&g_io, 0x0F, 0x0B) == ESP_OK, "relays 1, 2, 4 on");
+    uint32_t base = edges_sum();
+    TEST_CHECK(kiln_io_all_relays_off(&g_io) == ESP_OK, "all off");
+    TEST_CHECK(edges_sum() == base + 3 && edge_of(3) == 0, "three openings counted, the relay that was off is not");
+    TEST_CHECK(kiln_io_all_relays_off(&g_io) == ESP_OK && edges_sum() == base + 3, "a second all-off counts nothing");
+    fake_time_advance_ms(2000u);
+    TEST_CHECK(relay_off_tracker_held_s(0x0B) == 2.0f, "the direct all-off stamps the off time (it used to leave it to the caller)");
+}
+
+static void test_recorder_repair_and_reinit_count_the_opening(void)
+{
+    /* repair after a failed write: the write failed and the re-read shows the relay dropped (expander power-on reset) */
+    rec_setup();
+    TEST_CHECK(kiln_io_set_relay(&g_io, 2, true) == ESP_OK && edge_of(2) == 1, "on");
+    chip_por(); /* the expander lost its configuration behind the driver: relays are inputs, nothing is driven */
+    TEST_CHECK(kiln_io_set_relay(&g_io, 3, true) != ESP_OK, "the next write fails its read-back");
+    TEST_CHECK(g_io.relay_shadow == 0 && edge_of(2) == 2, "the repair found relay 2 open: that opening is counted once");
+    TEST_CHECK(edge_of(3) == 0, "relay 3 never closed: not counted");
+
+    /* explicit re-init with a relay on */
+    rec_setup();
+    TEST_CHECK(kiln_io_set_relay(&g_io, 4, true) == ESP_OK && edge_of(4) == 1, "on");
+    TEST_CHECK(kiln_io_reinit(&g_io) == ESP_OK && g_io.relay_shadow == 0, "re-init opens it");
+    TEST_CHECK(edge_of(4) == 2 && edges_sum() == 2, "the opening by re-init is counted");
+    fake_time_advance_ms(3000u);
+    TEST_CHECK(relay_off_tracker_held_s(0x08) == 3.0f, "and stamped");
+    uint32_t base = edges_sum();
+    TEST_CHECK(kiln_io_reinit(&g_io) == ESP_OK && edges_sum() == base, "a second re-init counts nothing");
+}
+
+static void test_recorder_unlocked_off_records_nothing_the_next_locked_one_does(void)
+{
+    rec_setup();
+    TEST_CHECK(kiln_io_set_relay_mask(&g_io, 0x03, 0x03) == ESP_OK, "relays 1, 2 on");
+    uint32_t base = edges_sum();
+    g_test_stub_semaphore_fail_nth = 1; /* the io lock is stuck */
+    TEST_CHECK(kiln_io_all_relays_off(&g_io) == KILN_IO_ERR_UNSERIALISED_OFF, "unlocked OFF");
+    g_test_stub_semaphore_fail_nth = 0;
+    TEST_CHECK(edges_sum() == base && relay_off_tracker_held_s(0x03) == 0.0f, "nothing recorded: the lock holder owns the state");
+    TEST_CHECK(kiln_io_all_relays_off(&g_io) == ESP_OK && edges_sum() == base + 2, "the next locked all-off records both");
+}
+
+/* The recorder takes no lock and waits for nothing: a relay OFF with a foreign lock (the wear lock) already held takes exactly
+ * the io lock, once, and completes. relay_cycles is not linked into this program at all: kiln_io.c never calls it. */
+static void test_recorder_off_takes_no_other_lock_and_completes_with_a_lock_held(void)
+{
+    rec_setup();
+    TEST_CHECK(kiln_io_set_relay_mask(&g_io, 0x0F, 0x0F) == ESP_OK, "all on");
+    g_test_stub_lock_depth = 1; /* somebody else holds a lock for a long time (a wear save) */
+    int takes = g_test_stub_take_count;
+    TEST_CHECK(kiln_io_set_relay(&g_io, 1, false) == ESP_OK, "single OFF completes");
+    TEST_CHECK(g_test_stub_take_count == takes + 1, "it took exactly one lock (the io lock): the recorder takes none");
+    takes = g_test_stub_take_count;
+    TEST_CHECK(kiln_io_set_relay_mask(&g_io, 0x06, 0x00) == ESP_OK, "mask OFF completes");
+    TEST_CHECK(g_test_stub_take_count == takes + 1, "again exactly one lock");
+    takes = g_test_stub_take_count;
+    TEST_CHECK(kiln_io_all_relays_off(&g_io) == ESP_OK && chip_relays_logical() == 0, "all-off completes");
+    TEST_CHECK(g_test_stub_take_count == takes + 1, "again exactly one lock");
+    TEST_CHECK(edges_sum() == 4 + 4, "and every opening was recorded");
+    g_test_stub_lock_depth = 0;
+}
+
+static void test_recorder_counter_never_goes_backwards_and_is_whole_word(void)
+{
+    rec_setup();
+    const volatile uint32_t *e = kiln_io_relay_edges(&g_io);
+    TEST_CHECK(e == g_io.relay_edges && kiln_io_relay_edges(NULL) == NULL, "the accessor hands out the counters, NULL for NULL");
+    uint32_t last = 0;
+    for (int i = 0; i < 20; i++) {
+        (void)kiln_io_set_relay(&g_io, 1, (i & 1) == 0);
+        TEST_CHECK(e[0] >= last, "monotonic");
+        last = e[0];
+    }
+    TEST_CHECK(last == 20, "twenty alternating commands are twenty changes");
+}
+
 int main(void)
 {
     g_test_stub_semaphore_take_default = 1; /* kiln_io_lock() must really be taken (K7 MED-2) */
@@ -670,6 +826,15 @@ int main(void)
     test_por_then_off_commands_are_honest();
     test_sx_reset_drops_relays_and_resyncs_shadows();
     test_sx_reset_failure_is_reported();
+    test_recorder_counts_closing_and_opening_for_every_relay();
+    test_recorder_mask_write_counts_each_changed_relay_once();
+    test_recorder_repeated_refused_and_failed_commands_count_nothing();
+    test_recorder_write_that_landed_but_failed_is_counted_once_from_the_chip();
+    test_recorder_all_off_counts_the_relays_that_were_on();
+    test_recorder_repair_and_reinit_count_the_opening();
+    test_recorder_unlocked_off_records_nothing_the_next_locked_one_does();
+    test_recorder_off_takes_no_other_lock_and_completes_with_a_lock_held();
+    test_recorder_counter_never_goes_backwards_and_is_whole_word();
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     return g_test_failures > 0 ? 1 : 0;
 }

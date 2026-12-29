@@ -81,7 +81,8 @@ typedef enum {
 
 typedef struct {
     bool     has_budget;   /* false for ssr -- percent/tier below are meaningless */
-    uint32_t cycles;
+    uint32_t cycles;       /* as counted and stored: every closing and every opening (backups restore these) */
+    uint32_t uses;         /* relay_cycles_display_count(cycles): what is SHOWN; one closing plus one opening is one use */
     uint32_t rated;        /* the value actually used: override if nonzero, else the table */
     float    percent;      /* 0..100+, saturates past 100 rather than wrapping */
     relay_budget_tier_t tier;
@@ -98,6 +99,15 @@ esp_err_t relay_cycles_init(void);
  * touch RELAY_CYCLES_SAFETY_INDEX -- that slot is only ever touched by
  * relay_cycles_note_safety_edge(). */
 void relay_cycles_add(uint8_t relay_mask, uint32_t cycles);
+
+/* RELAYREC: wear is FETCHED from the relay recorder in kiln_io.c, not added by the callers. `edges` is
+ * kiln_io_relay_edges() (KILN_IO_RELAY_COUNT counters, one per relay, each closing or opening counted once). Every read, save,
+ * reset and restore takes what changed since its last look, under this module's own lock, never with the io lock held. */
+void relay_cycles_set_edge_source(const volatile uint32_t *edges);
+
+/* The one place that turns a stored count into what is SHOWN (web, LCD, readiness text, PC tool): one closing plus one opening
+ * is one use, so stored counts (and backups) keep their meaning and only the display halves them. */
+uint32_t relay_cycles_display_count(uint32_t cycles);
 
 /* Adds one transition to the safety relay (K4) slot. The edge-counting call
  * site (the safety-link status consumer noticing an observed K4 transition)

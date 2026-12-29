@@ -185,7 +185,7 @@ static void test_budget_ssr_has_no_budget(void)
     relay_cycles_budget(0, &b);
     TEST_CHECK(b.has_budget == false, "ssr never has a budget, however high the count");
     TEST_CHECK(b.tier == RELAY_BUDGET_TIER_NONE, "no budget means no tier either");
-    TEST_CHECK(b.cycles == 1000000,
+    TEST_CHECK(b.cycles == 1000000 && b.uses == 500000,
                "cycles must still be the real live count for ssr -- only percent/rated/tier/"
                "has_budget are null (dashboard_status_http.c), not cycles itself");
 }
@@ -200,22 +200,22 @@ static void test_budget_quantized_thresholds(void)
 
     relay_cycles_budget_t b;
 
-    s_rc.counts[1] = 79;
+    s_rc.counts[1] = 2 * 79; /* RELAYREC: counts are closings plus openings, two make one use */
     relay_cycles_budget(1, &b);
     TEST_CHECK(b.has_budget && b.percent == 79.0f && b.tier == RELAY_BUDGET_TIER_NONE,
                "79%% is below the warn threshold");
 
-    s_rc.counts[1] = 80;
+    s_rc.counts[1] = 2 * 80;
     relay_cycles_budget(1, &b);
     TEST_CHECK(b.has_budget && b.percent == 80.0f && b.tier == RELAY_BUDGET_TIER_WARN,
                "80%% is exactly the warn threshold (>=80%%)");
 
-    s_rc.counts[1] = 89;
+    s_rc.counts[1] = 2 * 89;
     relay_cycles_budget(1, &b);
     TEST_CHECK(b.has_budget && b.percent == 89.0f && b.tier == RELAY_BUDGET_TIER_WARN,
                "89%% is still warn, not yet error");
 
-    s_rc.counts[1] = 90;
+    s_rc.counts[1] = 2 * 90;
     relay_cycles_budget(1, &b);
     TEST_CHECK(b.has_budget && b.percent == 90.0f && b.tier == RELAY_BUDGET_TIER_ERROR,
                "90%% is exactly the error threshold (>=90%%)");
@@ -230,7 +230,7 @@ static void test_budget_override_wins_over_table(void)
     // count read as a wildly different percent, proving the override (not
     // the table) was actually used.
     relay_cycles_set_type(2, RELAY_TYPE_CONTACTOR, 10);
-    s_rc.counts[2] = 9;
+    s_rc.counts[2] = 18;
 
     relay_cycles_budget_t b;
     relay_cycles_budget(2, &b);
@@ -1672,6 +1672,152 @@ static void test_reset_snapshot_refuses_out_of_range_relay(void)
                "still pending after the second refusal");
 }
 
+/* ---- RELAYREC: wear is fetched from the recorder's counters (kiln_io.c), under this module's own lock --------------- */
+static volatile uint32_t s_rec_edges[KILN_IO_RELAY_COUNT];
+static void rec_attach(void)
+{
+    reset_all();
+    s_rc.counts[0] = s_rc.counts[1] = 0;
+    s_rc.dirty = false;
+    memset((void *)s_rec_edges, 0, sizeof(s_rec_edges));
+    relay_cycles_set_edge_source(s_rec_edges);
+}
+
+static void test_fetch_adds_the_difference_once(void)
+{
+    TEST_SECTION("RELAYREC: every read takes only what changed since the last look, nothing twice");
+    rec_attach();
+    s_rec_edges[0] = 3; s_rec_edges[2] = 2;
+    uint32_t c[RELAY_CYCLES_COUNT];
+    relay_cycles_get_all(c);
+    TEST_CHECK(c[0] == 3 && c[1] == 0 && c[2] == 2 && c[3] == 0, "changes appear in the counts, per relay");
+    TEST_CHECK(s_rc.dirty, "and mark the counts as worth saving");
+    s_rc.dirty = false;
+    relay_cycles_get_all(c);
+    uint32_t c4[KILN_IO_RELAY_COUNT];
+    relay_cycles_get(c4);
+    relay_cycles_budget_t b;
+    relay_cycles_budget(0, &b);
+    TEST_CHECK(c[0] == 3 && c4[2] == 2 && b.cycles == 3 && !s_rc.dirty, "a second look (get_all, get, budget) adds nothing and does not mark dirty");
+    s_rec_edges[0] = 4;
+    relay_cycles_get(c4);
+    TEST_CHECK(c4[0] == 4 && s_rc.dirty, "one more change is one more count");
+}
+
+static void test_fetch_counter_that_went_back_is_only_reseen(void)
+{
+    TEST_SECTION("RELAYREC: a recorder counter that restarted from zero (kiln_io_init again) never subtracts");
+    rec_attach();
+    s_rec_edges[1] = 10;
+    uint32_t c[RELAY_CYCLES_COUNT];
+    relay_cycles_get_all(c);
+    TEST_CHECK(c[1] == 10, "ten counted");
+    s_rec_edges[1] = 0;
+    relay_cycles_get_all(c);
+    TEST_CHECK(c[1] == 10, "counter restart: count unchanged");
+    s_rec_edges[1] = 2;
+    relay_cycles_get_all(c);
+    TEST_CHECK(c[1] == 12, "and counting goes on from the new start");
+}
+
+static void test_fetch_saturates(void)
+{
+    TEST_SECTION("RELAYREC: fetched counts saturate like relay_cycles_add");
+    rec_attach();
+    s_rc.counts[0] = UINT32_MAX - 1u;
+    s_rec_edges[0] = 5;
+    uint32_t c[RELAY_CYCLES_COUNT];
+    relay_cycles_get_all(c);
+    TEST_CHECK(c[0] == UINT32_MAX, "no wrap to a fresh-looking relay");
+}
+
+static void test_fetch_before_reset_and_restore(void)
+{
+    TEST_SECTION("RELAYREC: reset and restore fetch first, so waiting changes are neither lost into nor added after the new value");
+    rec_attach();
+    s_rc.counts[1] = 100;
+    s_rec_edges[1] = 7; /* seven changes still waiting at the recorder */
+    TEST_CHECK(relay_cycles_reset(1), "reset ok");
+    uint32_t c[RELAY_CYCLES_COUNT];
+    relay_cycles_get_all(c);
+    TEST_CHECK(c[1] == 0, "after a reset the waiting changes are not added to the fresh counter");
+    relay_cycles_blob_t blob; uint32_t rev = 0; bool valid = false;
+    read_cycles_file(&blob, &rev, &valid);
+    TEST_CHECK(valid && blob.counts[1] == 0, "and the zero is what was saved");
+
+    rec_attach();
+    s_rc.counts[0] = 10;
+    s_rec_edges[0] = 3; /* waiting */
+    uint32_t want[RELAY_CYCLES_COUNT] = { 11, 0, 0, 0, 0 };
+    relay_cycles_restore_result_t res;
+    TEST_CHECK(relay_cycles_restore_all(want, 0, &res), "restore ok");
+    TEST_CHECK(res.entries[0].clamped && res.entries[0].applied == 13, "the live count the guard compares with includes the waiting changes (13, not 10)");
+    relay_cycles_get_all(c);
+    TEST_CHECK(c[0] == 13, "and they are not added a second time later");
+
+    rec_attach();
+    s_rc.counts[0] = 10;
+    s_rec_edges[0] = 3;
+    uint32_t low[RELAY_CYCLES_COUNT] = { 0, 0, 0, 0, 0 };
+    TEST_CHECK(relay_cycles_restore_all(low, 0x01, &res) && res.entries[0].applied == 0, "an allowed lowering restores to the value asked");
+    relay_cycles_get_all(c);
+    TEST_CHECK(c[0] == 0, "changes that waited before the restore are not added after it");
+}
+
+static void test_fetch_drives_the_save(void)
+{
+    TEST_SECTION("RELAYREC: a change counted only at the recorder reaches the flash through the existing save rules");
+    rec_attach();
+    s_rec_edges[0] = 6;
+    s_rc.last_persist_us = (int64_t)hal_time_now_us() - (int64_t)(RELAY_CYCLES_PERSIST_INTERVAL_S + 1) * 1000000;
+    unsigned n = bx_stub_dispatches();
+    relay_cycles_maybe_persist();
+    TEST_CHECK(bx_stub_dispatches() == n + 1 && !s_rc.dirty, "firing interval elapsed: saved, without anyone calling an add");
+    relay_cycles_blob_t blob; uint32_t rev = 0; bool valid = false;
+    read_cycles_file(&blob, &rev, &valid);
+    TEST_CHECK(valid && blob.counts[0] == 6, "the saved count includes the fetched changes");
+
+    s_rec_edges[0] = 7;
+    s_rc.last_persist_us = (int64_t)hal_time_now_us() - (int64_t)(RELAY_CYCLES_PERSIST_INTERVAL_S + 1) * 1000000;
+    n = bx_stub_dispatches();
+    relay_cycles_maybe_persist_idle();
+    TEST_CHECK(bx_stub_dispatches() == n, "idle: 10 min is not enough (2 h rule)");
+    s_rc.last_persist_us = (int64_t)hal_time_now_us() - (int64_t)(RELAY_CYCLES_IDLE_PERSIST_INTERVAL_S + 1) * 1000000;
+    relay_cycles_maybe_persist_idle();
+    TEST_CHECK(bx_stub_dispatches() == n + 1, "idle: saved after 2 h, because something changed");
+    n = bx_stub_dispatches();
+    s_rc.last_persist_us = (int64_t)hal_time_now_us() - (int64_t)(RELAY_CYCLES_IDLE_PERSIST_INTERVAL_S + 1) * 1000000;
+    relay_cycles_maybe_persist_idle();
+    TEST_CHECK(bx_stub_dispatches() == n, "idle with no change: never saved");
+
+    s_rec_edges[2] = 1;
+    TEST_CHECK(relay_cycles_flush() == ESP_OK && !s_rc.dirty, "the end-of-run flush takes the last change too");
+    read_cycles_file(&blob, &rev, &valid);
+    TEST_CHECK(blob.counts[2] == 1, "and it is on the file");
+}
+
+static void test_shown_count_is_half_and_every_tier_follows_it(void)
+{
+    TEST_SECTION("RELAYREC: one closing plus one opening is one use -- shown only, in one function; stored counts keep their meaning");
+    TEST_CHECK(relay_cycles_display_count(0) == 0 && relay_cycles_display_count(1) == 0 && relay_cycles_display_count(2) == 1 &&
+               relay_cycles_display_count(160001) == 80000, "display count is the stored count halved");
+    reset_all();
+    relay_cycles_set_type(0, RELAY_TYPE_CONTACTOR, 0); /* 100000 rated */
+    relay_cycles_budget_t b;
+    s_rc.counts[0] = 159998;
+    relay_cycles_budget(0, &b);
+    TEST_CHECK(b.cycles == 159998 && b.uses == 79999 && b.percent < 80.0f && b.tier == RELAY_BUDGET_TIER_NONE, "79999 uses: below the 80 percent warning");
+    s_rc.counts[0] = 160000;
+    relay_cycles_budget(0, &b);
+    TEST_CHECK(b.uses == 80000 && b.percent == 80.0f && b.tier == RELAY_BUDGET_TIER_WARN, "80000 uses: warning");
+    s_rc.counts[0] = 180000;
+    relay_cycles_budget(0, &b);
+    TEST_CHECK(b.uses == 90000 && b.tier == RELAY_BUDGET_TIER_ERROR && relay_cycles_max_budget_tier() == RELAY_BUDGET_TIER_ERROR, "90000 uses: error, and the overall tier follows");
+    uint32_t c[RELAY_CYCLES_COUNT];
+    relay_cycles_get_all(c);
+    TEST_CHECK(c[0] == 180000, "the stored count (what a backup holds) is not halved");
+}
+
 void run_test_relay_cycles(void)
 {
     g_test_stub_semaphore_take_default = 1; // pdTRUE -- see comment above test_maybe_persist_skips_...
@@ -1705,6 +1851,13 @@ void run_test_relay_cycles(void)
     test_maybe_persist_skips_without_blocking_when_persist_lock_is_busy();
     test_reset_and_restore_refused_while_a_save_holds_persist_lock();
     test_persist_lock_wait_is_zero_on_the_flash_worker_and_lock_is_balanced();
+    test_fetch_adds_the_difference_once();
+    test_fetch_counter_that_went_back_is_only_reseen();
+    test_fetch_saturates();
+    test_fetch_before_reset_and_restore();
+    test_fetch_drives_the_save();
+    test_shown_count_is_half_and_every_tier_follows_it();
+    relay_cycles_set_edge_source(NULL);
 
     test_cfg_fs_partition_absent_fails_loud_and_still_loads_legacy();
     test_cfg_write_failure_is_loud_and_rev_unadvanced();

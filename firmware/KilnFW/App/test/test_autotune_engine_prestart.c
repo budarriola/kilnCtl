@@ -2119,6 +2119,7 @@ static void test_atdwell_a_engine_paths(void);
 static void test_e5_accept_wrapper(void);
 static void test_od_relay_releases_on_every_end(void);
 static void test_oldtune_r1_final_off_failure_latches(void);
+static void test_oldtune_r1_relay_wear_counted(void);
 static void test_oldtune_r1_invalid_tc_zone_off_at_once(void);
 static void test_oldtune_r1_idle_backstop_releases_k4(void);
 static void test_od_step_exit_funnel(void);
@@ -2205,6 +2206,7 @@ void run_test_autotune_engine_prestart(void)
     test_e3o_review_cases();
     test_od_relay_releases_on_every_end();
     test_oldtune_r1_final_off_failure_latches();
+    test_oldtune_r1_relay_wear_counted();
     test_oldtune_r1_invalid_tc_zone_off_at_once();
     test_oldtune_r1_idle_backstop_releases_k4();
     test_od_step_exit_funnel();
@@ -8993,6 +8995,47 @@ static void test_od_relay_releases_on_every_end(void)
         s_stub_extra_ch_ok[2] = true;
         o_cleanup();
     }
+}
+
+static uint32_t od_cycle_sum(void)
+{
+    uint32_t t = 0;
+    for (int z = 0; z < 3; z++) t += s_at.zr[z].heater_state.cycle_count;
+    return t;
+}
+
+/* OLDTUNE-R1 M1, adapted to RELAYREC: the relay phase's own switching reaches the relay wear counters like a firing's, for zones with one and with
+ * two outputs, and K4 is not counted. The engine adds nothing itself and writes no flash: the recorder in kiln_io.c (stood in for by
+ * s_stub_relay_edges, one count per relay that changed) is the one place that counts, and relay_cycles fetches it. */
+static void test_oldtune_r1_relay_wear_counted(void)
+{
+    TEST_SECTION("RELAYREC (was OLDTUNE-R1 M1): relay switching in the all-zones relay phase reaches the wear counters through the recorder (one and two outputs per zone), K4 is not counted, the engine adds nothing and saves nothing");
+    const float u3[3] = {0.55f, 0.55f, 0.55f};
+    for (int two = 0; two < 2; two++) {
+        TEST_CHECK(od_to_driving_relay(u3), "to the relay, driving");
+        s_stub_relay_mask_z[0] = two ? 0x03 : 0x01; /* zone 1 drives relays 1 and 2 */
+        s_stub_relay_mask_z[1] = two ? 0x0C : 0x02; /* zone 2 drives relays 3 and 4 */
+        s_stub_relay_mask_z[2] = two ? 0x30 : 0x04;
+        for (int i = 0; i < 300 && k_running(); i++) o_tick(); /* settle: every relay now follows its zone under the new masks, so the window below starts clean */
+        reset_cycles_recorder();
+        memset(s_stub_relay_edges, 0, sizeof(s_stub_relay_edges));
+        const uint32_t base = od_cycle_sum();
+        for (int i = 0; i < 300 && k_running(); i++) o_tick();
+        const uint32_t sw = od_cycle_sum() - base;
+        uint32_t edges = 0;
+        for (int r = 0; r < 8; r++) edges += s_stub_relay_edges[r];
+        TEST_CHECK(sw > 0u && edges == sw * (two ? 2u : 1u), two ? "two outputs per zone: every switch the heaters made is two relay changes at the recorder" : "one output per zone: every switch the heaters made is one relay change at the recorder");
+        TEST_CHECK(s_cycles_add_calls == 0, "the engine itself adds no wear (the recorder counts)");
+        uint8_t allowed = 0;
+        for (int z = 0; z < 3; z++) allowed = (uint8_t)(allowed | s_stub_relay_mask_z[z]);
+        TEST_CHECK(s_stub_relay_mask_ever != 0u && (s_stub_relay_mask_ever & (uint8_t)~allowed) == 0u, "only the tuned zones' own relays are ever switched; the K4 permission is no relay change");
+        TEST_CHECK(heat_enable_is_held(HEAT_ENABLE_CLAIMANT_AUTOTUNE), "K4 is held by the run while it drives");
+        autotune_engine_abort_operator("stopped by the operator");
+        o_tick();
+        TEST_CHECK(!k_running() && s_cycles_add_calls == 0, "the end of the run needs no wear write from the engine (the executor saves once, outside the engine)");
+        o_cleanup();
+    }
+    s_stub_relay_mask_z[0] = 0x01; s_stub_relay_mask_z[1] = 0x01; s_stub_relay_mask_z[2] = 0x01;
 }
 
 /* OLDTUNE-R1 L6: the final OFF write failing three times latches the claimed zones blocked. */

@@ -67,6 +67,7 @@ int g_stub_queue_send_calls = 0;
 unsigned char g_stub_last_queue_item[256];
 
 #include "fake_time.h"
+#include "relay_off_tracker.h" /* the owner no longer includes it: the recorder in kiln_io.c stamps the off time (RELAYREC) */
 #include <setjmp.h>
 
 // Dispatch harness: owner_task() loops forever on xQueueReceive(). Shadow it so an
@@ -815,14 +816,22 @@ static void test_owner_task_sx_reset_notes_off_tracker(void)
     s_stub_danger_mode = false; s_stub_safety_blocked = false; s_stub_updating = false;
     s_stub_crash_unacked = false; s_stub_profile_running = false;
     relay_off_tracker_reset_all();
-    relay_off_tracker_note_write(0x0Fu, 0x0Fu); /* all four ON */
-    TEST_CHECK(relay_off_tracker_held_s(0x0Fu) == 0.0f, "precondition: relays recorded ON");
     owner_cmd_t c;
+    bool saved_initialized = s_dispatch_io.initialized;
+    s_dispatch_io.initialized = true;
+    s_dispatch_io.relay_shadow = 0; s_dispatch_io.relay_rec_prev = 0; s_dispatch_io.relay_state_unknown = false;
+    g_sx_dir_shadow = 0; /* relay pins are outputs */
+    memset(&c, 0, sizeof(c)); c.type = CMD_SET_RELAY_MASK_AUTHORIZED; c.args.set_relay_mask.mask = 0x0Fu; c.args.set_relay_mask.value = 0x0Fu;
+    c.off_epoch = kiln_io_relay_off_epoch(); /* the recorder in kiln_io.c notes the closing, as in production (RELAYREC) */
+    (void)dispatch(c);
+    TEST_CHECK(relay_off_tracker_held_s(0x0Fu) == 0.0f, "precondition: relays recorded ON");
     memset(&c, 0, sizeof(c)); c.type = CMD_SX_RESET; c.args.sx_reset.hard = false;
     owner_result_t r = dispatch(c);
     TEST_CHECK(r.err == ESP_OK, "soft reset + re-init succeeded");
     fake_time_advance_ms(5000);
     TEST_CHECK(relay_off_tracker_held_s(0x0Fu) > 0.0f, "N8: off-tracker records all relays OFF after a successful SX_RESET");
+    s_dispatch_io.initialized = saved_initialized;
+    g_sx_dir_shadow = 0xFFFFu;
 }
 
 static void test_hook_all_off_while_waiting(void) { (void)kiln_io_all_relays_off(NULL); }
