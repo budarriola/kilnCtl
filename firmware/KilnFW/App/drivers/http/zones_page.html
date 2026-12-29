@@ -3252,6 +3252,12 @@ document.getElementById('saveBtn').addEventListener('click', function () {
   var msg = document.getElementById('msg');
   var saveBtnEl = document.getElementById('saveBtn');
   if (saveBtnEl.disabled) return;
+  /* WIZ2-R2 M1: a number the page did not understand ("10,800" emptied with a note) is never left out as if it were blank,
+     and an empty zone count or relay limit is never read as 0. */
+  var pendNum = (window.kcNumberComma ? window.kcNumberComma.pendingText() : "");
+  if (pendNum) { msg.textContent = pendNum; return; }
+  if (String(document.getElementById('thermoCount').value).trim() === '') { msg.textContent = 'Not saved: "Zones (1-3)" is empty. Type how many zones the kiln has.'; return; }
+  if (String(document.getElementById('maxSimultaneous').value).trim() === '') { msg.textContent = 'Not saved: "Max relays energized at once" is empty. Type a number (0 = unlimited).'; return; }
   var overlapText = updateRelayOverlapUi();
   if (overlapText) { msg.textContent = 'Not saved: ' + overlapText + '.'; return; }
   var thermoProblem = kzThermoProblem(document.getElementById('zones').querySelectorAll('.zone'));

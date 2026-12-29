@@ -3211,3 +3211,157 @@
     document.addEventListener('DOMContentLoaded', init);
   }
 })();
+
+/* WIZDRIVE L1: one helper for every number field on every page that loads this file. A browser with a point locale reads a
+ * typed or pasted comma as a thousands separator ("1,5" became 15, silently). The comma is turned into a decimal point as it
+ * is typed or pasted, so what the user sees is what is sent. Text that cannot be read one way only is refused (nothing is
+ * inserted), never guessed: a second decimal sign, "1,234,5", and a lone "1,234" (decimal or thousands?). A paste with both
+ * signs is read with the LAST one as the decimal sign: "1,234.5" and "1.234,5" both give 1234.5.
+ * kcNumberComma.fix(text, fieldHasPoint) returns the text to insert, or null to refuse. */
+window.kcNumberComma = (function () {
+  function fix(d, fieldHasPoint) {
+    if (typeof d !== 'string' || d.indexOf(',') < 0) return d;
+    d = d.replace(/^[^\d.,+-]+/, '').replace(/[^\d.,]+$/, '');   /* "2,300 \u00b0F", "$1,234", a trailing newline */
+    var commas = d.split(',').length - 1, dots = d.split('.').length - 1;
+    if (commas && dots) {
+      var dec = d.lastIndexOf(',') > d.lastIndexOf('.') ? ',' : '.';
+      var grp = dec === ',' ? '.' : ',';
+      if (d.split(dec).length > 2) return null;
+      var re = new RegExp('^[+-]?\\d{1,3}(\\' + grp + '\\d{3})+(\\' + dec + '\\d*)?$');
+      if (!re.test(d)) return null;
+      return d.split(grp).join('').replace(dec, '.');
+    }
+    if (commas > 1) return null;
+    if (/^[+-]?[1-9]\d{0,2},\d{3}$/.test(d)) return null;
+    var out = d.replace(',', '.');
+    if (fieldHasPoint && out.indexOf('.') >= 0) return null;
+    return out;
+  }
+  return { fix: fix };
+})();
+(function () {
+  /* A number whose separator can be read two ways ("10,800": 10800 or 10.8) is never guessed. A typed comma becomes a point,
+   * and when the field then reads 1 to 3 digits (not 0), a point and exactly three digits, it is marked. On leaving the field
+   * it returns to the value it had when it was entered (empty stays empty) and the note stays: "Not changed. Write 10800 or
+   * 10.8." A paste of that shape (comma or point, units and spaces around it allowed) is refused. A field that is empty with a
+   * note showing is "pending": kcNumberComma.pending() names it, and every save of every page refuses while there is one. */
+  var AMBIG = /^[+-]?[1-9]\d{0,2}\.\d{3}$/;
+  var own = false;
+  function advice(txt) {
+    var m = /^[+-]?([1-9]\d{0,2})[.,](\d{3})$/.exec(String(txt));
+    if (!m) return 'Write the number with one decimal point, for example 1234.5.';
+    var dec = (m[1] + '.' + m[2]).replace(/0+$/, '').replace(/\.$/, '');
+    return 'Write ' + m[1] + m[2] + ' or ' + dec + '.';
+  }
+  function setVal(t, v) { own = true; try { t.value = v; } finally { own = false; } }
+  function note(t, msg, restored) {
+    var n = t.nextElementSibling;
+    if (n && n.className === 'kc-comma-note') { if (!msg) n.remove(); }
+    else if (msg) {
+      n = document.createElement('span');
+      n.className = 'kc-comma-note'; n.setAttribute('role', 'alert'); n.style.color = '#b00020';
+      t.insertAdjacentElement('afterend', n);
+    }
+    if (msg) {
+      var two = /^Write \d+ or /.test(msg);
+      n.textContent = ' ' + (restored ? 'Not changed. ' : (two ? 'That number can be read two ways. ' : '')) + msg;
+      t.setAttribute('aria-invalid', 'true'); t.style.outline = '2px solid #b00020'; if (t.setCustomValidity) t.setCustomValidity(msg);
+    } else { t.removeAttribute('aria-invalid'); t.style.outline = ''; if (t.setCustomValidity) t.setCustomValidity(''); }
+  }
+  /* L3: a value the page itself puts into the box ends the note. */
+  try {
+    var desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+    if (desc && desc.set) {
+      Object.defineProperty(HTMLInputElement.prototype, 'value', {
+        configurable: true, enumerable: desc.enumerable, get: desc.get,
+        set: function (v) {
+          desc.set.call(this, v);
+          if (!own && this.type === 'number') { this.removeAttribute('data-kc-comma'); if (this.getAttribute('aria-invalid') === 'true') note(this, ''); }
+        }
+      });
+    }
+  } catch (x0) { /* old engine: the note then ends on the next typed input */ }
+  function label(t) {
+    var s = t.getAttribute('aria-label') || '';
+    if (!s && t.id) { var l = document.querySelector('label[for="' + t.id + '"]'); if (l) s = l.textContent; }
+    if (!s && t.closest) { var c = t.closest('label'); if (c) s = c.textContent; }
+    if (!s && t.parentElement) { var p = t.parentElement.querySelector('label'); if (p) s = p.textContent; }
+    s = String(s || t.name || t.id || 'a number field').replace(/\s+/g, ' ').replace(/[:*]+\s*$/, '').trim();
+    return s.length > 60 ? s.slice(0, 60) : s;
+  }
+  /* The first number field that is empty with the "read two ways" note showing, or null. */
+  window.kcNumberComma.pending = function () {
+    var all = document.querySelectorAll('input[type="number"][aria-invalid="true"]');
+    for (var i = 0; i < all.length; i++) {
+      var n = all[i].nextElementSibling;
+      if (all[i].value === '' && n && n.className === 'kc-comma-note') return all[i];
+    }
+    return null;
+  };
+  /* A plain sentence for the first pending field, or '' when there is none. */
+  window.kcNumberComma.pendingText = function () {
+    var t = window.kcNumberComma.pending();
+    return t ? 'Not saved: the number in "' + label(t) + '" was not understood. ' + advice('') : '';
+  };
+  window.kcNumberComma.label = label;
+  document.addEventListener('focusin', function (e) {
+    var t = e.target;
+    if (t && t.type === 'number') t._kcEntry = t.value;
+  }, true);
+  document.addEventListener('input', function (e) {
+    var t = e.target;
+    if (!t || t.type !== 'number') return;
+    var mk = t.getAttribute('data-kc-comma');
+    if (mk && AMBIG.test(t.value)) note(t, advice(t.value));
+    else if (t.value) note(t, '');
+  }, true);
+  document.addEventListener('change', function (e) {
+    var t = e.target;
+    if (!t || t.type !== 'number' || !t.getAttribute('data-kc-comma')) return;
+    var two = t.getAttribute('data-kc-comma') === '2';
+    var msg = advice(t.value);
+    var bad = two || AMBIG.test(t.value);
+    t.removeAttribute('data-kc-comma');
+    if (bad) {
+      var back = t._kcEntry == null ? '' : t._kcEntry;
+      setVal(t, back);
+      t.dispatchEvent(new Event('input', { bubbles: true }));
+      note(t, two ? advice('') : msg, back !== '');
+    }
+  }, true);
+  document.addEventListener('beforeinput', function (e) {
+    var t = e.target;
+    if (!t || t.tagName !== 'INPUT' || t.type !== 'number') return;
+    var d = e.data;
+    if (typeof d !== 'string' && e.dataTransfer) { try { d = e.dataTransfer.getData('text'); } catch (x) { d = null; } }
+    if (typeof d !== 'string') return;
+    var pasted = d.length > 1 || (e.inputType && /paste|drop/i.test(e.inputType));
+    if (pasted) {
+      var core = d.replace(/^[^\d.,+-]+/, '').replace(/[^\d.,]+$/, '');
+      if (/^[+-]?[1-9]\d{0,2}[.,]\d{3}$/.test(core)) { e.preventDefault(); note(t, advice(core)); return; }
+    }
+    if (d === '.' && t.getAttribute('data-kc-comma')) {
+      if (AMBIG.test(t.value)) t.setAttribute('data-kc-comma', '2');   /* "1,234.5": the comma was a thousands sign */
+      else t.removeAttribute('data-kc-comma');                        /* L10: the user types the point themself */
+    }
+    if (d.indexOf(',') < 0) return;
+    var sel = '';
+    try { sel = String(window.getSelection ? window.getSelection() : ''); } catch (x2) { sel = ''; }
+    var hasPoint = String(t.value || '').indexOf('.') >= 0 && sel.indexOf('.') < 0;
+    var fixed = window.kcNumberComma.fix(d, hasPoint);
+    e.preventDefault();
+    if (fixed === null) {
+      if (d === ',' && AMBIG.test(t.value)) t.setAttribute('data-kc-comma', '2');   /* L1: a second separator; typing goes on, the number is not kept */
+      note(t, advice(d.replace(/^[^\d.,+-]+/, '').replace(/[^\d.,]+$/, ''))); return;
+    }
+    if (d === ',') t.setAttribute('data-kc-comma', '1');
+    if (!(document.execCommand && document.execCommand('insertText', false, fixed))) {
+      /* L4: a number field gives no caret, and "1." reads as empty: without execCommand only a complete number into an empty
+       * field is taken; anything else is refused so the point never lands at the end of other text. */
+      if (String(t.value || '') === '' && /^[+-]?\d*\.?\d+$/.test(fixed)) {
+        setVal(t, fixed);
+        t.dispatchEvent(new Event('input', { bubbles: true }));
+      } else { note(t, 'Type a decimal point instead of a comma.'); }
+    }
+  }, true);
+})();

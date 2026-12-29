@@ -4887,6 +4887,83 @@ static void test_zones_http_start_refused_newer_blob_not_overwritten(void)
     nvs_test_clear();
 }
 
+/* WIZDRIVE H1: a store with no usable content starts with the one "Default" timing profile, so a blank board's first whole-page
+ * save (which replays the listed profiles and must carry tp0_name) is accepted. A board that has profiles is left alone. */
+static void test_zones_http_start_blank_store_seeds_default_profile(void)
+{
+    TEST_SECTION("zones_http_start -- H1: a blank, too-old or corrupt store starts with the Default timing profile");
+    /* 1. a new board: nothing stored */
+    nvs_test_enable(true);
+    nvs_test_clear();
+    zones_config_load_fault_clear(); /* a reboot starts with no load fault */
+    (void)zones_http_start();
+    TEST_CHECK(s_zones.cfg.timing_profile_count == 1, "new board: one timing profile");
+    TEST_CHECK(strcmp(s_zones.cfg.timing_profiles[0].name, "Default") == 0, "new board: it is named Default");
+    {
+        hal_kv_handle_t h; size_t n = 0;
+        bool stored = hal_kv_open(&h, NVS_NAMESPACE, HAL_KV_MODE_READ_ONLY, KILN_NVS_PARTITION) == HAL_OK;
+        if (stored) { stored = hal_kv_get_blob(&h, NVS_KEY_ZONES, NULL, &n) == HAL_OK; hal_kv_close(&h); }
+        TEST_CHECK(!stored, "new board: the seed is RAM only, nothing was written");
+    }
+    /* 2. a refused too-old blob stays on flash untouched, and the RAM copy still gets the profile */
+    nvs_test_clear();
+    {
+        zones_cfg_t old; memset(&old, 0, sizeof(old));
+        old.version = (uint8_t)(ZONES_CFG_MIGRATION_EXPIRY_FLOOR - 1);
+        old.thermo_count = 2;
+        uint8_t before[sizeof(old)]; memcpy(before, &old, sizeof(old));
+        stage_zones_blob(&old, sizeof(old));
+        zones_config_load_fault_clear(); /* a reboot starts with no load fault */
+        (void)zones_http_start();
+        TEST_CHECK(!s_zones_config_valid, "too-old blob: config not valid");
+        TEST_CHECK(s_zones.cfg.timing_profile_count == 1 && strcmp(s_zones.cfg.timing_profiles[0].name, "Default") == 0,
+                   "too-old blob: Default profile seeded in RAM");
+        hal_kv_handle_t h; uint8_t rb[sizeof(old)]; size_t n = sizeof(rb);
+        bool ok = hal_kv_open(&h, NVS_NAMESPACE, HAL_KV_MODE_READ_ONLY, KILN_NVS_PARTITION) == HAL_OK;
+        if (ok) { ok = hal_kv_get_blob(&h, NVS_KEY_ZONES, rb, &n) == HAL_OK; hal_kv_close(&h); }
+        TEST_CHECK(ok && n == sizeof(old) && memcmp(rb, before, n) == 0, "too-old blob: bytes on flash unchanged");
+    }
+    /* 3. a corrupt blob (wrong size garbage) */
+    nvs_test_clear();
+    {
+        uint8_t junk[37]; for (size_t i = 0; i < sizeof(junk); i++) junk[i] = (uint8_t)(0xA7u ^ (i * 31u));
+        junk[0] = (uint8_t)ZONES_CFG_VERSION; /* a version byte this firmware knows, then the wrong length: corrupt, not newer */
+        stage_zones_blob(junk, sizeof(junk));
+        zones_config_load_fault_clear(); /* a reboot starts with no load fault */
+        (void)zones_http_start();
+        TEST_CHECK(!s_zones_config_valid, "corrupt blob: config not valid");
+        TEST_CHECK(s_zones.cfg.timing_profile_count == 1 && strcmp(s_zones.cfg.timing_profiles[0].name, "Default") == 0,
+                   "corrupt blob: Default profile seeded in RAM");
+    }
+    /* 4. a board WITH profiles keeps exactly its own */
+    nvs_test_clear();
+    zones_config_load_fault_clear(); /* a reboot starts with no load fault */
+    (void)zones_http_start();
+    s_zones.cfg.timing_profile_count = 2;
+    snprintf(s_zones.cfg.timing_profiles[0].name, sizeof(s_zones.cfg.timing_profiles[0].name), "Fast");
+    snprintf(s_zones.cfg.timing_profiles[1].name, sizeof(s_zones.cfg.timing_profiles[1].name), "Slow");
+    TEST_CHECK(nvs_save() == ESP_OK, "setup: save a board with two profiles");
+    zones_config_load_fault_clear(); /* a reboot starts with no load fault */
+    (void)zones_http_start();
+    TEST_CHECK(s_zones.cfg.timing_profile_count == 2 && strcmp(s_zones.cfg.timing_profiles[0].name, "Fast") == 0 &&
+                   strcmp(s_zones.cfg.timing_profiles[1].name, "Slow") == 0,
+               "board with profiles: both kept, nothing replaced by Default");
+    /* 5. a blob from a NEWER firmware is not seeded: a web save would otherwise be able to overwrite it */
+    nvs_test_clear();
+    {
+        zones_cfg_t newer; memset(&newer, 0, sizeof(newer));
+        newer.version = (uint8_t)(ZONES_CFG_VERSION + 1);
+        newer.thermo_count = 3;
+        stage_zones_blob(&newer, sizeof(newer));
+        zones_config_load_fault_clear(); /* a reboot starts with no load fault */
+        (void)zones_http_start();
+        TEST_CHECK(!s_zones_config_valid, "newer blob: config not valid");
+        TEST_CHECK(s_zones.cfg.timing_profile_count == 0, "newer blob: no Default profile seeded (the save stays refused)");
+    }
+    nvs_test_enable(false);
+    nvs_test_clear();
+}
+
 // Single-migration-step hazard (2026-09-16 coordinator finding, closed same
 // day): an operator who installs vN+1, boots it (migrating vN bytes to RAM
 // only), then installs vN+2 loses the config even though every step was
@@ -18612,6 +18689,7 @@ void run_test_zones_http(void)
     test_nvs_load_from_newer_than_firmware_is_found_but_not_valid();
     test_nvs_load_from_newer_than_firmware_latches_real_load_fault();
     test_zones_http_start_refused_newer_blob_not_overwritten();
+    test_zones_http_start_blank_store_seeds_default_profile();
     test_zones_http_start_persists_migrated_blob_with_real_crc();
     test_zones_http_migration_persist_fault_latches_on_lying_write();
     test_boot_programs_every_channel_with_owner_tc_type();

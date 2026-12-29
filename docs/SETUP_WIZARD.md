@@ -400,3 +400,22 @@ enlarge httpd stack buffers; report every new endpoint's JSON cost against its
 6. **Offer, do not force** (owner decision, §0 above) — the unconfigured-board
    banner (`app.js`'s `pollSetupOffer`/`buildSetupBanner`) points at `/setup`
    with no forced redirect.
+
+
+## Rules from the second wizard review (WIZ2-R2)
+
+- **A number that reads two ways is never guessed and never lost.** "10,800" in a number field is marked; on leaving the field it returns
+  to the value it had when it was entered (empty stays empty) and the note stays: "Not changed. Write 10800 or 10.8." A second separator
+  typed ("1,234,567", "1.234,5") is not kept; a pasted "1.234,5" follows the paste rule (the last sign is the decimal sign).
+  `kcNumberComma.pending()` names an empty field with a note; the save of the programs, safety settings (Advanced and guided), timings and
+  zones pages refuses while there is one, with a sentence naming the field. On the programs page a blank on/off rule time or threshold
+  and a blank step number are refused, never sent as 0.
+- **Step 4 on a kiln that cannot fire.** With every zone Off and step 4 never done, On is preselected, and the confirm box lists it
+  ("Zones 1 and 2: temperature control On (was Off)"). With step 4 done, Off stays Off.
+- **Step 7 writes only values that were read.** The page counts the stored values as read only with `link_up`, `unset_reporting_reliable`
+  and not `stale` in the board's answer; otherwise it says so and offers "Try again". A suggestion (240 V, rate guard off, channel map) is
+  offered only for a value the board reports as not set. The full-power minimum is 100 W (a test kiln).
+- **A zone nobody chose.** The readiness item "Control mode chosen per zone" names a heater zone with a relay that is switched off
+  ("Zone 3 is switched off and will not heat"): not_done while step 4 carries the "zone added" mark, otherwise ok with that text. The
+  dashboard start confirmation and the LCD start confirmation carry the same line (the LCD one only where the advice text is not shown:
+  the dialog does not scroll). Step 2 writes the reopen mark before it saves the zones.

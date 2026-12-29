@@ -27,11 +27,11 @@ Not exercisable via a plain local mutation, by design: `check_01_kilnfw_pushed_b
 
 ## Counts
 
-Gate rows: 225.
+Gate rows: 226.
 
 | Status | Rows |
 |---|---|
-| NEGATIVE-TESTED | 214 |
+| NEGATIVE-TESTED | 215 |
 | PARTIAL | 0 |
 | REVIEWED, NOT MUTATED | 11 |
 | NOT AUDITED | 0 |
@@ -264,3 +264,5 @@ Maintenance: when `tools/check_gate_negative_test_table.ps1` fails, a discovered
 | `tools/check_flash_worker_one_poster.ps1` | NEGATIVE-TESTED | negtest 2026-12-18 (`tools\negtest.ps1`) | a second poster added to the flash-worker safety post slot (a second distinct argument across App/drivers) | CAUGHT (exit 1, the one-poster check names the slot and both posters); baseline PASS; real tree unchanged |
 | `firmware/KilnFW/App/test/check_schedule_held_parity.ps1` | NEGATIVE-TESTED | negtest 2026-12-17 (`-Preset check -PresetArg firmware/KilnFW/App/test/check_schedule_held_parity.ps1`) | profile_executor_internal.h: `return !autotune_run && arrival_waiting;` -> `return arrival_waiting;` | CAUGHT (exit 1): `FAIL helper definition missing or changed in profile_executor_internal.h`; baseline PASS |
 | `firmware/SaftyFW/test/check_saftyfw_update_confirm_clock_order.ps1` | NEGATIVE-TESTED | negtest 2026-12-28 (`-Preset check -PresetArg firmware/SaftyFW/test/check_saftyfw_update_confirm_clock_order.ps1`) | update_task.c confirm check: the current-snapshot read moved after the clock read | CAUGHT (exit 1, "order must be current read, fence, clock read"); baseline passed |
+| `tools/check_wizard_drive.ps1` | NEGATIVE-TESTED | negtest 2026-12-28 (`-Preset check -PresetArg check_wizard_drive.ps1`, 5 mutations) | app.js comma helper: both-sign paste read by the first comma; single comma dropped instead of turned into a point; zones_http.c blank-board Default profile seed off; dashboard_exec_http.c readiness gate bypassed (`if (0)`); totp.c replay guard off | WIZ2 round (4 more, all CAUGHT): step 4 stops saving control mode; step 7 stops writing mains voltage; step 7 stops writing the rate guard; stand-in executor drops the control-mode refusal. First round: all CAUGHT (exit 1, FAIL lines from the node and host-program drives); baseline PASS (about 15 s warm, 56 s with a cold flags build); real tree unchanged |
+| `tools/wizdrive/drive_configured.mjs`, `test_setup_wizard.js`, `test_number_comma.js` (WIZ2-R1) | NEGATIVE-TESTED | negtest 2026-12-28 (10 JS mutations, 6 drive mutations) | step 4 preselect next to set zones, step 7 map rewrite, six-digit read-back, power suggestion and lower limit, reopen mark, point/typed number refusal, mode Off counted as tunable, heat allowed uncommissioned: all caught |

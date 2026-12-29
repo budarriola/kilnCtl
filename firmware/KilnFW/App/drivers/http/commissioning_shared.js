@@ -185,7 +185,9 @@
           var bad = criticalChanges.filter(function (c) {
             var p = freshById[c.id];
             var pair = bodyPairs.filter(function (b) { return b.id === c.id; })[0];
-            return !p || !p.set || String(p.value) !== String(pair.value);
+            /* the board prints %.6g: a value typed in F (22.2222222222) reads back as 22.2222 */
+            return !p || !p.set || !(String(p.value) === String(pair.value) ||
+              Number(p.value) === Number(Number(pair.value).toPrecision(6)));
           });
           if (bad.length) {
             return {
@@ -227,7 +229,7 @@
         (opts.confirmPrefix ||
           'This WRITES THE SAFETY PROCESSOR\'S (RP2040) FLASH and changes how its independent ' +
           'over-temperature protection interprets its own thermocouple:') +
-        '\n\n' + lines.join('\n') + confirmSuffix
+        '\n\n' + lines.concat(opts.extraLines || []).join('\n') + confirmSuffix
       )).then(function (confirmed) {
         if (!confirmed) {
           return { ok: false, posted: false, message: 'Cancelled -- nothing was written.' };
@@ -803,6 +805,11 @@
         }).catch(function () {});
     }
     function sendAmps() {
+      /* WIZ2-R2 L7: Enter comes before the change event that judges a typed comma ("12,345" is 12.345 or 12345): never send it. */
+      var ampEl = q('.cc-amps'), mk = ampEl.getAttribute && ampEl.getAttribute('data-kc-comma');
+      if (mk && (mk === '2' || /^[+-]?[1-9]\d{0,2}\.\d{3}$/.test(String(ampEl.value)))) {
+        msg = 'That number can be read two ways. Write the reading with one decimal point, for example 12.5.'; draw(); return Promise.resolve();
+      }
       var a = parseFloat(q('.cc-amps').value);
       if (!(a > 0)) { msg = 'Enter the clamp meter reading in amps.'; draw(); return Promise.resolve(); }
       var v = lastView || ccView(last);

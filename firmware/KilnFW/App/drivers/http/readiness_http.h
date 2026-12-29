@@ -52,6 +52,7 @@
 #define READINESS_HTTP_H
 
 #include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -246,6 +247,54 @@ static inline readiness_status_t readiness_guard_max_temp_status(uint8_t thermo_
         return READY_NOT_DONE;
     }
     return (set_count == thermo_count) ? READY_OK : READY_DELIBERATELY_OFF;
+}
+
+/* WIZ2-R2 M4: item 4 ("control_mode"). The note step 4 carries while a zone added in the wizard still awaits its On/Off choice
+ * (mirrors STEP4_REOPEN_NOTE in setup_wizard_page.html). */
+#define READINESS_STEP4_ZONE_ADDED_NOTE "zone added"
+
+/* WIZ2-R2 M4: "Zone 3 is switched off and will not heat" for the zones in `mask` (bit i = zone i + 1); returns how many zones the
+ * text names (0: out is left alone). One wording for the readiness item, the dashboard start confirmation and the LCD one. */
+static inline unsigned readiness_off_zones_text(char *out, size_t cap, uint8_t mask)
+{
+    unsigned n = 0, first = 0, mid = 0, last = 0;
+    for (unsigned i = 0; i < 8u; i++) {
+        if (mask & (1u << i)) {
+            if (n == 0) first = i + 1u;
+            else if (n == 1) mid = i + 1u;
+            else mid = last;
+            last = i + 1u;
+            n++;
+        }
+    }
+    if (n == 0) return 0;
+    if (n == 1) snprintf(out, cap, "Zone %u is switched off and will not heat", first);
+    else if (n == 2) snprintf(out, cap, "Zones %u and %u are switched off and will not heat", first, last);
+    else if (n == 3) snprintf(out, cap, "Zones %u, %u and %u are switched off and will not heat", first, mid, last);
+    else snprintf(out, cap, "%u zones are switched off and will not heat", n);
+    return n;
+}
+
+/* `heating` = heater zones whose mode is not OFF; `off_heater_mask` = bit i set for a heater zone i with a heater relay and mode
+ * OFF; `zone_added_mark` = step 4 is pending with the zone-added note. All OFF stays not_done (nothing can heat). A zone that is
+ * switched off next to heating ones is named: not_done only while the zone-added mark stands (the user has not chosen yet),
+ * otherwise ok with the same words. Pure, host-tested (test_readiness_commissioning.c). */
+static inline readiness_status_t readiness_control_mode_status(uint8_t thermo_count, uint8_t heating, uint8_t off_heater_mask,
+                                                               bool zone_added_mark, char *detail, size_t cap)
+{
+    if (thermo_count == 0) {
+        snprintf(detail, cap, "set up zones first");
+        return READY_CANNOT_YET;
+    }
+    if (heating == 0) {
+        snprintf(detail, cap, "every zone is OFF -- no firing can heat anything");
+        return READY_NOT_DONE;
+    }
+    if (readiness_off_zones_text(detail, cap, off_heater_mask) == 0) {
+        snprintf(detail, cap, "%u of %u zones can heat (OFF is a valid choice)", (unsigned)heating, (unsigned)thermo_count);
+        return READY_OK;
+    }
+    return zone_added_mark ? READY_NOT_DONE : READY_OK;
 }
 
 /* 2026-09-14 owner decision: "the Pico ceiling must ALWAYS equal the ESP's,

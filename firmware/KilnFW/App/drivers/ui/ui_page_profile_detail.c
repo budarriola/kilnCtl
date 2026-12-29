@@ -540,7 +540,12 @@ static void start_btn_gated_cb(void *user_data)
     snprintf(body, sizeof(body), "Start \"%s\" now? This will energise %s for the duration of the "
                                   "firing, which can be hours.",
              prof.name, zones_buf[0] ? zones_buf : "no zones");
-    (void)ui_page_home_start_advice_body(&prof, zones_buf[0] ? zones_buf : "no zones", body, sizeof(body));
+    char off_line[96];
+    if (!ui_page_home_start_advice_body(&prof, zones_buf[0] ? zones_buf : "no zones", body, sizeof(body)) &&
+        ui_page_home_off_zone_line(&prof, off_line, sizeof(off_line))) {
+        /* WIZ2-R2 M4: a switched-off heater zone is named instead of the "can be hours" sentence (no room for both with the advice). */
+        snprintf(body, sizeof(body), "Start \"%s\" now? This will energise %s.\n%s", prof.name, zones_buf[0] ? zones_buf : "no zones", off_line);
+    }
 
     ui_confirm_params_t params = {
         .title = "Confirm Start",

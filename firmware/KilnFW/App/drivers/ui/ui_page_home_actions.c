@@ -10,6 +10,7 @@
 #include "autotune_engine.h" /* autotune_engine_allzones_active(): the Stop dialog names an all-zones autotune run */
 #include "ui_lcd_lock.h"
 #include "readiness_gate.h" /* READINESS_GATE_MSG_CAP */
+#include "readiness_http.h" /* readiness_off_zones_text(): one wording for a heater zone that is switched off */
 #include "ui_page_edit_firing.h" /* owner request 2026-09-28 -- Edit-firing button */
 #include "ui_page_live_decide.h" /* "Keep?" -- end-of-run Discard/Save as/Overwrite */
 #include "profiles_live_http.h" /* profiles_live_decide_status() */
@@ -279,6 +280,32 @@ static bool ui_home_lowlevel_advice(const profile_t *prof, float *fit_c, float *
     return true;
 }
 
+/* WIZ2-R2 M4: "Zone 3 is switched off and will not heat." for the heater zones of `prof` (relay assigned) at control mode Off;
+ * false when none is. Same words as the readiness item and the dashboard start confirmation. */
+bool ui_page_home_off_zone_line(const profile_t *prof, char *out, size_t cap)
+{
+    uint8_t mask = 0;
+    for (uint8_t zi = 0; prof && zi < MAX31856_CHANNEL_COUNT && zi < 8u; zi++) {
+        if (prof->zone_mask != 0 && !(prof->zone_mask & (1u << zi))) {
+            continue;
+        }
+        zone_type_t zt = ZONE_TYPE_HEATER;
+        zone_control_mode_t m = ZONE_CONTROL_MODE_OFF;
+        uint8_t rmask = 0;
+        (void)zones_config_get_zone_type(zi, &zt);
+        (void)zones_config_get_relay_mask(zi, &rmask);
+        if (zt == ZONE_TYPE_HEATER && rmask != 0u && zones_config_get_control_mode(zi, &m) && m == ZONE_CONTROL_MODE_OFF) {
+            mask |= (uint8_t)(1u << zi);
+        }
+    }
+    char text[96];
+    if (readiness_off_zones_text(text, sizeof(text), mask) == 0) {
+        return false;
+    }
+    snprintf(out, cap, "%s.", text);
+    return true;
+}
+
 bool ui_page_home_start_advice_body(const profile_t *prof, const char *zones, char *body, size_t cap)
 {
     float ll_fit = 0, ll_peak = 0;
@@ -334,7 +361,14 @@ static void ui_home_show_start_confirm(void)
         snprintf(body, sizeof(body), "Start \"%s\" now? This will energise %s for the duration of the "
                                       "firing, which can be hours.",
                  prof.name, zones_buf[0] ? zones_buf : "no zones");
-        (void)ui_page_home_start_advice_body(&prof, zones_buf[0] ? zones_buf : "no zones", body, sizeof(body)); /* the 320 px high dialog must not scroll: the advice replaces the "can be hours" sentence */
+        /* the 320 px high dialog must not scroll: the advice replaces the "can be hours" sentence. WIZ2-R2 M4: a switched-off heater
+         * zone is named in the same place (instead of that sentence); when the advice is shown there is no room for both, so the
+         * web dashboard's confirmation and the readiness item carry the line then. */
+        char off_line[96];
+        if (!ui_page_home_start_advice_body(&prof, zones_buf[0] ? zones_buf : "no zones", body, sizeof(body)) &&
+            ui_page_home_off_zone_line(&prof, off_line, sizeof(off_line))) {
+            snprintf(body, sizeof(body), "Start \"%s\" now? This will energise %s.\n%s", prof.name, zones_buf[0] ? zones_buf : "no zones", off_line);
+        }
     } else if (have_id) {
         /* Have an id but profiles_http_get() failed (slot no longer stored,
          * e.g. deleted between boot and now) -- name what we can rather than

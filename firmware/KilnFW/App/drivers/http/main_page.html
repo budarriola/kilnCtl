@@ -5195,8 +5195,26 @@ function startRefusalHref(item) {
   return '/readiness#' + encodeURIComponent(item);
 }
 
+/* WIZ2-R2 M4: a heater zone of the program that is switched off (control mode Off, with a relay) does not heat. The same words the
+ * readiness item uses; '' when no zone of the program is off, or when the zone list or the zone mask is not known. */
+function offZoneStartLine(zones, profileData) {
+  if (!zones || !zones.length || !profileData) return '';
+  var mask = profileData.zone_mask || 0, nums = [];
+  for (var zi = 0; zi < 8; zi++) {
+    var z = zones[zi];
+    if (!(mask & (1 << zi)) || !z || z.zone_type === 1 || !z.relay_mask) continue;
+    if ((z.control_mode || 0) === ZONE_CONTROL_MODE_OFF) nums.push(zi + 1);
+  }
+  if (!nums.length) return '';
+  var who = nums.length === 1 ? 'Zone ' + nums[0] : 'Zones ' + nums.slice(0, -1).join(', ') + ' and ' + nums[nums.length - 1];
+  return who + (nums.length === 1 ? ' is' : ' are') + ' switched off and will not heat.';
+}
+
 function proceedToStart(id, startName) {
-  window.kcConfirm('Start firing "' + startName + '" now? This energises the heaters and will run for hours.').then(function (ok) {
+  var offLinePromise = (typeof fetchProfileFeas === 'function' ? fetchProfileFeas(id) : Promise.resolve(null))
+    .then(function (d) { return offZoneStartLine(zonesCache.zones || [], d); }, function () { return ''; });
+  offLinePromise.then(function (offLine) {
+  return window.kcConfirm('Start firing "' + startName + '" now? This energises the heaters and will run for hours.' + (offLine ? ' ' + offLine : '')); }).then(function (ok) {
     if (!ok) return;
     // Extra confirmation on top of the normal one above, only when the task-
     // watchdog panic is currently disabled (dev/bench mode).

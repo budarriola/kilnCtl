@@ -1076,7 +1076,7 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
 // safety_commissioning_page.html's own GROUPS table uses.
 (function testStep7Validate() {
   const ctx = loadPageScript(noopFetch);
-  const okFields = { tcType: 3, tcOffsetC: 0, absMaxTempC: 1300, tcSheath: 'bare', tcSheathTauS: 0, ctInstalled: 1, ctTopology: 1 };
+  const okFields = { tcType: 3, tcOffsetC: 0, absMaxTempC: 1300, tcSheath: 'bare', tcSheathTauS: 0, ctInstalled: 1, ctTopology: 1, mainsV: 240, powerW: 10000, maxRateCPerMin: 0 };
   assert(ctx.validateStep7(okFields, [1000, 1200]).valid === true,
     'step7: a real tc_type + positive abs_max_temp_c above every zone ceiling + CT answers validates');
 
@@ -1125,9 +1125,68 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
 // Requirement 2, the abs-max relationship (must never be tighter than the
 // ESP's) -- REFUSED, not clamped, mirroring step 6's own check in the
 // opposite direction.
+// Step 7 must write the two values the safety processor's own commissioned test requires (mains_voltage_v 782,
+// max_rate_c_per_min 516) plus the deprecated tc_source/borrowed_zone/placement trio (257-259) as fixed 0.
+(function testStep7MainsRateAndPairs() {
+  const ctx = loadPageScript(noopFetch);
+  const f = { tcType: 3, tcOffsetC: 0, absMaxTempC: 1300, tcSheath: 'bare', tcSheathTauS: 0, ctInstalled: 0, ctTopology: -1, mainsV: 240, powerW: 10000, maxRateCPerMin: 0 };
+  assert(ctx.validateStep7(f, []).valid === true, 'step7: mains 240 and rate guard 0 (off) validate');
+  assert(ctx.validateStep7(Object.assign({}, f, { mainsV: NaN }), []).valid === false, 'step7: a missing mains voltage is refused');
+  assert(ctx.validateStep7(Object.assign({}, f, { mainsV: 30 }), []).valid === false, 'step7: mains below 50 V is refused');
+  assert(ctx.validateStep7(Object.assign({}, f, { powerW: NaN }), []).valid === false && ctx.validateStep7(Object.assign({}, f, { powerW: 0 }), []).valid === false, 'step7: a missing or zero full-output power is refused');
+  assert(ctx.step7SuggestedPowerW([{ coil_power_w: 4000 }, { coil_power_w: 2500.4 }]) === 6500, 'step7: power suggestion is the sum when every zone power is known');
+  assert(ctx.step7SuggestedPowerW([{ coil_power_w: 3600 }, {}, {}]) === '' && ctx.step7SuggestedPowerW([{}]) === '' && ctx.step7SuggestedPowerW([]) === '',
+    'step7: one known power of three suggests nothing (all or nothing)');
+  assert(ctx.validateStep7(Object.assign({}, f, { powerW: 10.8 }), []).valid === false && ctx.validateStep7(Object.assign({}, f, { powerW: 100 }), []).valid === true && ctx.validateStep7(Object.assign({}, f, { powerW: 99 }), []).valid === false,
+    'step7: a power under 100 W is refused (10.8 W is a misread 10,800), a 100 W test kiln is allowed (WIZ2-R2 L6)');
+  assert(ctx.validateStep7(Object.assign({}, f, { mainsV: 600 }), []).valid === false, 'step7: mains above 500 V is refused');
+  assert(ctx.validateStep7(Object.assign({}, f, { maxRateCPerMin: 20 }), []).valid === true, 'step7: rate guard 20 C/min validates');
+  assert(ctx.validateStep7(Object.assign({}, f, { maxRateCPerMin: 5 }), []).valid === false, 'step7: rate guard 5 (between 0 and 15) is refused');
+  assert(ctx.validateStep7(Object.assign({}, f, { maxRateCPerMin: 90 }), []).valid === false, 'step7: rate guard 90 is refused');
+  const ids = ctx.step7BuildBodyPairs(f, null, {}).map(function (p) { return p.id; }).sort(function (a, b) { return a - b; }).join(',');
+  assert(ids === '257,258,259,260,261,265,266,267,516,782,793,800,801,802', 'step7: the pairs include mains, rate guard and the three deprecated zeros (' + ids + ')');
+  const mapSet = { 800: { set: true, value: 1 }, 801: { set: true, value: 2 }, 802: { set: true, value: 0 } };
+  const keep = ctx.step7BuildBodyPairs(f, null, mapSet).map(function (p) { return p.id; });
+  assert(keep.indexOf(800) < 0 && keep.indexOf(801) < 0 && keep.indexOf(802) < 0, 'step7 M1: no current sensors does not rewrite a stored zone channel map (' + keep + ')');
+  const part = ctx.step7BuildBodyPairs(f, null, { 801: { set: true, value: 2 } }).filter(function (p) { return p.id >= 800; }).map(function (p) { return p.id + '=' + p.value; }).join(',');
+  assert(part === '800=0,802=2', 'step7 M1: only the zones with no stored channel get one (' + part + ')');
+  const ct = ctx.step7BuildBodyPairs(Object.assign({}, f, { ctInstalled: 1, ctTopology: 0 }), null, {}).map(function (p) { return p.id; });
+  assert(ct.indexOf(799) >= 0, 'step7: CT fitted adds ct_topology');
+})();
+
+// M4: a zone added after step 4 was done reopens step 4, although readiness still reads ok for it.
+(function testStep4ReopenedByAddedZone() {
+  const ctx = loadPageScript(noopFetch);
+  const step4 = ctx.WIZARD_STEPS.filter(function (x) { return x.id === 4; })[0];
+  const ok = { control_mode: { status: 'ok', label: 'Control mode', detail: '' } };
+  assert(ctx.computeStepState(step4, { state: 'pending', note: 'zone added' }, ok).state === 'pending', 'step4 M4: the reopen mark keeps step 4 pending while readiness is ok');
+  assert(ctx.computeStepState(step4, { state: 'pending', note: '' }, ok).state === 'done', 'step4 M4: without the mark an ok readiness still shows done (set up on another page)');
+  assert(ctx.computeStepState(step4, { state: 'done', note: '' }, ok).state === 'done', 'step4 M4: saved again, step 4 is done');
+  assert(/Zone/.test(ctx.step4ZoneRowHtml(2, { control_mode: 0 }, 2, 30, false, true)) && /-- choose/.test(ctx.step4ZoneRowHtml(2, { control_mode: 0 }, 2, 30, false, true)) &&
+    !/-- choose/.test(ctx.step4ZoneRowHtml(2, { control_mode: 0 }, 2, 30, false, false)), 'step4 H1: the row shows "choose" only next to zones that have a mode');
+  const rate = ctx.validateStep7({ tcType: 3, tcOffsetC: 0, absMaxTempC: 1300, tcSheath: 'bare', tcSheathTauS: 0, ctInstalled: 0, ctTopology: -1, mainsV: 240, powerW: 10000, maxRateCPerMin: 10 }, []);
+  assert(!rate.valid && /switch it off/.test(rate.errors[0]) && /at least 15/.test(rate.errors[0]), 'step7 L3: an old rate guard under 15 is told to be 0 or at least 15 (' + rate.errors[0] + ')');
+})();
+
+// Step 4 temperature control: preselection and the zone list that is saved.
+(function testStep4TemperatureControl() {
+  const ctx = loadPageScript(noopFetch);
+  assert(ctx.step4ModeChoiceFor({ control_mode: 0 }, false, false) === '2', 'step4 mode: on a board where no heater zone has a mode and step 4 was never done, On is preselected');
+  assert(ctx.step4ModeChoiceFor({ control_mode: 0 }, true, false) === '0', 'step4 mode: a zone at OFF after the step was done stays Off');
+  assert(ctx.step4ModeChoiceFor({ control_mode: 0 }, false, true) === '', 'step4 mode H1: a zone at OFF next to a zone with a mode is not preselected');
+  assert(ctx.step4ModeChoiceFor({ control_mode: 0 }, true, true) === '0', 'step4 mode H1: step 4 done, a zone at OFF stays Off even next to others');
+  assert(ctx.step4ModeChoiceFor({ control_mode: 2 }, true) === '2' && ctx.step4ModeChoiceFor({ control_mode: 2 }, false) === '2', 'step4 mode: PID stays On');
+  assert(ctx.step4ModeChoiceFor({ control_mode: 1 }, false) === 'keep' && ctx.step4ModeChoiceFor({ control_mode: 3 }, true) === 'keep', 'step4 mode: bang-bang and fuzzy keep their mode');
+  const zones = [{ control_mode: 0, zone_type: 0 }, { control_mode: 3, zone_type: 0 }, { control_mode: 1, zone_type: 1 }, { control_mode: 2, zone_type: 0 }];
+  const cards = [{ type: 0, mode: '2' }, { type: 0, mode: 'keep' }, { type: 1, mode: '2', failsafe: false, hyst: 2, minOn: 30, minOff: 30 }, { type: 0, mode: '0' }];
+  const live = ctx.step4BuildLiveZones(zones, 4, function (i) { return cards[i]; });
+  assert(live.map(function (z) { return z.control_mode; }).join(',') === '2,3,1,0', 'step4 mode: saved modes are On=2, kept 3, on/off device keeps 1, Off=0 (' + live.map(function (z) { return z.control_mode; }) + ')');
+  assert(zones[0].control_mode === 0, 'step4 mode: the input zones are not mutated');
+})();
+
 (function testStep7AbsMaxNeverTighterThanEsp() {
   const ctx = loadPageScript(noopFetch);
-  const base = { tcType: 3, tcOffsetC: 0, tcSheath: 'bare', tcSheathTauS: 0, ctInstalled: 0, ctTopology: -1 };
+  const base = { tcType: 3, tcOffsetC: 0, tcSheath: 'bare', tcSheathTauS: 0, ctInstalled: 0, ctTopology: -1, mainsV: 240, powerW: 10000, maxRateCPerMin: 0 };
 
   const atCeiling = Object.assign({}, base, { absMaxTempC: 1200 });
   assert(ctx.validateStep7(atCeiling, [1200]).valid === true,
@@ -1499,6 +1558,30 @@ function loadCommissioningShared(fetchImpl, confirmImpl) {
   });
 })();
 
+// M2: the board prints six digits (%.6g), a value typed in F is a long fraction in C. Every converted entry reads back as a match
+// (ceiling, offset, rate guard) and a really different value still fails.
+(function testReadbackAtSixDigitsInF() {
+  const entries = [
+    { id: 260, name: 'abs_max_temp_c', sent: (2350 - 32) * 5 / 9, printed: '1287.78', other: '1290' },
+    { id: 266, name: 'tc_offset_c', sent: 3 * 5 / 9, printed: '1.66667', other: '1.7' },
+    { id: 516, name: 'max_rate_c_per_min', sent: 40 * 5 / 9, printed: '22.2222', other: '22.3' },
+    { id: 516, name: 'max_rate_c_per_min', sent: 60 * 5 / 9, printed: '33.3333', other: '33.4' },
+  ];
+  return entries.reduce((chain, e) => chain.then(() => {
+    const run = (printed) => {
+      const fetchImpl = (url, opts) => (opts && opts.method === 'POST')
+        ? Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true }) })
+        : Promise.resolve({ ok: true, json: () => Promise.resolve({ params: [{ id: e.id, name: e.name, value: printed, set: true }] }) });
+      const ctx = loadCommissioningShared(fetchImpl);
+      return ctx.kcCommissioningCommitAndVerify([{ id: e.id, name: e.name, value: e.sent }], [{ id: e.id, name: e.name, oldDisplay: '(unset)', newDisplay: String(e.sent) }], { setMsg: () => {} });
+    };
+    return run(e.printed).then((res) => {
+      assert(res.ok === true, 'readback in F: ' + e.name + ' sent ' + e.sent + ' read back as ' + e.printed + ' is a match (' + res.message.slice(0, 40) + ')');
+      return run(e.other);
+    }).then((res) => { assert(res.ok === false && /does NOT match/.test(res.message), 'readback in F: ' + e.name + ' read back as ' + e.other + ' still fails'); });
+  }), Promise.resolve());
+})();
+
 // ---- JS hygiene pass (docs/audits/setup_wizard_review_2026-09-08.md) -----
 
 // §1: gGoto() + the 'hashchange' listener used to BOTH render on a real
@@ -1648,7 +1731,7 @@ function loadCommissioningShared(fetchImpl, confirmImpl) {
   assert(ctx.pidReadbackMatches(0.3, 0.31) === false, 'WZ-01: a genuinely different gain still mismatches');
   assert(ctx.pidReadbackMatches(5, undefined) === false, 'WZ-01: a missing stored value mismatches');
   // WZ-02: Pico A5 bounds.
-  const ok = { tcType: 3, tcOffsetC: 0, absMaxTempC: 1300, tcSheath: 'bare', tcSheathTauS: 0, ctInstalled: 0 };
+  const ok = { tcType: 3, tcOffsetC: 0, absMaxTempC: 1300, tcSheath: 'bare', tcSheathTauS: 0, ctInstalled: 0, mainsV: 240, powerW: 10000, maxRateCPerMin: 0 };
   assert(ctx.validateStep7(Object.assign({}, ok, { tcOffsetC: 50 }), []).valid === true, 'WZ-02: offset 50 accepted');
   assert(ctx.validateStep7(Object.assign({}, ok, { tcOffsetC: 60 }), []).valid === false, 'WZ-02: offset 60 refused');
   assert(ctx.validateStep7(Object.assign({}, ok, { tcOffsetC: -50.5 }), []).valid === false, 'WZ-02: offset -50.5 refused');
@@ -1867,7 +1950,7 @@ const reasonTest = (function testZonesRefusalShowsPlainReason() {
 
 (function testStep7PostsTopologyOnlyWhenChanged() {
   const wsrc = fs.readFileSync(PAGE_PATH, 'utf8');
-  assert(/step7ShouldPostCtTopology\(ctTopoLoaded, fields\.ctTopology\)\)\s*\{\s*bodyPairs\.push\(\{ id: 799/.test(wsrc),
+  assert(/step7ShouldPostCtTopology\(ctTopoLoaded, fields\.ctTopology\)\)\s*\{\s*pairs\.push\(\{ id: 799/.test(wsrc),
     'topo: Stage & commit pushes the 799 pair only behind step7ShouldPostCtTopology');
 })();
 
@@ -1876,7 +1959,7 @@ const reasonTest = (function testZonesRefusalShowsPlainReason() {
   const src = fs.readFileSync(PAGE_PATH, 'utf8').replace(/\r\n/g, '\n');
   assert(!/ct-cal-afs|ct-cal-apply|ct-cal-zeromv|s7CtMap|s7CtCalWrap|cgc-live|cgc-open|cgc-host|wireStep7CtCalButtons|kcCtGuidedCal/.test(src),
     'ct-setup: typed cal rows, map selects and per-channel guided widgets removed from the wizard');
-  const pairs = src.slice(src.indexOf('var bodyPairs = ['), src.indexOf("window.kcCommissioningFindCriticalChanges(freshParams"));
+  const pairs = src.slice(src.indexOf('function step7BuildBodyPairs'), src.indexOf('var STEP7_TC_TYPES') > 0 ? src.indexOf('/* ==========================================================================\n * DOM wiring below'): 0);
   assert(!/id: 26[234]/.test(pairs) && /id: 265/.test(pairs), 'ct-setup: Stage & commit posts no 262-264 but still posts 265');
   assert(/id="s7CtSetup" style="display:none"/.test(src) && /ctInstalledCommitted === 1 && window\.kcCtCommission/.test(src),
     'ct-setup: section hidden unless committed ct_installed=1');
@@ -1968,6 +2051,38 @@ const ctLeaveTest = (function testLeavingCtSetupAsks() {
   // Class missing => setup (fail closed).
   const r3 = readinessOf([{ key: 'safety_trip', label: 'x', status: 'not_done', detail: '', fix_url: '/safety' }]);
   assert(ctx.computeCompleteness([], r3).complete === false, 'item without class field is treated as setup');
+})();
+
+// WIZ2-R2 M2: the confirm box lists a zone that step 4 switches from Off to On
+(function testStep4ModeConfirmLines() {
+  const ctx = loadPageScript(noopFetch);
+  const prior = [{ control_mode: 0, zone_type: 0 }, { control_mode: 0, zone_type: 0 }, { control_mode: 2, zone_type: 0 }];
+  const live = (modes) => modes.map((m, i) => Object.assign({}, prior[i], { control_mode: m }));
+  assert(JSON.stringify(ctx.step4ModeConfirmLines(prior, live([2, 2, 2]), 3)) === JSON.stringify(['Zones 1 and 2: temperature control On (was Off)']), 'step4 M2: zones 1 and 2 Off -> On are listed together');
+  assert(JSON.stringify(ctx.step4ModeConfirmLines(prior.slice(0, 1), live([2]), 1)) === JSON.stringify(['Zone 1: temperature control On (was Off)']), 'step4 M2: a single zone reads "Zone 1: temperature control On (was Off)"');
+  assert(ctx.step4ModeConfirmLines(prior, live([0, 0, 2]), 3).length === 0, 'step4 M2: Off stays Off lists nothing');
+  assert(ctx.step4ModeConfirmLines(prior, live([2, 0, 2]), 3)[0] === 'Zone 1: temperature control On (was Off)', 'step4 M2: only the zone that changes is listed');
+  const onoff = [{ control_mode: 0, zone_type: 0 }];
+  assert(ctx.step4ModeConfirmLines(onoff, [{ control_mode: 2, zone_type: 1 }], 1).length === 0, 'step4 M2: an on/off device has no temperature control line');
+  assert(ctx.step4ModeChoiceFor({ control_mode: 0 }, false, false) === '2', 'step4 M2: all Off and step 4 never done: On preselected (such a kiln cannot fire)');
+  assert(ctx.step4ModeChoiceFor({ control_mode: 0 }, true, false) === '0', 'step4 M2: all Off with step 4 done stays Off');
+  const wsrc = fs.readFileSync(PAGE_PATH, 'utf8');
+  assert(/var newlyOnOff = modeLines\.concat\(onOffLines\);/.test(wsrc), 'step4 M2: the confirm box gets the mode lines too');
+})();
+// WIZ2-R2 M3: step 7 writes only values that were read from the safety processor after the link came up
+(function testStep7ValuesRead() {
+  const ctx = loadPageScript(noopFetch);
+  const base = { link_up: true, unset_reporting_reliable: true, stale: false, params: [] };
+  assert(ctx.step7ValuesRead(base) === true, 'step7 M3: link up, reliable, not stale = read');
+  assert(ctx.step7ValuesRead(Object.assign({}, base, { link_up: false })) === false, 'step7 M3: link down = not read');
+  assert(ctx.step7ValuesRead(Object.assign({}, base, { unset_reporting_reliable: false })) === false, 'step7 M3: unset flags not reliable (link just came up, old firmware) = not read');
+  assert(ctx.step7ValuesRead(Object.assign({}, base, { stale: true })) === false, 'step7 M3: stale cache = not read');
+  assert(ctx.step7ValuesRead(null) === false && ctx.step7ValuesRead({ link_up: true, unset_reporting_reliable: true }) === false, 'step7 M3: no answer or no params = not read');
+  const wsrc = fs.readFileSync(PAGE_PATH, 'utf8');
+  assert(/if \(!step7ValuesRead\(freshCommissioning\)\) \{\s*return \{ ok: false, message: 'Not saved: ' \+ STEP7_NOT_READ_TEXT \};/.test(wsrc), 'step7 M3: step7Commit refuses when the values were not read');
+  assert(/id="step7Retry">Try again/.test(wsrc), 'step7 M3: the not-read state offers Try again');
+  assert(/\.catch\(function \(e\) \{\s*\/\* L5/.test(wsrc), 'step7 L5: a save with no answer ends in a message');
+  assert(/var reopen4 = thermoCountNow > priorCount4 && priorCount4 > 0;[\s\S]{0,400}postStepStateOrThrow\(4, 'pending', STEP4_REOPEN_NOTE\)[\s\S]{0,200}submitZonesConfig\(dataCopy/.test(wsrc), 'step2 L4: the reopen mark is written before the zones save');
 })();
 
 Promise.all([secondSaveTest, reasonTest, ctLeaveTest]).then(() => {

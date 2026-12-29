@@ -138,11 +138,13 @@ esp_err_t firing_stats_erase(uint8_t id) { (void)id; return ESP_OK; }
 static void race_intrude(void);
 static int s_race;
 static int s_swap_fail; /* n: the n-th package push fails */
+#ifndef RT_REAL_SAFETY_STORE /* the wizard drive builds the real safety_cfg_write.c / safety_cfg_store.c instead of these stand-ins */
 bool safety_cfg_write_apply_package_and_confirm(SafetyLinkClass *l, const kiln_pkg_safety_t *p, bool v, char *r, size_t rn, safety_ceiling_refusal_class_t *k)
 { (void)l; (void)p; (void)v; (void)k; if (s_race) race_intrude(); static int n; n++; if (n == s_swap_fail) { snprintf(r, rn, "test push failure"); return false; } return true; }
 bool safety_cfg_write_set_and_confirm_f32_volatile(SafetyLinkClass *l, uint16_t id, float v, char *r, size_t rn, safety_ceiling_refusal_class_t *k)
 { (void)l; (void)id; (void)v; (void)r; (void)rn; (void)k; if (s_race) race_intrude(); return true; }
 bool safety_cfg_store_refetch(SafetyLinkClass *l, uint32_t c) { (void)l; (void)c; if (s_race) race_intrude(); return true; }
+#endif
 extern int t_run_swap(int32_t id);
 #include "safety_ceiling_sync.h"
 extern void kiln_cfg_swap_set_link(SafetyLinkClass *link_or_null);
@@ -164,12 +166,14 @@ bool zones_get_safety_pico_i_normal_a(uint8_t zi, float *a) { (void)zi; (void)a;
 bool zones_get_safety_pico_tc_offset_c(float *a) { (void)a; return false; }
 bool zones_get_safety_pico_tc_type(uint8_t *a) { (void)a; return false; }
 void zones_get_safety_wiring(zone_safety_wiring_t *o) { memset(o, 0, sizeof(*o)); }
+#ifndef RT_REAL_SAFETY_STORE
 bool safety_cfg_write_apply_pairs(SafetyLinkClass *l, const safety_cfg_post_pair_t *p, int n, bool c, char *r, size_t rn, safety_ceiling_refusal_class_t *k)
 { (void)l; (void)p; (void)n; (void)c; if (r && rn) r[0] = 0; if (k) *k = SAFETY_CEILING_REFUSAL_NONE; return true; }
 bool safety_cfg_write_set_and_confirm_f32(SafetyLinkClass *l, uint16_t id, float v, char *r, size_t rn, safety_ceiling_refusal_class_t *k)
 { (void)l; (void)id; (void)v; if (r && rn) r[0] = 0; if (k) *k = SAFETY_CEILING_REFUSAL_NONE; return true; }
-#ifndef RT_REAL_SAFETY_STORE
+#endif
 static int s_pico_ceiling_agrees; /* kiln change modes: the fake safety processor reports the ceiling the zones need */
+#ifndef RT_REAL_SAFETY_STORE
 static const uint16_t k_pico_ids[] = {0x0104u, 0x0106u, 0x0204u, 0x031Au, 0x031Bu, 0x031Cu};
 size_t safety_cfg_store_param_count(void) { return sizeof(k_pico_ids) / sizeof(k_pico_ids[0]); }
 bool safety_cfg_store_get_by_index(size_t i, safety_cfg_param_t *o)
@@ -1003,6 +1007,7 @@ int main(int argc, char **argv)
         /* a restore that failed: the old count plus the cycle counted meanwhile; one that still finished (the failing write was not needed): the backup's count plus that cycle */
         return (!ok && c1[0] == c0[0] + 1u) || (ok && c1[0] == 2111u + 1u) ? 0 : 1;
     }
+#ifndef RT_REAL_SAFETY_STORE /* these modes run on the fake safety store only */
     if (!strcmp(m, "accept")) { /* dir fail */
         az_accept_plan_t p;
         memset(&p, 0, sizeof(p));
@@ -1055,11 +1060,13 @@ int main(int argc, char **argv)
         s_dry = "1";
         return do_import(argv[3]) ? 0 : 1;
     }
+#endif
     if (!strcmp(m, "dump")) {
         dump_all(argv[4]);
         do_export(argv[3]);
         return 0;
     }
+#ifndef RT_REAL_SAFETY_STORE
     if (!strcmp(m, "apply")) { /* the real kiln change (worker job, kiln_cfg_swap.c); kiln_cfg_store_apply() has no production caller */
         s_pico_ceiling_agrees = 1;
         kiln_cfg_summary_t rows[16];
@@ -1071,5 +1078,6 @@ int main(int argc, char **argv)
         dump_all(argv[4]);
         return ok ? 0 : 1;
     }
+#endif
     return 2;
 }

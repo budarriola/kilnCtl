@@ -935,6 +935,17 @@ esp_err_t zones_http_start(void)
         ESP_LOGW(ZONES_HTTP_TAG, "zones config did NOT load cleanly -- zone commanding is refused until a valid "
                       "config is loaded or saved (TODO.md 8.2 'Tie it to the guards')");
     }
+    /* A store with no usable content (new board, factory reset, refused too-old or corrupt blob) starts with the one
+     * "Default" timing profile the version migration also creates (WIZDRIVE H1): GET /api/zones then lists it, and the
+     * pages' whole-page POST (which must carry tp0_name) works on a blank board. RAM only, nothing is written here. */
+    zones_cfg_load_fault_t seed_fault;
+    bool newer_store = zones_config_get_load_fault(&seed_fault) && seed_fault.kind == ZONES_CFG_LOAD_FAULT_NEWER;
+    /* A store written by a NEWER firmware (a downgrade) is never seeded: the web pages' save then keeps being refused for the
+     * missing timing profile, exactly as before, so nothing can overwrite the newer data. */
+    if (s_zones.cfg.timing_profile_count == 0 && !newer_store) {
+        s_zones.cfg.timing_profile_count = 1;
+        snprintf(s_zones.cfg.timing_profiles[0].name, sizeof(s_zones.cfg.timing_profiles[0].name), "Default");
+    }
     /* A load replaces the whole config, not one field, so it counts as a
      * change even on the very first boot -- both branches above land here.
      * In the normal start-up order nothing is running yet and nobody has

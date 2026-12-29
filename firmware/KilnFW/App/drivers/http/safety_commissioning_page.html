@@ -1823,6 +1823,9 @@ document.getElementById('relayTypeSelect').addEventListener('change', function (
 
 document.getElementById('saveBtn').addEventListener('click', function () {
   var msg = document.getElementById('msg');
+  // WIZ2-R2 M1: a number the page did not understand ("10,800" emptied with a note) is never left out as if it were blank.
+  var pendNum = (window.kcNumberComma ? window.kcNumberComma.pendingText() : "");
+  if (pendNum) { msg.textContent = 'Rejected: ' + pendNum; return; }
   // M2: refuse client-side before ever building the request body -- see
   // checkTcMaxContradiction()'s own comment for why this is advisory, not
   // the safety boundary (the Pico's COMMIT_CONFIG still validates for real).
@@ -2029,6 +2032,9 @@ function gRenderStepper() {
 
 function gValidateScreen1() {
   var msg = document.getElementById('g1msg');
+  /* WIZ2-R2 M1: the optional power box with a number the page did not understand is refused, not left out. */
+  var pendNum = (window.kcNumberComma ? window.kcNumberComma.pendingText() : "");
+  if (pendNum) { msg.textContent = pendNum; return false; }
   var v = tCOf(document.getElementById('gAbsMax'));
   if (!isFinite(v) || v <= 0) {
     msg.textContent = 'Enter the kiln\'s highest survivable temperature -- a positive number, no unlimited option.';

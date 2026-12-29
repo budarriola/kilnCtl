@@ -461,3 +461,25 @@ void run_test_readiness_uncalibrated_ct(void)
     TEST_CHECK(readiness_uncalibrated_fitted_ct_mask(0, 0, true, split, none) == 0u,
                 "ct_installed 0: nothing fitted");
 }
+
+void run_test_readiness_control_mode(void)
+{
+    TEST_SECTION("readiness control_mode item: a heater zone that is switched off is named (WIZ2-R2 M4)");
+    char d[160];
+    /* 1 of 3 zones can heat, zone 3 has a heater relay and is Off, step 4 carries "zone added": not done, named */
+    TEST_CHECK(readiness_control_mode_status(3, 2, 0x04u, true, d, sizeof(d)) == READY_NOT_DONE &&
+                   strcmp(d, "Zone 3 is switched off and will not heat") == 0,
+               "zone added mark + Off heater zone: not_done and the zone is named");
+    /* the mark is gone (the user chose Off, or set it on /settings/zones): ok with the same words */
+    TEST_CHECK(readiness_control_mode_status(3, 2, 0x04u, false, d, sizeof(d)) == READY_OK &&
+                   strcmp(d, "Zone 3 is switched off and will not heat") == 0,
+               "no mark + Off heater zone: ok, still named");
+    TEST_CHECK(readiness_control_mode_status(3, 1, 0x06u, false, d, sizeof(d)) == READY_OK &&
+                   strcmp(d, "Zones 2 and 3 are switched off and will not heat") == 0,
+               "two Off zones are named together");
+    TEST_CHECK(readiness_control_mode_status(3, 3, 0u, true, d, sizeof(d)) == READY_OK && strstr(d, "3 of 3 zones can heat") != NULL,
+               "no Off heater zone: ok even with the mark standing");
+    TEST_CHECK(readiness_control_mode_status(2, 0, 0x03u, true, d, sizeof(d)) == READY_NOT_DONE && strstr(d, "every zone is OFF") != NULL,
+               "every zone Off: still not_done, the old wording");
+    TEST_CHECK(readiness_control_mode_status(0, 0, 0u, false, d, sizeof(d)) == READY_CANNOT_YET, "no zones: cannot_yet");
+}

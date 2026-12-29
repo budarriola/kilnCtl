@@ -77,6 +77,20 @@ const char *autotune_az_excl_str(uint8_t reason)
     return "excluded";
 }
 
+/* ---- refusal helper for an empty tuned set ---- */
+
+static AZ_NOINLINE void az_refuse_no_zone(const autotune_az_set_t *set, char *err_msg, size_t err_cap)
+{
+    if (!err_msg || err_cap == 0) return;
+    size_t n = (size_t)snprintf(err_msg, err_cap, "no zone can be tuned:");
+    for (uint8_t z = 0; z < set->zone_count && n < err_cap; z++) {
+        n += (size_t)snprintf(err_msg + n, err_cap - n, " zone %u %s;", (unsigned)z + 1u, autotune_az_excl_str(set->reason[z]));
+    }
+}
+
+/* The host drive of the setup wizard (tools/wizdrive) builds only the tuned set and its refusal text above this line, to run the real
+ * exclusion rule behind the real start handler; no firmware build defines AZ_TUNED_SET_ONLY. */
+#ifndef AZ_TUNED_SET_ONLY
 /* ---- schedule and estimate (plan section 2.1, Q9) ------------------------------------------------------------ */
 
 typedef struct {
@@ -231,15 +245,6 @@ bool autotune_az_start_warning(float total_s, char *out, size_t cap)
 }
 
 /* ---- refusal helpers (each its own frame) -------------------------------------------------------------------- */
-
-static AZ_NOINLINE void az_refuse_no_zone(const autotune_az_set_t *set, char *err_msg, size_t err_cap)
-{
-    if (!err_msg || err_cap == 0) return;
-    size_t n = (size_t)snprintf(err_msg, err_cap, "no zone can be tuned:");
-    for (uint8_t z = 0; z < set->zone_count && n < err_cap; z++) {
-        n += (size_t)snprintf(err_msg + n, err_cap - n, " zone %u %s;", (unsigned)z + 1u, autotune_az_excl_str(set->reason[z]));
-    }
-}
 
 /* Lowest tuned max_temp_c ("the kiln max", not the Pico ceiling) and the smallest configured max_ramp (0 = none). */
 static AZ_NOINLINE bool az_limits(uint8_t mask, float *kiln_max_c, uint8_t *kiln_max_zone, float *max_ramp, char *err_msg,
@@ -1723,3 +1728,4 @@ bool autotune_engine_run_all_opt(float t_test_c, bool long_warmup, char *err_msg
     az_finish_start_warning(set.tuned_mask, start_c, t_test_c, max_ramp, total_s, err_msg, err_cap);
     return true;
 }
+#endif /* AZ_TUNED_SET_ONLY */

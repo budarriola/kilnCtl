@@ -150,6 +150,16 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
   await el.kids['.cc-amps'].onchange();
   check(calls.some((c) => /action=cs_amps&amps=7\.5&token=77$/.test(c)), 'amps posted on change during energized');
   check(/Reading received: 7\.5 A/.test(el.kids['.cc-text'].textContent), 'reading-received confirmation shown');
+  /* WIZ2-R2 L7: Enter comes before the change event that judges a typed comma: "12,345" typed (12.345 or 12345) is never sent */
+  calls.length = 0;
+  el.kids['.cc-amps'].getAttribute = (k) => (k === 'data-kc-comma' ? '1' : null);
+  el.kids['.cc-amps'].value = '12.345';
+  await el.kids['.cc-amps'].onkeydown({ key: 'Enter', preventDefault() {} });
+  check(!calls.some((c) => /action=cs_amps/.test(c)) && /read two ways/.test(el.kids['.cc-text'].textContent + el.kids['.cc-msg'].textContent), 'Enter on an ambiguous typed comma sends nothing and says why');
+  el.kids['.cc-amps'].value = '12,5'.replace(',', '.');
+  await el.kids['.cc-amps'].onkeydown({ key: 'Enter', preventDefault() {} });
+  check(calls.some((c) => /action=cs_amps&amps=12\.5&token=77$/.test(c)), 'Enter on a clear typed comma (12,5 = 12.5) is sent');
+  el.kids['.cc-amps'].getAttribute = null;
   await el.kids['.cc-cancel'].onclick();
   check(calls.filter((c) => /action=cs_cancel&token=77$/.test(c)).length === 1, 'Cancel CT setup (heat off) posts cs_cancel');
 

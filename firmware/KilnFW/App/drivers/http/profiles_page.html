@@ -1338,7 +1338,7 @@ function ooRulesToParams() {
   rows.forEach(function (row, i) {
     var tempCmp = parseInt(row.querySelector('.oo-tempcmp').value, 10) || 0;
     var tempSource = tempCmp === 0 ? 0 : 1;
-    var tempC = tempCmp === 0 ? 0 : (cFieldVal(row.querySelector('.oo-tempval'), 'abs') || 0); // C via readInput
+    var tempC = tempCmp === 0 ? 0 : (cFieldVal(row.querySelector('.oo-tempval'), 'abs') || 0); // C via readInput; blank refused in ooRuleProblem()
     var phase = 0;
     row.querySelectorAll('.oo-phase:checked').forEach(function (cb) { phase |= parseInt(cb.value, 10); });
     var dir = 0;
@@ -1351,6 +1351,7 @@ function ooRulesToParams() {
     params.push('rule' + i + '_temp_source=' + tempSource);
     params.push('rule' + i + '_temp_cmp=' + tempCmp);
     params.push('rule' + i + '_temp_c=' + tempC);
+    /* WIZ2-R2 M1: a blank time is refused in ooRuleProblem(), never sent as 0 (on from the step start to its end). */
     params.push('rule' + i + '_time_start_s=' + (parseInt(row.querySelector('.oo-start').value, 10) || 0));
     params.push('rule' + i + '_time_stop_s=' + (parseInt(row.querySelector('.oo-stop').value, 10) || 0));
     params.push('rule' + i + '_invert=' + (row.querySelector('.oo-invert').checked ? 1 : 0));
@@ -1364,6 +1365,20 @@ function ooRulesToParams() {
 // the first problem as a message, or '' when every row is fine. The server
 // re-validates (profiles_http.c); this only keeps an obviously bad rule from
 // being sent.
+/* WIZ2-R2 M1: an empty number is never stored as 0 or a default. The first empty step number or a number that was not
+ * understood (kcNumberComma.pending) is named; '' when all are filled. */
+function stepNumberProblem() {
+  var p = (window.kcNumberComma ? window.kcNumberComma.pendingText() : "");
+  if (p) return p;
+  var bad = '';
+  document.querySelectorAll('#segments .seg').forEach(function (row, i) {
+    [['.s-target', 'Target'], ['.s-ramp', 'Ramp'], ['.s-dwell', 'Dwell min'], ['.io-dwell', 'Hold minutes']].forEach(function (f) {
+      var el = row.querySelector(f[0]);
+      if (!bad && el && String(el.value).trim() === '') bad = 'Step ' + (i + 1) + ': "' + f[1] + '" is empty. Type a number (0 is allowed).';
+    });
+  });
+  return bad;
+}
 function ooRuleProblem() {
   var problem = '';
   document.querySelectorAll('#oorules .oorule').forEach(function (row, i) {
@@ -1374,6 +1389,10 @@ function ooRuleProblem() {
       return;
     }
     var cmp = parseInt(row.querySelector('.oo-tempcmp').value, 10) || 0;
+    var pre = 'On/off rule ' + (i + 1) + ': ';
+    if (cmp !== 0 && String(row.querySelector('.oo-tempval').value).trim() === '') { problem = pre + 'the temperature is empty. Type a temperature.'; return; }
+    if (String(row.querySelector('.oo-start').value).trim() === '') { problem = pre + 'the start time is empty. Type 0 to start with the step.'; return; }
+    if (String(row.querySelector('.oo-stop').value).trim() === '') { problem = pre + 'the stop time is empty. Type a number of seconds (0 if the rule has no stop time).'; return; }
     var t = ooAuxTempProblem(zone, cmp);
     if (t) problem = 'On/off rule ' + (i + 1) + ': ' + t;
   });
@@ -2418,7 +2437,7 @@ document.getElementById('saveBtn').addEventListener('click', function () {
       'longer an on/off device -- fix or remove that rule before saving.</span>';
     return;
   }
-  var ooBad = ooRuleProblem();
+  var ooBad = stepNumberProblem() || ooRuleProblem();
   if (ooBad) {
     msg.innerHTML = '<span class="err">' + window.kcEscapeHtml(ooBad) + '</span>';
     return;

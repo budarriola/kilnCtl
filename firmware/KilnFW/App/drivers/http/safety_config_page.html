@@ -362,6 +362,9 @@ window.addEventListener('beforeunload', function (e) {
 
 document.getElementById('save').addEventListener('click', function () {
   if (!current) { msg.textContent = 'Nothing loaded yet.'; return; }
+  /* WIZ2-R2 M1: a number the page did not understand (emptied with a note) is never left out of the save as if it were blank. */
+  var pendNum = (window.kcNumberComma ? window.kcNumberComma.pendingText() : "");
+  if (pendNum) { msg.textContent = pendNum; return; }
   var params = [];
   params.push('thermo_count=' + (current.thermo_count || 0));
   params.push('relay_count=' + (current.relay_count || 0));

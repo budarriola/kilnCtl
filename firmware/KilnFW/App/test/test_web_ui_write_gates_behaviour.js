@@ -103,13 +103,16 @@ function wizard(responder) {
 async function wizStep7(zonesSecondOk) {
   let zonesCalls = 0;
   const w = wizard((url) => {
-    if (url === '/api/safety/commissioning') return jsonResp(200, { params: [], link_up: true });
+    if (url === '/api/safety/commissioning') return jsonResp(200, { params: [], link_up: true, unset_reporting_reliable: true, stale: false });
     if (url === '/api/zones') { zonesCalls++; return (zonesCalls === 1 || zonesSecondOk) ? jsonResp(200, { thermo_count: 1, zones: [{ max_temp_c: 1000 }] }) : jsonResp(500, {}); }
     return jsonResp(200, {});
   });
   await w.sandbox.renderStep7();
   w.doc.getElementById('s7TcType').value = '1';
   w.doc.getElementById('s7AbsMax').value = '1300';
+  w.doc.getElementById('s7Mains').value = '240';
+  w.doc.getElementById('s7MaxRate').value = '0';
+  w.doc.getElementById('s7Power').value = '10000';
   w.doc.getElementById('s7TcSheath').value = 'bare';
   w.doc.getElementById('s7CtInstalled').value = '0';
   const before = w.calls.length;

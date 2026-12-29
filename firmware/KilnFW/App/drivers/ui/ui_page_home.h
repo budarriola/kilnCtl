@@ -22,6 +22,8 @@ lv_obj_t *ui_page_home_build(void);
 
 /* ATLOWLVL-START: the Start dialog's body with the low-level advice, for both Start dialogs (home and profile detail). False and body untouched when there is nothing to say. LVGL task. */
 bool ui_page_home_start_advice_body(const profile_t *prof, const char *zones, char *body, size_t cap);
+/* WIZ2-R2 M4: the off-zone sentence for a start confirmation; false when no heater zone of the profile is switched off. */
+bool ui_page_home_off_zone_line(const profile_t *prof, char *out, size_t cap);
 
 #ifdef __cplusplus
 }

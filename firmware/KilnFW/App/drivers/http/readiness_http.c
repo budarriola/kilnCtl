@@ -40,6 +40,7 @@
 #include "wifi_prov.h"
 #include "wifi_provision_http.h"
 #include "zones_config_accessors.h"
+#include "setup_wizard_progress.h" // WIZ2-R2 M4: the step 4 "zone added" mark
 
 static const char *TAG = "readiness_http";
 
@@ -278,33 +279,30 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
      * TODO.md 8.3's honesty note); closing it would need a persisted
      * "mode explicitly set" flag this pass does not add. */
     {
-        readiness_status_t st = (thermo_count > 0) ? READY_OK : READY_CANNOT_YET;
         char detail[READINESS_DETAIL_MAX];
-        if (thermo_count == 0) {
-            snprintf(detail, sizeof(detail), "set up zones first");
-        } else {
-            /* Per zone, OFF is a legitimate choice and this item says so. But
-             * if EVERY zone is OFF the board cannot heat at all, and reporting
-             * that as "ok" is what let a bench firing run its full length with
-             * a climbing target and no relay ever closing while this page said
-             * the board was ready. One zone off is a choice; all of them off
-             * is a kiln that does nothing. */
-            uint8_t heating = 0;
-            for (uint8_t i = 0; i < thermo_count; i++) {
-                zone_control_mode_t m = ZONE_CONTROL_MODE_OFF;
-                if (zones_config_get_control_mode(i, &m) && m != ZONE_CONTROL_MODE_OFF) {
-                    heating++;
-                }
-            }
-            if (heating == 0) {
-                st = READY_NOT_DONE;
-                snprintf(detail, sizeof(detail),
-                         "every zone is OFF -- no firing can heat anything");
-            } else {
-                snprintf(detail, sizeof(detail), "%u of %u zones can heat (OFF is a valid choice)",
-                         (unsigned)heating, (unsigned)thermo_count);
+        /* Per zone, OFF is a legitimate choice and this item says so. If EVERY zone is OFF the board cannot heat at all, and
+         * reporting that as "ok" is what let a bench firing run its full length with a climbing target and no relay ever
+         * closing while this page said the board was ready. A heater zone with a relay that is OFF next to heating ones is
+         * named (WIZ2-R2 M4): not_done only while step 4 still carries the "zone added" mark. */
+        uint8_t heating = 0, off_heater_mask = 0;
+        for (uint8_t i = 0; i < thermo_count && i < 8u; i++) {
+            zone_control_mode_t m = ZONE_CONTROL_MODE_OFF;
+            bool have = zones_config_get_control_mode(i, &m);
+            zone_type_t zt = ZONE_TYPE_HEATER;
+            (void)zones_config_get_zone_type(i, &zt);
+            uint8_t rmask = 0;
+            (void)zones_config_get_relay_mask(i, &rmask);
+            if (have && m != ZONE_CONTROL_MODE_OFF) {
+                heating++;
+            } else if (zt == ZONE_TYPE_HEATER && rmask != 0u) {
+                off_heater_mask |= (uint8_t)(1u << i);
             }
         }
+        setup_wizard_step_t s4;
+        bool zone_added = setup_wizard_progress_get_step(4, &s4) == ESP_OK && s4.state == SETUP_WIZ_STEP_PENDING &&
+                          strcmp(s4.note, READINESS_STEP4_ZONE_ADDED_NOTE) == 0;
+        readiness_status_t st = readiness_control_mode_status(thermo_count, heating, off_heater_mask, zone_added, detail,
+                                                              sizeof(detail));
         size_t before_o = o;
         o = append_item(json, item_cap, o, first, "control_mode", "Control mode chosen per zone", st, detail,
                         "/settings/zones", &dropped);
