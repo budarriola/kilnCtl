@@ -35,8 +35,9 @@ structurally-required differences are normalized away:
     tick || (s_exec.at_end_hold_req && s_exec.dwelling)) {` (E3h added the
     third term: the engine's end-of-hold request passes the gate under the ramp lock; it needs
     `dwelling`, and the mirror models only the not-dwelling ramp case, so the term is out of
-    scope here and normalize_prod strips it; PROD_GATE_ANCHOR still pins the FULL condition so any
-    change to it fails the extraction) (an else-if attached to the io_blocking branch above it); the
+    scope here and normalize_prod strips it; ARRGATE added a fourth, exec_hold_over_under_lock(), which
+    returns false unless `dwelling`, so it is out of scope for the same reason; PROD_GATE_ANCHOR still pins
+    the FULL condition so any change to it fails the extraction) (an else-if attached to the io_blocking branch above it); the
     mirror is a free-standing function that inverts the same disjunct into
     an early return (`if (!lock_ok && !stretched_this_tick) { return; }`,
     De Morgan's negation of the same condition). Both sides are folded to
@@ -76,7 +77,11 @@ PROD_REL = "firmware/KilnFW/App/drivers/control/profile_executor.c"
 MIRROR_REL = "firmware/KilnFW/App/test/test_ramp_lock_onesided.c"
 
 # Anchored on the gate's own condition text, not a line number.
-PROD_GATE_ANCHOR = "} else if (lock_ok || stretched_this_tick || (s_exec.at_end_hold_req && s_exec.dwelling)) {\n"
+PROD_GATE_ANCHOR = (
+    "} else if (lock_ok || stretched_this_tick || (s_exec.at_end_hold_req && s_exec.dwelling) ||\n"
+    "                   exec_hold_over_under_lock(&s_exec, ramp_assist_on, ramp_assist_cfg_stretch_max_pct())) { "
+    "/* the ramp lock must not hide the +0.20 cone end of the peak hold */\n"
+)
 PROD_STOP_ANCHOR = "                s_exec.target_c = new_target;\n"
 
 
