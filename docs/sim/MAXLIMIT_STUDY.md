@@ -23,7 +23,7 @@ Lowering the limit to 1316 C changes **nothing in any simulated firing** (192 + 
 | All-zones autotune (`autotune_engine_allzones.c:276-287`, `_internal.h:1163`) | stated T_test <= L - 20 (+0.06 tolerance), else "too close to"; default T_test = max(0.70 L, min(0.85 L, 800)) | highest stated 1296 C; default 921 C (948 C at 1355) |
 | All-zones relay step (`autotune_engine_allzones_relay.c:281-284`, `AZ_RELAY_MARGIN_C` 50) | relay runs only when T_test <= L - 50 (flag RELAY_SKIPPED otherwise) | relay up to 1266 C only: cone 10 (1285 C) loses it; cone 5 and 6 keep it |
 | Autotune fit and bounds (`_allzones_fit.c:358`, `_allzones_relay.c:1571`) | the plan-level floor and the Kp x span bound use the default T_test and 0.85 L | slightly different (about 3 percent), no step change |
-| Single-zone autotune (`autotune_engine.c:2028`, `_relay.c:241-304`, `_step_identify.c`) | target < L - 5, relay window and probe headroom | no effect at the usual levels |
+| Single-zone autotune (removed since by OLDTUNE; its step and relay code) | target < L - 5, relay window and probe headroom | no effect at the usual levels |
 | Loss model range (`adaptive_tune_model.c:90`, `zone_loss_eval_cap`) | model extrapolation capped at L | no change seen above 1000 C in the sims |
 | S2 cool floor (`s2_cool_floor.c:145`) | the floor sent to the Pico is capped at abs_max | none below L |
 | Zones page / wizard | input accepts 0 to 2500 C (`ZONE_MAX_TEMP_C_MAX`); the autotune page shows the L - 20 limit | none |
