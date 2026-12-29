@@ -174,7 +174,7 @@ typedef enum {
                                         // not under-correcting for lack of gain. NEVER produces a Ki correction.
     ADAPTIVE_TUNE_KI_OSCILLATING,      // drift or irregular hunting -> Ki too large
     ADAPTIVE_TUNE_KI_LIMIT_CYCLE,      // regular, sustained oscillation -> Ki too large, AND the same trace
-                                        // hands over Ku/Tu (pid_autotune_fit_relay()) for free
+                                        // hands over Ku/Tu (the relay fit (relay_model_t)) for free
 } adaptive_tune_ki_verdict_t;
 
 typedef struct {

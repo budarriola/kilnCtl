@@ -38,7 +38,7 @@ MSVC, no ESP-IDF) instead of only ever being exercised on-target:
 | `pid.c` | Yes | One zone's PID math: `pid_state_t` in, `pid_update()` out |
 | `thermal_guard.c` | Yes | Guards 1-8's trip/no-trip verdict: `thermal_guard_state_t` in, `thermal_guard_tick()` out (guard 8 added 2026-08-12, and disabled by default — see below) |
 | `heater_output.c` | Yes | Duty/bang-bang decision -> actual relay on/off, with min-on/min-off debounce and time-proportioning |
-| `pid_autotune.c` | Yes | FOPDT model fit from a step-response trace, relay-feedback `{Ku, Tu}` identification, SIMC/ZN/Tyreus-Luyben tuning-rule math, and the Relative Gain Array (all three added 2026-08-12) |
+| `pid_autotune.c` | removed (PIDAT-DEAD) | The one-zone FOPDT fit, relay fit, tuning rules and RGA were removed with the one-zone autotunes; only the types remain in `pid_autotune.h`. The sections below that cite its functions and line numbers describe removed code (history). |
 | `profile_executor.c` | No | The only module that talks to FreeRTOS, `kiln_io`, `relay_authority`, or HTTP. Runs one profile across every zone in its `zone_mask` concurrently (6A.5(a), 2026-08-11), each zone with its own instance of the three pure modules below, sharing one ramp/dwell schedule gated by ramp-lock (6A.5(d)); each PID-mode zone's time-proportioning window is phase-offset via `heater_output_seed_phase()`, and a global `max_simultaneous_relays` cap (0 = unlimited) suppresses excess simultaneous relays with a deferred-credit payback for PID-mode zones (6A.5 load-staggering, both halves, 2026-08-11) |
 | `autotune_engine.c` | No | Same FreeRTOS/`kiln_io`/`relay_authority` role as `profile_executor.c`, but for one zone's open-loop step test instead of a firing profile. Mutually exclusive with `profile_executor.c` (checked both directions). While STEPPING, samples every configured zone (not just the one under test) and fits each against the same duty step to fill a row of the cross-zone coupling matrix (6A.5(b), 2026-08-11) |
 
@@ -316,6 +316,8 @@ hand-picked threshold is not defensible and why the firmware asks for the
 number instead of inventing one.
 
 ## Autotune (`pid_autotune.c` + `autotune_engine.c`, TODO.md 6A.4)
+
+> **Removed code.** `pid_autotune.c` and every `pid_autotune_*` function named in this section no longer exist (PIDAT-DEAD); only the all-zones engine remains. Text below is history.
 
 **Step-test identification only** in this build — the relay-feedback
 (Åström–Hägglund) method TODO.md 6A.4 also describes is not implemented; the

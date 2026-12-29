@@ -425,14 +425,14 @@ static void write_synthetic_fopdt_trace(float baseline_c, float k_gain_c_per_dut
     write_synthetic_fopdt_trace_for_zone(0, baseline_c, k_gain_c_per_duty, tau_s, dead_time_s, duty_step, n_samples);
 }
 
-/* Same construction as test_pid_autotune.c's pid_autotune_fit_fopdt()
+/* Same construction as the removed one-zone FOPDT fit test
  * defeat-case trace (see that file's own comment for the review's original
  * example): a fast early rise crosses 28.3% of a 20C target almost
  * immediately, then an unrealistically slow creep delays the 63.2%
  * crossing deep into the trace (inflating tau into the hundreds-to-
  * thousands of seconds), then a steeper ~0.011 degC/s tail (noise, not
  * signal) pushes the raw last-sample rise to 20C. Feeding this through the
- * REAL autotune_finalize_fit() -> pid_autotune_fit_fopdt() path (not hand-setting
+ * REAL autotune_finalize_fit() -> the removed one-zone FOPDT fit path (not hand-setting
  * s_at.model fields, which autotune_finalize_fit() would overwrite anyway) reliably
  * produces extrapolation_converged==false and/or tau_consistent_with_
  * gain==false via the actual iteration/cap logic, for
@@ -471,7 +471,7 @@ static void write_defeat_case_trace_for_zone(uint8_t zone, float baseline_c, flo
  * break) through 1385 green checks: every "clean fit is not blocked" test
  * up to this point hand-assigns s_at.model.settled/extrapolation_converged/
  * tau_consistent_with_gain = true directly, and the one test that derives
- * the flags from real data (test_pid_autotune.c) feeds sim_plant's
+ * the flags from real data (the removed test_pid_autotune.c) feeds sim_plant's
  * UNQUANTIZED, strictly monotonic float samples, which can never produce a
  * negative slope_end -- so neither test category could ever exercise the
  * quantization-noise sign flip the reviewer found.
@@ -479,7 +479,7 @@ static void write_defeat_case_trace_for_zone(uint8_t zone, float baseline_c, flo
  * This test drives the ACTUAL firmware path end to end: a quantized
  * synthetic trace (int16 tenths-of-a-degree, exactly what record_trace_
  * sample()/autotune_unpack_zone_trace() produce on real hardware) through
- * autotune_finalize_fit() (which calls the real pid_autotune_fit_fopdt()) and then
+ * autotune_finalize_fit() (which calls the real the removed one-zone FOPDT fit) and then
  * through the real accept -- no field is hand-set.
  * The trace is a clean K=100/tau=200/L=20 response run for 8*tau (1600s,
  * matching the reviewer's own repro), quantized-flat at the end, with the
@@ -489,7 +489,7 @@ static void write_defeat_case_trace_for_zone(uint8_t zone, float baseline_c, flo
  * low-confidence regardless of which way its last quantization tick fell.
  *
  * Confirmed to FAIL on the -0.1 case against the pre-fix code (the sign-
- * check break at pid_autotune.c's `(candidate * rise_sign) < (raw_rise *
+ * check break at the removed pid_autotune.c's `(candidate * rise_sign) < (raw_rise *
  * rise_sign)` left extrapolation_converged at its pessimistic `false`
  * default): see this file's own build log for the exact failing output.
  * Restoring the fix (extrapolation_converged = true on that break) makes
@@ -574,7 +574,7 @@ static void write_defeat_case_trace_for_zone(uint8_t zone, float baseline_c, flo
 /* Round-3 follow-up: the coupling-persist gate was extended to require
  * extrapolation_converged AND tau_consistent_with_gain too, not just
  * settled (see autotune_finalize_fit()'s own "Argued explicitly" comment for why).
- * Drives the REAL pid_autotune_fit_fopdt() through a defeat-case trace
+ * Drives the REAL the removed one-zone FOPDT fit through a defeat-case trace
  * (write_defeat_case_trace_for_zone(), same construction as test_pid_
  * autotune.c's own defeat case) on the DIRECT zone, with step_settled=true
  * so settled alone would NOT have blocked persistence -- only the
@@ -1318,7 +1318,7 @@ static void test_begin_run_refuses_own_tc_fault(void)
 // baseline-referenced plausibility, and the AUTOTUNE_ENGINE_MAX_SAMPLES
 // latent defect). See autotune_engine.c's SETTLE_RELATIVE_SLOPE_FRAC/
 // AUTOTUNE_MIN_RISE_FRACTION_OF_SPAN comments and autotune_finalize_fit()'s/
-// pid_autotune_fit_fopdt()'s own comments for the full defect and fix.
+// the removed one-zone FOPDT fit's own comments for the full defect and fix.
 // ---------------------------------------------------------------------------
 
 // Drives step_settle_check_locked() (the real production seam, see its own
@@ -1516,7 +1516,7 @@ static void test_tcdrop_autotune_guard_inputs_carry_reading_held(void)
 // the night this task was written (see autotune_engine.c's own comment on
 // AUTOTUNE_ENGINE_PROBE_DURATION_S for the full derivation). Reaches ~88% of
 // the probe's own (small) asymptote, comfortably past dead time, so the real
-// two-point fit + extrapolation loop in pid_autotune_fit_fopdt() has genuine
+// two-point fit + extrapolation loop in the removed one-zone FOPDT fit has genuine
 // curvature to work from -- this is not a full-settle trace.
 
 // ---------------------------------------------------------------------------
@@ -1555,12 +1555,6 @@ static float a0a_temp_ramp_ok(int n) { return 25.0f + 0.3f * (float)n; } /* neve
 
 
 
-static void test_a0a_coast_horizon_is_the_measured_onset_delay(void)
-{
-    TEST_SECTION("A0a: anticipatory overrun horizon = max(180 s, measured onset delay)");
-    TEST_CHECK_NEAR(pid_autotune_overrun_coast_s(5u, 10u), 180.0f, 1e-3f, "a 50 s onset delay: the 180 s floor");
-    TEST_CHECK_NEAR(pid_autotune_overrun_coast_s(30u, 10u), 300.0f, 1e-3f, "a 300 s onset delay is used as measured");
-}
 
 
 
@@ -1584,29 +1578,6 @@ static float s_a0a_noise_c = 0.3f;
 // runs, and tracks the peak, while the gate holds). small_tau15 at duty 1.0 plateaus before the first estimate.
 
 
-// ---- A0b: settle by remaining rise, accuracy against a noise-free reference fit ----
-// Reference = the same two-point fit run on the noise-free sim step response over the whole 4 h (what a trace long enough
-// to be settled gives); the engine's settled fit must reproduce it. Rows are printed for the report.
-static bool a0b_reference_fit(const char *name, float duty, fopdt_model_t *out)
-{
-    sim_kiln_cfg_t c;
-    if (!sim_kiln_preset_by_name(name, &c)) return false;
-    c.sensor_noise_c = 0.0f;
-    static sim_kiln_state_t st;
-    static autotune_sample_t smp[1440];
-    sim_kiln_reset(&st, &c);
-    const float base = sim_kiln_reading_c(&st, &c, 0);
-    float d[SIM_KILN_MAX_ZONES] = {0};
-    d[0] = duty;
-    for (int n = 0; n < 1440; n++) {
-        sim_kiln_step(&st, &c, d, 5.0f);
-        sim_kiln_step(&st, &c, d, 5.0f);
-        smp[n].t_s = (float)(n * 10);
-        smp[n].measurement_c = floorf(sim_kiln_reading_c(&st, &c, 0) * 10.0f + 0.5f) / 10.0f;
-    }
-    *out = pid_autotune_fit_fopdt(smp, 1440, floorf(base * 10.0f + 0.5f) / 10.0f, duty);
-    return out->valid;
-}
 
 
 
@@ -2152,7 +2123,6 @@ void run_test_autotune_engine_prestart(void)
     // STEPPING-loop tests LAST -- see that section's header comment: these
     // are the only tests here that call autotune_engine_start(), which
     // would invalidate the "before start" premise of everything above it.
-    test_a0a_coast_horizon_is_the_measured_onset_delay();
     test_next_run_clears_prior_runs_model_payload();
 
     // Ownership tests (TODO.md 6A.6) -- order-independent relative to the

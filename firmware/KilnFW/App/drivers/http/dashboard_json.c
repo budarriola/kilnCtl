@@ -621,7 +621,7 @@ int dashboard_format_autotune_status_json(char *json, size_t cap, const autotune
     json_escape(st->proposed_gains.refusal_reason, refusal_reason_escaped, sizeof(refusal_reason_escaped));
 
     /* Diagnostic fit inputs/intermediates (2026-08-31): expose exactly what
-     * pid_autotune_fit_fopdt() was actually called with and what it actually
+     * the removed one-zone FOPDT fit was actually called with and what it actually
      * computed, so a captured run's K can be checked against the fit's own
      * inputs instead of re-derived by hand from the raw trace. Only
      * meaningful when model_valid; 0 otherwise, same convention as

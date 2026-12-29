@@ -476,7 +476,7 @@ void autotune_engine_get_status(autotune_engine_status_t *out)
      * etc, all fields fopdt_model_t's own comment calls out as existing
      * specifically to make a rejected fit diagnosable) at the exact moment
      * they are needed most: autotune_finalize_fit()'s (B)/(C0)/(C) refusal paths all
-     * populate s_at.model (pid_autotune_fit_fopdt() already ran, see
+     * populate s_at.model (the removed one-zone FOPDT fit already ran, see
      * autotune_finalize_fit()'s very first call) BEFORE setting state = ABORTED and
      * returning, so the data exists in s_at.model the whole time -- it was
      * only this getter throwing it away on the way out. A real aborted run

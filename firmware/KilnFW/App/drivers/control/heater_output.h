@@ -162,7 +162,7 @@ bool heater_output_duty(heater_output_state_t *state, const heater_output_cfg_t 
  * flip that lands early in a window is not reflected in what the relay
  * actually does for up to window_ms (60 s by default) -- comparable to, or
  * longer than, this plant's identified dead time (34-53 s, PID_EXPANSION_PLAN
- * Sec 2). pid_autotune_fit_relay() measures Tu and the oscillation amplitude
+ * Sec 2). the relay fit (relay_model_t) measures Tu and the oscillation amplitude
  * from the recorded temperature trace, which is driven by the ACTUAL relay
  * state, not the logical decision -- so up to a window's worth of jitter,
  * uncorrelated between edges, lands directly in the period and amplitude it

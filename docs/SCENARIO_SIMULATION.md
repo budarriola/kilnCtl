@@ -430,13 +430,12 @@ factors.
 k'   = k_true   * mismatch_k
 tau' = tau_true * mismatch_tau
 L'   = L_true   * mismatch_L
-gains = pid_autotune_tune_from_fopdt({k', tau', L'}, AUTOTUNE_RULE_SIMC, lambda_s = 0)
+gains = sim_simc_pid({k', tau', L'}, lambda_s = 0)
 ```
 
-`pid_autotune_tune_from_fopdt()` is real production code
-(`firmware/KilnFW/App/drivers/control/pid_autotune.c`): SIMC, `Kc = tau /
+`sim_simc_pid()` (`test/sim_mistune.c`, moved there when `pid_autotune.c` was removed) implements SIMC, `Kc = tau /
 (K*(lambda + L))`, `Ti = min(tau, 4*(lambda + L))`, `Td = L/2`, with
-`lambda = 3*L` when `lambda_s ≤ 0`. **Link it; do not reimplement the rule.**
+`lambda = 3*L` when `lambda_s ≤ 0`. **Use that one function; do not reimplement the rule.**
 
 This gives "badly tuned" a meaning that is reproducible, interpretable, and
 directional:
@@ -962,7 +961,7 @@ duty asymptotes between 1250 °C and 1400 °C. The file's header comment states
 
 **WI-3 — Mismatch-factor tuning path.**
 A test-only helper that builds gains by calling the real
-`pid_autotune_tune_from_fopdt()` with a scaled model. §2.4.
+`sim_simc_pid()` with a scaled model. §2.4.
 *Acceptance:* a host test asserts `TUNE_MATCHED` reproduces the gains a direct
 call with the true model produces, bit-for-bit; and that `TUNE_HOT`'s Kp
 exceeds `TUNE_MATCHED`'s by the exact ratio the SIMC formula predicts from the

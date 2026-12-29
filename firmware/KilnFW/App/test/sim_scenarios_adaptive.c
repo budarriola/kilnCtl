@@ -24,7 +24,7 @@
 // tests.ps1's exe17 comment).
 //
 // WHAT IS REAL, WHAT IS MIRRORED (same posture as sim_scenarios.c's own
-// header): pid.c, pid_fuzzy.c, pid_autotune.c, sim_plant.c, adaptive_tune.c,
+// header): pid.c, pid_fuzzy.c, the removed pid_autotune.c, sim_plant.c, adaptive_tune.c,
 // adaptive_tune_model.c, adaptive_tune_ki.c, zone_coupling_solve.c are ALL
 // linked for real, unmodified. Only the per-tick orchestration (which
 // function gets called in which order against which scenario row) is
@@ -41,7 +41,7 @@
 //   - Ki is NEVER written by this module (88bb4333, docs/audits/
 //     simc_sole_gain_writer_2026-09-14.md: adaptive_tune_ki.c's write path
 //     is gone, z->ki_applied is hardcoded false). Ki still moves, but only
-//     as a SIDE EFFECT of pid_autotune_tune_from_fopdt()'s SIMC recompute
+//     as a SIDE EFFECT of sim_simc_pid()'s SIMC recompute
 //     against the refined K_dc -- reported as such below, never implied to
 //     come from the withdrawn Ki heuristic.
 //   - SIM_ARM_FUZZY_AT's dwell segments run with strength_pct FORCED TO 0
@@ -298,6 +298,7 @@ bool profile_executor_get_active_id(uint8_t *out_id)
 
 #include "../drivers/control/pid.h"
 #include "../drivers/control/pid_autotune.h"
+#include "sim_mistune.h"
 #include "../drivers/control/pid_fuzzy.h"
 #include "sim_plant.h"
 #include "sim_scenario_table.h"
@@ -532,7 +533,7 @@ static bool run_chain(const sim_scenario_t *sc, bool fuzzy_at, float *out_final_
         .k_gain_c_per_duty = sc->model_k_dc, .tau_s = sc->model_tau_s, .dead_time_s = sc->model_dead_time_s,
         .valid = true, .settled = true, .tau_consistent_with_gain = true, .extrapolation_converged = true,
     };
-    autotune_gains_t gains0 = pid_autotune_tune_simc_pid(&model, 0.0f);
+    autotune_gains_t gains0 = sim_simc_pid(&model, 0.0f);
     if (gains0.refusal != AUTOTUNE_REFUSAL_OK) {
         printf("SCENARIO_REFUSED %s %s: initial SIMC tune refused: %s\n", sc->id,
                fuzzy_at ? "A_FUZZY_AT" : "A_PID_AT", gains0.refusal_reason);

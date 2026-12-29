@@ -92,11 +92,9 @@ try {
         (Join-Path $testDir "test_on_off_trigger_decide.c"),
         (Join-Path $testDir "test_heater_output.c"),
         (Join-Path $testDir "test_closed_loop.c"),
-        (Join-Path $testDir "test_pid_autotune.c"),
         (Join-Path $testDir "test_pid_fuzzy.c"),
         (Join-Path $testDir "test_pid_fuzzy_confidence.c"),
         (Join-Path $testDir "test_sim_kiln.c"),
-        (Join-Path $testDir "test_autotune_slow_kiln.c"),
         (Join-Path $testDir "test_sim_plant_three_node.c"),
         (Join-Path $testDir "test_login_backoff.c"),
         # --- GITHUB_RELEASE_UPDATE_PLAN.md update/* tests (WP3); later WPs append their update_* entries here ---
@@ -314,7 +312,6 @@ try {
         (Join-Path $driversDir "control/tc_lag_comp.c"),
         (Join-Path $driversDir "control/on_off_trigger_decide.c"),
         (Join-Path $driversDir "control/heater_output.c"),
-        (Join-Path $driversDir "control/pid_autotune.c"),
         (Join-Path $driversDir "control/pid_fuzzy.c"),
         (Join-Path $driversDir "control/pid_fuzzy_confidence.c"),
         (Join-Path $driversDir "http/ota_image_crc.c"),
@@ -1263,7 +1260,7 @@ try {
             "`"$(Join-Path $driversDir 'control/pid_fuzzy_confidence.c')`" " +
             "`"$(Join-Path $driversDir 'common/stack_margin.c')`" `"$(Join-Path $driversDir 'common/startup_faults.c')`" `"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" " +
             "`"$(Join-Path $driversDir 'control/adaptive_tune.c')`" `"$(Join-Path $driversDir 'control/adaptive_tune_model.c')`" " +
-            "`"$(Join-Path $driversDir 'control/adaptive_tune_ki.c')`" `"$(Join-Path $driversDir 'control/pid_autotune.c')`" " +
+            "`"$(Join-Path $driversDir 'control/adaptive_tune_ki.c')`" " +
             "`"$(Join-Path $driversDir 'control/cone_table.c')`" `"$(Join-Path $driversDir 'control/heatwork_estimator.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" `"$(Join-Path $driversDir 'control/witness_record.c')`" `"$(Join-Path $driversDir 'control/witness_trim.c')`" `"$(Join-Path $driversDir 'control/witness_tc.c')`" `"$(Join-Path $driversDir 'control/witness_learn.c')`" `"$(Join-Path $driversDir 'control/witness_hotstart.c')`" `"$(Join-Path $driversDir 'control/profile_executor_weak_release.c')`" `"$(Join-Path $driversDir 'control/on_off_trigger_decide.c')`" " +
             # relay_off_tracker.c (profile_executor_relay_io.c/_run.c seed the on/off
             # min_off_s holds from it) is pure apart from hal_time_now_us(), which
@@ -1403,7 +1400,7 @@ try {
             "`"$(Join-Path $testDir 'test_autotune_engine_prestart.c')`" `"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $testDir 'unit_pref_fake.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
-            "`"$(Join-Path $driversDir 'control/thermo_combine.c')`" `"$(Join-Path $driversDir 'control/pid_autotune.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_combine.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" `"$(Join-Path $driversDir 'control/tc_reading_hold.c')`" " +
             "`"$(Join-Path $driversDir 'control/autotune_allzones_ident.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`" " +
             "`"$(Join-Path $driversDir 'control/heat_enable.c')`" `"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
@@ -2252,7 +2249,7 @@ try {
     # zones_config_get/set_model/pid fakes.
     $cmd17 = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$atObjDir\\`" /Fe:`"$exe17`" " +
-            "`"$(Join-Path $testDir 'test_adaptive_tune.c')`" `"$(Join-Path $driversDir 'control/pid_autotune.c')`" " +
+            "`"$(Join-Path $testDir 'test_adaptive_tune.c')`" " +
             "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" " +
             "`"$(Join-Path $driversDir 'persist/cfg_fs.c')`" `"$(Join-Path $driversDir 'persist/pref_cfg_fs.c')`" " +
             "`"$(Join-Path $driversDir 'persist/cfg_fs_status.c')`" " +
@@ -2441,7 +2438,7 @@ try {
             "`"$(Join-Path $testDir 'firing_score.c')`" `"$(Join-Path $driversDir 'control/profile_executor_ramp_assist.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi_wire.c')`" " +
             "`"$(Join-Path $driversDir 'control/profile_executor_weak_release.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" `"$(Join-Path $driversDir 'control/heatwork_estimator.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" " +
-            "`"$(Join-Path $driversDir 'control/thermo_combine.c')`" `"$(Join-Path $driversDir 'control/pid_autotune.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_combine.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" `"$(Join-Path $driversDir 'control/tc_reading_hold.c')`" `"$(Join-Path $driversDir 'control/autotune_allzones_ident.c')`" " +
             "`"$(Join-Path $driversDir 'control/heat_enable.c')`" `"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
             "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`""
@@ -2462,7 +2459,7 @@ try {
             "`"$(Join-Path $testDir 'firing_score.c')`" `"$(Join-Path $driversDir 'control/profile_executor_ramp_assist.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi_wire.c')`" " +
             "`"$(Join-Path $driversDir 'control/profile_executor_weak_release.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" `"$(Join-Path $driversDir 'control/heatwork_estimator.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" " +
-            "`"$(Join-Path $driversDir 'control/thermo_combine.c')`" `"$(Join-Path $driversDir 'control/pid_autotune.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_combine.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" `"$(Join-Path $driversDir 'control/tc_reading_hold.c')`" `"$(Join-Path $driversDir 'control/autotune_allzones_ident.c')`" " +
             "`"$(Join-Path $driversDir 'control/heat_enable.c')`" `"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
             "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`""
@@ -2482,7 +2479,7 @@ try {
             "`"$(Join-Path $testDir 'firing_score.c')`" `"$(Join-Path $driversDir 'control/profile_executor_ramp_assist.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi_wire.c')`" " +
             "`"$(Join-Path $driversDir 'control/profile_executor_weak_release.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" `"$(Join-Path $driversDir 'control/heatwork_estimator.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" " +
-            "`"$(Join-Path $driversDir 'control/thermo_combine.c')`" `"$(Join-Path $driversDir 'control/pid_autotune.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_combine.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" `"$(Join-Path $driversDir 'control/tc_reading_hold.c')`" `"$(Join-Path $driversDir 'control/autotune_allzones_ident.c')`" " +
             "`"$(Join-Path $driversDir 'control/heat_enable.c')`" `"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
             "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`" `"$(Join-Path $testDir '..\..\..\SaftyFW\src\safety_guards.c')`""
@@ -3938,7 +3935,7 @@ try {
             "`"$(Join-Path $testDir 'sim_scenario_table.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" " +
             "`"$(Join-Path $testDir 'sim_high_temp.c')`" `"$(Join-Path $testDir 'sim_mistune.c')`" " +
             "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/pid_fuzzy.c')`" " +
-            "`"$(Join-Path $driversDir 'control/pid_autotune.c')`" `"$(Join-Path $testDir 'firing_score.c')`""
+            "`"$(Join-Path $testDir 'firing_score.c')`""
     Invoke-HostTestExe -Name "sim_scenarios" -ExePath $exeScenarios -BuildCmd $cmdScenarios
 
     # ---- sim_scenarios_adaptive.exe: docs/SCENARIO_SIMULATION.md WI-8
@@ -3967,7 +3964,6 @@ try {
             "`"$(Join-Path $testDir 'sim_scenario_table.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" " +
             "`"$(Join-Path $testDir 'sim_high_temp.c')`" `"$(Join-Path $testDir 'sim_mistune.c')`" " +
             "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/pid_fuzzy.c')`" " +
-            "`"$(Join-Path $driversDir 'control/pid_autotune.c')`" " +
             "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" " +
             "`"$(Join-Path $driversDir 'persist/cfg_fs.c')`" `"$(Join-Path $driversDir 'persist/pref_cfg_fs.c')`" " +
             "`"$(Join-Path $driversDir 'persist/cfg_fs_status.c')`" " +

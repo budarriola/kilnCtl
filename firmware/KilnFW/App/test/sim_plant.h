@@ -483,7 +483,7 @@ typedef struct {
      * through the coupling, as they would in a one-zone-at-a-time step).
      * Obtained by simulating that step (dt 5 s, compensated accumulation,
      * supply walk off) from the exact steady state at the hold and applying
-     * the same 28.3% / 63.2% two-point fit pid_autotune.c uses:
+     * the same 28.3% / 63.2% two-point fit the removed pid_autotune.c uses:
      * tau = 1.5*(t63-t28), L = t63 - tau. This is what a step/relay
      * identification actually sees, INCLUDING the element-load fast pole,
      * which is NOT a clean FOPDT on a three-node kiln: the fast element-load pole
@@ -494,7 +494,7 @@ typedef struct {
      * tau_dom_s = slowest pole of the whole coupled thermal system
      * (eigen-analysis of the linearised states). */
     float tau_iso_s[SIM_KILN_MAX_ZONES];
-    float l_apparent_s[SIM_KILN_MAX_ZONES];   /* clamped at 0 exactly as pid_autotune.c does */
+    float l_apparent_s[SIM_KILN_MAX_ZONES];   /* clamped at 0 exactly as the removed pid_autotune.c does */
     float l_raw_s[SIM_KILN_MAX_ZONES];        /* t63 - tau before the clamp; negative when the fast element-load pole
                                                * makes the early rise look like gain rather than delay */
     float transport_s[SIM_KILN_MAX_ZONES];

@@ -15,7 +15,7 @@
 // this file reports numbers only, never verdicts.
 //
 // WHAT THIS LINKS, REAL PRODUCTION CODE, NO MIRROR: pid.c, pid_fuzzy.c,
-// pid_autotune.c, firing_score.c, sim_plant.c (real
+// the removed pid_autotune.c, firing_score.c, sim_plant.c (real
 // sim_plant_decompose_three_node()), and -- for the two adaptive arms --
 // adaptive_tune.c/adaptive_tune_model.c/adaptive_tune_ki.c and
 // pid_fuzzy_confidence.c, all unmodified, against a single-zone
@@ -51,6 +51,7 @@
 // and --of 4 produce byte-identical data rows.
 #include "../drivers/control/pid.h"
 #include "../drivers/control/pid_autotune.h"
+#include "sim_mistune.h"
 #include "../drivers/control/pid_fuzzy.h"
 #include "firing_score.h"
 #include "sim_factorial_design.h"
@@ -337,7 +338,7 @@ static float q1(float c) { return roundf(c * 10.0f) / 10.0f; }
 #define KILN_T2_OFFSET_C 1225.0f // ambient+1225 = 1250
 
 // A6 tune mismatch triples (m_k, m_tau, m_L), SCENARIO_SIMULATION.md
-// sec 2.4 -- link the SIMC formula via pid_autotune_tune_from_fopdt(),
+// sec 2.4 -- link the SIMC formula via sim_simc_pid(),
 // never reimplement it; these are just the model-vs-plant multipliers.
 //
 // 2026-09-16 section-8 rebuild
@@ -545,10 +546,10 @@ static bool run_cell_firing(const sim_plant_cfg_t *plant_cfg_in, float model_k_d
     model.tau_consistent_with_gain = true;
     model.extrapolation_converged = true;
 
-    autotune_gains_t gains = pid_autotune_tune_simc_pid(&model, 0.0f);
+    autotune_gains_t gains = sim_simc_pid(&model, 0.0f);
     if (gains.refusal != AUTOTUNE_REFUSAL_OK) {
         snprintf(out->refusal_reason, sizeof(out->refusal_reason),
-                 "pid_autotune_tune_from_fopdt() refused: %s", gains.refusal_reason);
+                 "sim_simc_pid() refused: %s", gains.refusal_reason);
         return false;
     }
     float base_kp = gains.kp, base_ki = gains.ki, base_kd = gains.kd;
@@ -1015,7 +1016,7 @@ static bool run_cell_chain(const sim_factorial_cell_t *cell, const sim_plant_cfg
         .k_gain_c_per_duty = model_k_dc, .tau_s = model_tau_s, .dead_time_s = model_dead_time_s,
         .valid = true, .settled = true, .tau_consistent_with_gain = true, .extrapolation_converged = true,
     };
-    autotune_gains_t g0 = pid_autotune_tune_simc_pid(&m0, 0.0f);
+    autotune_gains_t g0 = sim_simc_pid(&m0, 0.0f);
     if (g0.refusal != AUTOTUNE_REFUSAL_OK) {
         for (int fi = 1; fi <= N_FIRINGS; fi++) {
             printf("CELL_REFUSED %s %s_F%d: initial SIMC tune refused: %s\n",

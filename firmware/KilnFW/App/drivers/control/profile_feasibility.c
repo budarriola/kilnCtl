@@ -50,7 +50,7 @@
  * identical (the CJ sits 1.6-2.0 C below chamber per
  * autotune_engine_step_identify.c:920) and, critically, baseline_c is the
  * SAME reference frame k_dc was fitted relative to
- * (autotune_finalize_fit()/pid_autotune_fit_fopdt(): raw_rise_c = final_c -
+ * (autotune_finalize_fit()/the removed one-zone FOPDT fit: raw_rise_c = final_c -
  * baseline_c). Using step_ambient_c here would silently mix two different
  * zero points into "T_amb + k_dc" and skew the ceiling by that 1.6-2.0 C gap.
  * A self-heated live cold-junction reading is rejected for the same reason

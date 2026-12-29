@@ -1290,7 +1290,7 @@ bool sim_kiln_set_steady(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, con
 }
 
 /* Apparent FOPDT of zone j's reading for a small own-duty step: simulate the
- * step from the exact hold steady state, then pid_autotune.c's 28.3/63.2%
+ * step from the exact hold steady state, then the removed pid_autotune.c's 28.3/63.2%
  * two-point fit. */
 static bool gt_step_fit(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *hold, int j,
                         double t_end_s, float *l_out, float *l_raw_out, float *tau_out)

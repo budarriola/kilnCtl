@@ -436,11 +436,21 @@ static void test_cross_gain_matrix(void)
         }
     }
 
-    fopdt_model_t direct = pid_autotune_fit_fopdt(trace[0], steps, baseline_c[0], duty_step);
-    fopdt_model_t cross = pid_autotune_fit_fopdt(trace[1], steps, baseline_c[1], duty_step);
+    /* The 4 h trace is long past settling, so the static gain is the final rise per unit duty and the lag is the time to
+     * 63.2 % of that rise (the one-zone FOPDT fit that used to be applied here was removed with pid_autotune.c). */
+    struct { bool valid; float k_gain_c_per_duty; float t63_s; } direct, cross;
+    for (int z = 0; z < 2; z++) {
+        const float rise = trace[z][steps - 1].measurement_c - baseline_c[z];
+        float t63 = 0.0f;
+        for (int i = 0; i < steps; i++) {
+            if (trace[z][i].measurement_c - baseline_c[z] >= 0.632f * rise) { t63 = trace[z][i].t_s; break; }
+        }
+        if (z == 0) { direct.valid = rise > 0.0f; direct.k_gain_c_per_duty = rise / duty_step; direct.t63_s = t63; }
+        else        { cross.valid = rise > 0.0f;  cross.k_gain_c_per_duty = rise / duty_step;  cross.t63_s = t63; }
+    }
 
-    TEST_CHECK(direct.valid, direct.valid ? "direct-gain fit valid" : direct.invalid_reason);
-    TEST_CHECK(cross.valid, cross.valid ? "cross-gain fit valid" : cross.invalid_reason);
+    TEST_CHECK(direct.valid, "direct-gain rise is positive");
+    TEST_CHECK(cross.valid, "cross-gain rise is positive");
     if (!direct.valid || !cross.valid) return;
 
     TEST_CHECK(cross.k_gain_c_per_duty > 0.0f, "the cross gain K[1][0] is positive -- zone 0's duty heats zone 1");
@@ -453,8 +463,8 @@ static void test_cross_gain_matrix(void)
      * Both zones share identical plant/sensor parameters (two_zone_cfg()),
      * so the cross path's dynamics should match the direct path's, not lag
      * behind it. */
-    float direct_span = direct.dead_time_s + direct.tau_s;
-    float cross_span = cross.dead_time_s + cross.tau_s;
+    float direct_span = direct.t63_s;
+    float cross_span = cross.t63_s;
     char span_detail[160];
     snprintf(span_detail, sizeof(span_detail),
              "cross path span %.1fs matches direct path span %.1fs (additive coupling adds no extra propagation delay)",

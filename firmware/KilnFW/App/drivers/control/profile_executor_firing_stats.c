@@ -39,7 +39,7 @@
  *
  * Set 2 from the plan: per-profile firing-accuracy history, distinct from
  * (and independent of) Set 1's per-zone tuning-quality figures, which this
- * task does not touch (autotune_engine.c/pid_autotune.c are off limits here
+ * task does not touch (autotune_engine.c/the removed pid_autotune.c are off limits here
  * -- another agent owns that half).
  *
  * STORAGE: profiles_nvs (384 KB, see partitions.csv), namespace "fire_stats"

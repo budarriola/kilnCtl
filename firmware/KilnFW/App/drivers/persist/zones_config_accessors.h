@@ -1204,7 +1204,7 @@ bool zones_config_set_coupling(uint8_t zone_index, const float row[MAX31856_CHAN
  *
  * ZONES_CFG_VERSION 11->12: widened to also take this cell's fitted tau_s/
  * dead_time_s (finalize_fit() fits all three -- K, tau, L -- for every peer
- * in the same pid_autotune_fit_fopdt() call, so this is the one place that
+ * in the same the removed one-zone FOPDT fit call, so this is the one place that
  * ever writes a coupling cell and the natural place to carry the other two
  * through). Same all-or-nothing rule as the coeff bound: tau_s/dead_time_s
  * must each be finite and in 0..ZONE_MODEL_TIME_MAX_S (or exactly 0 on the

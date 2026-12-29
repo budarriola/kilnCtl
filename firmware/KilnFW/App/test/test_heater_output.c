@@ -307,7 +307,7 @@ void run_test_heater_output(void)
      * branch flip early in a 60 s window is not reflected in the actual
      * relay output for up to 60 s -- longer than this plant's identified
      * dead time (34-53 s) -- corrupting the period/amplitude
-     * pid_autotune_fit_relay() measures from the temperature trace.
+     * the relay fit (relay_model_t) measures from the temperature trace.
      * ------------------------------------------------------------------ */
 
     /* level_changed=false: identical to heater_output_duty() -- the window

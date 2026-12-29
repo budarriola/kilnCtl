@@ -79,7 +79,6 @@ try {
         (Join-Path $testDir "sim_mistune.c"),
         (Join-Path $driversDir "control\pid.c"),
         (Join-Path $driversDir "control\pid_fuzzy.c"),
-        (Join-Path $driversDir "control\pid_autotune.c"),
         (Join-Path $testDir "firing_score.c")
     )
     $srcQuoted = ($src | ForEach-Object { "`"$_`"" }) -join " "

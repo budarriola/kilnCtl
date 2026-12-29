@@ -445,7 +445,7 @@ typedef struct {
     float coupling_coeff[MAX31856_CHANNEL_COUNT];
     /* ---- ZONES_CFG_VERSION 11->12 (2026-08-31): the FOPDT tau/dead-time
      * autotune already fits for every off-diagonal cell of coupling_coeff[]
-     * above (finalize_fit()'s per-peer pid_autotune_fit_fopdt() call,
+     * above (finalize_fit()'s per-peer the removed one-zone FOPDT fit call,
      * autotune_engine.c) but, until now, threw away -- only the gain
      * (k_gain_c_per_duty) was persisted; tau/L died with the RAM-only
      * s_at.coupling the moment the run ended. DATA PLUMBING ONLY: no

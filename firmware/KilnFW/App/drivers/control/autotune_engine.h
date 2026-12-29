@@ -196,7 +196,7 @@ typedef struct {
                                                     * only -- see predicted_max_ramp_ambient_c_per_hr below for the
                                                     * value that is actually safe to adopt as a hard ceiling. */
     float            predicted_max_ramp_ambient_c_per_hr; /* step method only. Same estimator
-                                                    * (pid_autotune_estimate_max_ramp_c_per_hr()) evaluated at
+                                                    * (the removed ramp estimate) evaluated at
                                                     * t_now_c == t_ambient_c, i.e. the (T_now - T_ambient) term
                                                     * drops out and this reduces to K*u_max/tau*3600 -- the rate
                                                     * the plant can sustain from a cold start, which is what a
@@ -246,7 +246,7 @@ typedef struct {
  * oscillation amplitude: more overshoot, more thermal abuse of the ware and
  * the elements, and more headroom eaten under the guard-5 ceiling. Going much
  * smaller shrinks the amplitude `a` toward the hysteresis band h, and
- * pid_autotune_fit_relay() correctly refuses a <= h. */
+ * the relay fit (relay_model_t) correctly refuses a <= h. */
 #define AUTOTUNE_RELAY_DEFAULT_D 0.35f
 #define AUTOTUNE_RELAY_MAX_D 0.5f       /* above this a branch would clamp -- see CENTER_DUTY */
 
@@ -267,7 +267,7 @@ typedef struct {
 
 /* Cycles recorded before a fit is attempted.
  *
- * pid_autotune_fit_relay() fits the trailing AUTOTUNE_RELAY_FIT_CYCLES (3) and
+ * the relay fit (relay_model_t) fits the trailing AUTOTUNE_RELAY_FIT_CYCLES (3) and
  * requires at least AUTOTUNE_RELAY_MIN_CYCLES (3), discarding nothing on its
  * own -- but the first cycles after the relay starts are the transient
  * *converging toward* the limit cycle, biased by wherever the plant happened

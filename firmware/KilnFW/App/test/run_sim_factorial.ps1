@@ -58,7 +58,7 @@ try {
     $sourceArgs = "`"$(Join-Path $testDir 'sim_factorial_driver.c')`" `"$(Join-Path $testDir 'sim_factorial_design.c')`" " +
             "`"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_high_temp.c')`" " +
             "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/pid_fuzzy.c')`" " +
-            "`"$(Join-Path $driversDir 'control/pid_autotune.c')`" `"$(Join-Path $testDir 'firing_score.c')`" " +
+            "`"$(Join-Path $testDir 'firing_score.c')`" `"$(Join-Path $testDir 'sim_mistune.c')`" " +
             "`"$(Join-Path $driversDir 'control/pid_fuzzy_confidence.c')`" " +
             "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" " +
             "`"$(Join-Path $driversDir 'persist/cfg_fs.c')`" `"$(Join-Path $driversDir 'persist/pref_cfg_fs.c')`" " +
