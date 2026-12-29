@@ -910,11 +910,14 @@ static bool sta_link_is_live(int8_t *out_rssi, esp_netif_ip_info_t *out_ip_info)
  * sta_link_is_live() already fetches ip_info to prove there's a lease;
  * reuse that same read here instead of calling esp_netif_get_ip_info()
  * again. */
-bool reconcile_sta_state(void)
+/* Own frame (ip_info + two address strings) kept off the deepest owner path: it returns before the correction below runs. */
+#ifdef _MSC_VER
+#define WIFI_PROV_NOINLINE __declspec(noinline)
+#else
+#define WIFI_PROV_NOINLINE __attribute__((noinline))
+#endif
+static WIFI_PROV_NOINLINE bool reconcile_refresh_live(void)
 {
-    if (s_wifi.mode != WIFI_PROV_MODE_HOME) {
-        return false; /* AP mode: the station is intentionally not in use */
-    }
     int8_t rssi = -127;
     esp_netif_ip_info_t ip_info = { 0 };
     if (!sta_link_is_live(&rssi, &ip_info)) {
@@ -926,6 +929,17 @@ bool reconcile_sta_state(void)
     esp_ip4addr_ntoa(&ip_info.ip, ip_str, (uint32_t)sizeof(ip_str));
     esp_ip4addr_ntoa(&ip_info.netmask, mask_str, (uint32_t)sizeof(mask_str));
     wifi_prov_update_sta_ip_cache(ip_str, mask_str);
+    return true;
+}
+
+bool reconcile_sta_state(void)
+{
+    if (s_wifi.mode != WIFI_PROV_MODE_HOME) {
+        return false; /* AP mode: the station is intentionally not in use */
+    }
+    if (!reconcile_refresh_live()) {
+        return false;
+    }
     if (s_wifi.state != WIFI_PROV_STATE_CONNECTED) {
         ESP_LOGW(WIFI_PROV_TAG,
                  "state said %d but the station is associated with a live IP -- correcting to CONNECTED",
