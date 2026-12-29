@@ -18,6 +18,8 @@
  *   ct_off_cal         (only when true) the safety processor says current sensors are not installed although a zone has a stored normal current
  *                      (one plain line on the dashboard; no value, no zone, no setting is given)
  *   autotune_active    an autotune run is in progress (the dashboard shows one notice line; details need login)
+ *   elements           (AGEFW-2; only when the element ageing measurement has something to say) {state, zone, zones, percent, counted, needed, stage, last_use}: the plain
+ *                      result of persist/element_watch (monitoring information; the sentences are the page's). Read only.
  * NOT in it, by design: any limit, guard or safety threshold, PID or model value, calibration or current
  * baseline, credential, network or Wi-Fi detail, backup data, update or recovery state. The host test pins that
  * by key.
@@ -38,6 +40,8 @@
 #include "autotune_engine.h"
 #include "aux_outputs_cfg.h"
 #include "dashboard_json.h"
+#include "element_watch_state.h"
+#include "element_watch_text.h"
 #include "kiln_cfg_store.h"
 #include "safety_cfg_store.h"
 #include "zones_config_accessors.h"
@@ -80,7 +84,7 @@ static bool ct_off_but_calibrated(uint8_t zone_count)
 }
 
 /* 3 zones * (~140 B) + 4 names * 34 B + kiln name 50 B + fixed text: well under 1 KiB. */
-#define DASH_PUBLIC_JSON_CAP 1536u
+#define DASH_PUBLIC_JSON_CAP 1696u /* + the elements object (at most EW_TEXT_JSON_MAX + 12) */
 
 esp_err_t dashboard_public_get_handler(httpd_req_t *req)
 {
@@ -154,7 +158,21 @@ esp_err_t dashboard_public_get_handler(httpd_req_t *req)
         }
     }
     if (ct_off_but_calibrated(zone_count)) APPEND(",\"ct_off_cal\":true");
-    APPEND(",\"autotune_active\":%s}", autotune_engine_is_active() ? "true" : "false");
+    APPEND(",\"autotune_active\":%s", autotune_engine_is_active() ? "true" : "false");
+    {
+        /* AGEFW-2: the element ageing result, for every role (monitoring information). No key while there is nothing to say (no sensors, no record). */
+        ew_out_t ew;
+        static const char key[] = ",\"elements\":";
+        if (element_watch_get(&ew) && cap - o > sizeof(key) + EW_TEXT_JSON_MAX) {
+            /* written straight into the response buffer: no second buffer on the httpd task's stack */
+            const size_t n = element_watch_text_json(&ew, json + o + sizeof(key) - 1u, cap - o - (sizeof(key) - 1u));
+            if (n > 0u) {
+                memcpy(json + o, key, sizeof(key) - 1u);
+                o += sizeof(key) - 1u + n;
+            }
+        }
+    }
+    APPEND("}");
 
     httpd_resp_set_type(req, "application/json");
     {

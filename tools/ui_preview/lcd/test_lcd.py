@@ -217,6 +217,21 @@ def run_tests(scn_dir, out_dir):
             check(hubnow == hub, "%s: back from %s returns to the hub" % (name, page))
         w.close()
 
+    # AGEFW-2: the Elements line on the Relay Life page (page 7 of the diagnostics pages): no line without a result, a different line for every state
+    def relay_life(scn):
+        w = Walker(f(scn))
+        w.lcd.send("advance 3000")
+        w.open_hub(); w.tap(*HUB["diagnostics"])
+        for _ in range(6): w.tap(453, 20, settle=400)
+        w.shot(os.path.join(out_dir, "%s_relay_life.png" % scn))
+        s = sig(w.lcd.frame()); w.close()
+        return s
+    none_sig = relay_life("idle_ready")
+    states = ("measuring", "normal", "weaker", "zone_weaker", "step", "wiring", "stronger", "no_result", "last_fault", "last_short")
+    sigs = {st: relay_life("elements_" + st) for st in states}
+    check(all(s != none_sig for s in sigs.values()), "Relay Life page: every elements example shows a line that the example without a result does not")
+    check(len(set(sigs.values())) == len(states), "Relay Life page: every state of the element result gives a different picture (%d distinct)" % len(set(sigs.values())))
+
     # profile pages, builder, in-memory actions
     w = Walker(f("idle_ready"))
     w.open_hub(); w.tap(*HUB["profiles"])

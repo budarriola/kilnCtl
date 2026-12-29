@@ -48,6 +48,8 @@
 #include "unit_pref.h"
 #include "update_settings.h"
 #include "witness_offsets_store.h"
+#include "element_watch_state.h"
+#include "element_watch_store.h"
 #include "zones_http.h"
 #include "psa/crypto.h"
 
@@ -766,6 +768,17 @@ static int self_test(const char *self_arg)
         const char *w3 = read_file("rt_w3.txt", &nu);
         TEST_CHECK(w3 != NULL && strstr(w3, "normal_current[0]=1") == NULL && strstr(w3, "cone_offset[0]=0 n=0") != NULL, "that is another kiln: cleared, although nothing was active");
     }
+    /* The element measurement has no field in the backup. A different kiln, selected or restored, must not get this kiln's record, even when the board
+     * restarts at once (each step is its own process: a request that waits for the feed task's next tick would be lost here). */
+    {
+        (void)system("rmdir /s /q rt_a rt_u 2>nul");
+        TEST_CHECK(run(self, "fill rt_a 0 rt_1.json rt_1.txt") == 0 && run(self, "elem rt_a put") == 0 && run(self, "elem rt_a has") == 0, "element record: a kiln with one");
+        TEST_CHECK(run(self, "import rt_a rt_1.json rt_2.json rt_2.txt") == 0 && run(self, "elem rt_a has") == 0, "element record: kept when the kiln gets its own backup back");
+        TEST_CHECK(run(self, "apply rt_a \"Kiln C\" rt_c.txt") == 0 && run(self, "elem rt_a has") == 0, "element record: kept by a variant of the same kiln");
+        TEST_CHECK(run(self, "apply rt_a \"Kiln A\" rt_5.txt") == 0 && run(self, "elem rt_a has") != 0, "element record: gone after another kiln was selected and the board restarted at once");
+        TEST_CHECK(run(self, "fill rt_u 3 rt_u1.json rt_u1.txt") == 0 && run(self, "elem rt_u put") == 0 && run(self, "import rt_u rt_1.json rt_u2.json rt_u2.txt") == 0, "a board with a record restores another kiln's backup");
+        TEST_CHECK(run(self, "elem rt_u has") != 0, "element record: gone after another kiln's backup was restored");
+    }
     /* Zones refused, and a file that names no active configuration: the board's own choice and its content must be as the rules say. */
     {
         size_t nf, nr;
@@ -1060,6 +1073,17 @@ int main(int argc, char **argv)
         return do_import(argv[3]) ? 0 : 1;
     }
 #endif
+    if (!strcmp(m, "elem")) { /* dir put | has: the element measurement's file (the feed is not linked: every process ends before its next tick) */
+        static ew_rec_t r;
+        if (!strcmp(argv[3], "put")) {
+            memset(&r, 0, sizeof(r));
+            r.zone[0].n_cand = 3;
+            r.zone[0].has_ref = 1;
+            element_watch_seal(&r);
+            return element_watch_store_write(&r, element_watch_state_gen()) ? 0 : 1;
+        }
+        return element_watch_store_read(&r) == EWS_READ_OK ? 0 : 1;
+    }
     if (!strcmp(m, "dump")) {
         dump_all(argv[4]);
         do_export(argv[3]);

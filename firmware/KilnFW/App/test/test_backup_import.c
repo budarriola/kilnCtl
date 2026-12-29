@@ -2440,6 +2440,10 @@ bool zone_normals_invalidate_mask(uint8_t zone_mask)
     return true;
 }
 int zone_normals_invalidate_calls_for_test(void) { return s_normals_invalidate_calls; }
+/* AGEFW-1R3 M1: a different kiln deletes the element measurement (the real one deletes the file and posts the clear). */
+static int s_ew_clear_calls;
+esp_err_t element_watch_store_erase_for_reset(void) { s_ew_clear_calls++; return ESP_OK; }
+int element_watch_clear_calls_for_test(void) { return s_ew_clear_calls; }
 bool zone_normals_set(uint8_t zone_index, float amps)
 {
     if (zone_index >= STUB_ZONE_COUNT) return false;

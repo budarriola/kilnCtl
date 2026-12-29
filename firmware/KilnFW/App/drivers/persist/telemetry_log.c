@@ -1,5 +1,6 @@
 #include "esp_attr.h" /* EXT_RAM_BSS_ATTR (RAM-04, 2026-10-16: task-only data, no ISR/DMA/cache-off access) */
 #include "telemetry_log.h"
+#include "element_watch_feed_gather.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -286,6 +287,7 @@ static void telemetry_log_task(void *arg)
 
         /* cost-e1: run energy accounting (run_energy.c). No new large local: fst is the static above, the feed keeps its own small statics. */
         run_energy_feed_service(fst);
+        element_watch_feed_service(fst); /* AGEWATCH: measurement and storage only; nothing in control reads it */
 
         /* FD-05: persist any Pico trips the link RX task queued (flash hop, not the RX context). */
         (void)trip_history_flush();

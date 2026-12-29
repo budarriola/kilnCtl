@@ -80,6 +80,9 @@ esp_err_t dashboard_status_get_handler(httpd_req_t *req);
 esp_err_t dashboard_public_get_handler(httpd_req_t *req);
 
 /* ---- dashboard_settings_http.c -------------------------------------------- */
+/* ---- dashboard_elements_http.c (AGEFW-2) ---- */
+esp_err_t elements_restart_post_handler(httpd_req_t *req);
+
 esp_err_t unit_pref_post_handler(httpd_req_t *req);
 esp_err_t safety_log_level_post_handler(httpd_req_t *req);
 

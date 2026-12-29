@@ -42,6 +42,16 @@ void run_energy_feed_set_io(const kiln_io_t *io)
     s_io = io;
 }
 
+SafetyLinkClass *run_energy_feed_get_link(void)
+{
+    return s_link;
+}
+
+const kiln_io_t *run_energy_feed_get_io(void)
+{
+    return s_io;
+}
+
 /* The committed whole-kiln nameplate (0x0319), 0 when unset. Same read the all-zones autotune uses for its first-heat estimate. */
 static float feed_kiln_nameplate_w(void)
 {

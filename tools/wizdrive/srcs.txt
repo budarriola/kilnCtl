@@ -22,6 +22,9 @@ persist/kiln_cfg_store.c
 persist/kiln_cfg_store_cfg_fs.c
 persist/kiln_package.c
 persist/kiln_board_identity.c
+persist/element_watch.c
+persist/element_watch_state.c
+persist/element_watch_store.c
 persist/aux_outputs_cfg.c
 persist/relay_cycles.c
 persist/witness_offsets_store.c

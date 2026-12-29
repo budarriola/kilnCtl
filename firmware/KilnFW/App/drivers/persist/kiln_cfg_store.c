@@ -38,6 +38,7 @@
 #include "cfg_fs.h" /* cfg_fs_read(), cfg_fs_is_available() */
 #include "persist_scratch.h"
 #include "witness_offsets_store.h" /* witness_offsets_clear_all() -- WP8b M1 */
+#include "element_watch_store.h" /* element_watch_store_erase_for_reset(): deletes the file now and posts the clear for the RAM copy */
 #include "kiln_cfg_store_cfg_fs.h"
 #include "kiln_package.h" /* kiln_package_capture_pico_half()/_compute_hash() -- explicit even
                             * though kiln_cfg_store_internal.h already drags this in transitively,
@@ -2083,7 +2084,25 @@ bool kiln_cfg_store_forget_measurements_if_other_kiln(const void *old_blob, size
     }
     (void)witness_offsets_clear_all();
     (void)zone_normals_invalidate_mask(0xFFu); /* no decision uses a stored normal as a ratio (that function's own comment) */
+    /* The element measurement belongs to the kiln it was measured on. The file goes now, not at the feed task's next idle tick: the zone hashes of two kilns
+     * can be equal, so a restart (or a firing that starts at once and is cut) between a posted request and its effect gave the old record to the new kiln.
+     * The swap calls this before it closes its journal, so a power cut before this line is made good by the boot recovery. */
+    (void)element_watch_store_erase_for_reset();
     return true;
+}
+
+/* A restore changed the live zones. The backup carries the measured currents and cone offsets but not the element measurement, so that one is
+ * forgotten when the restored zones are another kiln, and kept when a kiln gets its own backup back. Any doubt (no memory) forgets. */
+void kiln_cfg_store_forget_element_record_if_zones_changed(const void *zones_before)
+{
+    zones_cfg_t *now = (zones_cfg_t *)persist_scratch_alloc(sizeof(*now));
+    if (now) {
+        zones_config_get_full_copy(now);
+    }
+    if (!now || !kiln_hardware_same((const zones_cfg_t *)zones_before, now)) {
+        (void)element_watch_store_erase_for_reset();
+    }
+    free(now);
 }
 
 static bool kcfg_apply_tail_body(void *arg);
@@ -2257,6 +2276,9 @@ static bool kcfg_apply_tail_body(void *arg)
          * a different kiln, so they are forgotten ("not measured") rather than shown as this kiln's. Re-applying the active
          * configuration keeps them. No decision uses them as a ratio (zone_normals_invalidate_mask()'s own comment). */
         (void)zone_normals_invalidate_mask(0xFFu);
+        /* AGEFW-1R3 M1: the element measurement too (a different kiln). Save-as, the first named save and re-applying the active
+         * configuration do not come here with a different kiln. */
+        (void)element_watch_store_erase_for_reset();
     }
     /* LOW 7: same choke-point drop kiln_cfg_store_set_active_id_raw() does
      * -- this apply path changes the active slot without going through it. */

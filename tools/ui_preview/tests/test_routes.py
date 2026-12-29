@@ -67,6 +67,8 @@ class Routes(unittest.TestCase):
                     body = "unit=C"  # 400 for any other value, as in the firmware
                 if (m, path) == ("POST", "/api/autotune/start"):
                     body = json.dumps({"scope": "all"})  # a one-zone start is a 400 (see test_one_zone_autotune_start_is_refused)
+                if (m, path) == ("POST", "/api/elements/restart"):  # refused while a firing runs, and an earlier route of this loop started one
+                    self.s.request("POST", "/preview/set", json.dumps({"scenario": "idle_ready"}), {"Content-Type": "application/json"})
                 self.s.request("POST", "/preview/set", json.dumps({"logged_in": True}), {"Content-Type": "application/json"})  # logout is one of the routes
                 st, h, data = self.s.request(m, url, body, {"Content-Type": "application/json"} if body else None)
                 if st != 200:
@@ -121,6 +123,32 @@ class Routes(unittest.TestCase):
         s.request("POST", "/api/profile_exec/stop", "{}", {"Content-Type": "application/json"})
         self.assertEqual(get(), "done")
 
+    def test_elements_card_data_and_measure_again(self):
+        """AGEFW-2: every elements_* example reports its state in the open dashboard_public body; the others carry no key (no card); Measure again removes the result
+        and is refused with the kiln's own sentence while a firing runs."""
+        s = self.s
+        want = {"elements_measuring": "measuring", "elements_normal": "normal", "elements_weaker": "weaker", "elements_zone_weaker": "zone_weaker",
+                "elements_step": "step", "elements_wiring": "wiring", "elements_stronger": "stronger", "elements_no_result": "no_result", "elements_last_fault": "normal", "elements_last_short": "normal"}
+        for scen, state in want.items():
+            s.request("POST", "/preview/set", json.dumps({"scenario": scen, "logged_in": False}), {"Content-Type": "application/json"})
+            body = json.loads(s.request("GET", "/api/dashboard_public")[2])
+            self.assertEqual(body["elements"]["state"], state, scen)
+            self.assertEqual(sorted(body["elements"]), ["counted", "last_use", "needed", "percent", "stage", "state", "zone", "zones"], scen)
+        for scen, use in (("elements_normal", "used"), ("elements_last_fault", "fault"), ("elements_last_short", "short")):
+            s.request("POST", "/preview/set", json.dumps({"scenario": scen, "logged_in": False}), {"Content-Type": "application/json"})
+            self.assertEqual(json.loads(s.request("GET", "/api/dashboard_public")[2])["elements"]["last_use"], use, scen)
+        s.request("POST", "/preview/set", json.dumps({"scenario": "idle_ready"}), {"Content-Type": "application/json"})
+        self.assertNotIn("elements", json.loads(s.request("GET", "/api/dashboard_public")[2]))
+        s.request("POST", "/preview/set", json.dumps({"scenario": "elements_step", "logged_in": True}), {"Content-Type": "application/json"})
+        st, _, b = s.request("POST", "/api/elements/restart", "", {})
+        self.assertEqual(st, 200)
+        self.assertNotIn("elements", json.loads(s.request("GET", "/api/dashboard_public")[2]))  # as the kiln: nothing to report until the next firing
+        s.request("POST", "/preview/set", json.dumps({"scenario": "heating"}), {"Content-Type": "application/json"})
+        st, _, b = s.request("POST", "/api/elements/restart", "", {})
+        self.assertEqual(st, 409)
+        self.assertIn("firing or an autotune run is under way", b.decode() if isinstance(b, bytes) else b)
+        s.request("POST", "/preview/set", json.dumps({"scenario": "idle_ready"}), {"Content-Type": "application/json"})  # the next test starts from the idle example
+
     def test_glaze_end_scenarios_report_the_release(self):
         s = self.s
         for scen, key in (("finished_short_glaze", "live"), ("finished_short_glaze_reboot", "boot")):
@@ -140,7 +168,7 @@ class Routes(unittest.TestCase):
 
     def test_scenarios_load_and_have_the_documented_keys(self):
         names = [x["name"] for x in serve.list_scenarios()]
-        self.assertEqual(len(names), 24)
+        self.assertEqual(len(names), 34)
         for n in names:
             with open(os.path.join(PREVIEW, "scenarios", n + ".json"), encoding="utf-8") as fh:
                 d = json.load(fh)

@@ -37,17 +37,18 @@ At the same mains voltage the element power is proportional to the current while
 | Bands | 150-350-550-750-950-1150-1350 C, at least 8 samples in a band, at least 2 bands shared with the reference |
 | Kiln figure shown | median of the last 5 ratios, rounded to 5 points, from the 3rd firing after the reference (before: "measuring") |
 | "Weaker than when new" | median of the last 3 kiln ratios at or below 0.92 (8 points) |
-| "Stronger than when measured" | median of the last 3 at or above 1.08 |
-| One zone weaker than the others | its ratio against the others (median of its last 2 firings) at or below 0.90 (needs 3 zones with a record) |
-| Step in one zone, shown after that firing | ratio against the others in one firing at or below 0.85 |
-| Wiring changed | two zones move in opposite directions, both beyond 0.85 / 1.18 and the product within 0.12 of 1: sensor wiring, not a fault |
+| "Stronger than when measured" | median of the last 3 at or above 1.10 (was 1.08: a supply that sits at 0.95 for the reference firings and 1.03 afterwards gives 1.084 and must show nothing) |
+| One zone weaker than the others | its ratio against the others (median of its last 2 firings) at or below 0.90 (two zones: against the stronger one, which cancels the supply; the mean of two zones alone hides a loss of 20 to 30 percent in one of them behind a higher supply; needs 2 zones with a record) and the zone's last firing at or below that level too (after a repair it is not called weak for one more firing) |
+| Step in one zone, shown after that firing | ratio against the others in one firing at or below 0.85; with one or two zones the own ratio at or below 0.88 and at least 12 percent under the earlier ratios (slow ageing does not become a step; once reached it stays shown while the zone stays low) |
+| Reference | the first 3 valid firings of a zone; the odd one of the three is dropped. Second and third both at or below 0.88 of the first: the loss came right after the first firing, which is then the reference (a current is not too high by chance; the supply alone gives 0.92) |
+| Wiring changed | two zones move in opposite directions, both beyond 0.85 / 1.18 and the product within 0.12 of 1, and one zone's own ratio rose by 8 percent or more: sensor wiring, not a fault (two zones that lost by different amounts are no swap) |
 | Warning before a start | predicted duty at the program's top temperature at or above 1.05 in any zone |
 | Without sensors | temperature figure at or below 0.88 |
 
 ### Texts (plain words; temperatures in the user's unit)
 
 Dashboard card "Elements", with sensors:
-- Measuring: "Measuring your elements: 2 of 3 firings done. The first result comes after the third."
+- Measuring: "Measuring your elements: 2 of 6 firings done. The first result comes after 6 firings." (three to measure, three to compare, counted as one row)
 - Normal: "Elements heat as when they were measured."
 - Weaker: "Your elements draw about 15 percent less current than when they were measured, so they heat about 15 percent less. That usually means they are wearing out. A low mains voltage can account for up to 5 of it." (Measured from the last 3 firings.)
 - One zone: "The top zone heats about 30 percent less than the others. One of its elements may be worn or broken. Check it before the next firing."
@@ -121,7 +122,10 @@ The firmware must therefore sample the current while the relay stays on (every 3
 | Sensor removed (zone 1 from firing 4) | that zone pauses; the kiln figure uses the others | no flags |
 | Relay rewired to another element (zone 1 x0.7) | step in that zone shown after the firing (`step1`), stays until "Measure again"; after it new references at firings 5 to 7 and no further flags | as designed |
 | Sensors swapped (replay, zone 0 x1.25 and zone 1 x0.80) | `wiring` text after the firing; a swap with the random gains of the series moves only 3 percent and is absorbed | as designed |
-| Changed kiln configuration (zone count, relay or thermocouple map) | the configuration hash differs: the whole record is cleared | by design (hash, not simulated) |
+| Changed zone hardware map (relay, thermocouple or current channel of a zone) | that zone's hash differs: that zone starts again | by design (hash, not simulated) |
+| Switch to a different kiln configuration (different kiln) | the configuration store deletes the file at once and posts a clear for the copy in memory, where it also clears the witness offsets: also without a firing, and a restart right after the switch cannot bring the record back |
+| Restore of a backup | the backup has no section for the record: kept when the restored zones are the same kiln, deleted when they are another kiln | by design |
+| "Save as", first named save, re-applying the active configuration | the record is kept (the configuration id is not in the hash) | by design |
 A step in one zone is the same signature for a failed element and for a changed wire or sensor; the card states both causes and offers "Measure again". Only the temperature figure of that zone could tell them apart; it is too coarse to decide.
 
 ## Without current sensors (item 4)
@@ -186,13 +190,20 @@ already copes. **Do not build the adjustment.**
 The executor adds only the accumulation and one event at run end (`agewatch_run_end(rec, clean, flags)`, next to `adaptive_tune_run_end()` in `profile_executor.c`); the run-end hook posts a notification with a pointer to the heap data (the executor stack is not touched).
 
 **Record** (CRC32, version 1): header (zone count, configuration hash of zone count, relay map, thermocouple map); per zone: sensor fitted flag, 6 reference band medians (u16, 0.01 A), reference firing count; history up to 20 firings: time, valid flag, reason, per zone the kiln and zone ratios (u8, 0.01), the
-duty at the firing's top (for the warning) and the top temperature; temperature method table per zone (12 x u8 + top) as before. The current record is never compared with a stored normal current. Cleared on: accepted change of the configuration hash, a restore of a backup without the section,
+duty at the firing's top (for the warning) and the top temperature; temperature method table per zone (12 x u8 + top) as before. The current record is never compared with a stored normal current. Cleared on: a change of a zone's hash (that zone), a switch to a different kiln configuration (all; "save as", the first named save and a re-apply keep it), a restore of another kiln's backup (as long as the backup has no section for it),
 factory reset, "Measure again" (the zone or all zones). **Kept** on: accepted autotune, changed heater window. A new sensor starts that zone's own record. Backup and restore export the section without the sample data; import checks every range and the hash, otherwise drops it. Old backups import unchanged.
 The old `adaptive_tune*` files and the zone page enable/revert block are removed in one change after acceptance (`zones_config` keeps the old field names as tolerated, ignored names); `profile_feasibility.c` keeps reading the model source.
 
 **Tests**: host `test_agewatch_fit` (windows to figure on recorded firings: healthy, aged, saturated, thermocouple drop), `test_agewatch_current` (band medians, reference, steps, wiring flag, restart rules, sample at 4 s and every 30 s),
 `test_agewatch_record` (round trip, CRC, bounds, clear rules, backup with and without section, wrong hash), `sim_agewatch` kept as the data generator, negative test for each gate with `tools/negtest.ps1`, and the order test
 "run end hook, then task, then next start sees the record". Target: stack high-water mark of `agewatch_task`, `.dram0.data` and the executor stack check before landing.
+
+## AGEFW-2 as built (readers of the published result)
+
+- **Web:** the result joins the open `GET /api/dashboard_public` body as `elements` ({state, zone, percent, counted, needed, stage}; no key without a result, so no card on a kiln without current sensors). Every role sees the card (monitoring information); the sentences are `kcElementsText` in `app.js` (zone names are the user's, percent rounded to 5, every text ends with "This is a measurement of the heater current."). Only one zone weaker, a step and wiring changed take the warning bar. "Measure again" is `POST /api/elements/restart` (ADMIN tier, no body): a confirmation dialog first, refused with 409 and one plain sentence while a firing or an autotune run is under way.
+- **LCD:** one line on the Relay Life page of the diagnostics pages (the page had 147 of 267 px used; the new row is 23 px plus a gap and is hidden, zero height, without a result): `Elements OK`, `Elements weaker ~15%`, `Zone 3 weak`, `Zone 2 current dropped`, `Sensors swapped?`, `Elements stronger`, `Zone 2 not measured`, `Measuring 2/6`. The home page is budgeted to the pixel (rail, strips, cooling banner) and its LVGL task stack is at its ceiling, so it was not touched.
+- **Event log:** one SYSTEM entry (`EVENT_CODE_SYS_ELEMENTS` = 35) when the result enters or leaves a warning state (WARN) or returns to a non-warning state (INFO; "elements ok" only for a good result, else "all weaker -15%", "z2 no result", "measuring" or "record cleared"); the first look after boot only learns the state.
+- All three readers are on the allow-list of `tools/check_element_watch_isolation.ps1`; the code that words the result for the LCD, the JSON and the event is `persist/element_watch_text.c`.
 
 ## Limits
 
@@ -203,3 +214,5 @@ The old `adaptive_tune*` files and the zone page enable/revert block are removed
 - A step in one zone cannot tell an element failure from a changed sensor or wire (both texts are given).
 - The warning announces 27 percent of the real shortfalls (9 percent false alarms): a hint, not a gate.
 - Not simulated: the kiln configuration change (a hash, by design) and a changed heater window (relay timing is fixed in the executor; the sampler does not depend on it).
+
+AGEFW-2 follow-up (after the second review of the measurement part): the "weaker" and "step" texts also name a changed mains supply or a moved kiln as a possible cause and point to "Measure again" (a step in several zones is named with the zone mask, a dead element reads "drew no current"). Saving the running configuration under a new name keeps the record; switching to a different kiln configuration clears it (no text says otherwise). After a firing that was not used (ended with a fault, too short or not hot enough, sensor settings changed, other) the result carries `last_use` (published as a word in the "elements" object): the card then drops "Elements heat as when they were measured", says an older result comes from an earlier firing and gives one plain sentence why; after a fault with a normal result only that sentence is shown. The LCD line reads "Elements not measured: fault", "Elements not measured: firing too short", "Elements not measured: sensors changed" or "Elements not measured last firing" in place of "Elements OK". When several zones stepped and the worst drew no current, only that zone is said to draw none; the others are named as having dropped. After "Measure again" the kiln has no result until the next firing; the page that pressed the button keeps the card at 0 of 6.

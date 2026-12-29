@@ -949,6 +949,9 @@ esp_err_t dashboard_http_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo_b
     static const httpd_uri_t autotune_trace_uri = {
         .uri = "/api/autotune/trace.csv", .method = HTTP_GET, .handler = autotune_trace_csv_get_handler,
     };
+    static const httpd_uri_t elements_restart_uri = {
+        .uri = "/api/elements/restart", .method = HTTP_POST, .handler = elements_restart_post_handler,
+    };
     static const httpd_uri_t unit_pref_uri = {
         .uri = "/api/unit_pref", .method = HTTP_POST, .handler = unit_pref_post_handler,
     };
@@ -1059,6 +1062,10 @@ esp_err_t dashboard_http_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo_b
     if (err != ESP_OK) {
         ESP_LOGE(DASH_TAG, "httpd_register_uri_handler(/api/unit_pref) failed: %s", esp_err_to_name(err));
         return err;
+    }
+    err = kiln_http_register(server, &elements_restart_uri); /* AGEFW-2: "Measure again"; a missing route only loses that button */
+    if (err != ESP_OK) {
+        ESP_LOGE(DASH_TAG, "httpd_register_uri_handler(/api/elements/restart) failed: %s", esp_err_to_name(err));
     }
 
     /* Prime the flash facts here, on the app_main task, so no later caller

@@ -39,6 +39,7 @@ Time: a scenario clock `t` (seconds since the scenario was loaded, scaled by the
     "text": "Warming up to the test level",
     "result": null                   // for result_ready: {"kp":..,"ki":..,"kd":..}; for result_refused: {"reason":"text"}
   },
+  "elements": null,                  // optional (AGEFW-2): the element ageing result, {"state": "measuring|normal|weaker|stronger|zone_weaker|step|wiring|no_result", "zone": 0, "percent": 0, "counted": 0, "needed": 0, "stage": 0}; absent or null = no Elements card and no LCD line
   "update": {"available": false, "version": "1.2.3"},
   "web": {}                          // optional overrides used only by serve.py (LCD ignores it)
 }

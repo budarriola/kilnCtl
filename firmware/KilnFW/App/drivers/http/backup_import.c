@@ -4055,6 +4055,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
     if (zone_candidate_count > 0) { /* a file with only a thermocouple count has no zones: it must not mark the zones configuration valid */
         s_restore_zones_committed = true;
         zones_config_note_batch_committed(); /* L13: the restored zones are the board's config: no "storage was reset" notice after this */
+        kiln_cfg_store_forget_element_record_if_zones_changed(&zones_snapshot); /* another kiln's backup: this board's element record is not that kiln's */
     }
     *zones_landed_out = true;
     /* CFGOWN K: the zone normals are their own store; they are written only now that the zones are committed. */

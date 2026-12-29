@@ -137,6 +137,14 @@ bool scenario_load(const char *path)
         g_sc.at_progress = num(get(au, "progress"), 0);
         str(get(au, "text"), g_sc.at_text, sizeof(g_sc.at_text), "");
     }
+    jnode *el = get(root, "elements");
+    if (el && el->type == 'o') {
+        g_sc.has_elements = true;
+        str(get(el, "state"), g_sc.el_state, sizeof(g_sc.el_state), "none");
+        g_sc.el_zone = (int)num(get(el, "zone"), 0); g_sc.el_percent = (int)num(get(el, "percent"), 0);
+        g_sc.el_counted = (int)num(get(el, "counted"), 0); g_sc.el_needed = (int)num(get(el, "needed"), 0); g_sc.el_stage = (int)num(get(el, "stage"), 0);
+        str(get(el, "last_use"), g_sc.el_use, sizeof(g_sc.el_use), "used");
+    }
     jnode *up = get(root, "update");
     g_sc.update_available = num(get(up, "available"), 0) != 0;
     str(get(up, "version"), g_sc.update_version, sizeof(g_sc.update_version), "");

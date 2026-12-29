@@ -10,6 +10,7 @@
 #include "autotune_az_persist.h"
 #include "cfg_fs.h"
 #include "ct_verify_store.h"
+#include "element_watch_store.h"
 #include "display_power_cfg.h"
 #include "cooling_cfg.h"
 #include "energy_rates_cfg.h"
@@ -49,6 +50,7 @@ static const char *const kKilnScopeFiles[] = {
     WITNESS_OFFSETS_FILE_PATH,       /* witness-cone learned offsets (cfg only, WITNESS_CONE WP8) */
     TC_SUSPECT_FILE_PATH,            /* suspect-thermocouple latch (cfg only, WITNESS_CONE decision 70) */
     AZ_PERSIST_FILE_PATH,            /* persisted DONE result of an all-zones autotune (runtime state, never exported by backup) */
+    ELEMENT_WATCH_FILE_PATH,         /* element ageing measurement (AGEWATCH, cfg only, runtime state, never exported by backup) */
     WITNESS_OFFSETS_BAD_FILE_PATH,   /* kept copy of an unusable witness_off.bin (WP8b); never exported by backup */
     TC_SUSPECT_BAD_FILE_PATH,        /* kept copy of an unusable tc_suspect.bin (WP8b); never exported by backup */
 };
@@ -77,6 +79,8 @@ esp_err_t kiln_scope_cfg_files_delete(int *out_deleted)
         esp_err_t err = strcmp(paths[i], WITNESS_OFFSETS_FILE_PATH) == 0 ? witness_offsets_erase_for_reset()
                         : strcmp(paths[i], TC_SUSPECT_FILE_PATH) == 0    ? tc_suspect_erase_for_reset()
                         /* the all-zones result goes under its generation bump: a save queued before the reset cannot recreate it */
+                        /* the element measurement likewise: a generation bump and a clear request, so a write built before the reset cannot recreate it */
+                        : strcmp(paths[i], ELEMENT_WATCH_FILE_PATH) == 0 ? element_watch_store_erase_for_reset()
                         : strcmp(paths[i], AZ_PERSIST_FILE_PATH) == 0 ? autotune_az_persist_erase_for_reset()
                                                                          : cfg_fs_delete(paths[i]);
         if (err == ESP_OK) {

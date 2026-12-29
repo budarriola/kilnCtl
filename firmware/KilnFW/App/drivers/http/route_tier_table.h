@@ -261,6 +261,9 @@ static const route_tier_entry_t kRouteTierTable[] = {
     ROUTE_TIER("/api/aux_outputs", HTTP_POST, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/aux_outputs/manual", HTTP_POST, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/unit_pref", HTTP_POST, ROUTE_TIER_ADMIN),
+    /* AGEFW-2: "Measure again" on the dashboard's Elements card: throws away a stored measurement, so a login (ADMIN). The read is part of the OPEN
+     * /api/dashboard_public body. */
+    ROUTE_TIER("/api/elements/restart", HTTP_POST, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/watchdog_cfg", HTTP_POST, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/watchdog_cfg", HTTP_GET, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/ramp_assist", HTTP_POST, ROUTE_TIER_ADMIN),

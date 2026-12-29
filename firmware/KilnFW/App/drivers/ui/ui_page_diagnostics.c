@@ -24,6 +24,9 @@
 #include "boot_history.h" /* 2026-09-15 MEDIUM fix: LCD acknowledge control, see Crash Report page below */
 #include "dashboard_http.h"
 #include "relay_cycles.h" /* RELAY_LIFE_BUDGET.md -- the Relay Life page below */
+#include "element_watch_state.h" /* AGEFW-2: the one Elements line of the Relay Life page (read only) */
+#include "element_watch_text.h"
+#include "esp_attr.h"
 #include "ct_topology.h"
 #include "safety_cfg_store.h" /* CT_COMMISSIONING_PLAN.md step 4 -- ct_topology (0x031F) */
 #include "safety_link.h" /* SAFETY_LINK_DIAG_STATE_*, SAFETY_LINK_STALE_MS */
@@ -373,8 +376,9 @@ _Static_assert(UI_PAGE_DIAGNOSTICS_THERMO_FAULT_WORST_CASE_HEIGHT_PX <= UI_THEME
  * separate change, out of scope here, and there is no shortage of vertical
  * room to justify it anyway (worst case is 147px against a 267px budget). */
 #define UI_PAGE_DIAGNOSTICS_RELAY_LIFE_ROW_GAP_PX UI_THEME_PADDING_PX
+/* AGEFW-2: one more one-line row below the relays (the Elements line; hidden, zero height, while there is nothing to say). */
 #define UI_PAGE_DIAGNOSTICS_RELAY_LIFE_WORST_CASE_HEIGHT_PX \
-    ((RELAY_CYCLES_COUNT * 23) + ((RELAY_CYCLES_COUNT - 1) * UI_PAGE_DIAGNOSTICS_RELAY_LIFE_ROW_GAP_PX))
+    (((RELAY_CYCLES_COUNT + 1) * 23) + (RELAY_CYCLES_COUNT * UI_PAGE_DIAGNOSTICS_RELAY_LIFE_ROW_GAP_PX))
 _Static_assert(UI_PAGE_DIAGNOSTICS_RELAY_LIFE_WORST_CASE_HEIGHT_PX <= UI_THEME_PAGE_CONTENT_BUDGET_PX,
                "ui_page_diagnostics.c: RELAY_CYCLES_COUNT relay-life rows' worst-case content "
                "exceeds UI_THEME_PAGE_CONTENT_BUDGET_PX -- split across more pages, don't scroll.");
@@ -402,6 +406,7 @@ static uint8_t s_page_index;
  * page's widgets, built after show_page() in this file), but show_page()
  * itself needs to call it (LOW 3 fix below). */
 static void refresh_cb(lv_timer_t *timer);
+static void refresh_elements_line(void);
 
 /* --- Page 1: Firmware (mostly static -- the user explicitly said
  * non-updating values are fine) -------------------------------------------- */
@@ -476,6 +481,11 @@ static lv_obj_t *s_td_latch_label;
  * own Reset control -- the web UI keeps the capability via
  * relay_cycles_reset_timeout(), which stays in the driver. */
 static lv_obj_t *s_rl_value_label[RELAY_CYCLES_COUNT];
+/* AGEFW-2: the element ageing line under the relays (text from persist/element_watch_text.c, the one place that words it); PSRAM statics, the LVGL task's
+ * stack is not spent on them. */
+static lv_obj_t *s_rl_elem_label;
+static EXT_RAM_BSS_ATTR ew_out_t s_rl_elem_out;
+static EXT_RAM_BSS_ATTR char s_rl_elem_text[EW_TEXT_LCD_MAX];
 
 /* --- Page 8: Crash Report -- 2026-09-15 MEDIUM fix. s_cr_ack_deadline_us is
  * the two-tap-confirm state for the single Acknowledge button here (the
@@ -1253,6 +1263,8 @@ static void refresh_cb(lv_timer_t *timer)
                                      0);
     }
 
+    refresh_elements_line();
+
     /* Crash Report page -- 2026-09-15 MEDIUM fix. Revert an expired
      * Acknowledge confirm-arm. This is cheap (RAM-only) and kept
      * unconditional so a confirm window armed while the page was visible
@@ -1489,6 +1501,20 @@ static void build_relay_life_row(lv_obj_t *parent, unsigned relay, const char *n
     lv_obj_set_style_text_color(value_label, UI_THEME_COLOR_TEXT_SECONDARY, 0);
     lv_label_set_text(value_label, "--");
     s_rl_value_label[relay] = value_label;
+}
+
+/* AGEFW-2: the Elements line of the Relay Life page. Unknown or empty state: the row stays hidden (no line). Only the warning states take the warning
+ * colour; "weaker" is information like the rest. Out of line so the refresh callback's frame does not grow. */
+static __attribute__((noinline)) void refresh_elements_line(void)
+{
+    lv_obj_t *row = lv_obj_get_parent(s_rl_elem_label);
+    if (!element_watch_get(&s_rl_elem_out) || element_watch_text_lcd(&s_rl_elem_out, s_rl_elem_text, sizeof(s_rl_elem_text)) == 0u) {
+        lv_obj_add_flag(row, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    ui_label_set_text_if_changed(s_rl_elem_label, s_rl_elem_text);
+    lv_obj_set_style_text_color(s_rl_elem_label, element_watch_text_is_warning(s_rl_elem_out.state) ? UI_THEME_ACCENT_1 : UI_THEME_COLOR_TEXT_SECONDARY, 0);
+    lv_obj_remove_flag(row, LV_OBJ_FLAG_HIDDEN);
 }
 
 /* Acknowledge button tap -- two-tap confirm (the Relay Life page's own
@@ -1785,6 +1811,9 @@ lv_obj_t *ui_page_diagnostics_build(void)
         build_relay_life_row(relay_life_page, r, name, rl_accents[r % 4]);
     }
     build_relay_life_row(relay_life_page, RELAY_CYCLES_SAFETY_INDEX, "Safety (K4)", UI_THEME_ACCENT_5);
+    /* AGEFW-2: one line for the element ageing result, one text line (23 px like the rows above), hidden until the measurement has something to say. */
+    s_rl_elem_label = build_pinned_text_row(relay_life_page, "", 1);
+    lv_obj_add_flag(lv_obj_get_parent(s_rl_elem_label), LV_OBJ_FLAG_HIDDEN);
 
     /* Page 8: Crash Report -- 2026-09-15 MEDIUM fix. */
     lv_obj_t *crash_report_page = s_pages[UI_PAGE_DIAGNOSTICS_PAGE_CRASH_REPORT];

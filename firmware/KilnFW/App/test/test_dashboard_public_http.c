@@ -50,6 +50,10 @@ bool aux_outputs_cfg_get(uint8_t r, aux_output_t *out)
 int32_t kiln_cfg_store_get_active_id(void) { return f_active_id; }
 bool kiln_cfg_store_get_name(int32_t id, char *out, size_t cap) { if (id < 0 || cap == 0) return false; snprintf(out, cap, "%s", f_kiln_name); return true; }
 bool autotune_engine_is_active(void) { return f_at_active; }
+/* AGEFW-2: the published element result (state NONE and not available by default). */
+static bool f_ew_avail;
+static ew_out_t f_ew;
+bool element_watch_get(ew_out_t *out) { *out = f_ew; if (!f_ew_avail) memset(out, 0, sizeof(*out)); return f_ew_avail; }
 /* L5: the low-level fit fact. f_low_ok[z] = the zone is a PID heater with a complete model; f_fit[z] = its fit temperature; f_loss[z] = stored loss curve source. */
 static bool f_low_ok[4];
 static float f_fit[4];
@@ -104,6 +108,7 @@ static void reset(void)
     f_active_id = 2;
     snprintf(f_kiln_name, sizeof(f_kiln_name), "Big kiln");
     f_at_active = false;
+    f_ew_avail = false; memset(&f_ew, 0, sizeof(f_ew));
     memset(f_low_ok, 0, sizeof(f_low_ok)); memset(f_fit, 0, sizeof(f_fit)); memset(f_loss, 0, sizeof(f_loss)); memset(f_mode, 0, sizeof(f_mode));
     f_ct_set = false; f_ct_val = 1; memset(f_norm, 0, sizeof(f_norm)); memset(f_norm_meas, 0, sizeof(f_norm_meas));
     heap_caps_malloc_test_set_fail(false);
@@ -194,6 +199,58 @@ static void test_ct_off(void)
     TEST_CHECK(!has("ct_off_cal"), "a value that was never measured does not count");
 }
 
+static void test_elements(void)
+{
+    TEST_SECTION("GET /api/dashboard_public: elements (AGEFW-2)");
+    reset();
+    get();
+    TEST_CHECK(!has("elements"), "nothing published yet: no key");
+    f_ew_avail = true; f_ew.state = EW_ST_NONE; get();
+    TEST_CHECK(!has("elements"), "published state NONE (no current sensing, no record): no key, so no card");
+    f_ew.state = EW_ST_ZONE_WEAKER; f_ew.zone = 2; f_ew.percent = 30; get();
+    TEST_CHECK(has(",\"elements\":{\"state\":\"zone_weaker\",\"zone\":2,\"zones\":4,\"percent\":30,\"counted\":0,\"needed\":0,\"stage\":0,\"last_use\":\"none\"}}") && s_reply[s_reply_len - 1] == '}',
+               "one zone weaker: the object is the last key and the document stays closed");
+    f_ew.state = EW_ST_MEASURING; f_ew.zone = 0; f_ew.percent = 0; f_ew.counted = 2; f_ew.needed = 3; get();
+    TEST_CHECK(has("\"elements\":{\"state\":\"measuring\",\"zone\":0,\"zones\":1,\"percent\":0,\"counted\":2,\"needed\":3,"), "measuring: the counters");
+    {
+        static const struct { uint8_t u; const char *w; } U[] = { {EW_USE_USED, "used"}, {EW_USE_FAULT, "fault"}, {EW_USE_SHORT, "short"}, {EW_USE_SETUP, "setup"}, {EW_USE_OTHER, "other"} };
+        int ok = 1;
+        f_ew.state = EW_ST_NORMAL; f_ew.zone = 0; f_ew.counted = 0; f_ew.needed = 0;
+        for (unsigned i = 0; i < sizeof(U) / sizeof(U[0]); i++) {
+            char want[40];
+            f_ew.last_use = U[i].u; get();
+            snprintf(want, sizeof(want), "\"last_use\":\"%s\"}}", U[i].w);
+            if (!has(want)) ok = 0;
+        }
+        TEST_CHECK(ok, "last_use is published as a word, last in the object");
+        f_ew.last_use = 0;
+    }
+    /* every state, worst-case names, and the forbidden-word scan on the body that now carries the object */
+    static const char *const banned[] = { "max_temp", "pid_", "model_", "guard", "ceiling", "normal_current", "password", "secret", "token", "ssid", "wifi", "backup", "update", "recovery", "trip", "safety", "totp", "session", "limit", "threshold", "gain" };
+    int all_ok = 1;
+    for (uint8_t st = EW_ST_MEASURING; st <= EW_ST_NO_RESULT; st++) {
+        f_ew.state = st; f_ew.zone = 2; f_ew.percent = 95; f_ew.counted = 3; f_ew.needed = 3; f_ew.stage = 1; get();
+        if (!has("\"elements\":{") || s_reply_len >= DASH_PUBLIC_JSON_CAP) all_ok = 0;
+        for (size_t i = 0; i < sizeof(banned) / sizeof(banned[0]); i++) if (has(banned[i])) all_ok = 0;
+    }
+    TEST_CHECK(all_ok, "every state fits the buffer and adds no forbidden word");
+    /* the longest body there is (every name full of characters that double when escaped, every number at its widest): the object is there, whole, and the body closes */
+    f_ew.state = EW_ST_ZONE_WEAKER;
+    f_zone_count = 3;
+    for (int z = 0; z < 4; z++) memset(f_name[z], '"', ZONE_NAME_MAX_LEN);
+    for (int r = 0; r < 4; r++) memset(f_relay_name[r], '\\', RELAY_NAME_MAX_LEN);
+    memset(f_kiln_name, '"', KILN_CFG_NAME_MAX_LEN);
+    f_low_ok[0] = f_low_ok[1] = f_low_ok[2] = true; f_fit[0] = f_fit[1] = f_fit[2] = 900.0f;
+    get();
+    f_ew.zone = f_ew.zones = f_ew.percent = f_ew.counted = f_ew.needed = f_ew.stage = 255u;
+    f_ew.last_use = EW_USE_SHORT;
+    get();
+    TEST_CHECK(s_status == 200 && has("\"elements\":{\"state\":\"zone_weaker\"") && s_reply_len > 6 && strcmp(s_reply + s_reply_len - 9, "\"short\"}}") == 0,
+               "the longest names and numbers: the whole object, the document closed");
+    printf("  longest body %u of %u bytes\n", (unsigned)s_reply_len, (unsigned)DASH_PUBLIC_JSON_CAP);
+    TEST_CHECK(s_reply_len + 200u < DASH_PUBLIC_JSON_CAP, "at least 200 bytes stay free");
+}
+
 static void test_forbidden(void)
 {
     TEST_SECTION("GET /api/dashboard_public: nothing from the forbidden list");
@@ -216,7 +273,7 @@ static void test_forbidden(void)
     int keys = 0;
     for (const char *p = s_reply; *p; p++) if (*p == ':' ) keys++;
     TEST_CHECK(keys == 1 + 1 + 3 * 6 + 4, "exactly the documented key count (thermo_count, zones[6 keys x 3], relay_names, aux_relays, kiln_config_name, autotune_active)");
-    TEST_CHECK(s_reply_len < 600, "small body");
+    TEST_CHECK(s_reply_len < 600 && !has("elements"), "small body (and no elements object while nothing is published)");
 }
 
 int main(void)
@@ -225,6 +282,7 @@ int main(void)
     test_edges();
     test_low_fit();
     test_ct_off();
+    test_elements();
     test_forbidden();
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     return g_test_failures ? 1 : 0;

@@ -125,6 +125,10 @@ typedef enum {
     /* AUDIT5 LOW-6: SYSTEM source, appended by GET /api/logs/firing and /api/logs/autotune after the last record when records were
      * unreadable (zero-length prefix or bad magic) and left out. arg = how many. */
     EVENT_CODE_SYS_LOG_SKIPPED = 34,
+    /* AGEFW-2: SYSTEM source, written once when the element ageing result changes to one of the warning states (one zone weaker, a step in one zone,
+     * wiring changed: WARN) or back from one (INFO, note "elements ok", "all weaker -15%", "z2 no result", "measuring" or "record cleared"). zone = the zone named, else EVENT_LOG_ZONE_NONE; arg = percent; note "step z2 -40%" /
+     * "weak z3 -30%" / "swap?". A measurement report only; nothing in control reads it. */
+    EVENT_CODE_SYS_ELEMENTS = 35,
 } event_log_code_t;
 
 /* 0xFF in the `zone` field means "not zone-specific" (a global/run-level

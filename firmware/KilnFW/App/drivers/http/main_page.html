@@ -69,7 +69,7 @@
   .card.hw { flex-wrap: wrap; }
   /* atcard: two cards hold a text block beside a second block, and the card's own row layout squeezed the text into a narrow column on a phone (the run card with its
      buttons, the firing cost card with its title). They stack: text on top, buttons and links under it; on a narrow screen the buttons and the link take the full width. */
-  #runCard, #costCard { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 0.3em; }
+  #runCard, #costCard, #elementsCard { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 0.3em; }
   #runCardText { min-width: 0; overflow-wrap: anywhere; }
   .rc-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; align-items: center; }
   @media (max-width: 480px) {
@@ -263,6 +263,15 @@
   .cool-legend i.cb-heat { background: var(--cb-heat); } .cool-legend i.cb-hold { background: var(--cb-hold); } .cool-legend i.cb-cool { background: var(--cb-cool); }
   .progress-label { flex-wrap: wrap; gap: 0 0.8em; }
   .cost-note { font-size: 0.85em; opacity: 0.8; }
+  /* AGEFW-2 Elements card: restrained; only the three warning states (one zone weaker, a step, wiring changed) get the accent bar. */
+  .elements-text, .elements-msg { min-width: 0; overflow-wrap: anywhere; }
+  .elements-msg { font-size: 0.9em; }
+  .elements-text div + div { margin-top: 0.3em; }
+  .elements-note { font-size: 0.85em; opacity: 0.8; }
+  #elementsCard.elements-warn { border-left: 4px solid var(--cb-hold); }
+  .elements-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 0.3em; }
+  #elementsAgainBtn { min-height: 44px; padding: 0 1em; }
+  @media (max-width: 480px) { #elementsAgainBtn { width: 100%; } }
   /* 2026-08-21 idle-dot swatch: ties a channel's dot colour on the (now
      always-visible) chart back to that same channel's row in the list
      below it, so "which dot is which channel" doesn't require a legend.
@@ -575,6 +584,13 @@
 <!-- FD-04: wall-clock footer from /api/status time_synced/time_now_epoch (SNTP, display only). -->
 <!-- Kiln power now (status power_w, public like the rest of /api/status). One line, hidden without a valid value. -->
 <div id="powerLine" class="card" hidden style="margin-top:0.5em" title="Average over the last 2 minutes, from the current sensors"></div>
+<!-- AGEFW-2: how strongly the elements heat now, from the heater current (docs/sim/AGEWATCH_STUDY.md "Texts"). Shown to every role; only the button needs a login.
+     No card on a kiln without current sensors. Filled by renderElementsCard() from /api/dashboard_public "elements". -->
+<div id="elementsCard" class="card" hidden>
+  <b>Elements</b>
+  <div id="elementsText" class="elements-text"></div>
+  <div class="elements-actions"><button type="button" id="elementsAgainBtn" hidden>Measure again</button><span id="elementsMsg" class="elements-msg" role="status" aria-live="polite"></span></div>
+</div>
 <div id="wallClockFooter" class="empty" style="margin-top:1em;font-size:0.85em"></div>
 
 <!-- PID popup (opened by the PID button on a zone card) -- markup only, built once here
@@ -1453,6 +1469,7 @@ function loadPublicView() {
       zonesCache = { publicOnly: true, zones: v.zones, thermo_count: v.thermo_count, relay_names: Array.isArray(v.relay_names) ? v.relay_names : [] };
     }
     auxDash.view = Array.isArray(v.aux_relays) ? v.aux_relays : [];
+    if (typeof renderElementsCard === 'function' && elementsView) renderElementsCard(elementsView); // AGEFW-2: the zone names just arrived
     if (window.kcSessionRole === 'none' && typeof v.kiln_config_name === 'string' && v.kiln_config_name) showKilnConfigName(v.kiln_config_name);
     renderAuxCard();
     renderLoggedOutLines();
@@ -1467,6 +1484,7 @@ function loadZones() {
   }).then(function (data) {
     zonesCache = data;
     publicView = null;
+    if (typeof renderElementsCard === 'function' && elementsView) renderElementsCard(elementsView); // AGEFW-2: the zone names just arrived
   }).catch(function (err) {
     var refused = err && (err.kcStatus === 401 || err.kcStatus === 403 || (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)));
     if (refused) return loadPublicView();
@@ -7529,16 +7547,71 @@ window.addEventListener('kc-admin-role', function () { pollAutotune(); rcPollSwe
 setInterval(function () { if (!rcFastTimer) pollAutotune(); }, 10000); // matches AUTOTUNE_ENGINE_SAMPLE_PERIOD_S -- the trace can't move faster than that
 // WEBAT: while logged out, refresh the public view (names, aux relays, autotune notice) on the same 10 s beat; a signed-in session reads the admin bodies instead.
 setInterval(function () { if (window.kcSessionRole === 'none') loadPublicView(); }, 10000);
+// AGEFW-2: the Elements card. The sentences come from app.js kcElementsText (zone names = the user's own, from the zone cache). Re-drawn only when the answer, the names or the
+// role change, so a message under the button is not wiped by the minute refresh. "Measure again" asks first (kcConfirm), posts to /api/elements/restart (ADMIN) and says why when refused.
+// elementsCleared: this page pressed "Measure again" and the kiln accepted. Until the first firing the kiln has nothing to report (no "elements" key), and without this the card
+// simply vanished; it now says that 0 firings are done.
+var elementsView = null, elementsKey = '', elementsCleared = false;
+function elementsNames() {
+  return ((zonesCache && zonesCache.zones) || []).map(function (z) { return z && typeof z.name === 'string' ? z.name : ''; });
+}
+function renderElementsCard(v) {
+  var card = document.getElementById('elementsCard');
+  if (!card) return;
+  elementsView = v;
+  var names = elementsNames(), role = window.kcSessionRole || '';
+  var el = v && v.elements;
+  if (!el && elementsCleared) el = { state: 'measuring', zone: 0, percent: 0, counted: 0, needed: 3, stage: 0 };
+  var t = el && typeof window.kcElementsText === 'function' ? window.kcElementsText(el, names) : null;
+  if (!t) { card.hidden = true; elementsKey = ''; return; }
+  var key = JSON.stringify([el, names, role === 'admin']);
+  if (key === elementsKey) return;
+  elementsKey = key;
+  var box = document.getElementById('elementsText');
+  box.textContent = '';
+  t.lines.forEach(function (l, i) {
+    var d = document.createElement('div');
+    d.textContent = l;
+    if (i === t.lines.length - 1) d.className = 'elements-note';
+    box.appendChild(d);
+  });
+  card.classList.toggle('elements-warn', t.warn === true);
+  var btn = document.getElementById('elementsAgainBtn'), msg = document.getElementById('elementsMsg');
+  btn.hidden = !(t.again && role === 'admin');
+  btn.disabled = false;
+  msg.textContent = t.again && role !== 'admin' ? 'Measure again needs an administrator login.' : '';
+  card.hidden = false;
+}
+function elementsMeasureAgain() {
+  var btn = document.getElementById('elementsAgainBtn'), msg = document.getElementById('elementsMsg');
+  return window.kcConfirm('The kiln forgets how strong the elements were and measures them again over the next three firings. The first new result comes after six firings.', { title: 'Measure again', okLabel: 'Measure again' }).then(function (ok) {
+    if (!ok) return;
+    btn.disabled = true;
+    msg.textContent = '';
+    return fetch('/api/elements/restart', { method: 'POST' }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok && j.ok !== false, j: j }; });
+    }).then(function (res) {
+      if (res.ok) { elementsCleared = true; msg.textContent = 'The kiln measures the elements again, starting with the next firing.'; setTimeout(refreshCtOffNote, 2000); return; }
+      btn.disabled = false;
+      msg.textContent = res.j && typeof res.j.error === 'string' && res.j.error ? res.j.error : 'The kiln could not start measuring again. Try again later.';
+    }).catch(function (err) {
+      btn.disabled = false;
+      if (!(window.kcIsAuthCancelled && window.kcIsAuthCancelled(err))) msg.textContent = 'The kiln could not be reached. Try again later.';
+    });
+  });
+}
 // L6 (NOTICES): one plain line when the safety processor's setting says no current sensor is installed although a zone has a stored normal current. Read from the public body
 // ("ct_off_cal", true only then) so every role sees it; no fault, nothing on the LCD. Refreshed once a minute: a setup setting does not change faster.
 function refreshCtOffNote() {
   return fetch('/api/dashboard_public').then(function (r) { return r.ok ? r.json() : null; }).then(function (v) {
     var el = document.getElementById('ctOffNote');
     if (el) el.hidden = !(v && v.ct_off_cal === true);
+    if (v && typeof renderElementsCard === 'function') renderElementsCard(v); // AGEFW-2: same body, same minute; a refused answer leaves the card as it is
   }).catch(function () { /* the line keeps its last state */ });
 }
 refreshCtOffNote();
 setInterval(refreshCtOffNote, 60000);
+
 function pidBtnClick(e) {
   var b = e.target && e.target.closest ? e.target.closest('.pid-btn') : null;
   pidBtnSet(false);
@@ -7550,6 +7623,8 @@ function pidBtnPointerDown(e) {
 document.getElementById('channels').addEventListener('click', pidBtnClick);
 document.getElementById('channels').addEventListener('pointerdown', pidBtnPointerDown);
 ['pointerup', 'pointercancel'].forEach(function (ev) { document.addEventListener(ev, function () { pidBtnSet(false); }); });
+document.getElementById('elementsAgainBtn').addEventListener('click', elementsMeasureAgain);
+window.addEventListener('kc-admin-role', function () { renderElementsCard(elementsView); });
 document.getElementById('runAbortBtn').addEventListener('click', runCardAbort);
 document.getElementById('runAcceptBtn').addEventListener('click', runCardAccept);
 document.getElementById('runDiscardBtn').addEventListener('click', runCardDiscard);

@@ -1580,6 +1580,48 @@ try {
             "`"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
     Invoke-HostTestExe -Name "autotune_az_persist" -ExePath $exeAzp -BuildCmd $cmdAzp
 
+    # ---- test_element_watch.c (AGEFW-1): the element ageing core against cur.py / rules.py and the exact median; pure module ----
+    $exeEw = Join-Path $outDir "kilnctl_host_tests_element_watch.exe"
+    $ewObjDir = Join-Path $outDir "element_watch_obj"
+    New-Item -ItemType Directory -Force -Path $ewObjDir | Out-Null
+    $cmdEw = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$ewObjDir\\`" /Fe:`"$exeEw`" `"$(Join-Path $testDir 'test_element_watch.c')`" `"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/element_watch.c')`""
+    Invoke-HostTestExe -Name "element_watch" -ExePath $exeEw -BuildCmd $cmdEw
+
+    # ---- test_element_watch_text.c (AGEFW-2): the JSON fragment, the LCD line and the event decision; pure module ----
+    $exeEwt = Join-Path $outDir "kilnctl_host_tests_element_watch_text.exe"
+    $ewtObjDir = Join-Path $outDir "element_watch_text_obj"
+    New-Item -ItemType Directory -Force -Path $ewtObjDir | Out-Null
+    $cmdEwt = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$ewtObjDir\\`" /Fe:`"$exeEwt`" `"$(Join-Path $testDir 'test_element_watch_text.c')`" `"$(Join-Path $driversDir 'persist/element_watch_text.c')`""
+    Invoke-HostTestExe -Name "element_watch_text" -ExePath $exeEwt -BuildCmd $cmdEwt
+
+    # ---- test_element_watch_feed.c (AGEFW-1): the real feed, state and file store with fake sources, over a real cfg_fs scratch dir ----
+    $exeEwf = Join-Path $outDir "kilnctl_host_tests_element_watch_feed.exe"
+    $ewfObjDir = Join-Path $outDir "element_watch_feed_obj"
+    New-Item -ItemType Directory -Force -Path $ewfObjDir | Out-Null
+    $cmdEwf = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$ewfObjDir\\`" /Fe:`"$exeEwf`" `"$(Join-Path $testDir 'test_element_watch_feed.c')`" `"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/element_watch.c')`" `"$(Join-Path $driversDir 'persist/element_watch_state.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/element_watch_store.c')`" `"$(Join-Path $driversDir 'persist/element_watch_feed.c')`" " +
+            $hopStubFull +
+            "`"$(Join-Path $driversDir 'persist/cfg_fs.c')`" `"$(Join-Path $driversDir 'persist/pref_cfg_fs.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/cfg_fs_status.c')`" `"$(Join-Path $driversDir 'persist/flash_worker_wait.c')`" " +
+            "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'host/fake_sysinfo.c')`" `"$(Join-Path $hwAbsDir 'common/hal_status.c')`" " +
+            "`"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
+    Invoke-HostTestExe -Name "element_watch_feed" -ExePath $exeEwf -BuildCmd $cmdEwf
+
+    # ---- test_element_watch_gather.c (AGEFW-1R): the real gather (freshness, K4, relay state, sensing rows, zone configuration, hash input) with fake sources ----
+    $exeEwg = Join-Path $outDir "kilnctl_host_tests_element_watch_gather.exe"
+    $ewgObjDir = Join-Path $outDir "element_watch_gather_obj"
+    New-Item -ItemType Directory -Force -Path $ewgObjDir | Out-Null
+    $cmdEwg = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$ewgObjDir\\`" /Fe:`"$exeEwg`" `"$(Join-Path $testDir 'test_element_watch_gather.c')`" `"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/element_watch.c')`" `"$(Join-Path $driversDir 'persist/element_watch_state.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/element_watch_feed.c')`" `"$(Join-Path $driversDir 'persist/run_energy.c')`" `"$(Join-Path $driversDir 'persist/element_watch_text.c')`""
+    Invoke-HostTestExe -Name "element_watch_gather" -ExePath $exeEwg -BuildCmd $cmdEwg
+
     # ---- test_run_energy.c (cost-e1): run energy accounting in 15 minute buckets; pure module, no fakes needed ----
     $exeRe = Join-Path $outDir "kilnctl_host_tests_run_energy.exe"
     $reObjDir = Join-Path $outDir "run_energy_obj"
@@ -2622,7 +2664,7 @@ try {
         "persist/backup_json.c","http/backup_export.c","http/backup_import.c",
         "http/profiles_http.c","http/profiles_catalog_http.c","http/profiles_edit_http.c","persist/profiles_favorites.c","persist/profiles_builtin.c","persist/profiles_cfg_fs.c","persist/live_profile.c",
         "persist/kiln_cfg_store.c","persist/kiln_cfg_store_cfg_fs.c","persist/kiln_package.c","persist/kiln_board_identity.c","persist/kiln_cfg_swap.c","control/autotune_az_accept.c","../test/swap_wrap.c",
-        "persist/aux_outputs_cfg.c","persist/relay_cycles.c","persist/witness_offsets_store.c","persist/tc_suspect_store.c",
+        "persist/element_watch.c","persist/element_watch_state.c","persist/element_watch_store.c","persist/aux_outputs_cfg.c","persist/relay_cycles.c","persist/witness_offsets_store.c","persist/tc_suspect_store.c",
         "persist/unit_pref.c","persist/ramp_assist_cfg.c","control/ramp_assist_cfg.c","persist/display_power_cfg.c","persist/display_power_policy.c","persist/cooling_cfg.c","persist/energy_rates.c","persist/energy_rates_cfg.c",
         "net/time_sync.c","net/time_sync_tz.c","update/update_settings.c","update/update_url.c",
         "persist/cfg_fs.c","persist/cfg_fs_status.c","persist/pref_cfg_fs.c","persist/cfg_save_barrier.c","persist/persist_scratch.c","persist/flash_worker_wait.c",
@@ -2632,6 +2674,7 @@ try {
     ) | Where-Object { Test-Path (Join-Path $driversDir $_) } | ForEach-Object { "`"$(Join-Path $driversDir $_)`"" }
     $cmdRs = "cl @`"$hostTestsRsp`" /std:c11 /experimental:c11atomics /FI`"$(Join-Path $testDir 'backup_real_stores_prefix.h')`" " +
             "/Fo:`"$rsObjDir\\`" /Fe:`"$exeRs`" `"$(Join-Path $testDir 'test_backup_real_stores.c')`" " + ($rsDriverFiles -join ' ') + " " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'host/fake_time.c')`" `"$(Join-Path $hwAbsDir 'host/fake_sysinfo.c')`" " +
             "`"$(Join-Path $hwAbsDir 'common/hal_status.c')`" `"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
     Invoke-HostTestExe -Name "backup_real_stores" -ExePath $exeRs -BuildCmd $cmdRs
@@ -3560,6 +3603,14 @@ try {
 
     Invoke-HostTestExe -Name "dashboard_autotune_http_get_handlers" -ExePath $exeDg -BuildCmd $cmdDg
 
+    # ---- test_dashboard_elements_http.c (AGEFW-2): POST /api/elements/restart ("Measure again"), real handler, fake executor/engine/transport ----
+    $exeDel = Join-Path $outDir "kilnctl_host_tests_dashboard_elements_http.exe"
+    $delObjDir = Join-Path $outDir "del"
+    New-Item -ItemType Directory -Force -Path $delObjDir | Out-Null
+    $cmdDel = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$delObjDir\\`" /Fe:`"$exeDel`" `"$(Join-Path $testDir 'test_dashboard_elements_http.c')`""
+    Invoke-HostTestExe -Name "dashboard_elements_http" -ExePath $exeDel -BuildCmd $cmdDel
+
     # ---- test_dashboard_public_http.c (WEBAT): GET /api/dashboard_public, the logged-out display subset ----
     $exeDp = Join-Path $outDir "kilnctl_host_tests_dashboard_public_http.exe"
     $dpObjDir = Join-Path $outDir "dpub"
@@ -3567,6 +3618,7 @@ try {
     $cmdDp = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$dpObjDir\`" /Fe:`"$exeDp`" `"$(Join-Path $testDir 'test_dashboard_public_http.c')`" " +
             "`"$(Join-Path $driversDir 'http/dashboard_json.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/element_watch_text.c')`" " +
             "`"$(Join-Path $testDir 'unit_pref_fake.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'host/fake_time.c')`" " +
             "`"$(Join-Path $hwAbsDir 'common/hal_status.c')`" `"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
@@ -4324,7 +4376,9 @@ try {
     # 132 -> 133: sim_oldtune_study (OLDTUNE phase 1 comparison, measurement only)
     # 133 -> 130: OLDTUNE-C removed sim_autotune_engine, sim_autotune_szct and sim_oldtune_study (the one-zone runs they drove are gone)
     # 130 -> 132: sim_agewatch and sim_adaptcmp (study drivers, print their usage only without AW_* / ADC_*)
-    $totalExpected = 132 - $script:tierSkipped.Count
+    # 132 -> 135: element_watch, element_watch_feed (AGEFW-1) and element_watch_gather (AGEFW-1R)
+    # 135 -> 137: element_watch_text and dashboard_elements_http (AGEFW-2)
+    $totalExpected = 137 - $script:tierSkipped.Count
     if ($Only) {
         if ($script:onlySelected.Count -eq 0) {
             Write-Host "-Only '$Only' matched no host-test executable"

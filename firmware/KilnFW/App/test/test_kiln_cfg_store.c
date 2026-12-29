@@ -113,6 +113,7 @@ static bool kcs_test_compute_hash(uint16_t pkg_schema, const uint8_t *esp_blob, 
 #define malloc kiln_cfg_store_test_malloc
 
 int zone_normals_invalidate_calls_for_test(void); /* test_backup_import.c */
+int element_watch_clear_calls_for_test(void);     /* test_backup_import.c */
 #include "../drivers/persist/kiln_cfg_store.c"
 #include "../drivers/ui/ui_page_home_rail.h"
 
@@ -670,6 +671,7 @@ static void test_save_clone_apply_roundtrip(void)
     int32_t id1 = -1;
     char reason[96];
     reason[0] = '\0';
+    const int ew0 = element_watch_clear_calls_for_test();
     bool ok = kiln_cfg_store_save_current("Cone 6 Glaze", -1, &id1, reason, sizeof(reason));
     TEST_CHECK(ok, "save-as-new succeeds");
     TEST_CHECK(id1 > 0, "a real, positive id was assigned");
@@ -687,6 +689,7 @@ static void test_save_clone_apply_roundtrip(void)
     ok = kiln_cfg_store_clone(id1, "Cone 6 Glaze copy", &id2, reason, sizeof(reason));
     TEST_CHECK(ok, "clone-from-existing succeeds");
     TEST_CHECK(id2 > 0 && id2 != id1, "the clone gets its own, different id");
+    TEST_CHECK(element_watch_clear_calls_for_test() == ew0, "AGEFW-1R3: the first named save and a clone keep the element measurement");
     TEST_CHECK(kiln_cfg_store_get_active_id() == id1,
                "cloning does NOT change which config is active -- it's a new saved slot only");
 
@@ -704,6 +707,7 @@ static void test_save_clone_apply_roundtrip(void)
     TEST_CHECK(witness_offsets_clear_all_calls_for_test() == 1, "WP8b M1: a successful apply cleared the learned witness offsets once");
     TEST_CHECK(zone_normals_invalidate_calls_for_test() == 1,
                "BACKUP-GAPS F7: switching to a different configuration forgot the measured heater currents (once)");
+    TEST_CHECK(element_watch_clear_calls_for_test() == ew0 + 1, "AGEFW-1R3: switching to a different kiln posts the element-measurement clear once");
     TEST_CHECK(s_stub_import_last_len == s_stub_blob_size &&
                    memcmp(s_stub_import_last_bytes, s_stub_export_content, s_stub_blob_size) == 0,
                "the applied bytes match what was originally exported and cloned");
@@ -716,6 +720,11 @@ static void test_save_clone_apply_roundtrip(void)
     TEST_CHECK(kiln_cfg_store_apply(id1, false, false, reason, sizeof(reason)), "re-apply the already-active config");
     TEST_CHECK(witness_offsets_clear_all_calls_for_test() == 2, "WP8b LOW-6: re-applying the active config clears nothing");
     TEST_CHECK(zone_normals_invalidate_calls_for_test() == 2, "BACKUP-GAPS F7: re-applying the active configuration keeps the measured currents");
+    TEST_CHECK(element_watch_clear_calls_for_test() == ew0 + 2, "AGEFW-1R3: switching back clears again, re-applying the active configuration keeps the record");
+    int32_t id3 = -1;
+    TEST_CHECK(kiln_cfg_store_save_current("Cone 6 Glaze again", -1, &id3, reason, sizeof(reason)) && kiln_cfg_store_get_active_id() == id3 && id3 != id1,
+               "save the running kiln under a new name: the new id is active");
+    TEST_CHECK(element_watch_clear_calls_for_test() == ew0 + 2, "AGEFW-1R3: save-as keeps the element measurement (no clear posted)");
     tc_suspect_reset_for_test();
 }
 

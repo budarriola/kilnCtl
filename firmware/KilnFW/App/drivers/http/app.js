@@ -644,6 +644,93 @@
   };
   // KCCOST_END
 
+  // KCELEM_BEGIN
+  // AGEFW-2: the dashboard's "Elements" card. el = the "elements" object of /api/dashboard_public ({state, zone, percent, counted, needed, stage}), names = the
+  // user's zone names (index = zone). Returns {lines, warn, again}: the plain sentences of docs/sim/AGEWATCH_STUDY.md "Texts", written for a potter. The
+  // percent is shown rounded to 5. Every result ends with the line that says it is a measurement of the heater current. warn is true only for one zone
+  // weaker, a step in one zone and wiring changed (the only states that take the warning colour); again says whether "Measure again" makes sense.
+  // el.last_use (none, used, fault, short, setup, other) says whether the last finished firing was used; when not, the card says the result comes from an earlier
+  // firing and why (after a fault with a normal result only that sentence: no reassuring text).
+  // A state this function does not know gives null (no card). The lines are plain text: the caller sets textContent, never innerHTML.
+  window.kcElementsText = function (el, names) {
+    if (!el || typeof el.state !== 'string') return null;
+    var r5 = function (v) { v = Number(v); return v > 0 ? Math.max(5, Math.round(v / 5) * 5) : 0; };
+    var pct = r5(el.percent);
+    var zi = Math.max(0, Math.round(Number(el.zone) || 0));
+    var nm = names && typeof names[zi] === 'string' ? names[zi].trim() : '';
+    var zoneThe = nm ? 'The "' + nm + '" zone' : 'Zone ' + (zi + 1);
+    // Several zones can be named at once (bit mask "zones"): "The top and middle zones", "Zones 1 and 3". A missing mask means the one zone.
+    var mask = Math.round(Number(el.zones) || 0), zl = [];
+    for (var b = 0; b < 8; b++) { if (mask & (1 << b)) zl.push(b); }
+    if (!zl.length) zl = [zi];
+    var plural = zl.length > 1;
+    if (!plural) { zi = zl[0]; nm = names && typeof names[zi] === 'string' ? names[zi].trim() : ''; zoneThe = nm ? 'The "' + nm + '" zone' : 'Zone ' + (zi + 1); }
+    if (plural) {
+      var parts = zl.map(function (i) { var s = names && typeof names[i] === 'string' ? names[i].trim() : ''; return s ? '"' + s + '"' : String(i + 1); });
+      var allNamed = zl.every(function (i) { return names && typeof names[i] === 'string' && names[i].trim() !== ''; });
+      var joined = parts.length === 2 ? parts[0] + ' and ' + parts[1] : parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1];
+      zoneThe = allNamed ? 'The ' + joined + ' zones' : 'Zones ' + joined;
+    }
+    var heats = plural ? ' heat ' : ' heats ', drew = plural ? ' drew ' : ' drew ', itsEl = plural ? 'Their elements' : 'One of its elements';
+    var about = function (what) { return pct > 0 ? 'about ' + pct + ' percent ' + what : what; };
+    var lines = [], warn = false, again = true;
+    // The last firing was not used for the measurement: one plain sentence why (none when it was used or nothing finished yet).
+    var whyOf = { fault: 'The last finished firing ended with a fault, so it was not used for the measurement.', short: 'The last finished firing was too short or not hot enough to be used for the measurement.', setup: 'The current sensor settings were changed during the last finished firing, so it was not used for the measurement.', other: 'The last finished firing could not be used for the measurement.' };
+    var why = typeof el.last_use === 'string' && Object.prototype.hasOwnProperty.call(whyOf, el.last_use) ? whyOf[el.last_use] : '';
+    switch (el.state) {
+      case 'measuring': {
+        var n = Math.max(1, Math.round(Number(el.needed) || 3)), c = Math.max(0, Math.min(n, Math.round(Number(el.counted) || 0)));
+        // Two rounds of n firings: the first measures (stage 0), the second is compared with it (stage 1). Counted as one row, or the card went from "2 of 3" back to "0 of 3".
+        lines.push('Measuring your elements: ' + ((Number(el.stage) > 0 ? n : 0) + c) + ' of ' + (2 * n) + ' firings done. The first result comes after ' + (2 * n) + ' firings.');
+        again = false;
+        break;
+      }
+      case 'normal':
+        // After a firing that was not used the old result is not repeated as good news (a fault: only the one sentence why).
+        if (why && el.last_use === 'fault') return { lines: [why], warn: false, again: again };
+        else if (why) lines.push('The elements were last measured in an earlier firing.');
+        else lines.push('Elements heat as when they were measured.');
+        break;
+      case 'weaker':
+        lines.push('Your elements draw ' + about('less') + ' current than when they were measured, so they heat ' + about('less') + '. That usually means they are wearing out. A low mains voltage can account for up to 5 percent of it. A changed mains supply or a moved kiln can also do this: if so, press Measure again.');
+        break;
+      case 'stronger':
+        lines.push('Your elements heat ' + about('more') + ' than when they were measured. New elements? Press Measure again to start from here.');
+        break;
+      case 'zone_weaker':
+        lines.push(zoneThe + heats + about('less') + (names && names.length === 2 ? ' than the other zone. ' : ' than the others. ') + itsEl + ' may be worn or broken. Check ' + (plural ? 'them' : 'it') + ' before the next firing.');
+        warn = true;
+        break;
+      case 'step':
+        // The percent is the worst zone's (el.zone). With several zones only that one is known to be dead; the others are said to have dropped.
+        if (pct >= 100 && plural) {
+          var wz = Math.max(0, Math.round(Number(el.zone) || 0)), rest = zl.filter(function (i) { return i !== wz; });
+          var one = function (i) { var s = names && typeof names[i] === 'string' ? names[i].trim() : ''; return s ? 'the "' + s + '" zone' : 'zone ' + (i + 1); };
+          var w1 = one(wz);
+          lines.push(w1.charAt(0).toUpperCase() + w1.slice(1) + ' drew no current in the last firing, and ' + rest.map(one).join(' and ') + ' drew less than before. ' + itsEl + ' may have failed, or a wire or sensor was changed. A changed mains supply or a moved kiln can also do this. If so, or if the first firings were measured too high, press Measure again.');
+        } else if (pct >= 100) lines.push(zoneThe + ' drew no current in the last firing. ' + itsEl + ' may have failed, or a wire or sensor was changed. A changed mains supply or a moved kiln can also do this. If so, or if the first firings were measured too high, press Measure again.');
+        else lines.push(zoneThe + drew + about('less') + ' current in the last firing than before. ' + itsEl + ' may have failed, or a wire or sensor was changed. A changed mains supply or a moved kiln can also do this. If so, or if the first firings were measured too high, press Measure again.');
+        warn = true;
+        break;
+      case 'wiring':
+        lines.push('Two current sensors changed in opposite directions. They may have been swapped. If so, press Measure again.');
+        warn = true;
+        break;
+      case 'no_result':
+        lines.push(zoneThe + ': no measurement in the last firing.');
+        break;
+      default:
+        return null;
+    }
+    if (why) {
+      if (el.state !== 'normal' && el.state !== 'measuring') lines.push('The result above comes from an earlier firing.');
+      lines.push(why);
+    }
+    lines.push('This is a measurement of the heater current.');
+    return { lines: lines, warn: warn, again: again };
+  };
+  // KCELEM_END
+
   window.kcIsAuthCancelled = function (err) {
     return !!(err && err.name === 'AuthCancelled');
   };

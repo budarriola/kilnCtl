@@ -15,6 +15,10 @@ void run_energy_feed_set_link(SafetyLinkClass *link);
 /* The relay shadow source for the estimate (the output stage's commanded relay state); NULL means every zone reads off (estimate 0). */
 void run_energy_feed_set_io(const kiln_io_t *io);
 
+/* The two sources set above (element_watch_feed_gather.c reads the same link and relay shadow; NULL when unset). */
+SafetyLinkClass *run_energy_feed_get_link(void);
+const kiln_io_t *run_energy_feed_get_io(void);
+
 /* One tick. `fst` is the executor status the caller already holds (read-only here). */
 void run_energy_feed_service(const profile_exec_status_t *fst);
 

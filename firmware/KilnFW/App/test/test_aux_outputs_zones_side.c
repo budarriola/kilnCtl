@@ -134,6 +134,12 @@ esp_err_t autotune_az_persist_erase_for_reset(void)
     return cfg_fs_delete(AZ_PERSIST_FILE_PATH);
 }
 
+/* kiln_scope_cfg_files.c deletes the element ageing record through element_watch_store.c (flash hop, not linked here): same file, same delete */
+esp_err_t element_watch_store_erase_for_reset(void)
+{
+    return cfg_fs_delete("elem_watch.bin");
+}
+
 void run_test_aux_outputs_zones_side(void)
 {
     test_validate_hook();

@@ -236,6 +236,12 @@ def _witness_record(code: int, arg: int, note: bytes) -> eld.EventRecord:
     return eld.decode_record(raw)
 
 
+def test_elements_code_named():
+    assert eld.SystemCode.ELEMENTS == 35  # AGEFW-2: pinned to EVENT_CODE_SYS_ELEMENTS in event_log.h and test_event_log.c
+    raw = eld._STRUCT.pack(eld.EVENT_MAGIC, eld.EVENT_VERSION, 1, int(eld.Source.SYSTEM), 77, 35, 1, 40, b"step z2 -40%")
+    assert "ELEMENTS" in eld.format_record(eld.decode_record(raw))
+
+
 def test_witness_codes_named_and_decoded():
     assert eld.FiringCode.WITNESS == 7 and eld.FiringCode.WITNESS_LEARN == 8 and eld.FiringCode.WITNESS_TRIM == 9
     assert eld.FiringCode.LEADBACK_DEFER == 11  # LEADBACK review: pinned to EVENT_CODE_FIRING_LEADBACK_DEFER in event_log.h and test_event_log.c

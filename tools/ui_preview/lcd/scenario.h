@@ -38,6 +38,7 @@ typedef struct {
     bool has_cooling; double cool_rate, safe_open_c;
     bool has_autotune; char at_phase[24]; double at_progress; char at_text[96];
     bool update_available; char update_version[24];
+    bool has_elements; char el_state[16]; int el_zone, el_percent, el_counted, el_needed, el_stage; char el_use[12];   /* AGEFW-2: the element ageing result; none = the line is absent */
     /* clock */
     double t;           /* scenario seconds */
     double speed;       /* 0 = paused, 1, 60 */

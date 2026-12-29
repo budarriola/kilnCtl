@@ -324,12 +324,26 @@ def history_csv(req):
 
 def dashboard_public(req):
     n = P.zone_count()
-    return {"thermo_count": n,
+    out = {"thermo_count": n,
             "zones": [{"zone": i, "name": zone_names()[i], "zone_type": 0, "thermo_mask": 1 << i, "relay_mask": 1 << i, "ct_mask": 1 << i,
                        "low_fit_c": 120.0} for i in range(n)],
             "relay_names": ["Top", "Middle", "Bottom", "Vent", "", "", "", ""][:8],
             "aux_relays": [4] if P.store.get("aux_vent") else [], "kiln_config_name": "Example kiln",
             "autotune_active": P.state_name() == "autotune"}
+    el = P.scen.get("elements")  # AGEFW-2: the element ageing result of the example (none = no key, so no card)
+    if isinstance(el, dict) and el.get("state") not in (None, "none"):
+        out["elements"] = {k: el.get(k, 0) for k in ("state", "zone", "percent", "counted", "needed", "stage")}
+        out["elements"]["zones"] = el.get("zones", 1 << int(el.get("zone", 0)))  # bit mask, as the kiln sends it
+        out["elements"]["last_use"] = el.get("last_use", "used")  # the kiln always publishes it (none, used, fault, short, setup, other)
+    return out
+
+
+def elements_restart(req):
+    """POST /api/elements/restart (AGEFW-2): like the kiln, refused while a firing or an autotune runs; else the result is gone: the kiln sends no "elements" key until the next firing."""
+    if P.state_name() in ("heating", "holding", "paused", "held_back", "autotune"):
+        return (409, "application/json", json.dumps({"ok": False, "error": "A firing or an autotune run is under way. Measure again when it has finished."}))
+    P.scen["elements"] = None
+    return {"ok": True}
 
 
 READINESS = [("network", "Network configured", "/wifi"), ("thermo_count", "Zones (count and channel assignment)", "/settings/zones"),
@@ -926,7 +940,7 @@ ROUTES = {
     ("POST", "/api/auth/session/extend"): session_extend, ("POST", "/api/auth/forgot"): stub_ok, ("POST", "/api/auth/reset"): stub_ok,
     ("POST", "/api/auth/bootstrap_password"): login, ("GET", "/api/auth/config"): auth_config, ("POST", "/api/auth/security"): generic_post,
     ("GET", "/api/auth/totp_status"): auth_totp_status,
-    ("GET", "/api/status"): status, ("GET", "/api/profile_exec"): profile_exec, ("GET", "/api/dashboard_public"): dashboard_public,
+    ("GET", "/api/status"): status, ("GET", "/api/profile_exec"): profile_exec, ("GET", "/api/dashboard_public"): dashboard_public, ("POST", "/api/elements/restart"): elements_restart,
     ("GET", "/api/readiness"): readiness, ("GET", "/api/history.csv"): history_csv, ("GET", "/api/profile_plan"): profile_plan,
     ("GET", "/api/rates"): rates_get, ("POST", "/api/rates"): rates_post, ("GET", "/api/run_energy"): run_energy,
     ("GET", "/status"): wifi_status, ("GET", "/scan"): wifi_scan, ("GET", "/networks"): wifi_networks,

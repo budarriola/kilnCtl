@@ -6,6 +6,7 @@ App/drivers/net/login_backoff.c
 App/drivers/persist/touch_cal_store.c
 App/drivers/net/auth_reset_gesture.c
 App/drivers/persist/profiles_favorites.c
+App/drivers/persist/element_watch_text.c
 ../hwAbstraction/host/fake_kv.c
 ../hwAbstraction/host/fake_time.c
 ../hwAbstraction/host/fake_sysinfo.c

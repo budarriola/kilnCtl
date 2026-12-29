@@ -109,6 +109,7 @@ esp_err_t safety_clear_trip_post_handler(httpd_req_t *req) { (void)req; return E
 esp_err_t safety_test_trip_post_handler(httpd_req_t *req) { (void)req; return ESP_OK; }
 esp_err_t safety_log_level_post_handler(httpd_req_t *req) { (void)req; return ESP_OK; }
 esp_err_t unit_pref_post_handler(httpd_req_t *req) { (void)req; return ESP_OK; }
+esp_err_t elements_restart_post_handler(httpd_req_t *req) { (void)req; return ESP_OK; } /* AGEFW-2 */
 bool MAX31856_bus_spi_wedged(const MAX31856BusClass *bus) { (void)bus; return false; }
 uint8_t aux_outputs_cfg_enabled_mask(void) { return 0; }
 bool zones_config_get_thermo_mask(uint8_t zone_index, uint8_t *out_mask) { (void)zone_index; if (out_mask) { *out_mask = 0; } return false; }

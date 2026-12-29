@@ -120,6 +120,8 @@ class SystemCode(IntEnum):
     # AUDIT5 LOW-6: marker record. The board appends one after the last record when it left unreadable records out
     # of a download; decode_stream() inserts one in place of every run of slots it could not decode. arg = count.
     LOG_SKIPPED = 34
+    # AGEFW-2: the element ageing result changed to (WARN) or back from (INFO) a warning state; zone = the zone named, arg = percent, note "step z2 -40%".
+    ELEMENTS = 35
 
 
 class EventLogFormatError(ValueError):
@@ -255,6 +257,8 @@ def format_record(rec: EventRecord) -> str:
         code = "BOOT"
     elif rec.source == Source.SYSTEM and rec.code == SystemCode.LOG_SKIPPED:
         code = "LOG_SKIPPED"
+    elif rec.source == Source.SYSTEM and rec.code == SystemCode.ELEMENTS:
+        code = "ELEMENTS"
     else:
         code = f"CODE{rec.code}"
     zone = "-" if rec.zone == ZONE_NONE else str(rec.zone)

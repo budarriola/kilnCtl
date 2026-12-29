@@ -22,6 +22,7 @@
 #include "kiln_cfg_swap.h"
 #include "board_temps.h"
 #include "relay_cycles.h"
+#include "element_watch_state.h"
 #include "safety_cfg_store.h"
 #include "safety_ceiling_sync.h"
 #include "watchdog_cfg.h"
@@ -143,6 +144,25 @@ void relay_cycles_budget(uint8_t relay, relay_cycles_budget_t *out)
 { (void)relay; memset(out, 0, sizeof(*out)); out->has_budget = true; out->cycles = 36500; out->uses = 18250; out->rated = 100000; out->percent = 18.25f; out->tier = RELAY_BUDGET_TIER_NONE; }
 void relay_cycles_get_type(uint8_t relay, relay_type_t *type, uint32_t *rated_override) { (void)relay; *type = RELAY_TYPE_CONTACTOR; if (rated_override) *rated_override = 0; }
 relay_budget_tier_t relay_cycles_max_budget_tier(void) { return RELAY_BUDGET_TIER_NONE; }
+
+/* AGEFW-2: the element ageing result of the example kiln (the scenario's "elements" object; none = nothing published, so the LCD shows no line). */
+bool element_watch_get(ew_out_t *out)
+{
+    static const struct { const char *n; uint8_t s; } map[] = {
+        {"measuring", EW_ST_MEASURING}, {"normal", EW_ST_NORMAL}, {"weaker", EW_ST_WEAKER}, {"stronger", EW_ST_STRONGER}, {"zone_weaker", EW_ST_ZONE_WEAKER},
+        {"step", EW_ST_STEP}, {"wiring", EW_ST_WIRING}, {"no_result", EW_ST_NO_RESULT},
+    };
+    memset(out, 0, sizeof(*out));
+    if (!g_sc.has_elements) return false;
+    for (unsigned i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
+        if (strcmp(g_sc.el_state, map[i].n) != 0) continue;
+        out->state = map[i].s; out->zone = (uint8_t)g_sc.el_zone; out->percent = (uint8_t)g_sc.el_percent;
+        out->counted = (uint8_t)g_sc.el_counted; out->needed = (uint8_t)g_sc.el_needed; out->stage = (uint8_t)g_sc.el_stage;
+        out->last_use = !strcmp(g_sc.el_use, "fault") ? EW_USE_FAULT : !strcmp(g_sc.el_use, "short") ? EW_USE_SHORT : !strcmp(g_sc.el_use, "setup") ? EW_USE_SETUP : !strcmp(g_sc.el_use, "other") ? EW_USE_OTHER : !strcmp(g_sc.el_use, "used") ? EW_USE_USED : EW_USE_NONE;
+        return true;
+    }
+    return true; /* published, state NONE */
+}
 
 /* ---- UI worker: jobs run at once, on the caller (the original runs them on a worker task) ---- */
 bool ui_worker_submit(ui_worker_fn_t fn, void *arg) { fn(arg); return true; }
