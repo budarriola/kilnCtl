@@ -373,6 +373,10 @@ static bool s_stub_autotune_running = false;
  * running, simulating a start landing between the gate snapshot and writes. */
 static int s_stub_heat_flip_at_call = -1;
 static int s_stub_heat_calls = 0;
+/* CFGOWN: the zones batch owner is not under test here (see test_backup_real_stores.c); the others' refusal is "none". */
+bool zones_config_batch_begin(void) { return true; }
+void zones_config_batch_end(void) {}
+bool zones_config_batch_refuses_writer(void) { return false; }
 void relay_authority_heat_run_active(bool *profile_running_out, bool *autotune_running_out)
 {
     if (s_stub_heat_flip_at_call >= 0 && s_stub_heat_calls++ >= s_stub_heat_flip_at_call) {

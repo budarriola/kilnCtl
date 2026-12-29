@@ -2642,7 +2642,7 @@ try {
         "persist/zones_config_store.c","persist/zones_config_json.c","persist/zones_config_convert.c","persist/zones_config_migrate.c","persist/zones_config_cfg_fs.c",
         "persist/backup_json.c","http/backup_export.c","http/backup_import.c",
         "http/profiles_http.c","http/profiles_catalog_http.c","http/profiles_edit_http.c","persist/profiles_favorites.c","persist/profiles_builtin.c","persist/profiles_cfg_fs.c","persist/live_profile.c",
-        "persist/kiln_cfg_store.c","persist/kiln_cfg_store_cfg_fs.c","persist/kiln_package.c","persist/kiln_board_identity.c",
+        "persist/kiln_cfg_store.c","persist/kiln_cfg_store_cfg_fs.c","persist/kiln_package.c","persist/kiln_board_identity.c","persist/kiln_cfg_swap.c","control/autotune_az_accept.c","../test/swap_wrap.c",
         "persist/aux_outputs_cfg.c","persist/relay_cycles.c","persist/witness_offsets_store.c","persist/tc_suspect_store.c",
         "persist/unit_pref.c","persist/ramp_assist_cfg.c","control/ramp_assist_cfg.c","persist/display_power_cfg.c","persist/display_power_policy.c","persist/cooling_cfg.c","persist/energy_rates.c","persist/energy_rates_cfg.c",
         "net/time_sync.c","net/time_sync_tz.c","update/update_settings.c","update/update_url.c",

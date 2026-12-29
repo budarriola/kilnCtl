@@ -1,4 +1,5 @@
 #include "factory_reset.h"
+#include "zones_config_accessors.h" /* CFGOWN: zones_config_batch_begin()/_end() */
 #include "http_auth_http.h" // kiln_http_register() -- WEB_AUTH_PLAN.md section 5
 
 #include <string.h>
@@ -226,6 +227,7 @@ static void execute_scope_job(void *arg)
     /* The mark is set by now and every other cfg writer is refused; this task is the one exception
      * (profiles_builtin_restore_all() below saves through the fenced path). */
     relay_authority_reset_job_enter();
+    const bool zones_batch = zones_config_batch_begin(); /* CFGOWN: the setters refuse every other task too, not only the saves */
     ESP_LOGW(TAG, "factory_reset: scope '%s' requested -- erasing", scope->name);
 
     /* Before the erase, not after: nvs_flash_erase_partition() de-initializes
@@ -452,6 +454,9 @@ static void execute_scope_job(void *arg)
         }
     }
 
+    if (zones_batch) {
+        zones_config_batch_end();
+    }
     relay_authority_reset_job_exit();
     ctx->err = first_err;
 }

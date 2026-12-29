@@ -217,6 +217,9 @@ void kiln_cfg_swap_set_link(SafetyLinkClass *link_or_null);
  * (PICO_OPEN: before anything but the raise-first ceiling reaches the Pico)
  * or rolls back, so the persisted marker never lags behind the two sides. */
 #define KILN_CFG_SWAP_REASON_ACTIVE_ID_UNSAVED_PREFIX "Kiln config applied on"
+/* CFGOWN P1: on SUCCESS, reason_out carries this one line when the old kiln's measured heater currents and cone offsets
+ * were cleared because the new configuration is a different kiln. Empty on success otherwise. */
+#define KILN_CFG_SWAP_NOTE_MEASURE_AGAIN "The heater currents and cone offsets of the previous kiln were cleared; measure them again for this kiln."
 bool kiln_cfg_swap_apply(int32_t target_id, bool ack_no_safety_processor, char *reason_out, size_t reason_cap,
                          bool *out_diverged);
 

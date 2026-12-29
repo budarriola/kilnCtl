@@ -103,6 +103,17 @@ bool g_test_reset_in_flight = false;
 bool relay_authority_reset_in_flight(void) { return g_test_reset_in_flight; }
 bool g_test_reset_refuses_writer = false;
 bool relay_authority_reset_refuses_writer(void) { return g_test_reset_refuses_writer; }
+/* CFGOWN: the zones batch owner as a depth counter; the real one is exercised in test_backup_real_stores.c. */
+int g_test_batch_depth = 0, g_test_batch_begins = 0;
+bool g_test_batch_begin_ok = true;
+bool zones_config_batch_begin(void)
+{
+    if (!g_test_batch_begin_ok) return false;
+    g_test_batch_begins++;
+    g_test_batch_depth++;
+    return true;
+}
+void zones_config_batch_end(void) { g_test_batch_depth--; }
 void relay_authority_heat_run_active(bool *profile_running_out, bool *autotune_running_out)
 {
     if (backup_import_restore_in_flight()) s_test_restore_flag_seen_set_at_heat_read = true;
@@ -10823,4 +10834,6 @@ void run_test_backup_import(void)
     test_mirror_delete_correct_count_proceeds_and_keeps_active_slot();
     test_restore_never_deletes_board_only_firing_profile();
     test_kiln_configs_partial_write_set_on_mid_pass_create_failure();
+    TEST_CHECK(g_test_batch_begins > 0, "CFGOWN: the restore jobs of this file took the zones batch owner");
+    TEST_CHECK(g_test_batch_depth == 0, "CFGOWN: and ended it on every path (good, refused, failed, partial)");
 }

@@ -859,6 +859,13 @@ bool zones_config_set_pid(uint8_t zone_index, float kp, float ki, float kd);
 /* true while this boot could not decide the stored zones config (every save is refused until a clean reload).
  * Also declared in zones_http_internal.h; HTTP writers use it to pick the zones-store remedy over a bare 500. */
 bool zones_config_is_undecided(void);
+/* CFGOWN: batch owner of the zones config. begin/end bracket a restore, kiln swap, factory reset or accept on ONE task;
+ * while held, every other task's setters return their refusal value and nvs_save() returns ESP_ERR_INVALID_STATE. begin
+ * returns false (take nothing, end nothing) when another task holds it. 15 min lease so a dead task cannot lock it. */
+bool zones_config_batch_begin(void);
+void zones_config_batch_end(void);
+bool zones_config_batch_refuses_writer(void); /* true for a task that is NOT the owner while a batch is held */
+bool zones_config_writes_refused(void);       /* undecided || batch_refuses_writer(): the setters' guard */
 
 bool zones_config_set_pid_no_save(uint8_t zone_index, float kp, float ki, float kd);
 

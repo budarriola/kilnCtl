@@ -1174,6 +1174,11 @@ static bool kiln_cfg_swap_apply_impl(int32_t target_id, bool ack_no_safety_proce
                  KILN_CFG_SWAP_REASON_ACTIVE_ID_UNSAVED_PREFIX, final_reason);
         return false;
     }
+    /* CFGOWN P1: a different kiln's measured heater currents and cone offsets must not stay as this kiln's. */
+    if (kiln_cfg_store_forget_measurements_if_other_kiln(p->rollback_blob, p->rollback_blob_len, target_blob,
+                                                         target_blob_len)) {
+        snprintf(reason_out, reason_cap, "%s", KILN_CFG_SWAP_NOTE_MEASURE_AGAIN);
+    }
     clear_pending();
     return true;
 }
@@ -1368,6 +1373,8 @@ static void KILN_CFG_SWAP_NOINLINE finish_esp_done_impl(SafetyLinkClass *link, c
         kiln_cfg_store_lock();
         bool id_saved = kiln_cfg_store_set_active_id_raw(p->target_id, sub, sizeof(sub));
         kiln_cfg_store_unlock();
+        (void)kiln_cfg_store_forget_measurements_if_other_kiln(p->rollback_blob, p->rollback_blob_len, target_blob,
+                                                               target_blob_len);
         /* step 13, same as kiln_cfg_swap_apply()'s own -- best-effort,
          * allowed to fail, never affects the outcome already decided
          * above. */

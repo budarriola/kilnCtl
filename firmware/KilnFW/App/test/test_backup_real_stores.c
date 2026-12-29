@@ -115,16 +115,38 @@ void relay_authority_heat_run_active(bool *p, bool *a) { if (p) *p = false; if (
 void relay_authority_heat_run_active_manual(bool *p, bool *a) { if (p) *p = false; if (a) *a = false; }
 bool relay_authority_reset_in_flight(void) { return false; }
 bool relay_authority_reset_refuses_writer(void) { return false; }
-bool uart_bridge_ext_is_on_flash_worker(void) { return false; }
+static bool s_on_worker;
+static void on_worker(void (*fn)(void *), void *arg)
+{
+    TaskHandle_t me = g_test_stub_current_task;
+    bool was = s_on_worker;
+    stub_set_current_task((TaskHandle_t)3);
+    s_on_worker = true;
+    fn(arg);
+    s_on_worker = was;
+    stub_set_current_task(me);
+}
+bool uart_bridge_ext_is_on_flash_worker(void) { return s_on_worker; }
 bool uart_bridge_ext_flash_worker_started(void) { return true; }
-esp_err_t uart_bridge_ext_run_on_flash_worker(void (*fn)(void *), void *arg) { fn(arg); return ESP_OK; }
-esp_err_t uart_bridge_ext_run_on_flash_worker_timeout(void (*fn)(void *), void *arg, uint32_t t) { (void)t; fn(arg); return ESP_OK; }
-esp_err_t uart_bridge_ext_post_witness_on_flash_worker(void (*fn)(void *)) { fn(NULL); return ESP_OK; }
-esp_err_t uart_bridge_ext_post_on_flash_worker(void (*fn)(void *)) { fn(NULL); return ESP_OK; }
+esp_err_t uart_bridge_ext_run_on_flash_worker(void (*fn)(void *), void *arg) { on_worker(fn, arg); return ESP_OK; }
+esp_err_t uart_bridge_ext_run_on_flash_worker_timeout(void (*fn)(void *), void *arg, uint32_t t) { (void)t; on_worker(fn, arg); return ESP_OK; }
+esp_err_t uart_bridge_ext_post_witness_on_flash_worker(void (*fn)(void *)) { on_worker(fn, NULL); return ESP_OK; }
+esp_err_t uart_bridge_ext_post_on_flash_worker(void (*fn)(void *)) { on_worker(fn, NULL); return ESP_OK; }
 bool autotune_engine_az_dismiss(void) { return true; }
 bool cfg_fs_mount_format_ever_started(void) { return false; }
 esp_err_t firing_stats_erase(uint8_t id) { (void)id; return ESP_OK; }
-bool kiln_cfg_swap_zone_edits_at_risk(void) { return false; }
+static void race_intrude(void);
+static int s_race;
+static int s_swap_fail; /* n: the n-th package push fails */
+bool safety_cfg_write_apply_package_and_confirm(SafetyLinkClass *l, const kiln_pkg_safety_t *p, bool v, char *r, size_t rn, safety_ceiling_refusal_class_t *k)
+{ (void)l; (void)p; (void)v; (void)k; if (s_race) race_intrude(); static int n; n++; if (n == s_swap_fail) { snprintf(r, rn, "test push failure"); return false; } return true; }
+bool safety_cfg_write_set_and_confirm_f32_volatile(SafetyLinkClass *l, uint16_t id, float v, char *r, size_t rn, safety_ceiling_refusal_class_t *k)
+{ (void)l; (void)id; (void)v; (void)r; (void)rn; (void)k; if (s_race) race_intrude(); return true; }
+bool safety_cfg_store_refetch(SafetyLinkClass *l, uint32_t c) { (void)l; (void)c; if (s_race) race_intrude(); return true; }
+extern int t_run_swap(int32_t id);
+#include "safety_ceiling_sync.h"
+extern void kiln_cfg_swap_set_link(SafetyLinkClass *link_or_null);
+#include "autotune_engine.h"
 esp_err_t legacy_default_nvs_erase_relay_cycles(void) { return ESP_OK; }
 void MAX31856_config_default(MAX31856Config *c) { memset(c, 0, sizeof(*c)); c->tc_type = 3; }
 bool profile_executor_get_active_id(uint8_t *id) { (void)id; return false; }
@@ -147,6 +169,7 @@ bool safety_cfg_write_apply_pairs(SafetyLinkClass *l, const safety_cfg_post_pair
 bool safety_cfg_write_set_and_confirm_f32(SafetyLinkClass *l, uint16_t id, float v, char *r, size_t rn, safety_ceiling_refusal_class_t *k)
 { (void)l; (void)id; (void)v; if (r && rn) r[0] = 0; if (k) *k = SAFETY_CEILING_REFUSAL_NONE; return true; }
 #ifndef RT_REAL_SAFETY_STORE
+static int s_pico_ceiling_agrees; /* kiln change modes: the fake safety processor reports the ceiling the zones need */
 static const uint16_t k_pico_ids[] = {0x0104u, 0x0106u, 0x0204u, 0x031Au, 0x031Bu, 0x031Cu};
 size_t safety_cfg_store_param_count(void) { return sizeof(k_pico_ids) / sizeof(k_pico_ids[0]); }
 bool safety_cfg_store_get_by_index(size_t i, safety_cfg_param_t *o)
@@ -156,6 +179,11 @@ bool safety_cfg_store_get_by_index(size_t i, safety_cfg_param_t *o)
     o->param_id = k_pico_ids[i];
     o->name = "p";
     o->type = 1;
+    float need = 0;
+    if (s_pico_ceiling_agrees && k_pico_ids[i] == 0x0104u && safety_ceiling_sync_required_ceiling_c(&need)) { /* the fake safety processor holds the ceiling the live zones need */
+        o->set = true;
+        o->value.f32_val = need;
+    }
     return true;
 }
 bool safety_cfg_store_lookup(uint16_t id, uint8_t *t, const char **n)
@@ -359,7 +387,7 @@ static void fill_everything(int n_zones, bool on_off_last)
     relay_cycles_add(0x01, 1111);
     relay_cycles_add(0x02, 2222);
     relay_cycles_add(0x08, 4444);
-    (void)relay_cycles_flush();
+    TEST_CHECK(relay_cycles_flush() == ESP_OK, "relay cycle counts stored");
     TEST_CHECK(unit_pref_set((unit_pref_t)1) == ESP_OK, "unit F");
     TEST_CHECK(ramp_assist_cfg_set_all(true, 137) == ESP_OK, "ramp assist");
     TEST_CHECK(display_power_cfg_set(42, (display_timeout_setting_t)2, true, false) == ESP_OK, "display");
@@ -406,14 +434,27 @@ static void fill_everything(int n_zones, bool on_off_last)
     (void)tc_suspect_flush();
     int32_t id = -1;
     char why[160] = "";
-    const float keep_max = s_zones.cfg.zones[0].max_temp_c; /* Kiln A is another kiln: its zone 1 has another maximum temperature */
+    const float keep_max = s_zones.cfg.zones[0].max_temp_c; /* Kiln A is another kiln: another volume and another maximum temperature in zone 1 */
+    const uint16_t keep_volume = s_zones.cfg.kiln_volume_dl;
+    s_zones.cfg.kiln_volume_dl = (uint16_t)(keep_volume + 100u);
     s_zones.cfg.zones[0].max_temp_c = keep_max - 50.0f;
     TEST_CHECK(nvs_save() == ESP_OK, "zones of kiln A");
     if (!kiln_cfg_store_save_current("Kiln A", -1, &id, why, sizeof(why))) { printf("save A: %s\n", why); g_test_failures++; }
     (void)kiln_cfg_store_set_active_id_raw(KILN_CFG_NO_ACTIVE_ID, why, sizeof(why)); /* so that the next save does not autosave over A */
     s_zones.cfg.zones[0].max_temp_c = keep_max;
+    s_zones.cfg.kiln_volume_dl = keep_volume;
     TEST_CHECK(nvs_save() == ESP_OK, "zones of kiln B");
     if (!kiln_cfg_store_save_current("Kiln B", -1, &id, why, sizeof(why))) { printf("save B: %s\n", why); g_test_failures++; }
+    const int32_t id_b = id;
+    /* Kiln C: the same kiln as B, only a guard setting differs (a tuning variant). Not active. */
+    (void)kiln_cfg_store_set_active_id_raw(KILN_CFG_NO_ACTIVE_ID, why, sizeof(why));
+    s_zones.cfg.zones[0].max_temp_c = keep_max - 25.0f;
+    TEST_CHECK(nvs_save() == ESP_OK, "zones of kiln C");
+    if (!kiln_cfg_store_save_current("Kiln C", -1, &id, why, sizeof(why))) { printf("save C: %s\n", why); g_test_failures++; }
+    (void)kiln_cfg_store_set_active_id_raw(KILN_CFG_NO_ACTIVE_ID, why, sizeof(why));
+    s_zones.cfg.zones[0].max_temp_c = keep_max;
+    TEST_CHECK(nvs_save() == ESP_OK, "zones back to kiln B");
+    (void)kiln_cfg_store_set_active_id_raw(id_b, why, sizeof(why));
 }
 
 /* ---- dump: every stored value as one line ----------------------------------------------------------------------- */
@@ -578,6 +619,23 @@ static int compare_text(const char *what, const char *fa, const char *fb, const 
     return bad;
 }
 
+/* How many relay_cycles[] lines differ between two dumps (1 when there are none: the test would be vacuous). */
+static int cycles_equal(const char *fa, const char *fb)
+{
+    size_t na, nb;
+    char *a = read_file(fa, &na), *b = read_file(fb, &nb);
+    int bad = 0, seen = 0;
+    for (int r = 0; r < RELAY_CYCLES_COUNT; r++) {
+        char key[40], la[80] = "", lb[80] = "";
+        snprintf(key, sizeof(key), "relay_cycles[%d]=", r);
+        const char *pa = a ? strstr(a, key) : NULL, *pb = b ? strstr(b, key) : NULL;
+        if (pa) { snprintf(la, sizeof(la), "%.30s", pa); char *e = strchr(la, '\n'); if (e) *e = 0; seen++; }
+        if (pb) { snprintf(lb, sizeof(lb), "%.30s", pb); char *e = strchr(lb, '\n'); if (e) *e = 0; }
+        if (strcmp(la, lb) != 0) { printf("  cycles: '%s' vs '%s'\n", la, lb); bad++; }
+    }
+    return seen == 0 ? 1 : bad;
+}
+
 static int run(const char *self, const char *fmt, ...)
 {
     char args[512], cmd[1200];
@@ -664,9 +722,19 @@ static int self_test(const char *self_arg)
         TEST_CHECK(compare_text("write counter", "rt_4.txt", "rt_6.txt", NULL) > 0, "the write counter really moved");
         char *again = read_file("rt_7.txt", &n1);
         TEST_CHECK(strstr(again, "(2)") == NULL, "no second copy of a configuration that is already there");
-        TEST_CHECK(run(self, "apply rt_b \"Kiln A\" rt_5.txt") == 0, "the user then selects the other kiln");
+        /* CFGOWN P1, through the real kiln change (worker job and kiln_cfg_swap.c, not the unused kiln_cfg_store_apply): a tuning variant of the
+         * same kiln keeps the measured currents and cone offsets and says nothing; another kiln clears them and says so in one line. */
+        TEST_CHECK(run(self, "apply rt_b \"Kiln C\" rt_c.txt > rt_c.out") == 0, "a saved variant of the same kiln is selected");
+        char *variant = read_file("rt_c.txt", &n1);
+        char *variant_out = read_file("rt_c.out", &n1);
+        TEST_CHECK(strstr(variant, "normal_current[0]=1 11.25") != NULL && strstr(variant, "cone_offset[0]=1.75 n=3") != NULL, "the same kiln keeps its measured currents and cone offsets");
+        const char *vr = strstr(variant_out, "swap state=2 diverged=0 reason=");
+        TEST_CHECK(vr != NULL && (vr[31] == '\r' || vr[31] == '\n'), "and the kiln change ends well with no note");
+        TEST_CHECK(run(self, "apply rt_b \"Kiln A\" rt_5.txt > rt_5.out") == 0, "the user then selects the other kiln");
         char *other = read_file("rt_5.txt", &n1);
         TEST_CHECK(strstr(other, "normal_current[0]=1") == NULL && strstr(other, "cone_offset[0]=0") != NULL, "another kiln starts without the measured currents and cone offsets");
+        char *other_out = read_file("rt_5.out", &n1);
+        TEST_CHECK(strstr(other_out, "swap state=2 diverged=0 reason=The heater currents and cone offsets of the previous kiln were cleared; measure them again for this kiln.") != NULL, "and the user is told in one line that they must be measured again");
     }
     /* A board that already runs another configuration: the restored one keeps the restored values when it is selected too. */
     {
@@ -742,6 +810,105 @@ static int self_test(const char *self_arg)
         TEST_CHECK(run(self, "apply rt_g \"Kiln B\" rt_g4.txt") == 0, "the user selects the restored configuration");
         TEST_CHECK(compare_text("old file, after apply", "rt_f1.txt", "rt_g4.txt", k_old_skip) == 0, "selecting it loses no measured current and no cone offset of the old backup");
     }
+    /* CFGOWN: no other writer between the first setter of a restore and its save, whether the restore then succeeds or fails. */
+    {
+        (void)system("rmdir /s /q rt_a rt_u 2>nul");
+        TEST_CHECK(run(self, "fill rt_a 0 rt_1.json rt_1.txt") == 0 && run(self, "fill rt_u 3 rt_u1.json rt_u1.txt") == 0, "setup: backup and a board of its own");
+        size_t n_rr;
+        char *good_rr = read_file("rt_1.json", &n_rr);
+        TEST_CHECK(strstr(good_rr, "\"c0\":1111") != NULL, "the backup carries relay 1's count");
+        /* the backup carries a HIGHER count for relay 1 than the board has, so a restore that reaches the counters really changes them */
+        char *racefile = replace_all_text(good_rr, "\"c0\":1111", "\"c0\":2111");
+        write_file("rt_race.json", racefile, strlen(racefile));
+        TEST_CHECK(run(self, "import rt_u rt_race.json rt_ref.json rt_ref.txt") == 0, "reference: the same restore with no other writer");
+        /* the last four entries are the last four file writes of the whole restore (read from the first, unfailed run): the relay wear counters are written last, so one of them fails exactly that write */
+        int fail_at[14] = {0, 1, 2, 3, 5, 8, 13, 21, 34, 55, 0, 0, 0, 0};
+        for (size_t k = 0; k < sizeof(fail_at) / sizeof(fail_at[0]); k++) {
+            (void)system("rmdir /s /q rt_r 2>nul");
+            TEST_CHECK(run(self, "fill rt_r 3 rt_r0.json rt_r0.txt") == 0, "board for the race");
+            char cmd[200];
+            snprintf(cmd, sizeof(cmd), "race rt_r rt_race.json %d 1 rt_r1.txt > rt_r.out", fail_at[k]);
+            TEST_CHECK(run(self, "%s", cmd) == 0, "race run");
+            size_t no;
+            char *o = read_file("rt_r.out", &no);
+            int tries = 0, acc = -1, rok = 0;
+            const char *t = o != NULL ? strstr(o, "race tries=") : NULL;
+            int total_writes = 0;
+            if (t != NULL) sscanf(t, "race tries=%d accepted=%d restore_ok=%d writes=%d", &tries, &acc, &rok, &total_writes);
+            if (k == 0) {
+                TEST_CHECK(total_writes > 6, "the unfailed run counted the restore's writes");
+                for (int j = 0; j < 4; j++) fail_at[10 + j] = total_writes - 3 + j;
+            }
+            TEST_CHECK(tries > 0, "the other writers really tried (not vacuous)");
+            TEST_CHECK(acc == 0, "every write by another task during a restore is refused (setters, PID, model, name, normals, save)");
+            TEST_CHECK(run(self, "dump rt_r rt_r2.json rt_r2.txt") == 0, "reboot after the race");
+            if (fail_at[k] == 0) {
+                TEST_CHECK(rok == 1, "the restore itself still writes (the owner is not refused)");
+                TEST_CHECK(compare_text("race vs clean", "rt_ref.txt", "rt_r2.txt", k_skip) == 0, "the restore with the other writers refused ends as the clean restore");
+            } else if (fail_at[k] == 1) {
+                TEST_CHECK(rok == 0 && compare_text("failed restore", "rt_r0.txt", "rt_r2.txt", k_skip) == 0, "a restore that fails at its first write leaves flash as it was, nothing of the other writers in it");
+            }
+            /* the relay wear counters: a restore that did not finish leaves them as they were, in RAM (the race run's own dump) and stored (after the reboot) */
+            if (rok == 0) {
+                TEST_CHECK(cycles_equal("rt_r0.txt", "rt_r1.txt") == 0, "a failed restore leaves the relay wear counters in RAM as they were");
+                TEST_CHECK(cycles_equal("rt_r0.txt", "rt_r2.txt") == 0, "and the stored counters too");
+            } else {
+                TEST_CHECK(strstr(read_file("rt_r2.txt", &no), "relay_cycles[0]=2111") != NULL, "a restore that finished stored the higher count");
+            }
+            TEST_CHECK(strstr(read_file("rt_r2.txt", &no), "intruder") == NULL, "nothing of the other writers is in flash");
+            TEST_CHECK(run(self, "ordinary rt_r") == 0, "an ordinary save works again afterwards (good or failed restore)");
+        }
+        /* a relay that counts while the write that fails is in progress: its cycle is kept on top of the old count, never lost or replaced by the backup's */
+        {
+            (void)system("rmdir /s /q rt_r 2>nul");
+            TEST_CHECK(run(self, "fill rt_r 3 rt_r0.json rt_r0.txt") == 0, "board for the relay count run (no failure)");
+            (void)run(self, "relaycount rt_r rt_race.json 100000 > rt_rc.out"); /* no write fails: only counts the writes */
+            size_t nrc;
+            const char *rco = read_file("rt_rc.out", &nrc);
+            int rc_writes = 0;
+            if (rco != NULL && strstr(rco, "writes=") != NULL) sscanf(strstr(rco, "writes="), "writes=%d", &rc_writes);
+            TEST_CHECK(rc_writes > 10, "the unfailed run counted the restore's writes");
+            int points[8] = {1, 8, 0, 0, 0, 0, 0, 0}; /* and each of the last six writes, one of which is the counters' own */
+            for (int j = 0; j < 6; j++) points[2 + j] = rc_writes - 5 + j;
+            for (int k = 0; k < 8; k++) {
+                (void)system("rmdir /s /q rt_r 2>nul");
+                TEST_CHECK(run(self, "fill rt_r 3 rt_r0.json rt_r0.txt") == 0, "board for the relay count run");
+                TEST_CHECK(run(self, "relaycount rt_r rt_race.json %d > rt_rc.out", points[k]) == 0, "a failed restore keeps the cycle a relay counted meanwhile on top of the old count");
+            }
+        }
+        /* the all-zones accept: begin, commit, end as the engine calls them; every other writer is refused at each write, a failed save leaves the old gains */
+        for (int f = 0; f < 2; f++) {
+            (void)system("rmdir /s /q rt_r 2>nul");
+            TEST_CHECK(run(self, "fill rt_r 3 rt_r0.json rt_r0.txt") == 0, "board for the accept run");
+            TEST_CHECK(run(self, "accept rt_r %d > rt_acc.out", f) == 0, "accept: no foreign write accepted at any write");
+            size_t na;
+            const char *ao = read_file("rt_acc.out", &na);
+            int st = -1, tries = 0, acc = -1;
+            double kp0 = 0, kp1 = 0;
+            const char *at = ao != NULL ? strstr(ao, "accept begin=") : NULL;
+            if (at != NULL) sscanf(strstr(at, "st="), "st=%d", &st);
+            if (at != NULL) { const char *tp = strstr(at, "tries="); if (tp) sscanf(tp, "tries=%d accepted=%d", &tries, &acc); const char *kp = strstr(at, "kp "); if (kp) sscanf(kp, "kp %lf -> %lf", &kp0, &kp1); }
+            TEST_CHECK(tries > 0 && acc == 0, "the other writers really tried and none was accepted");
+            if (f == 0) TEST_CHECK(st == 0 && kp1 != kp0, "the accept lands");
+            else TEST_CHECK(st != 0 && kp1 == kp0, "a failed save of the accept leaves the old gains");
+            TEST_CHECK(strstr(ao, "ordinary after=1") != NULL, "an ordinary save works afterwards");
+        }
+        /* the real kiln change (worker job, kiln_cfg_swap.c, real stores; the safety processor faked): another task tries at every push, read back and write */
+        {
+            static const char *const k_mode[4] = {"0 0", "1 0", "0 1", "0 3"}; /* the n-th push fails / the n-th write fails */
+            for (int k = 0; k < 4; k++) {
+                (void)system("rmdir /s /q rt_r 2>nul");
+                TEST_CHECK(run(self, "fill rt_r 3 rt_r0.json rt_r0.txt") == 0, "board for the kiln change run");
+                TEST_CHECK(run(self, "swap rt_r \"Kiln A\" %s rt_sw.txt > rt_sw.out", k_mode[k]) == 0, "kiln change: no foreign write accepted at any step");
+                size_t ns;
+                const char *so = read_file("rt_sw.out", &ns);
+                TEST_CHECK(so != NULL && strstr(so, "swap tries=") != NULL && strstr(so, "swap tries=0 ") == NULL, "the other writers really tried");
+                TEST_CHECK(so != NULL && strstr(so, "ordinary after=1") != NULL, "an ordinary save works afterwards");
+                if (k == 0) TEST_CHECK(strstr(so, "swap state=2 ") != NULL, "the clean kiln change ends well");
+                if (k == 1) TEST_CHECK(strstr(so, "swap state=3 ") != NULL && compare_text("failed push", "rt_r0.txt", "rt_sw.txt", k_skip) == 0, "a failed push rolls everything back to the exact old state");
+            }
+        }
+    }
     {
         char cmd[400];
         snprintf(cmd, sizeof(cmd), "cd /d %%TEMP%% && rmdir /s /q \"%s\" 2>nul", scratch);
@@ -753,10 +920,29 @@ static int self_test(const char *self_arg)
 }
 
 /* A write that fails (or the power that goes) at the n-th file write of a restore. */
+static int s_count_during;
 static int s_write_no, s_fail_at, s_fail_kind; /* kind 0: that write fails; 1: it and every later one; 2: power loss */
+/* CFGOWN: every file write of the restore is a moment in which "another task" (the web page, the LCD, the PC link) tries
+ * to change the zones. Each of these must be refused: nothing is changed in RAM and nothing is saved. */
+static int s_race_tries, s_race_accepted;
+static void race_intrude(void)
+{
+    TaskHandle_t me = g_test_stub_current_task;
+    stub_set_current_task((TaskHandle_t)2);
+    s_race_tries += 6;
+    if (zones_config_set_pid(0, 7.0f, 0.007f, 0.0f)) s_race_accepted++;
+    if (zones_config_set_pid_checked(0, 7.0f, 0.007f, 0.0f) == ZONES_SET_OK) s_race_accepted++;
+    if (zones_config_set_model_and_pid_checked(0, 1.0f, 100.0f, 10.0f, 7.0f, 0.007f, 0.0f, NULL, 0) == ZONES_SET_OK) s_race_accepted++;
+    if (zones_config_set_name(0, "intruder")) s_race_accepted++;
+    if (zone_normals_set(0, 99.0f)) s_race_accepted++;
+    if (nvs_save() == ESP_OK) s_race_accepted++;
+    stub_set_current_task(me);
+}
 static bool refuse_write(void)
 {
+    if (s_race) race_intrude();
     s_write_no++;
+    if (s_count_during && s_write_no == s_fail_at) relay_cycles_add(0x01, 1); /* a relay counts while the write that fails is in progress */
     if (s_fail_at == 0 || s_write_no < s_fail_at) return false;
     if (s_fail_kind == 2) { fflush(stdout); _exit(77); }
     return s_fail_kind == 1 || s_write_no == s_fail_at;
@@ -791,6 +977,74 @@ int main(int argc, char **argv)
         dump_all(argv[6]);
         return ok ? 0 : 1;
     }
+    if (!strcmp(m, "race")) { /* dir file n kind dump: restore while other tasks try to write at every file write */
+        s_fail_at = atoi(argv[4]);
+        s_fail_kind = atoi(argv[5]);
+        s_race = 1;
+        cfg_fs_set_write_refuse_hook(refuse_write);
+        bool ok = do_import(argv[3]);
+        s_race = 0;
+        cfg_fs_set_write_refuse_hook(NULL);
+        printf("race tries=%d accepted=%d restore_ok=%d writes=%d\n", s_race_tries, s_race_accepted, (int)ok, s_write_no);
+        dump_all(argv[6]);
+        return 0;
+    }
+    if (!strcmp(m, "relaycount")) { /* dir file n */
+        s_fail_at = atoi(argv[4]);
+        s_fail_kind = 1;
+        s_count_during = 1;
+        uint32_t c0[RELAY_CYCLES_COUNT + 4] = {0}, c1[RELAY_CYCLES_COUNT + 4] = {0};
+        relay_cycles_get_all(c0);
+        cfg_fs_set_write_refuse_hook(refuse_write);
+        bool ok = do_import(argv[3]);
+        cfg_fs_set_write_refuse_hook(NULL);
+        relay_cycles_get_all(c1);
+        printf("relaycount ok=%d writes=%d before=%u after=%u (expected %u)\n", ok, s_write_no, (unsigned)c0[0], (unsigned)c1[0], (unsigned)c0[0] + 1u);
+        /* a restore that failed: the old count plus the cycle counted meanwhile; one that still finished (the failing write was not needed): the backup's count plus that cycle */
+        return (!ok && c1[0] == c0[0] + 1u) || (ok && c1[0] == 2111u + 1u) ? 0 : 1;
+    }
+    if (!strcmp(m, "accept")) { /* dir fail */
+        az_accept_plan_t p;
+        memset(&p, 0, sizeof(p));
+        p.tuned_mask = 1;
+        p.t_test_c = 600; p.t_amb_c = 25; p.t_cp_c = 300;
+        az_result_t *q = &p.res[0];
+        q->kind = AUTOTUNE_AZ_RES_FULL;
+        q->k = 1500; q->tau_s = 9000; q->kprime = 1500.0f / 9000.0f; q->l_s = 100; q->kp = 0.02f; q->ti_s = 600; q->ff_k = 1500; q->ff_tau_s = 9000; q->ff_l_s = 160; q->l_use_s = NAN; q->alpha = q->beta = NAN;
+        s_fail_at = atoi(argv[3]); s_fail_kind = 1; s_race = 1;
+        cfg_fs_set_write_refuse_hook(refuse_write);
+        uint8_t n = 0;
+        az_accept_info_t info;
+        const float kp0 = s_zones.cfg.zones[0].pid_kp;
+        bool b = zones_config_batch_begin();
+        az_accept_status_t st = autotune_az_accept_commit(&p, &n, &info);
+        zones_config_batch_end();
+        s_race = 0;
+        cfg_fs_set_write_refuse_hook(NULL);
+        printf("accept begin=%d st=%d what=%s n=%d tries=%d accepted=%d writes=%d kp %.4g -> %.4g\n", b, (int)st, info.what, n, s_race_tries, s_race_accepted, s_write_no, kp0, s_zones.cfg.zones[0].pid_kp);
+        printf("ordinary after=%d\n", zones_config_set_pid(0, 3.0f, 0.003f, 0.0f));
+        return s_race_accepted;
+    }
+    if (!strcmp(m, "swap")) { /* dir name fail_push fail_write dump */
+        s_pico_ceiling_agrees = 1;
+        kiln_cfg_summary_t rows[16];
+        uint8_t n = kiln_cfg_store_list(rows, 16);
+        kiln_cfg_swap_set_link((SafetyLinkClass *)1);
+        s_swap_fail = atoi(argv[4]); s_fail_at = atoi(argv[5]); s_fail_kind = 1; s_race = 1;
+        cfg_fs_set_write_refuse_hook(refuse_write);
+        for (uint8_t i = 0; i < n; i++) if (!strcmp(rows[i].name, argv[3])) t_run_swap(rows[i].id);
+        s_race = 0;
+        cfg_fs_set_write_refuse_hook(NULL);
+        printf("swap tries=%d accepted=%d writes=%d\n", s_race_tries, s_race_accepted, s_write_no);
+        dump_all(argv[6]);
+        printf("ordinary after=%d\n", zones_config_set_pid(0, 3.0f, 0.003f, 0.0f));
+        return s_race_accepted;
+    }
+    if (!strcmp(m, "ordinary")) { /* an ordinary save works again after the operation, good or failed */
+        bool ok = zones_config_set_pid(0, 3.0f, 0.003f, 0.0f);
+        printf("ordinary=%d\n", (int)ok);
+        return ok ? 0 : 1;
+    }
     if (!strcmp(m, "retune")) { /* dir dump: save zone 1's own tuning record again, which only moves its write counter (and autosaves the active configuration) */
         zone_tuning_quality_t q;
         bool ok = zones_config_get_tuning_quality(0, &q) && zones_config_set_tuning_quality(0, &q);
@@ -806,14 +1060,14 @@ int main(int argc, char **argv)
         do_export(argv[3]);
         return 0;
     }
-    if (!strcmp(m, "apply")) {
+    if (!strcmp(m, "apply")) { /* the real kiln change (worker job, kiln_cfg_swap.c); kiln_cfg_store_apply() has no production caller */
+        s_pico_ceiling_agrees = 1;
         kiln_cfg_summary_t rows[16];
         uint8_t n = kiln_cfg_store_list(rows, 16);
-        char why[256] = "";
+        kiln_cfg_swap_set_link((SafetyLinkClass *)1);
         bool ok = false;
         for (uint8_t i = 0; i < n; i++)
-            if (!strcmp(rows[i].name, argv[3])) ok = kiln_cfg_store_apply(rows[i].id, true, true, why, sizeof(why));
-        if (!ok) printf("apply: %s\n", why);
+            if (!strcmp(rows[i].name, argv[3])) ok = t_run_swap(rows[i].id) == 2 /* KILN_CFG_SWAP_JOB_DONE_OK */;
         dump_all(argv[4]);
         return ok ? 0 : 1;
     }

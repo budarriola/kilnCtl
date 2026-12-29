@@ -1,4 +1,5 @@
 #include "adaptive_tune_http.h"
+#include "zones_config_accessors.h" /* CFGOWN: zones_config_batch_begin()/_end() */
 
 #include <stdlib.h>
 #include <string.h>
@@ -195,9 +196,11 @@ static esp_err_t enable_post_handler(httpd_req_t *req)
      * the same shape as pausing a firing, not a config write. Only
      * enabled=true (and revert_post_handler() below, which reverts already-
      * applied gains) still refuses with 409 while a run is active. */
-    if (enabled) {
+    const bool batch_busy = zones_config_batch_refuses_writer(); /* CFGOWN: OFF would be lost too (RAM off, stored on) */
+    if (enabled || batch_busy) {
         sys_mode_snapshot_t mode_snap = { 0 };
-        relay_authority_heat_run_active(&mode_snap.profile_running, &mode_snap.autotune_running);
+        if (enabled) relay_authority_heat_run_active(&mode_snap.profile_running, &mode_snap.autotune_running);
+        mode_snap.restore_in_flight = batch_busy;
         char mode_reason[SYSTEM_MODE_GATE_REASON_MAX];
         mode_reason[0] = '\0';
         if (system_mode_gate_check(SYS_ACTION_WRITE_ZONES_CONFIG, &mode_snap, mode_reason, sizeof(mode_reason))) {
@@ -262,6 +265,7 @@ static esp_err_t revert_post_handler(httpd_req_t *req)
     {
         sys_mode_snapshot_t mode_snap = { 0 };
         relay_authority_heat_run_active(&mode_snap.profile_running, &mode_snap.autotune_running);
+        mode_snap.restore_in_flight = zones_config_batch_refuses_writer(); /* CFGOWN: batch owner */
         char mode_reason[SYSTEM_MODE_GATE_REASON_MAX];
         mode_reason[0] = '\0';
         if (system_mode_gate_check(SYS_ACTION_WRITE_ZONES_CONFIG, &mode_snap, mode_reason, sizeof(mode_reason))) {

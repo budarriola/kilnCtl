@@ -3384,6 +3384,8 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
      * restore it first. */
     zones_cfg_t zones_snapshot;
     zones_config_get_full_copy(&zones_snapshot);
+    float deferred_normal_a[MAX31856_CHANNEL_COUNT] = { 0 }; /* CFGOWN K: saved after the commit */
+    uint8_t deferred_normal_mask = 0;
     /* Topology first (unconfigured board only, planned in pass 1): the per-zone setters below refuse any
      * index >= thermo_count and any relay_mask past relay_count. RAM only; the batch's single save persists
      * it, and the snapshot above restores it on a mid-batch failure. */
@@ -3792,12 +3794,18 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
          * immediately on success (its own save, not zones_config_save_now()
          * below), same as it does for the live current-sweep task's own
          * calls into it. */
-        if (zc->has_normal_current_a && !zone_normals_set(zc->index, zc->normal_current_a)) {
-            snprintf(err_msg, err_cap,
-                    "zone tuning entry %u (zone %u) rejected at commit setting normal_current_a",
-                    (unsigned)i, (unsigned)zc->index + 1u);
-            zones_config_restore_snapshot_no_save(&zones_snapshot);
-            return false;
+        /* CFGOWN K: not written here any more. It is saved after the zones commit below (a failed restore must not
+         * leave the new normals behind with the old zones); only validated now, same test zone_normals_set() makes. */
+        if (zc->has_normal_current_a) {
+            if (zc->index >= MAX31856_CHANNEL_COUNT || !isfinite(zc->normal_current_a) || zc->normal_current_a < 0.0f) {
+                snprintf(err_msg, err_cap,
+                        "zone tuning entry %u (zone %u) rejected at commit setting normal_current_a",
+                        (unsigned)i, (unsigned)zc->index + 1u);
+                zones_config_restore_snapshot_no_save(&zones_snapshot);
+                return false;
+            }
+            deferred_normal_a[zc->index] = zc->normal_current_a;
+            deferred_normal_mask = (uint8_t)(deferred_normal_mask | (1u << zc->index));
         }
         /* 2026-09-16 backup-round-trip-gap closure, group 1/2/3. The
          * timing_profiles[] bundle itself is already committed above, so
@@ -4037,6 +4045,13 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         zones_config_note_batch_committed(); /* L13: the restored zones are the board's config: no "storage was reset" notice after this */
     }
     *zones_landed_out = true;
+    /* CFGOWN K: the zone normals are their own store; they are written only now that the zones are committed. */
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        if ((deferred_normal_mask & (1u << zi)) != 0 && !zone_normals_set(zi, deferred_normal_a[zi])) {
+            snprintf(err_msg, err_cap, "zone %u: the measured normal current could not be saved", (unsigned)zi + 1u);
+            return false; /* zones already landed: reported as a partial write by the caller */
+        }
+    }
 
     /* ---- Commit order: kiln_configs, aux phase 1 (disables), zones, update_repo, aux phase 2 (enables),
      * profiles LAST. profiles_http_save() re-runs validate_io_segment()/validate_on_off_rules() against
@@ -4054,9 +4069,6 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
     }
     if (!backup_import_aux_outputs_commit(body, true, aux_wrote_out, err_msg, err_cap)) {
         return false;
-    }
-    if (!backup_import_relay_cycles(body, true, NULL, err_msg, err_cap)) {
-        return false; // zones already landed: reported as a partial write by the caller
     }
     if (!backup_import_prefs(body, true, NULL, err_msg, err_cap)) {
         return false; // zones already landed: reported as a partial write by the caller
@@ -4088,8 +4100,13 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
     if (!backup_import_tc_suspect(body, true, err_msg, err_cap)) {
         return false;
     }
-    /* Favourites come last: the least important item, and a failed write of them only adds a warning. */
-    return backup_import_favorites(body, true, err_msg, err_cap);
+    /* Favourites: the least important item, and a failed write of them only adds a warning. */
+    if (!backup_import_favorites(body, true, err_msg, err_cap)) {
+        return false;
+    }
+    /* CFGOWN: the relay wear counters are the very last write. A restore that fails anywhere above leaves them (RAM and
+     * stored) as they were; if this write itself fails, relay_cycles_restore_all() puts the RAM counts back. */
+    return backup_import_relay_cycles(body, true, NULL, err_msg, err_cap);
 }
 
 /* See the call site in backup_import_apply() below for why. Mirrors
@@ -5721,6 +5738,9 @@ typedef struct {
     size_t content_len;
 } backup_import_job_ctx_t;
 
+/* True while backup_import_job_recheck_refused() has taken the zones batch owner for this (single-flight) restore. */
+static bool s_restore_batch_held = false;
+
 /* Same two checks, same order, same refusal bytes as the top of
  * backup_import_post_handler(), re-run on the job task just before
  * backup_import_apply() -- see the call site's comment. noinline so the two
@@ -5756,6 +5776,15 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_job_recheck_refused(httpd_req_t
         ota_http_send_interlock_refusal(async_req, gate, reason);
         return true;
     }
+    /* CFGOWN (owner_judge B/J/K): from here to the end of the job this task is the only writer of the zones config
+     * (setters and nvs_save() refuse every other task), so a POST/LCD/PC-link write cannot land between the first
+     * _no_save setter and the save, or be undone by the rollback. Ended by backup_import_job() on every path. */
+    if (!zones_config_batch_begin()) {
+        ESP_LOGW(BACKUP_TAG, "backup import refused: another change of the settings is running (job re-check)");
+        system_mode_gate_http_send_refusal(async_req, "refused -- another change of the settings is running; try again in a moment");
+        return true;
+    }
+    s_restore_batch_held = true;
     return false;
 }
 
@@ -6000,7 +6029,12 @@ static void backup_import_job_inner(httpd_req_t *async_req, void *arg)
 static void backup_import_job(httpd_req_t *async_req, void *arg)
 {
     atomic_store(&s_backup_restore_in_flight, true);
+    s_restore_batch_held = false;
     backup_import_job_inner(async_req, arg);
+    if (s_restore_batch_held) { /* every exit path of the inner function, success, failure or abort */
+        zones_config_batch_end();
+        s_restore_batch_held = false;
+    }
     atomic_store(&s_backup_restore_in_flight, false);
 }
 

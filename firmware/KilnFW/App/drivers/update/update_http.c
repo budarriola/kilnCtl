@@ -255,8 +255,8 @@ static bool interlock_refuses(httpd_req_t *req, const char *what, const char *ip
 static bool claim_refuses(httpd_req_t *req, const char *what, const char *ip)
 {
     if (!ota_http_update_try_begin(OTA_HTTP_CONTEXT_ESP)) {
-        ESP_LOGW(TAG, "%s from %s: refused, an update is already in progress", what, ip);
-        (void)send_error_json(req, "409 Conflict", "update_in_progress");
+        ESP_LOGW(TAG, "%s from %s: refused, %s", what, ip, ota_http_update_refusal_text());
+        (void)send_error_json(req, "409 Conflict", ota_http_update_refusal_name());
         return true;
     }
     // Claim-first ordering: heat starts test ota_http_heat_blocked_by_update(), which reads the claim, so

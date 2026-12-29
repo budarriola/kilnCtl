@@ -503,7 +503,7 @@ esp_err_t ota_esp_post_handler(httpd_req_t *req)
         ESP_LOGW(OTA_HTTP_TAG, "OTA esp update from %s: refused, an update is already in progress", ip);
         httpd_resp_set_status(req, "409 Conflict");
         httpd_resp_set_type(req, "text/plain");
-        httpd_resp_send(req, "an update is already in progress", HTTPD_RESP_USE_STRLEN);
+        httpd_resp_send(req, ota_http_update_refusal_text(), HTTPD_RESP_USE_STRLEN);
         return ota_http_refusal_drain(req); // see the comment above
     }
 
@@ -797,7 +797,7 @@ esp_err_t ota_esp_rollback_post_handler(httpd_req_t *req)
         ESP_LOGW(OTA_HTTP_TAG, "OTA esp rollback from %s: refused, an update is already in progress", ip);
         httpd_resp_set_status(req, "409 Conflict");
         httpd_resp_set_type(req, "text/plain");
-        httpd_resp_send(req, "an update is already in progress", HTTPD_RESP_USE_STRLEN);
+        httpd_resp_send(req, ota_http_update_refusal_text(), HTTPD_RESP_USE_STRLEN);
         return ESP_OK;
     }
 

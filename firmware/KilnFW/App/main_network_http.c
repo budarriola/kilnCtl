@@ -305,7 +305,11 @@ static void main_ota_rollback_confirm_task(void *arg)
                  * image we are running. Uses OUR mark-valid result. Never gates anything. */
                 (void)update_http_stale_stage_check(st.mark_valid_done);
                 /* LOW-4: a leftover install request must not replay at a later recovery entry. */
-                (void)update_install_http_drop_stale_request();
+                for (unsigned a = 0; update_install_http_drop_stale_request() == 1; a++) { /* 1 = claim busy (an update, or a settings change) */
+                    uint32_t w = update_install_confirm_retry_delay_ms(a);
+                    if (w == 0) break;
+                    vTaskDelay(pdMS_TO_TICKS(w));
+                }
                 /* OH-04: boot confirm done, so the recorded OK install is now confirmed. */
                 ESP_LOGI(MAIN_TAG, "ota_confirm stack high-water mark before mark loop: %u bytes free of 5632",
                          (unsigned)(uxTaskGetStackHighWaterMark(NULL) * sizeof(StackType_t)));

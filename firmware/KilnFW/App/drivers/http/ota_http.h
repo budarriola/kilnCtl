@@ -104,6 +104,11 @@ esp_err_t ota_http_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo_bus_or_
 // abort, failure, disconnect) -- an unreleased claim would permanently
 // refuse every future update until reboot.
 bool ota_http_update_try_begin(ota_http_context_t ctx);
+// The user's text for a refused ota_http_update_try_begin(): what is really in the way (another update, or a
+// restore / kiln change / reset).
+const char *ota_http_update_refusal_text(void);
+// The matching machine name for JSON answers: "settings_change_in_progress" or "update_in_progress".
+const char *ota_http_update_refusal_name(void);
 
 // Releases whatever claim is held, if any. Idempotent -- calling this with
 // no claim held is a harmless no-op, so a future handler's cleanup path can

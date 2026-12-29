@@ -2042,6 +2042,49 @@ static bool live_zones_are_slot(const kiln_cfg_entry_t *e)
     free(raw);
     return same;
 }
+/* CFGOWN P1: what a measured heater current or a cone offset was measured ON. Two configurations that agree in all of this
+ * are the same kiln (a tuning variant: only gains, guards, timing differ), so the values stay valid. Zone count, relay
+ * count, kiln volume, and per zone the relays, thermocouples, current transformers, thermocouple type and calibration,
+ * zone and relay type and the element power. */
+static bool kiln_hardware_same(const zones_cfg_t *a, const zones_cfg_t *b)
+{
+    if (a->thermo_count != b->thermo_count || a->relay_count != b->relay_count || a->kiln_volume_dl != b->kiln_volume_dl) {
+        return false;
+    }
+    for (uint8_t z = 0; z < a->thermo_count && z < MAX31856_CHANNEL_COUNT; z++) {
+        const zone_cfg_t *x = &a->zones[z];
+        const zone_cfg_t *y = &b->zones[z];
+        if (x->relay_mask != y->relay_mask || x->thermo_mask != y->thermo_mask || x->ct_mask != y->ct_mask ||
+            x->tc_type != y->tc_type || x->zone_type != y->zone_type || x->relay_type != y->relay_type ||
+            x->cal_offset_c != y->cal_offset_c || x->coil_power_w != y->coil_power_w) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool kiln_cfg_store_forget_measurements_if_other_kiln(const void *old_blob, size_t old_len, const void *new_blob,
+                                                      size_t new_len)
+{
+    bool same = false;
+    const char *why = "";
+    zones_cfg_t *c = (zones_cfg_t *)persist_scratch_alloc(2 * sizeof(*c));
+    if (c && old_blob && new_blob) {
+        memset(c, 0, 2 * sizeof(*c));
+        if (zones_config_json_decode_blob(old_blob, old_len, &c[0], &why) == ZONES_DECODE_OK &&
+            zones_config_json_decode_blob(new_blob, new_len, &c[1], &why) == ZONES_DECODE_OK) {
+            same = kiln_hardware_same(&c[0], &c[1]);
+        }
+    }
+    free(c);
+    if (same) {
+        return false;
+    }
+    (void)witness_offsets_clear_all();
+    (void)zone_normals_invalidate_mask(0xFFu); /* no decision uses a stored normal as a ratio (that function's own comment) */
+    return true;
+}
+
 static bool kcfg_apply_tail_body(void *arg);
 
 bool kiln_cfg_store_apply(int32_t id, bool ack_no_safety_processor, bool ack_hardware_differs,

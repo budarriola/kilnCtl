@@ -379,7 +379,7 @@ function pollApplyStatus(cfg) {
         loadKilnConfigs().then(function () {
           if (String(kilnConfigsCache.active_id) === String(cfg.id)) {
             kcSetMsg('Applied "' + cfg.name + '". Relay/thermocouple/PID/guard settings and the ' +
-                     'safety processor\'s limits are now live.', false);
+                     'safety processor\'s limits are now live.' + (st.reason ? ' ' + st.reason : ''), false);
           } else {
             kcSetMsg('Apply did not take effect as expected -- reload and check the active config ' +
                      'before relying on it.', true);

@@ -242,6 +242,19 @@ static void test_zones_config_write_refused_cross_product(void)
     }
 }
 
+static void test_zones_config_write_refused_during_restore(void)
+{
+    TEST_SECTION("CFGOWN: a zones write is refused while a restore or kiln change is rewriting the settings");
+    sys_mode_snapshot_t snap = good_snapshot();
+    char reason[SYSTEM_MODE_GATE_REASON_MAX] = { 0 };
+    TEST_CHECK(!system_mode_gate_check(SYS_ACTION_WRITE_ZONES_CONFIG, &snap, reason, sizeof(reason)), "idle: allowed");
+    snap.restore_in_flight = true;
+    TEST_CHECK(system_mode_gate_check(SYS_ACTION_WRITE_ZONES_CONFIG, &snap, reason, sizeof(reason)), "restore in flight: refused");
+    TEST_CHECK(strstr(reason, "restore or kiln change") != NULL && strstr(reason, "locked until it finishes") != NULL,
+               "with a sentence that says why and until when");
+    TEST_CHECK(strlen(reason) < SYSTEM_MODE_GATE_REASON_MAX - 1, "the sentence is not truncated");
+}
+
 static void test_factory_reset_and_cfgfs_format_refused_cross_product(void)
 {
     TEST_SECTION("SYS_ACTION_FACTORY_RESET / SYS_ACTION_CFGFS_FORMAT -- unconditional refusal (owner Q3, 2026-09-25)");
@@ -470,6 +483,7 @@ int main(void)
     test_unwired_actions_are_ok_for_now();
     test_start_actions_refuse_only_on_recovery_mode();
     test_zones_config_write_refused_cross_product();
+    test_zones_config_write_refused_during_restore();
     test_factory_reset_and_cfgfs_format_refused_cross_product();
     test_relay_write_refused_while_restore_in_flight();
     test_recovery_boot_gate();

@@ -411,3 +411,27 @@ A3 landed 2026-10-02 (`32fe5cee`, review fixes `689f0f24`). The TODO.md 10.14
 "Web side" box is ticked and this file was renamed without the `_PLAN` suffix
 (2026-10-02). Source comments that still cite the old `_PLAN` name are
 comment-only and were left untouched.
+
+## Zones config batch owner (CFGOWN, 2026-12-28)
+
+The writer claim above guards the Pico staging. The zones config in ESP RAM and file has a second, small owner:
+`zones_config_batch_begin()/_end()` (`persist/zones_config_store.c`). A restore (`backup_import_job`, taken in the job
+re-check, ended by the wrapper on every exit), a kiln swap (`run_swap_job`, and boot recovery), a factory reset
+(`execute_scope_job`) and the all-zones autotune accept bracket their whole change with it. While held, every other task
+is refused: all setters (`zones_config_writes_refused()`, the old undecided guard plus the owner), `nvs_save()` (the one
+shared gate, ESP_ERR_INVALID_STATE), `zone_normals_set()` and `zone_normals_invalidate_mask()`. The owner task itself
+always writes. Pages get the sentence from the system mode gate (WRITE_ZONES_CONFIG refuses `restore_in_flight`;
+callers fill it from `zones_config_batch_refuses_writer()`). `ota_http_update_try_begin()` refuses while any writer claim,
+a restore or a reset is in flight. A dead owner task cannot lock the settings: the claim is a lease of 15 min from its
+begin, after which it is ignored and the next begin takes over. Zone normals of a restore are written after the zones
+commit (not mid-loop), so a failed restore leaves no new normals behind. Tests: `test_backup_real_stores.c` (race run at
+every file write, good and failed restore), `test_kiln_cfg_swap_worker.c`, `test_ota_http.c`, `test_system_mode_gate.c`.
+
+Review 1 additions (2026-12-28): a refused update names its real cause (`ota_http_update_refusal_text()`; JSON name
+`settings_change_in_progress` instead of `update_in_progress`); the writer test is repeated after the update claim; a failed
+restore keeps a cycle a relay counted meanwhile (`counts = before + (counts - snap)`); switching continuous tuning OFF is
+refused during a batch. A real kiln change (`kiln_cfg_swap.c`, at the end of a successful apply and in boot recovery, both on
+the batch owner task) calls `kiln_cfg_store_forget_measurements_if_other_kiln()`: measured heater currents and cone offsets stay
+when the old and new configuration are the same kiln (zone count, relay count, kiln volume, per zone relays, thermocouples,
+current transformers, thermocouple type and calibration, zone and relay type, element power), otherwise both are cleared and
+the apply status carries one line saying they must be measured again. No decision uses a stored normal current as a ratio.

@@ -821,6 +821,8 @@ esp_err_t esp_partition_read(const esp_partition_t *p, size_t off, void *dst, si
 
 // ---------------------------------------------------------------------------------------------------------
 // update claim, interlocks, mode, clock, misc firmware services
+const char *ota_http_update_refusal_text(void) { return "an update is already in progress"; }
+const char *ota_http_update_refusal_name(void) { return "update_in_progress"; }
 bool ota_http_update_try_begin(ota_http_context_t ctx)
 {
     (void)ctx;

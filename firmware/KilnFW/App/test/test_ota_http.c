@@ -503,6 +503,16 @@ bool relay_authority_heat_sweep_active(void) { return g_stub_heat_sweep_active; 
 // backup_restore_state.h -- factory_reset.c refuses while a backup restore is in flight.
 static bool g_stub_restore_in_flight = false;
 bool backup_import_restore_in_flight(void) { return g_stub_restore_in_flight; }
+/* CFGOWN: the writer claim and the zones batch owner, faked (the real ones have their own tests). */
+static int g_stub_writer_owner = 0;
+static int g_stub_writer_after = 0; /* n: the n-th question is answered with SWAP */
+safety_cfg_writer_t safety_cfg_writer_owner(void)
+{
+    if (g_stub_writer_after > 0 && --g_stub_writer_after == 0) g_stub_writer_owner = SAFETY_CFG_WRITER_SWAP;
+    return (safety_cfg_writer_t)g_stub_writer_owner;
+}
+bool zones_config_batch_begin(void) { return true; }
+void zones_config_batch_end(void) {}
 // profiles_http.h -- factory_reset.c refuses while a zone-to-aux conversion is running (LOW-1).
 static bool g_stub_convert_busy = false;
 bool profiles_http_convert_busy(void) { return g_stub_convert_busy; }
@@ -3762,6 +3772,34 @@ static void test_rollback_reboot_failure_releases_claim_op02(void)
     TEST_CHECK(!ota_http_update_in_progress(NULL), "claim released after the reboot call failed");
 }
 
+static void test_update_start_refused_during_config_change(void)
+{
+    TEST_SECTION("CFGOWN: an update does not start during a restore, a kiln swap, a reset or any safety-config writer");
+    ota_http_update_end();
+    g_stub_restore_in_flight = true;
+    TEST_CHECK(!ota_http_update_try_begin(OTA_HTTP_CONTEXT_ESP), "restore in flight: ESP update refused");
+    TEST_CHECK(!ota_http_update_try_begin(OTA_HTTP_CONTEXT_PICO), "restore in flight: Pico update refused");
+    g_stub_restore_in_flight = false;
+    for (int w = SAFETY_CFG_WRITER_ASYNC_JOB; w <= SAFETY_CFG_WRITER_CT_GCAL; w++) { /* includes SWAP */
+        g_stub_writer_owner = w;
+        TEST_CHECK(!ota_http_update_try_begin(OTA_HTTP_CONTEXT_ESP), "a safety-config writer holds the claim: update refused");
+    }
+    g_stub_writer_owner = 0;
+    g_reset_in_flight_depth = 1;
+    TEST_CHECK(!ota_http_update_try_begin(OTA_HTTP_CONTEXT_ESP), "factory reset in flight: update refused");
+    g_reset_in_flight_depth = 0;
+    TEST_CHECK(!ota_http_update_in_progress(NULL), "a refused start leaves no update claim behind");
+    g_stub_writer_after = 2;
+    TEST_CHECK(!ota_http_update_try_begin(OTA_HTTP_CONTEXT_ESP) && !ota_http_update_in_progress(NULL), "a kiln change that starts between the test and the claim: refused, claim given back");
+    TEST_CHECK(strstr(ota_http_update_refusal_text(), "settings are being changed") != NULL, "the refusal names the settings change");
+    TEST_CHECK(strcmp(ota_http_update_refusal_name(), "settings_change_in_progress") == 0, "and its JSON name says so");
+    g_stub_writer_owner = 0;
+    TEST_CHECK(ota_http_update_try_begin(OTA_HTTP_CONTEXT_ESP), "everything idle: the update starts");
+    TEST_CHECK(strcmp(ota_http_update_refusal_text(), "an update is already in progress") == 0, "and with an update it names the update");
+    TEST_CHECK(strcmp(ota_http_update_refusal_name(), "update_in_progress") == 0, "and with an update the JSON name stays update_in_progress");
+    ota_http_update_end();
+}
+
 void run_test_ota_http(void)
 {
     test_upload_deadline_helpers();
@@ -3825,6 +3863,7 @@ void run_test_ota_http(void)
     test_pico_rollback_worker_body_runs_and_releases_claim();
     test_reboot_handlers_reply_only_after_task_created();
     test_rollback_reboot_failure_releases_claim_op02();
+    test_update_start_refused_during_config_change();
     test_rollback_timer_create_failure_and_rearm_et03();
     test_esp_timer_stack_margin_registered_at_boot_et02();
     test_pico_rollback_status_reports_idle_before_any_request();

@@ -40,6 +40,9 @@ static bool (*s_fetch_busy_probe)(void); // set by update_fetch (RW-02: also rea
 #include "kiln_io_owner.h" /* kiln_io_owner_command_read() -- see the pre-OTA interlock snapshot below */
 #include "MAX31856.h"
 #include "ct_guided_cal_http.h" /* ct_guided_cal_http_is_active() */
+#include "safety_cfg_writer_guard.h" /* CFGOWN: ota_http_update_try_begin() refuses while a config writer is active */
+#include "backup_restore_state.h" /* backup_import_restore_in_flight() */
+#include "relay_authority.h" /* relay_authority_reset_in_flight() */
 #include "ota_pico_relay.h"
 #include "ota_record.h"
 #include "profile_executor.h" /* PROFILE_EXEC_* enum only, not its live state -- see below */
@@ -269,9 +272,35 @@ esp_err_t ota_http_send_json_clamped(httpd_req_t *req, const char *buf, int n, s
 // here is gone with them; ota_http_context_t itself (ota_state.h) is still
 // used by the update-claim mutex below.
 
+static bool config_change_in_progress(void)
+{
+    return safety_cfg_writer_owner() != SAFETY_CFG_WRITER_NONE || backup_import_restore_in_flight() ||
+           relay_authority_reset_in_flight();
+}
+
+const char *ota_http_update_refusal_text(void)
+{
+    return config_change_in_progress() ? "the settings are being changed (restore, kiln change, reset or current check); try again when that has finished"
+                                       : "an update is already in progress";
+}
+
+const char *ota_http_update_refusal_name(void)
+{
+    return config_change_in_progress() ? "settings_change_in_progress" : "update_in_progress";
+}
+
 bool ota_http_update_try_begin(ota_http_context_t ctx)
 {
     ota_update_claim_t want = (ctx == OTA_HTTP_CONTEXT_ESP) ? OTA_UPDATE_ESP : OTA_UPDATE_PICO;
+
+    /* CFGOWN (owner_judge C): an update reboots the board; one that starts while a restore, kiln swap, reset or any
+     * other safety-config writer is mid-way would leave a half-written configuration. The other direction (those
+     * refuse while an update runs) already exists. The caller retries or tells the user to try again. */
+    if (config_change_in_progress()) {
+        ESP_LOGW(OTA_HTTP_TAG, "OTA update claim(%s): refused, a restore, kiln change or reset is in progress",
+                 ctx == OTA_HTTP_CONTEXT_ESP ? "esp" : "pico");
+        return false;
+    }
 
     if (xSemaphoreTake(s_ota_lock, pdMS_TO_TICKS(50)) != pdTRUE) {
         // Cannot safely check/mutate the claim -- refuse rather than risk
@@ -287,6 +316,11 @@ bool ota_http_update_try_begin(ota_http_context_t ctx)
     }
     xSemaphoreGive(s_ota_lock);
 
+    if (won && config_change_in_progress()) { /* one started between the test above and the claim; from here on they see the claim */
+        ota_http_update_end();
+        ESP_LOGW(OTA_HTTP_TAG, "OTA update claim(%s): given back, a settings change started", ctx == OTA_HTTP_CONTEXT_ESP ? "esp" : "pico");
+        return false;
+    }
     if (won) {
         ESP_LOGI(OTA_HTTP_TAG, "OTA update claim(%s): acquired", ctx == OTA_HTTP_CONTEXT_ESP ? "esp" : "pico");
     } else {

@@ -396,6 +396,10 @@ static bool g_dm_relay_on;
 static int g_dm_relay_calls;
 /* HR-01: controllable run state for the cfgfs file POST mode gate. */
 static bool g_run_profile, g_run_autotune;
+/* CFGOWN: the zones batch owner is not under test here (see test_backup_real_stores.c); the others' refusal is "none". */
+bool zones_config_batch_begin(void) { return true; }
+void zones_config_batch_end(void) {}
+bool zones_config_batch_refuses_writer(void) { return false; }
 void relay_authority_heat_run_active(bool *profile, bool *autotune) { *profile = g_run_profile; *autotune = g_run_autotune; }
 bool danger_mode_active(void) { return g_dm_active; }
 bool danger_mode_get_heat_requested(void) { return false; }

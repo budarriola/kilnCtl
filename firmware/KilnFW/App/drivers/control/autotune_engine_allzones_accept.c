@@ -1,4 +1,5 @@
 #include "autotune_engine_internal.h"
+#include "zones_config_accessors.h" /* CFGOWN: zones_config_batch_begin()/_end() */
 #include "adaptive_tune.h"
 #include "persist_scratch.h"
 
@@ -11,6 +12,7 @@ static bool az_acc_gate(autotune_az_accept_result_t *out)
 {
     sys_mode_snapshot_t snap = {0};
     relay_authority_heat_run_active(&snap.profile_running, &snap.autotune_running);
+    snap.restore_in_flight = zones_config_batch_refuses_writer(); /* CFGOWN: batch owner */
     out->mode_reason[0] = '\0';
     if (!system_mode_gate_check(SYS_ACTION_WRITE_ZONES_CONFIG, &snap, out->mode_reason, sizeof(out->mode_reason))) return true;
     out->refused_by_mode_gate = true;
@@ -89,7 +91,17 @@ bool autotune_engine_accept_allzones(autotune_az_accept_result_t *out)
                 float pk = 0.0f, pt = 0.0f, pd = 0.0f;
                 had_model[z] = zones_config_get_model(z, &pk, &pt, &pd) && pk > 0.0f;
             }
+            /* CFGOWN: the all-zones write is one unit; no other writer may change a zone between its steps or have its
+             * edit undone by the rollback. Ended right after the commit on every outcome. */
+            if (!zones_config_batch_begin()) {
+                out->refused_by_mode_gate = true;
+                snprintf(out->mode_reason, sizeof(out->mode_reason), "%s", "a restore or kiln change is in progress -- try again when it finishes");
+                if (held != 0xFFu) autotune_engine_release_zone_for_external_write(held);
+                free(plan);
+                return false;
+            }
             out->status = autotune_az_accept_commit(plan, &out->zones_written, &out->info);
+            zones_config_batch_end();
             if (out->status == AZ_ACC_JOURNAL) {
                 out->refused_by_mode_gate = true;
                 snprintf(out->mode_reason, sizeof(out->mode_reason), "%s", "a kiln-config rollback journal is pending -- zone edits are refused until it clears");

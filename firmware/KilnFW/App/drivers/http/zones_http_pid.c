@@ -144,6 +144,7 @@ esp_err_t zones_pid_post_handler(httpd_req_t *req)
     {
         sys_mode_snapshot_t mode_snap = { 0 };
         relay_authority_heat_run_active(&mode_snap.profile_running, &mode_snap.autotune_running);
+        mode_snap.restore_in_flight = zones_config_batch_refuses_writer(); /* CFGOWN: batch owner */
         char mode_reason[SYSTEM_MODE_GATE_REASON_MAX];
         mode_reason[0] = '\0';
         if (system_mode_gate_check(SYS_ACTION_WRITE_ZONES_CONFIG, &mode_snap, mode_reason, sizeof(mode_reason))) {

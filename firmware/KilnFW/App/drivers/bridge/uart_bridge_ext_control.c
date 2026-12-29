@@ -102,6 +102,7 @@ static bool control_zones_write_refused(char *reason, size_t reason_cap)
 {
     sys_mode_snapshot_t snap = { 0 };
     relay_authority_heat_run_active(&snap.profile_running, &snap.autotune_running);
+    snap.restore_in_flight = zones_config_batch_refuses_writer(); /* CFGOWN: batch owner */
     return system_mode_gate_check(SYS_ACTION_WRITE_ZONES_CONFIG, &snap, reason, reason_cap);
 }
 

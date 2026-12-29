@@ -29,6 +29,7 @@ static bool op_mode_blocked(char *reason, size_t cap)
 {
     sys_mode_snapshot_t snap = { 0 };
     relay_authority_heat_run_active(&snap.profile_running, &snap.autotune_running);
+    snap.restore_in_flight = zones_config_batch_refuses_writer(); /* CFGOWN: batch owner */
     if (system_mode_gate_check(SYS_ACTION_WRITE_ZONES_CONFIG, &snap, reason, cap)) {
         return true;
     }

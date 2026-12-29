@@ -127,6 +127,73 @@ bool zones_config_is_undecided(void)
     return s_zones_cfg_undecided;
 }
 
+
+/* ---- Batch owner (owner_judge package CFGOWN, items B/C/J/K) ----
+ * While a restore, kiln configuration swap, factory reset or autotune accept changes the zones config as one unit, no
+ * OTHER task may change or save it: the setters (zones_config_writes_refused()) and the one shared gate nvs_save()
+ * refuse, so a half-written set is never stored and a rollback of the unit cannot undo someone else's edit. The owning
+ * task itself always writes. Same shape as relay_authority_reset_refuses_writer(); the writer claim
+ * (safety_cfg_writer_guard) stays the exclusive-use owner of the Pico staging, this one only covers the zones RAM and
+ * file. A begin that finds another owner is refused, never waited for.
+ * Release: every owner pairs begin/end around ONE call on every path (see the call sites). A task that dies without
+ * its end() cannot lock the settings for good: the claim carries a lease (ZONES_BATCH_LEASE_S from begin); after it the
+ * claim is ignored and the next begin takes over. */
+#define ZONES_BATCH_LEASE_S 900u
+static portMUX_TYPE s_batch_mux = portMUX_INITIALIZER_UNLOCKED;
+static void *s_batch_task = NULL;
+static uint8_t s_batch_depth = 0;
+static uint32_t s_batch_deadline_tick = 0;
+
+static bool batch_lease_live_locked(void)
+{
+    return s_batch_task != NULL && (int32_t)(s_batch_deadline_tick - (uint32_t)xTaskGetTickCount()) > 0;
+}
+
+bool zones_config_batch_begin(void)
+{
+    void *me = (void *)xTaskGetCurrentTaskHandle();
+    bool ok = true;
+    portENTER_CRITICAL(&s_batch_mux);
+    if (batch_lease_live_locked() && s_batch_task != me) {
+        ok = false;
+    } else {
+        if (s_batch_task != me || s_batch_depth == 0) {
+            s_batch_depth = 0;
+        }
+        s_batch_task = me;
+        if (s_batch_depth < 255) {
+            s_batch_depth++;
+        }
+        s_batch_deadline_tick = (uint32_t)xTaskGetTickCount() + (uint32_t)pdMS_TO_TICKS(ZONES_BATCH_LEASE_S * 1000u);
+    }
+    portEXIT_CRITICAL(&s_batch_mux);
+    return ok;
+}
+
+void zones_config_batch_end(void)
+{
+    void *me = (void *)xTaskGetCurrentTaskHandle();
+    portENTER_CRITICAL(&s_batch_mux);
+    if (s_batch_task == me && s_batch_depth > 0 && --s_batch_depth == 0) {
+        s_batch_task = NULL;
+    }
+    portEXIT_CRITICAL(&s_batch_mux);
+}
+
+bool zones_config_batch_refuses_writer(void)
+{
+    void *me = (void *)xTaskGetCurrentTaskHandle();
+    portENTER_CRITICAL(&s_batch_mux);
+    bool refuse = batch_lease_live_locked() && s_batch_task != me;
+    portEXIT_CRITICAL(&s_batch_mux);
+    return refuse;
+}
+
+bool zones_config_writes_refused(void)
+{
+    return s_zones_cfg_undecided || zones_config_batch_refuses_writer();
+}
+
 uint32_t zones_config_rev_for_test(void)
 {
     return s_zones_cfg_rev;
@@ -989,6 +1056,11 @@ esp_err_t nvs_save(void)
      * zone_normals_save_locked() write their own keys without calling nvs_save(), so this gate does not apply
      * to them (harmless while the kiln-config rollback journal never restores relay names or zone normals). While a kept rollback journal would re-import or
      * fault over a zones edit at the next boot, refuse the save; HTTP writers map this to 409. */
+    if (zones_config_batch_refuses_writer()) {
+        ESP_LOGW(ZONES_HTTP_TAG, "zones config NOT saved: a restore, kiln change, reset or accept is changing it");
+        zones_witness_report_live();
+        return ESP_ERR_INVALID_STATE;
+    }
     if (kiln_cfg_swap_zone_edits_at_risk()) {
         ESP_LOGW(ZONES_HTTP_TAG, "zones config NOT saved: a kiln-config rollback journal is pending");
         zones_witness_report_live(); /* the RAM change a setter just made still invalidates learned offsets */
@@ -1809,7 +1881,7 @@ bool zones_config_get_normal_current(uint8_t zone_index, float *out_amps, bool *
  * outside this file to call. */
 bool zone_normals_set(uint8_t zone_index, float amps)
 {
-    if (zone_index >= MAX31856_CHANNEL_COUNT || !isfinite(amps) || amps < 0.0f) {
+    if (zone_index >= MAX31856_CHANNEL_COUNT || !isfinite(amps) || amps < 0.0f || zones_config_batch_refuses_writer()) { /* CFGOWN */
         return false;
     }
     zcfg_save_lock();
@@ -1847,6 +1919,9 @@ bool zone_normals_invalidate_mask(uint8_t zone_mask)
 {
     if (zone_mask == 0) {
         return true;
+    }
+    if (zones_config_batch_refuses_writer()) { /* CFGOWN: a restore/swap/reset/accept is rewriting the zones */
+        return false;
     }
     zone_mask &= (uint8_t)((1u << MAX31856_CHANNEL_COUNT) - 1u);
     zcfg_save_lock();

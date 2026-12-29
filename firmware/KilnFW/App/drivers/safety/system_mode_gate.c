@@ -98,6 +98,16 @@ bool system_mode_gate_check(sys_action_t action, const sys_mode_snapshot_t *snap
             }
             return true;
         }
+        /* CFGOWN: a restore, kiln change, reset or accept is rewriting the zones config as one unit (the setters and
+         * nvs_save() refuse any other task; this is the sentence the page shows). Callers fill restore_in_flight from
+         * zones_config_batch_refuses_writer() / backup_import_restore_in_flight(). */
+        if (snap->restore_in_flight) {
+            if (reason != NULL && reason_cap > 0) {
+                snprintf(reason, reason_cap,
+                         "refused -- a restore or kiln change is in progress; settings are locked until it finishes");
+            }
+            return true;
+        }
         return false;
 
     case SYS_ACTION_FACTORY_RESET:

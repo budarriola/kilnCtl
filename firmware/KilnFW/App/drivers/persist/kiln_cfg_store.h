@@ -755,6 +755,13 @@ bool kiln_cfg_store_get_full_package(int32_t id, uint8_t *blob_out, uint16_t cap
  * active_id at a nonexistent slot. */
 bool kiln_cfg_store_set_active_id_raw(int32_t id, char *reason_out, size_t reason_cap);
 
+/* CFGOWN P1: after a kiln change has landed. When the outgoing and the new configuration are not the same kiln (zone count,
+ * relays, thermocouples, current transformers, element power, kiln volume), the measured heater currents and the cone offsets
+ * of the old kiln are forgotten ("not measured"); a tuning variant of the same kiln keeps them. Any doubt clears. Returns
+ * true when they were cleared. Call on the task that owns the zones batch (the clears are refused otherwise). */
+bool kiln_cfg_store_forget_measurements_if_other_kiln(const void *old_blob, size_t old_len, const void *new_blob,
+                                                      size_t new_len);
+
 /* H6 (docs/audits/kiln_profiles_robustness_2026-09-14.md): this module has
  * one mutex protecting `s_store`, taken internally by every existing
  * mutating call above. kiln_cfg_swap.c is a SECOND writer (the swap

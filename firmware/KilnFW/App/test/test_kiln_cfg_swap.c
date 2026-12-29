@@ -170,6 +170,9 @@ static int s_set_active_id_unlocked_calls = 0; // LOW-5: calls made without kiln
  * active-id save, i.e. mid-apply after ESP_DONE. -1 = never probed. */
 static bool s_probe_pending_in_set_active_id = false;
 static int s_pending_seen_in_set_active_id = -1;
+/* CFGOWN P1: the real one (kiln_cfg_store.c) is tested against the real stores in test_backup_real_stores.c. */
+static int s_forget_calls;
+bool kiln_cfg_store_forget_measurements_if_other_kiln(const void *o, size_t ol, const void *n, size_t nl) { (void)o; (void)ol; (void)n; (void)nl; s_forget_calls++; return false; }
 bool kiln_cfg_swap_is_pending(void);
 bool kiln_cfg_store_set_active_id_raw(int32_t id, char *reason_out, size_t reason_cap)
 {

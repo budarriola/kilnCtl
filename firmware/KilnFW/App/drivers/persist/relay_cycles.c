@@ -1040,7 +1040,9 @@ bool relay_cycles_restore_all(const uint32_t counts[RELAY_CYCLES_COUNT], uint8_t
     }
     reset_persist_job_arg_t snap;
     relay_cycles_restore_result_t local_result;
+    uint32_t before[RELAY_CYCLES_COUNT]; /* CFGOWN: put back when the write fails */
     xSemaphoreTake(s_rc.lock, portMAX_DELAY);
+    memcpy(before, s_rc.counts, sizeof(before));
     /* MONOTONIC GUARD (2026-09-20 review finding): the ceiling loop above is
      * the only validation that used to run -- a value below s_rc.counts[r]
      * (the board's live count) sailed straight through and silently moved a
@@ -1094,11 +1096,16 @@ bool relay_cycles_restore_all(const uint32_t counts[RELAY_CYCLES_COUNT], uint8_t
         s_rc.rev = snap.rev;
         xSemaphoreGive(s_rc.lock);
     } else {
+        /* CFGOWN: a restore whose write failed leaves the counters as they were, in RAM too (the caller reports the
+         * restore as failed). Contact cycles counted during the failed write are kept on top of the old value. */
         xSemaphoreTake(s_rc.lock, portMAX_DELAY);
+        for (uint8_t r = 0; r < RELAY_CYCLES_COUNT; r++) {
+            /* counts only grow while persist_lock is held (a reset needs it), so the difference is what was counted meanwhile */
+            s_rc.counts[r] = before[r] + (s_rc.counts[r] - snap.counts[r]);
+        }
         s_rc.dirty = true;
         xSemaphoreGive(s_rc.lock);
-        ESP_LOGW(TAG, "relay_cycles_restore_all: persist failed (%s) -- counts restored in RAM only",
-                 esp_err_to_name(err));
+        ESP_LOGW(TAG, "relay_cycles_restore_all: persist failed (%s) -- counts put back", esp_err_to_name(err));
         xSemaphoreGive(s_rc.persist_lock);
         return false;
     }
