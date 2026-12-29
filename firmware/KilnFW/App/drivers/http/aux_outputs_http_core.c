@@ -109,7 +109,7 @@ static void core_set_locked(const aux_http_ops_t *ops, const char *body, aux_htt
     float hyst = 0.0f;
     f = field_float(body, "hyst_c", &hyst);
     if (f == AUX_FIELD_BAD || (f == AUX_FIELD_OK && (hyst < AUX_HYST_C_MIN || hyst > AUX_HYST_C_MAX))) {
-        reply_set(reply, 400, "hyst_c out of range");
+        reply_set(reply, 400, "Hysteresis is out of range");
         return;
     }
     if (f == AUX_FIELD_OK) {

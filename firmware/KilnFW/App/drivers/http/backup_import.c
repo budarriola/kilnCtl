@@ -1727,13 +1727,13 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             uint8_t kind = sg->seg_kind;
             if (kind == PROFILE_SEG_KIND_ZONE_RAMP &&
                 (!backup_json_field_num(se, "target_c", &dt) || dt < bound_target_min || dt > bound_target_max)) {
-                snprintf(err_msg, err_cap, "profile entry %u, segment %u: target_c missing or out of range",
+                snprintf(err_msg, err_cap, "profile entry %u, segment %u: target temperature is missing or out of range",
                         (unsigned)entry_ord, (unsigned)(seg_i + 1));
                 goto profile_damaged;
             }
             if (kind == PROFILE_SEG_KIND_ZONE_RAMP &&
                 (!backup_json_field_num(se, "ramp_c_per_hr", &dr) || dr < bound_ramp_min || dr > bound_ramp_max)) {
-                snprintf(err_msg, err_cap, "profile entry %u, segment %u: ramp_c_per_hr missing or out of range",
+                snprintf(err_msg, err_cap, "profile entry %u, segment %u: ramp rate is missing or out of range",
                         (unsigned)entry_ord, (unsigned)(seg_i + 1));
                 goto profile_damaged;
             }
@@ -1750,7 +1750,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                 }
             }
             if (!backup_json_field_num(se, "dwell_min", &dd) || dd < 0 || dd > bound_dwell_max) {
-                snprintf(err_msg, err_cap, "profile entry %u, segment %u: dwell_min missing or out of range",
+                snprintf(err_msg, err_cap, "profile entry %u, segment %u: hold time is missing or out of range",
                         (unsigned)entry_ord, (unsigned)(seg_i + 1));
                 goto profile_damaged;
             }
@@ -2322,13 +2322,13 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         if (has_maxt || has_mint) {
             if (!(has_maxt && has_mint)) {
                 snprintf(err_msg, err_cap,
-                        "zone tuning entry %u: max_temp_c/min_temp_c must both be present together",
+                        "zone tuning entry %u: Max temp and Min temp must both be given",
                         (unsigned)zone_candidate_count);
                 return false;
             }
             if (dmaxt < 0 || dmaxt > (double)ZONE_MAX_TEMP_C_MAX || dmint < (double)ZONE_MIN_TEMP_C_MIN ||
                 dmint > (double)ZONE_MIN_TEMP_C_MAX) {
-                snprintf(err_msg, err_cap, "zone tuning entry %u: max_temp_c/min_temp_c out of range",
+                snprintf(err_msg, err_cap, "zone tuning entry %u: Max temp or Min temp is out of range",
                         (unsigned)zone_candidate_count);
                 return false;
             }
@@ -2717,14 +2717,14 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         if (has_fittemp || has_fitambient) {
             if (!(has_fittemp && has_fitambient)) {
                 snprintf(err_msg, err_cap,
-                        "zone tuning entry %u: model_fit_temp_c/model_fit_ambient_c must both be present together",
+                        "zone tuning entry %u: the model fit temperature and ambient temperature must both be given",
                         (unsigned)zone_candidate_count);
                 return false;
             }
             if (!isfinite(dfittemp) || !isfinite(dfitambient) || fabs(dfittemp) > 1e6 || fabs(dfitambient) > 1e6 ||
                 !zones_config_model_fit_temp_valid((float)dfittemp) ||
                 !zones_config_model_fit_temp_valid((float)dfitambient)) {
-                snprintf(err_msg, err_cap, "zone tuning entry %u: model_fit_temp_c/model_fit_ambient_c out of range",
+                snprintf(err_msg, err_cap, "zone tuning entry %u: the model fit temperature or ambient temperature is out of range",
                         (unsigned)zone_candidate_count);
                 return false;
             }
@@ -4308,7 +4308,7 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_witness_offsets(const char *bod
         return true;
     }
     if (*backup_json_skip_ws(arr) != '[') {
-        snprintf(err_msg, err_cap, "witness_offsets must be an array");
+        snprintf(err_msg, err_cap, "witness offsets must be a list");
         return false;
     }
     float l[WITNESS_OFFSETS_MAX_ZONES] = { 0 };
@@ -4317,7 +4317,7 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_witness_offsets(const char *bod
     size_t count = 0;
     for (const char *e = backup_json_arr_first(arr); e != NULL; e = backup_json_arr_next(e)) {
         if (count >= WITNESS_OFFSETS_MAX_ZONES) {
-            snprintf(err_msg, err_cap, "witness_offsets: more than %u zones", (unsigned)WITNESS_OFFSETS_MAX_ZONES);
+            snprintf(err_msg, err_cap, "witness offsets: more than %u zones", (unsigned)WITNESS_OFFSETS_MAX_ZONES);
             return false;
         }
         double dl = 0.0;
@@ -4335,14 +4335,14 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_witness_offsets(const char *bod
             }
         }
         if (!ok) {
-            snprintf(err_msg, err_cap, "witness_offsets[%u]: l must be within +-%d C, n an integer 0..%d, m a uint32",
-                     (unsigned)count, (int)WITNESS_OFFSETS_HARD_C, WITNESS_OFFSETS_MAX_N);
+            snprintf(err_msg, err_cap, "witness offset of zone %u: the offset must be within %d" UT_DELTA " either way, the count a whole number 0..%d, the stamp a whole number",
+                     (unsigned)count + 1u, (int)WITNESS_OFFSETS_HARD_C, WITNESS_OFFSETS_MAX_N);
             return false;
         }
         l[count] = (float)dl;
         n[count] = (int)dn;
         if (!witness_offsets_values_ok(l[count], n[count])) {
-            snprintf(err_msg, err_cap, "witness_offsets[%u]: n 0 needs l 0", (unsigned)count);
+            snprintf(err_msg, err_cap, "witness offset of zone %u: a count of 0 needs an offset of 0", (unsigned)count + 1u);
             return false;
         }
         count++;
@@ -4519,7 +4519,8 @@ static BACKUP_IMPORT_NOINLINE bool backup_prefs_parse(const char *body, backup_p
     v = backup_json_obj_find(body, "cooling_safe_open_dc");
     if (v != NULL) {
         if (!backup_prefs_int(v, COOLING_SAFE_OPEN_MIN_DC, COOLING_SAFE_OPEN_MAX_DC, &d)) {
-            snprintf(err_msg, err_cap, "cooling_safe_open_dc must be 378..1489 (tenths of a degree C, 100..300 F)");
+            snprintf(err_msg, err_cap, "the safe opening temperature must be between %.1f" UT_ABS " and %.1f" UT_ABS,
+                     (double)COOLING_SAFE_OPEN_MIN_DC / 10.0, (double)COOLING_SAFE_OPEN_MAX_DC / 10.0);
             return false;
         }
         p->has_safe_open = true;

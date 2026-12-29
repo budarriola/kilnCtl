@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "esp_heap_caps.h"
+#include "../common/unit_text.h" /* UT_ABS/UT_DELTA: the range in the user's unit */
 #include "live_profile.h"
 #include "profile_executor.h"
 #include "profile_trim_zones.h"
@@ -121,7 +122,7 @@ bool live_edit_fields_in_range(const profile_t *p, char *err, size_t err_cap)
     for (uint8_t i = 0; i < p->segment_count; i++) {
         const profile_segment_t *s = &p->segments[i];
         if (s->dwell_min > PROFILE_DWELL_MIN_MAX) {
-            snprintf(err, err_cap, "segment %u: dwell_min out of range (0-1440)", (unsigned)(i + 1));
+            snprintf(err, err_cap, "segment %u: hold time must be between 0 and 1440 min", (unsigned)(i + 1));
             return false;
         }
         if (s->seg_kind != PROFILE_SEG_KIND_ZONE_RAMP) {
@@ -129,12 +130,13 @@ bool live_edit_fields_in_range(const profile_t *p, char *err, size_t err_cap)
         }
         /* Written as !(in range) so a NaN is out of range too, same as the parser. */
         if (!(s->target_c >= PROFILE_TARGET_C_MIN && s->target_c <= PROFILE_TARGET_C_MAX)) {
-            snprintf(err, err_cap, "segment %u: target_c out of range (%.0f-%.0f)", (unsigned)(i + 1),
+            snprintf(err, err_cap, "segment %u: target temperature must be between %.0f" UT_ABS " and %.0f" UT_ABS, (unsigned)(i + 1),
                      (double)PROFILE_TARGET_C_MIN, (double)PROFILE_TARGET_C_MAX);
             return false;
         }
         if (!(s->ramp_c_per_hr >= PROFILE_RAMP_C_PER_HR_MIN && s->ramp_c_per_hr <= PROFILE_RAMP_C_PER_HR_MAX)) {
-            snprintf(err, err_cap, "segment %u: ramp_c_per_hr out of range (0-1000)", (unsigned)(i + 1));
+            snprintf(err, err_cap, "segment %u: ramp rate must be between %.0f" UT_DELTA "/hr and %.0f" UT_DELTA "/hr", (unsigned)(i + 1),
+                     (double)PROFILE_RAMP_C_PER_HR_MIN, (double)PROFILE_RAMP_C_PER_HR_MAX);
             return false;
         }
     }

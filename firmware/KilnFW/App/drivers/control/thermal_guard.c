@@ -1008,12 +1008,12 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
      * value checked, so this can only trip earlier than raw alone. */
     float max_check_c = in->measurement_c + (lead_c > 0.0f ? lead_c : 0.0f);
     if (cfg->max_temp_c > 0.0f && max_check_c >= cfg->max_temp_c) {
-        trip(state, THERMAL_GUARD_TRIP_MAX_TEMP, "%.1f" UT_ABS " >= max_temp_c %.1f" UT_ABS, (double)max_check_c,
+        trip(state, THERMAL_GUARD_TRIP_MAX_TEMP, "%.1f" UT_ABS " >= Max temp %.1f" UT_ABS, (double)max_check_c,
              (double)cfg->max_temp_c);
         return true;
     }
     if (in->measurement_c <= cfg->min_temp_c) {
-        trip(state, THERMAL_GUARD_TRIP_MIN_TEMP, "%.1f" UT_ABS " <= min_temp_c %.1f" UT_ABS, (double)in->measurement_c,
+        trip(state, THERMAL_GUARD_TRIP_MIN_TEMP, "%.1f" UT_ABS " <= Min temp %.1f" UT_ABS, (double)in->measurement_c,
              (double)cfg->min_temp_c);
         return true;
     }

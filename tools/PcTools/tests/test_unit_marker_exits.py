@@ -20,6 +20,11 @@ MARKER_WRITERS = {
     "control/thermal_guard.c",                 # guard detail -> executor fault_reason, autotune msg, run_state last run
     "control/autotune_engine_allzones_relay.c",  # relay-test stop texts -> autotune status JSON, LCD end line
     "persist/kiln_cfg_store.c",                # ceiling refusals -> kiln_cfg_http JSON, backup restore plain text
+    # WEBUNIT-2: range texts in words and in the user's unit; each exit renders (or strips) the marker.
+    "http/live_edit_apply.c",                  # LCD "Refused:" line renders (ui_page_edit_firing), web JSON escaper
+    "http/zones_http_post_parse.c",            # zone field refusal -> zones_http_post.c renders before httpd_resp_send_err
+    "http/zones_http_post.c",                  # zones_post_send_refusal(): the renderer (marker only named in a comment)
+    "http/backup_import.c",                    # restore refusals: backup_import_refusal_in_user_unit renders on the restore page
 }
 CAUSE_CALLERS_THAT_RENDER = {
     "ui/ui_page_diagnostics.c",
@@ -89,6 +94,15 @@ def test_http_escapers_all_render_or_are_listed():
     # nvs_keys_json_escape delegates; backup_import writes its own warning loop (marker bytes become blanks there)
     own -= {"http/diagnostics_http.c"}
     assert own <= OWN_ESCAPERS_WITHOUT_TEMPS, f"new JSON escaper that does not render unit markers: {sorted(own - OWN_ESCAPERS_WITHOUT_TEMPS)}"
+
+
+def test_zone_refusals_never_leave_raw():
+    txt = _read("http/zones_http_post.c")
+    assert not re.search(r"httpd_resp_send_err\([^;]*\berr_reason\b", txt), "a parse refusal may be marked: zones_post_send_refusal()"
+    assert txt.count("zones_post_send_refusal(req, err_reason)") == 2
+    # the renderer's scratch is 96 B: every marked literal must fit it, one character spare for the F number
+    for lit in re.findall(r'\*err_reason\s*=\s*([^;]*UT_(?:ABS|DELTA)[^;]*);', _read("http/zones_http_post_parse.c")):
+        assert sum(len(q) for q in re.findall(r'"([^"]*)"', lit)) + 4 < 96, lit
 
 
 def test_lcd_exits_render_marked_texts():

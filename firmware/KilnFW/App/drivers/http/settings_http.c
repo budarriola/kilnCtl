@@ -246,7 +246,7 @@ static esp_err_t settings_display_power_post_handler(httpd_req_t *req)
         const int sl = http_form_find_field(body, "safe_open_c", sf, sizeof(sf));
         if (sl > 0) {
             if (!cooling_cfg_parse_safe_open_c(sf, &safe_dc)) {
-                httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "safe_open_c must be 37.8-148.9 (100-300 F)");
+                httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "the safe opening temperature must be 37.8-148.9 C (100-300 F)");
                 return ESP_OK;
             }
             have_safe = true;

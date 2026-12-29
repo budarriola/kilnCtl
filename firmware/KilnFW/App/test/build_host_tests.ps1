@@ -1012,6 +1012,7 @@ try {
             "/Fo:`"$exe2ObjDir\`" /Fe:`"$exe2`" `"$(Join-Path $testDir 'test_zones_http.c')`" " +
             "`"$(Join-Path $testDir 'test_zones_config_cfg_fs.c')`" " +
             "`"$(Join-Path $testDir 'test_relay_names_cfg_fs.c')`" " +
+            "`"$(Join-Path $testDir 'unit_pref_fake.c')`" " + # WEBUNIT-2: zones_post_send_refusal() reads the chosen unit
             # review web7 LOW-4: zones_http_start() seeds the generation through hal_sysinfo_random_u32().
             "`"$(Join-Path $hwAbsDir 'host/fake_sysinfo.c')`" " +
             "`"$(Join-Path $testDir 'test_cfgfs_pref_validate.c')`" " +

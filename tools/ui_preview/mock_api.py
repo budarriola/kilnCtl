@@ -348,7 +348,7 @@ def elements_restart(req):
 
 READINESS = [("network", "Network configured", "/wifi"), ("thermo_count", "Zones (count and channel assignment)", "/settings/zones"),
              ("relays_assigned", "Relays assigned to zones", "/settings/zones"), ("control_mode", "Control mode chosen per zone", "/settings/zones"),
-             ("guard_max_temp", "Guard limits (max_temp_c)", "/settings/zones"), ("profile_saved", "At least one fire profile available", "/profiles"),
+             ("guard_max_temp", "Guard limits (Max temp)", "/settings/zones"), ("profile_saved", "At least one fire profile available", "/profiles"),
              ("autotune", "Autotune run (or gains by hand)", "/settings/zones#azAutotuneCard"),
              ("hardware", "Hardware present and answering", "/diagnostics"), ("safety_commissioned", "Safety processor commissioned", "/safety/commissioning"),
              ("pico_update", "Safety processor firmware version", "/ota"), ("safety_trip", "Safety processor trip status", "/safety")]

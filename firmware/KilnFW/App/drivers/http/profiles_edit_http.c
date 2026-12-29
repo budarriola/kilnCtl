@@ -172,7 +172,7 @@ bool profiles_parse_profile_fields(const char *body, profile_t *p, const profile
             end = NULL;
             long dwell = len > 0 ? strtol(val, &end, 10) : 0; /* missing = 0, same as "no hold" */
             if (len > 0 && (end == val || dwell < 0 || dwell > (long)PROFILE_DWELL_MIN_MAX)) {
-                snprintf(err_msg, err_cap, "segment %u: dwell_min out of range (0-1440)", i + 1);
+                snprintf(err_msg, err_cap, "segment %u: hold time must be between 0 and 1440 min", i + 1);
                 return false;
             }
             seg->dwell_min = (uint32_t)(dwell < 0 ? 0 : dwell);
@@ -188,8 +188,11 @@ bool profiles_parse_profile_fields(const char *body, profile_t *p, const profile
         float target = NAN;
         if (len <= 0 || !http_form_parse_float(val, len, &target) || isnan(target) || target < PROFILE_TARGET_C_MIN ||
             target > PROFILE_TARGET_C_MAX) {
-            snprintf(err_msg, err_cap, "segment %u: target_c missing or out of range (%.0f-%.0f)", i + 1,
-                     (double)PROFILE_TARGET_C_MIN, (double)PROFILE_TARGET_C_MAX);
+            snprintf(err_msg, err_cap, "segment %u: target temperature is missing or not between %.0f %s and %.0f %s", i + 1,
+                     (double)unit_pref_convert(PROFILE_TARGET_C_MIN, unit_pref_get(), UNIT_PREF_KIND_ABSOLUTE),
+                     unit_pref_suffix(unit_pref_get()),
+                     (double)unit_pref_convert(PROFILE_TARGET_C_MAX, unit_pref_get(), UNIT_PREF_KIND_ABSOLUTE),
+                     unit_pref_suffix(unit_pref_get()));
             return false;
         }
         seg->target_c = target;
@@ -199,7 +202,11 @@ bool profiles_parse_profile_fields(const char *body, profile_t *p, const profile
         float ramp = NAN;
         if (len <= 0 || !http_form_parse_float(val, len, &ramp) || isnan(ramp) || ramp < PROFILE_RAMP_C_PER_HR_MIN ||
             ramp > PROFILE_RAMP_C_PER_HR_MAX) {
-            snprintf(err_msg, err_cap, "segment %u: ramp_c_per_hr missing or out of range (0-1000)", i + 1);
+            snprintf(err_msg, err_cap, "segment %u: ramp rate is missing or not between %.0f %s/hr and %.0f %s/hr", i + 1,
+                     (double)unit_pref_convert(PROFILE_RAMP_C_PER_HR_MIN, unit_pref_get(), UNIT_PREF_KIND_RATE),
+                     unit_pref_suffix(unit_pref_get()),
+                     (double)unit_pref_convert(PROFILE_RAMP_C_PER_HR_MAX, unit_pref_get(), UNIT_PREF_KIND_RATE),
+                     unit_pref_suffix(unit_pref_get()));
             return false;
         }
         seg->ramp_c_per_hr = ramp;
@@ -209,7 +216,7 @@ bool profiles_parse_profile_fields(const char *body, profile_t *p, const profile
         end = NULL;
         long dwell = len > 0 ? strtol(val, &end, 10) : -1;
         if (len <= 0 || end == val || dwell < 0 || dwell > (long)PROFILE_DWELL_MIN_MAX) {
-            snprintf(err_msg, err_cap, "segment %u: dwell_min missing or out of range (0-1440)", i + 1);
+            snprintf(err_msg, err_cap, "segment %u: hold time is missing or not between 0 and 1440 min", i + 1);
             return false;
         }
         seg->dwell_min = (uint32_t)dwell;
@@ -305,7 +312,7 @@ bool profiles_parse_profile_fields(const char *body, profile_t *p, const profile
         len = http_form_find_field(body, key, val, sizeof(val));
         r->temp_threshold_c = 0.0f;
         if (len > 0 && !http_form_parse_float(val, len, &r->temp_threshold_c)) {
-            snprintf(err_msg, err_cap, "rule %u: temp_c not a finite number", i);
+            snprintf(err_msg, err_cap, "rule %u: temperature threshold is not a valid number", i);
             return false;
         }
         /* A dormant threshold (no temperature condition) is never stored. */

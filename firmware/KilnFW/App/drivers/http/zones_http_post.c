@@ -27,6 +27,8 @@
 #include "kiln_cfg_swap.h" /* kiln_cfg_swap_zone_edits_at_risk() -- LOW-1 refusal */
 #include "zone_settings_source_chain.h"
 #include "cfg_fs_refusal_http.h"
+#include "unit_pref.h"
+#include "../common/unit_text.h" /* a parse refusal may carry a temperature marker (hysteresis default) */
 
 static esp_err_t zones_post_body(httpd_req_t *req);
 /* Portable noinline, same guard as autotune_engine.c: cl.exe (the host tests) rejects the GCC syntax. */
@@ -37,6 +39,22 @@ static esp_err_t zones_post_body(httpd_req_t *req);
 #endif
 static ZONES_POST_NOINLINE esp_err_t zones_post_apply(httpd_req_t *req, char *body);
 static ZONES_POST_NOINLINE esp_err_t zones_post_apply_body(httpd_req_t *req, char *body, zones_cfg_t *tmp);
+
+/* A parse refusal text may carry a unit marker (UT_DELTA); httpd_resp_send_err() sends plain text, so render it in the
+ * user's unit first. A text without a marker goes out as it is: some are longer than the scratch (heater_window_ms: 179
+ * characters) and their end says what to do. A marked text must fit the scratch. NOINLINE: the 96 B scratch stays off the
+ * handler's own frame. */
+static ZONES_POST_NOINLINE void zones_post_send_refusal(httpd_req_t *req, const char *reason)
+{
+    if (strpbrk(reason, "\x01\x02") == NULL) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, reason);
+        return;
+    }
+    char text[96];
+    snprintf(text, sizeof(text), "%s", reason);
+    unit_text_render_inplace(text, sizeof(text), unit_pref_get() == UNIT_PREF_FAHRENHEIT);
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, text);
+}
 
 /* Tracks the Pico ceiling DOWN to `live_max_temp_c` (the zone maxima now live in RAM, i.e. the
  * persisted ones), best-effort. Two callers: the post-commit LOWER below, and the lost-update 409,
@@ -463,7 +481,7 @@ static ZONES_POST_NOINLINE esp_err_t zones_post_apply_body(httpd_req_t *req, cha
         }
         const char *err_reason = "invalid timing profile field";
         if (!zones_config_json_parse_timing_profile_fields(body, p, &tmp->timing_profiles[p], &err_reason)) {
-            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, err_reason);
+            zones_post_send_refusal(req, err_reason);
             free(body);
             return ESP_OK;
         }
@@ -483,7 +501,7 @@ static ZONES_POST_NOINLINE esp_err_t zones_post_apply_body(httpd_req_t *req, cha
          * channel is already set to." */
         if (!zones_http_parse_zone_fields(body, i, tmp->thermo_count, tmp->relay_count, tmp->timing_profile_count,
                                &s_zones.cfg.zones[i], &tmp->zones[i], &err_reason)) {
-            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, err_reason);
+            zones_post_send_refusal(req, err_reason);
             free(body);
             return ESP_OK;
         }

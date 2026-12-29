@@ -121,11 +121,11 @@ static void test_webunit_guard_texts(void)
     thermal_guard_reset(&s);
     in.measurement_c = 1400.0f;
     TEST_CHECK(thermal_guard_tick(&s, &cfg, &in) && s.reason == THERMAL_GUARD_TRIP_MAX_TEMP, "webunit: max temp trips");
-    webunit_check_text(s.detail, "1400.0C >= max_temp_c 1300.0C", "2552.0F >= max_temp_c 2372.0F", "webunit: max temp text, C and F");
+    webunit_check_text(s.detail, "1400.0C >= Max temp 1300.0C", "2552.0F >= Max temp 2372.0F", "webunit: max temp text, C and F");
     thermal_guard_reset(&s);
     in.measurement_c = -30.0f;
     TEST_CHECK(thermal_guard_tick(&s, &cfg, &in) && s.reason == THERMAL_GUARD_TRIP_MIN_TEMP, "webunit: min temp trips");
-    webunit_check_text(s.detail, "-30.0C <= min_temp_c -20.0C", "-22.0F <= min_temp_c -4.0F", "webunit: min temp text (negative numbers), C and F");
+    webunit_check_text(s.detail, "-30.0C <= Min temp -20.0C", "-22.0F <= Min temp -4.0F", "webunit: min temp text (negative numbers), C and F");
     /* a difference converts without +32, a rate keeps its per-minute */
     char o[160];
     kiln_json_escape_ctl_mode("heating commanded but temperature falling 0.50\x02" "C/min (2nd window)", o, sizeof(o), 1);

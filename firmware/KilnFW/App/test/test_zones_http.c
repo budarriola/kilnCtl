@@ -2333,6 +2333,47 @@ static void test_zones_post_rejects_ramp_lock_band_too_close_to_drift(void)
     TEST_CHECK(!s_test_err_called, "EA-12 review: drift 0 and lock 0 (all defaults) stays accepted");
 }
 
+void unit_pref_fake_set(int pref); /* unit_pref_fake.c */
+/* WEBUNIT-2: a zone field refusal goes out as plain text through zones_post_send_refusal(): words, the default in the user's unit. */
+static void test_zones_post_hysteresis_refusal_follows_the_unit(void)
+{
+    TEST_SECTION("zones_post_handler -- WEBUNIT-2: the hysteresis refusal names the field as the page does, default 2.0 C / 3.6 F");
+    static const char *k_body = "thermo_count=1&relay_count=4&"
+             "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"
+             "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=1&"
+             "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&"
+             "z0_timingprofile=0&z0_hystc=0.1&" MINIMAL_TIMING_PROFILE_BODY;
+    unit_pref_fake_set(UNIT_PREF_FAHRENHEIT);
+    run_zones_post(k_body);
+    TEST_CHECK(s_test_err_called && strstr(s_test_err_msg, "zone Temperature hysteresis is out of range (0 = firmware default 3.6F)") != NULL &&
+                   strchr(s_test_err_msg, '\x02') == NULL && strstr(s_test_err_msg, "hyst_c") == NULL,
+               "F: the default reads 3.6F (a difference, no +32), no marker byte, no field name");
+    unit_pref_fake_set(UNIT_PREF_CELSIUS);
+    run_zones_post(k_body);
+    TEST_CHECK(s_test_err_called && strstr(s_test_err_msg, "zone Temperature hysteresis is out of range (0 = firmware default 2.0C)") != NULL &&
+                   strchr(s_test_err_msg, '\x02') == NULL,
+               "C: the default reads 2.0C, no marker byte");
+}
+
+/* WEBUNIT-2 review: the renderer's 96 B scratch must not cut a refusal without a marker; the end of the text says what to do. */
+static void test_zones_post_long_refusal_is_sent_whole(void)
+{
+    TEST_SECTION("zones_post_handler -- WEBUNIT-2 review: a refusal longer than the renderer's scratch is sent whole");
+    static const char *k_body = "thermo_count=1&relay_count=4&"
+             "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"
+             "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=1&"
+             "z0_maxtemp=1300&z0_mintemp=-20&z0_window=1000&z0_minon=0&z0_minoff=0&"
+             "z0_timingprofile=0&" MINIMAL_TIMING_PROFILE_BODY;
+    for (int f = 1; f >= 0; f--) {
+        unit_pref_fake_set(f ? UNIT_PREF_FAHRENHEIT : UNIT_PREF_CELSIUS);
+        run_zones_post(k_body);
+        TEST_CHECK(s_test_err_called && strcmp(s_test_err_msg, "zone heater_window_ms too short for its heater_min_on_ms: the window must be at "
+                                                               "least 3x the minimum on-time or no fractional duty can be rendered "
+                                                               "(use 0 for the firmware default)") == 0,
+                   "the whole heater window refusal reaches the page, with its last sentence");
+    }
+}
+
 static void test_zones_post_accepts_clean_minimal_body(void)
 {
     TEST_SECTION("zones_post_handler -- positive control: a clean submission on the other field is still accepted, "
@@ -7886,7 +7927,7 @@ static void test_post_on_off_fields_optional_range_and_preserve(void)
     err_reason = "unset";
     ok = zones_http_parse_zone_fields(body_bad_hyst, 0, 1, 4, 1, &current, &out, &err_reason);
     TEST_CHECK(!ok, "z0_hystc=0.1 is below ZONE_HYST_C_MIN (0.5) and must be refused");
-    TEST_CHECK(err_reason && strstr(err_reason, "hyst_c") != NULL, "the refusal names the field");
+    TEST_CHECK(err_reason && strstr(err_reason, "Temperature hysteresis") != NULL && strstr(err_reason, "hyst_c") == NULL, "the refusal names the field as the page does");
 
     // min_on_s past ZONE_MIN_ON_OFF_S_MAX is refused.
     char body_bad_minon[700];
@@ -17694,7 +17735,7 @@ static void test_post_sanity_rate_bounds(void)
      * the bound is decorative. */
     TEST_CHECK(!post_body_with_sanity("-0.2", &reason),
                "a negative minimum rise rate is meaningless and must be refused");
-    TEST_CHECK(reason && strstr(reason, "sanity_rate_c_per_min") != NULL,
+    TEST_CHECK(reason && strstr(reason, "Minimum rise rate") != NULL,
                "the refusal names the field, so the page can say which one");
     TEST_CHECK(!post_body_with_sanity("20.1", &reason),
                "above the 20 C/min ceiling is refused -- a rate no kiln sustains would trip everything");
@@ -17729,7 +17770,7 @@ static void test_validate_rejects_out_of_range_sanity_rate(void)
         const char *reason = NULL;
         TEST_CHECK(!zones_config_json_validate(&cfg, &reason),
                    "500 C/min does not validate, whichever door it came through");
-        TEST_CHECK(reason && strstr(reason, "sanity_rate_c_per_min") != NULL,
+        TEST_CHECK(reason && strstr(reason, "Minimum rise rate") != NULL,
                    "the reason names the field");
     }
     {
@@ -18588,6 +18629,8 @@ void run_test_zones_http(void)
     test_zones_post_body_limit_is_exact();
     test_zones_post_safety_tc_type_is_ignored_even_when_garbage();
     test_zones_post_rejects_ramp_lock_band_too_close_to_drift();
+    test_zones_post_hysteresis_refusal_follows_the_unit();
+    test_zones_post_long_refusal_is_sent_whole();
     test_zones_post_accepts_clean_minimal_body();
     test_zones_post_strict_optional_keys();
     test_zones_post_blank_guard_fields_and_pc_link();

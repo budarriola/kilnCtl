@@ -3319,6 +3319,7 @@ static void test_rate_guard_auto_post_handler_dormant_applies_and_tags_auto(void
                "tagged AUTO, never MANUAL, for this endpoint");
 }
 
+void unit_pref_fake_set(int pref); /* unit_pref_fake.c */
 static void test_rate_guard_auto_post_handler_loosen_without_confirm_never_writes(void)
 {
     TEST_SECTION("rate_guard_auto_post_handler -- a looser candidate against an armed guard, empty "
@@ -3348,6 +3349,19 @@ static void test_rate_guard_auto_post_handler_loosen_without_confirm_never_write
                "NEVER LOOSEN SILENTLY -- no SET_PARAM was sent for a loosening candidate without confirm=1");
     TEST_CHECK(s_stub_commit_calls == 0, "no commit either");
     TEST_CHECK(s_stub_rate_guard_meta_set_calls == 0, "the provenance record is untouched -- nothing was written");
+    TEST_CHECK(strstr(s_stub_last_httpd_resp, "from 15 to 26 C/min") != NULL, "WEBUNIT-2 C: the sentence reads in Celsius per minute");
+    {   /* WEBUNIT-2: the same JSON as sent, user's unit F: rates scale by 9/5 (no +32), the two named fields stay C */
+        unit_pref_fake_set(UNIT_PREF_FAHRENHEIT);
+        s_link = &fake_link;
+        err = rate_guard_auto_post_handler(&req);
+        s_link = NULL;
+        unit_pref_fake_set(UNIT_PREF_CELSIUS);
+        TEST_CHECK(err == ESP_OK && strstr(s_stub_last_httpd_resp, "from 27 to 46.8 F/min") != NULL,
+                   "WEBUNIT-2 F: 15 and 26 C/min read 27 and 46.8 F/min");
+        TEST_CHECK(strstr(s_stub_last_httpd_resp, "\"candidate_c_per_min\":26") != NULL &&
+                       strstr(s_stub_last_httpd_resp, "\"current_c_per_min\":15") != NULL,
+                   "WEBUNIT-2 F: the two named fields stay Celsius");
+    }
 }
 
 static void test_rate_guard_auto_post_oversize_body_is_400(void)

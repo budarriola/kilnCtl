@@ -7,6 +7,7 @@
  *
  * This file is #included by profiles_http.c (and by test_backup_import.c) rather than compiled as
  * its own object, so no CMake or host-test source list needs to learn a new file. */
+#include "unit_pref.h" /* the threshold range in the user's unit */
 #include "on_off_trigger_decide.h" /* ON_OFF_PHASE_*, ON_OFF_DIR_*, ON_OFF_TEMP_CMP_* */
 /* Owner's design rule, the exact one rules_http.c's check_relay_not_zone_owned()
  * already enforces for RULE-driven relays (that file is untouched by this pass
@@ -300,8 +301,11 @@ bool validate_on_off_rules_in_state(const profile_t *candidate, const profile_va
         if (r->temp_cmp != ON_OFF_TEMP_CMP_NONE &&
             (isnan(r->temp_threshold_c) || r->temp_threshold_c < PROFILE_TARGET_C_MIN ||
              r->temp_threshold_c > PROFILE_TARGET_C_MAX)) {
-            snprintf(err_msg, err_cap, "rule %u: temp_threshold_c out of range (%.0f-%.0f)", i,
-                     (double)PROFILE_TARGET_C_MIN, (double)PROFILE_TARGET_C_MAX);
+            snprintf(err_msg, err_cap, "rule %u: temperature threshold must be between %.0f %s and %.0f %s", i,
+                     (double)unit_pref_convert(PROFILE_TARGET_C_MIN, unit_pref_get(), UNIT_PREF_KIND_ABSOLUTE),
+                     unit_pref_suffix(unit_pref_get()),
+                     (double)unit_pref_convert(PROFILE_TARGET_C_MAX, unit_pref_get(), UNIT_PREF_KIND_ABSOLUTE),
+                     unit_pref_suffix(unit_pref_get()));
             return false;
         }
         /* time_stop_s == 0 means "to end of segment" (profiles_types.h) --

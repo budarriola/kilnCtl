@@ -2511,7 +2511,7 @@ static void test_az_prestart_refusals(void)
     az_expect_refused(NAN, "not a number", "T_test NaN");
     az_reset();
     s_stub_max_temp_z[2] = 0.0f;
-    az_expect_refused(0.0f, "zone 3 has no max_temp_c", "an unset ceiling refuses");
+    az_expect_refused(0.0f, "zone 3 has no Max temp", "an unset ceiling refuses");
 
     /* Q19: a tuned zone at or above T_test - 100 C */
     az_reset();

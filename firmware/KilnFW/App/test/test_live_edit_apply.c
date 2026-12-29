@@ -24,6 +24,7 @@ int g_test_count = 0;
 #include "profile_executor.h"
 #include "profiles_builtin.h"
 #include "../drivers/http/profiles_http_internal.h"
+#include "../drivers/common/unit_text.h"
 
 #define PROFILE_DECODE_RESULT_SHIM_DECLARED
 
@@ -362,6 +363,37 @@ static void test_apply_refusals_write_nothing(void)
     TEST_CHECK(!live_edit_apply(&w, &ctx, err, sizeof(err)), "parser-range violation refused");
     TEST_CHECK(g_fake_validate_calls == calls, "range check runs before the validator");
     TEST_CHECK(nothing_pending(), "no fork left behind by a range refusal");
+    TEST_CHECK(strstr(err, "hold time must be between 0 and 1440 min") != NULL && strstr(err, "dwell_min") == NULL,
+               "WEBUNIT-2: the hold-time refusal names the field as the page does");
+
+    {   /* WEBUNIT-2: the target and ramp refusals read in the user's unit through the LCD exit (unit_text_render_inplace) */
+        char msg[144];
+        reset_world();
+        TEST_CHECK(live_edit_load(&w, &ctx), "load");
+        w.segments[2].target_c = 2100.0f;
+        TEST_CHECK(!live_edit_apply(&w, &ctx, err, sizeof(err)), "target above the range refused");
+        snprintf(msg, sizeof(msg), "Refused: %s", err);
+        unit_text_render_inplace(msg, sizeof(msg), true);
+        TEST_CHECK(strstr(msg, "segment 3: target temperature must be between 32F and 3659F") != NULL &&
+                       strchr(msg, '\x01') == NULL && strstr(msg, "target_c") == NULL,
+                   "F: target range 0..2015 C reads 32F and 3659F, no field name, no marker");
+        snprintf(msg, sizeof(msg), "Refused: %s", err);
+        unit_text_render_inplace(msg, sizeof(msg), false);
+        TEST_CHECK(strstr(msg, "target temperature must be between 0C and 2015C") != NULL && strchr(msg, '\x01') == NULL,
+                   "C: target range reads 0C and 2015C, no marker byte");
+        reset_world();
+        TEST_CHECK(live_edit_load(&w, &ctx), "load");
+        w.segments[2].ramp_c_per_hr = 1500.0f;
+        TEST_CHECK(!live_edit_apply(&w, &ctx, err, sizeof(err)), "ramp above the range refused");
+        snprintf(msg, sizeof(msg), "Refused: %s", err);
+        unit_text_render_inplace(msg, sizeof(msg), true);
+        TEST_CHECK(strstr(msg, "segment 3: ramp rate must be between 0F/hr and 1800F/hr") != NULL && strchr(msg, '\x02') == NULL,
+                   "F: ramp range 0..1000 C/hr reads 0F/hr and 1800F/hr (no +32)");
+        snprintf(msg, sizeof(msg), "Refused: %s", err);
+        unit_text_render_inplace(msg, sizeof(msg), false);
+        TEST_CHECK(strstr(msg, "ramp rate must be between 0C/hr and 1000C/hr") != NULL && strchr(msg, '\x02') == NULL,
+                   "C: ramp range reads 0C/hr and 1000C/hr");
+    }
 
     reset_world();
     TEST_CHECK(live_edit_load(&w, &ctx), "load");

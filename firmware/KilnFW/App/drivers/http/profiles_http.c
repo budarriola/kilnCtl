@@ -2057,17 +2057,24 @@ static bool profiles_http_save_impl(uint8_t requested_id, const profile_t *candi
             return false;
         }
         if (isnan(seg->target_c) || seg->target_c < PROFILE_TARGET_C_MIN || seg->target_c > PROFILE_TARGET_C_MAX) {
-            snprintf(err_msg, err_cap, "segment %u: target_c out of range (%.0f-%.0f)", i + 1,
-                     (double)PROFILE_TARGET_C_MIN, (double)PROFILE_TARGET_C_MAX);
+            snprintf(err_msg, err_cap, "segment %u: target temperature must be between %.0f %s and %.0f %s", i + 1,
+                     (double)unit_pref_convert(PROFILE_TARGET_C_MIN, unit_pref_get(), UNIT_PREF_KIND_ABSOLUTE),
+                     unit_pref_suffix(unit_pref_get()),
+                     (double)unit_pref_convert(PROFILE_TARGET_C_MAX, unit_pref_get(), UNIT_PREF_KIND_ABSOLUTE),
+                     unit_pref_suffix(unit_pref_get()));
             return false;
         }
         if (isnan(seg->ramp_c_per_hr) || seg->ramp_c_per_hr < PROFILE_RAMP_C_PER_HR_MIN ||
             seg->ramp_c_per_hr > PROFILE_RAMP_C_PER_HR_MAX) {
-            snprintf(err_msg, err_cap, "segment %u: ramp_c_per_hr out of range (0-1000)", i + 1);
+            snprintf(err_msg, err_cap, "segment %u: ramp rate must be between %.0f %s/hr and %.0f %s/hr", i + 1,
+                     (double)unit_pref_convert(PROFILE_RAMP_C_PER_HR_MIN, unit_pref_get(), UNIT_PREF_KIND_RATE),
+                     unit_pref_suffix(unit_pref_get()),
+                     (double)unit_pref_convert(PROFILE_RAMP_C_PER_HR_MAX, unit_pref_get(), UNIT_PREF_KIND_RATE),
+                     unit_pref_suffix(unit_pref_get()));
             return false;
         }
         if (seg->dwell_min > PROFILE_DWELL_MIN_MAX) {
-            snprintf(err_msg, err_cap, "segment %u: dwell_min out of range (0-1440)", i + 1);
+            snprintf(err_msg, err_cap, "segment %u: hold time must be between 0 and 1440 min", i + 1);
             return false;
         }
     }

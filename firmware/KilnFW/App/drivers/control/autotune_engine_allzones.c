@@ -258,7 +258,7 @@ static AZ_NOINLINE bool az_limits(uint8_t mask, float *kiln_max_c, uint8_t *kiln
         float mx = 0.0f, mn = 0.0f;
         zones_config_get_temp_limits(z, &mx, &mn);
         if (!(mx > 0.0f)) {
-            if (err_msg) snprintf(err_msg, err_cap, "zone %u has no max_temp_c configured -- cannot size the run", (unsigned)z + 1u);
+            if (err_msg) snprintf(err_msg, err_cap, "zone %u has no Max temp configured -- cannot size the run", (unsigned)z + 1u);
             return false;
         }
         if (*kiln_max_c == 0.0f || mx < *kiln_max_c) {

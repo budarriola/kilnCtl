@@ -348,19 +348,19 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
             st = readiness_guard_max_temp_status(thermo_count, set_count, heating_unset_count);
             if (st == READY_NOT_DONE) {
                 snprintf(detail, sizeof(detail),
-                         "%u zone(s) can heat but have no max_temp_c ceiling -- starting a firing will be refused",
+                         "%u zone(s) can heat but have no Max temp ceiling -- starting a firing will be refused",
                          (unsigned)heating_unset_count);
             } else if (st == READY_OK) {
-                snprintf(detail, sizeof(detail), "all %u zones have an explicit max_temp_c ceiling",
+                snprintf(detail, sizeof(detail), "all %u zones have an explicit Max temp ceiling",
                          thermo_count);
             } else {
                 snprintf(detail, sizeof(detail),
-                         "%u zone(s) have max_temp_c 0, but all are OFF and cannot heat",
+                         "%u zone(s) have Max temp 0, but all are OFF and cannot heat",
                          (unsigned)off_unset_count);
             }
         }
         size_t before_o = o;
-        o = append_item(json, item_cap, o, first, "guard_max_temp", "Guard limits (max_temp_c)", st, detail,
+        o = append_item(json, item_cap, o, first, "guard_max_temp", "Guard limits (Max temp)", st, detail,
                         "/settings/zones", &dropped);
         if (o != before_o) {
             first = false;
@@ -387,7 +387,7 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
             }
             if (set_count == 0) {
                 st = READY_DELIBERATELY_OFF;
-                snprintf(detail, sizeof(detail), "cross_zone_max_delta_c is 0 (guard disabled) on all zones");
+                snprintf(detail, sizeof(detail), "Cross-zone plausibility is 0 (guard disabled) on all zones");
             } else {
                 st = READY_OK;
                 snprintf(detail, sizeof(detail), "%u of %u zones have the guard configured", set_count,

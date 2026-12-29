@@ -23,6 +23,7 @@ int persist_scratch_test_fail_nth = 0;
 int persist_scratch_test_seen = 0;
 #define __attribute__(x)
 #include "../drivers/control/cross_zone_start_gate.h" /* ATWIN M3: the real start text for the longest-reply test */
+#include "../drivers/common/unit_text.h"
 #include "../drivers/http/dashboard_exec_http.c"
 /* The REAL dashboard_json.c (json_escape, json_append_clamped, append_trim_drop_json, append_exec_witness_zones_json, the weak_release appender);
  * only the firing-history formatter keeps this file's own simplified stand-in below, so it is renamed out of the way. */
@@ -1037,8 +1038,38 @@ static void test_profile_exec_hold_fields(void)
     f_hold_max = f_hold_need = 0u;
 }
 
+/* WEBUNIT-2: the guard's fault cause, as thermal_guard.c writes it (marked, Celsius), through the real status route: JSON as sent. */
+static void test_fault_cause_follows_the_chosen_unit(void)
+{
+    TEST_SECTION("GET /api/profile_exec: fault_reason reads in the chosen unit, JSON as sent, no marker byte and no field name");
+    httpd_req_t req;
+    memset(&req, 0, sizeof(req));
+    memset(&f_exec_st, 0, sizeof(f_exec_st));
+    f_exec_st.state = PROFILE_EXEC_FAULTED;
+    f_exec_st.segment_count = 1;
+    f_exec_st.profile_id = 3;
+    f_az_active = false;
+    snprintf(f_exec_st.fault_reason, sizeof(f_exec_st.fault_reason), "%.1f" UT_ABS " >= Max temp %.1f" UT_ABS " and rising %.2f" UT_DELTA "/min", 1400.0, 1300.0, 2.5);
+    kiln_json_fahrenheit = 1;
+    s_reply_big[0] = 0;
+    (void)profile_exec_status_get_handler(&req);
+    TEST_CHECK(strstr(s_reply_big, "\"fault_reason\":\"2552.0F >= Max temp 2372.0F and rising 4.50F/min\"") != NULL,
+               "F: 1400 C / 1300 C read 2552.0F / 2372.0F, the rate 4.50F/min (no +32)");
+    TEST_CHECK(strchr(s_reply_big, '\x01') == NULL && strchr(s_reply_big, '\x02') == NULL && strstr(s_reply_big, "\\u0001") == NULL &&
+                   strstr(s_reply_big, "\\u0002") == NULL && strstr(s_reply_big, "max_temp_c") == NULL,
+               "F: no marker byte or escape in the JSON as sent, no field name");
+    kiln_json_fahrenheit = 0;
+    s_reply_big[0] = 0;
+    (void)profile_exec_status_get_handler(&req);
+    TEST_CHECK(strstr(s_reply_big, "\"fault_reason\":\"1400.0C >= Max temp 1300.0C and rising 2.50C/min\"") != NULL,
+               "C: plain Celsius as before");
+    TEST_CHECK(strchr(s_reply_big, '\x01') == NULL && strchr(s_reply_big, '\x02') == NULL && strstr(s_reply_big, "\\u0001") == NULL,
+               "C: no marker byte or escape in the JSON as sent");
+}
+
 int main(void)
 {
+    test_fault_cause_follows_the_chosen_unit();
     test_history_csv_shape();
     test_history_csv_whole();
     test_profile_exec_hold_fields();

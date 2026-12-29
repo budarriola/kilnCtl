@@ -1181,22 +1181,36 @@ function heaterWindowView(z, maxMs) {
  * an accuracy spec, just enough for an operator to tell at a glance whether
  * a type can even reach cone temperature. */
 var TC_TYPES = [
-  { code: 0, name: 'Type B', range: '0 to 1820°C', note: 'highest range; no CJ compensation below ~50°C' },
-  { code: 1, name: 'Type E', range: '-200 to 900°C', note: 'highest output signal of any type' },
-  { code: 2, name: 'Type J', range: '-40 to 750°C', note: 'iron leg corrodes above ~500°C in open air' },
-  { code: 3, name: 'Type K', range: '-200 to 1350°C', note: 'general purpose -- what this kiln ships with' },
-  { code: 4, name: 'Type N', range: '-200 to 1300°C', note: 'more stable than K at high temp, less common' },
-  { code: 5, name: 'Type R', range: '-50 to 1760°C', note: 'platinum/rhodium, for high-fire kilns' },
-  { code: 6, name: 'Type S', range: '-50 to 1760°C', note: 'platinum/rhodium, for high-fire kilns' },
-  { code: 7, name: 'Type T', range: '-200 to 350°C', note: 'lowest range -- not for a kiln\'s hot side' },
+  { code: 0, name: 'Type B', min: 0, max: 1820, note: 'highest range; no CJ compensation below {~50}' },
+  { code: 1, name: 'Type E', min: -200, max: 900, note: 'highest output signal of any type' },
+  { code: 2, name: 'Type J', min: -40, max: 750, note: 'iron leg corrodes above {~500} in open air' },
+  { code: 3, name: 'Type K', min: -200, max: 1350, note: 'general purpose -- what this kiln ships with' },
+  { code: 4, name: 'Type N', min: -200, max: 1300, note: 'more stable than K at high temp, less common' },
+  { code: 5, name: 'Type R', min: -50, max: 1760, note: 'platinum/rhodium, for high-fire kilns' },
+  { code: 6, name: 'Type S', min: -50, max: 1760, note: 'platinum/rhodium, for high-fire kilns' },
+  { code: 7, name: 'Type T', min: -200, max: 350, note: 'lowest range -- not for a kiln\'s hot side' },
 ];
+/* WEBUNIT-2: the range and the notes of a thermocouple type follow the chosen unit (the table keeps Celsius; {~50} = "~" and 50 C in the user's unit). */
+function tcRangeText(t) { return window.kcUnit.fmtRange(t.min, t.max, 'abs'); }
+function tcNoteText(t) {
+  return t.note.replace(/\{(~?)(-?\d+)\}/g, function (m, tilde, n) { return tilde + window.kcUnit.inputText(Number(n), 'abs') + window.kcUnit.label(); });
+}
+function tcOptionText(t) { return t.name + ' (' + tcRangeText(t) + ') -- ' + tcNoteText(t); }
+/* The unit often arrives after the lists are drawn (every page starts in C until /api/status answers): only the option texts change, never the choice. */
+function tcRefreshUnits() {
+  if (!document.querySelectorAll) return;
+  document.querySelectorAll('option[data-tc]').forEach(function (o) {
+    TC_TYPES.forEach(function (t) { if (String(t.code) === o.getAttribute('data-tc')) o.textContent = tcOptionText(t); });
+  });
+}
+window.addEventListener('kcunitchange', tcRefreshUnits);
 
 function tcTypeOptionsHtml(selected) {
   var sel = (typeof selected === 'number') ? selected : 3; /* Type K, matching the firmware/NVS default */
   var html = '';
   TC_TYPES.forEach(function (t) {
-    html += '<option value="' + t.code + '"' + (t.code === sel ? ' selected' : '') + '>' +
-            t.name + ' (' + t.range + ') -- ' + t.note + '</option>';
+    html += '<option value="' + t.code + '"' + (t.code === sel ? ' selected' : '') + ' data-tc="' + t.code + '">' +
+            tcOptionText(t) + '</option>';
   });
   return html;
 }
@@ -2699,8 +2713,8 @@ function renderSafetyTcType(code, known) {
   safetyTcLoaded = t ? t.code : null;
   el.innerHTML = (t ? '' : '<option value="" selected>UNSET -- choose a type</option>') +
     TC_TYPES.map(function (x) {
-      return '<option value="' + x.code + '"' + (t && x.code === t.code ? ' selected' : '') + '>' +
-        x.name + ' (' + x.range + ') -- ' + x.note + '</option>';
+      return '<option value="' + x.code + '"' + (t && x.code === t.code ? ' selected' : '') + ' data-tc="' + x.code + '">' +
+        tcOptionText(x) + '</option>';
     }).join('');
 }
 

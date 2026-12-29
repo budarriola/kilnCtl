@@ -31326,6 +31326,28 @@ static bool coolgate_run(const profile_t *p, float ceiling_c_per_hr, char *err, 
     return ok;
 }
 
+/* WEBUNIT-2: the start refusal for a zone without a Max Temp names the field as the page labels it, no unit letter in it. */
+static void test_start_refusal_names_max_temp_as_the_page_does(void)
+{
+    TEST_SECTION("profile_executor_run -- WEBUNIT-2: no Max Temp configured, the refusal text in words");
+    char err[200];
+    profile_t p;
+    memset(&p, 0, sizeof(p));
+    p.zone_mask = 0x01;
+    p.segment_count = 1;
+    p.segments[0] = zone_ramp_seg(600.0f, 100.0f, 0);
+    warm_start_test_setup(&p, 20.0f);
+    const float sv_max = g_stub_max_temp_c[0];
+    g_stub_max_temp_c[0] = 0.0f;
+    err[0] = 0;
+    bool ok = profile_executor_run(0, err, sizeof(err));
+    if (ok) profile_executor_halt();
+    g_stub_max_temp_c[0] = sv_max;
+    TEST_CHECK(!ok && strstr(err, "set Max Temp for this zone in Settings > Zones before firing it") != NULL &&
+                   strstr(err, "(its Max Temp is 0)") != NULL && strstr(err, "max_temp_c") == NULL && strstr(err, "(C)") == NULL,
+               "the refusal says Max Temp as the page does, no field name, no Celsius letter");
+}
+
 static void test_coolgate_ramp_ceiling_limits_heating_only(void)
 {
     TEST_SECTION("coolgate -- the ramp ceiling refuses a rising segment, never a falling one");
@@ -31981,6 +32003,7 @@ static void run_test_lcdidle_klog(void)
 int main(void)
 {
     run_test_profile_executor_prestart();
+    test_start_refusal_names_max_temp_as_the_page_does();
     test_coolgate_ramp_ceiling_limits_heating_only();
     test_guard_climb_floor_wiring();
     run_test_aux_wp3();

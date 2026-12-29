@@ -2981,9 +2981,9 @@ static void test_group_a_pass1_range_checks(void)
              "\"tuning_step_ambient_c\":20,\"tuning_raw_rise_c\":5,\"tuning_rise_inf_c\":1e39", tv);
     TEST_CHECK(backup_zone_refused(tail, "tuning_*"), "tuning_rise_inf_c beyond float range refused");
     TEST_CHECK(backup_zone_refused("\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"model_fit_temp_c\":1e300,"
-                                   "\"model_fit_ambient_c\":20", "model_fit"), "model_fit_temp_c 1e300 refused");
+                                   "\"model_fit_ambient_c\":20", "model fit"), "model_fit_temp_c 1e300 refused");
     TEST_CHECK(backup_zone_refused("\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"model_fit_temp_c\":500,"
-                                   "\"model_fit_ambient_c\":5000", "model_fit"), "model_fit_ambient_c 5000 refused");
+                                   "\"model_fit_ambient_c\":5000", "model fit"), "model_fit_ambient_c 5000 refused");
     /* C3: a loss model needs a fit temperature inside [ambient + 5, loss_t_hi_c], refused in pass 1 (the commit cannot fail). */
     const char *loss = "\"loss_source\":1,\"loss_alpha\":0.0002,\"loss_beta\":1e-13,\"loss_t_amb_c\":20,"
                        "\"loss_t_lo_c\":300,\"loss_t_hi_c\":1100";
@@ -4360,13 +4360,13 @@ static void test_webunit_restore_refusal_uses_the_users_unit(void)
         (void)unit_pref_set(UNIT_PREF_FAHRENHEIT);
         s_send_last_body[0] = '\0';
         run_backup_import_job_with_body_mode(body, KILN_CFG_RESTORE_MERGE);
-        TEST_CHECK(strstr(s_send_last_body, "abs_max_temp_c=5432.0F") != NULL && strstr(s_send_last_body, "4532.0F") != NULL,
+        TEST_CHECK(strstr(s_send_last_body, "(5432.0F)") != NULL && strstr(s_send_last_body, "4532.0F") != NULL,
                    "Fahrenheit chosen: 3000 C and 2500 C read 5432 F and 4532 F");
         TEST_CHECK(strchr(s_send_last_body, '\x01') == NULL, "no marker byte in the answer");
         (void)unit_pref_set(UNIT_PREF_CELSIUS);
         s_send_last_body[0] = '\0';
         run_backup_import_job_with_body_mode(body, KILN_CFG_RESTORE_MERGE);
-        TEST_CHECK(strstr(s_send_last_body, "abs_max_temp_c=3000.0C") != NULL && strstr(s_send_last_body, "2500.0C") != NULL &&
+        TEST_CHECK(strstr(s_send_last_body, "(3000.0C)") != NULL && strstr(s_send_last_body, "2500.0C") != NULL &&
                        strchr(s_send_last_body, '\x01') == NULL, "Celsius chosen: plain Celsius, no marker byte");
         (void)unit_pref_set(unit0);
     }
@@ -9980,7 +9980,7 @@ static void test_witness_offsets_bad_input_refuses_whole_restore(void)
         TEST_CHECK(bi_stamps(stamps) == ESP_OK && witness_offsets_set(0, 9.0f, 1) == ESP_OK, "setup: a live offset");
         char err[160] = "";
         TEST_CHECK(!wp9_import_with(tails[i], err, sizeof(err)), "a bad witness_offsets is refused");
-        TEST_CHECK(strstr(err, "witness_offsets") != NULL, "the error names witness_offsets");
+        TEST_CHECK(strstr(err, "witness offset") != NULL, "the error names the witness offsets in words");
         float l = 0;
         int n = 0;
         TEST_CHECK(witness_offsets_get(0, &l, &n) && l == 9.0f && n == 1, "the live offset was not touched");
@@ -9992,6 +9992,63 @@ static void test_witness_offsets_bad_input_refuses_whole_restore(void)
     char err[160] = "";
     TEST_CHECK(wp9_import_with(",\"witness_offsets\":[{\"l\":-50,\"n\":1},{\"l\":50,\"n\":10000}]", err, sizeof(err)),
                "+-50 C and n 10000 are accepted");
+}
+
+/* WEBUNIT-2: the restore refusals a person reads on the restore page: words, and the user's unit, through the whole restore job. */
+static const char *restore_page_text(const char *body, bool fahrenheit)
+{
+    const unit_pref_t unit0 = unit_pref_get();
+    (void)unit_pref_set(fahrenheit ? UNIT_PREF_FAHRENHEIT : UNIT_PREF_CELSIUS);
+    reset_stub_state();
+    wp9_fresh_repo_setting();
+    s_send_last_body[0] = '\0';
+    run_backup_import_job_with_body_mode(body, KILN_CFG_RESTORE_MERGE);
+    (void)unit_pref_set(unit0);
+    return s_send_last_body;
+}
+
+static void test_restore_texts_in_words_and_the_users_unit(void)
+{
+    TEST_SECTION("backup restore page -- WEBUNIT-2: refusal texts in words, temperatures in F and C, no marker byte");
+    char body[900];
+    const char *t;
+    snprintf(body, sizeof(body), "%s,\"witness_offsets\":[{\"l\":51,\"n\":1}]}", WP9_BODY_HEAD);
+    t = restore_page_text(body, true);
+    TEST_CHECK(strstr(t, "witness offset of zone 1: the offset must be within 90F either way") != NULL && strchr(t, '\x02') == NULL && strstr(t, "witness_offsets") == NULL,
+               "F: the witness offset limit 50 C reads 90F (a difference), words, no marker");
+    t = restore_page_text(body, false);
+    TEST_CHECK(strstr(t, "the offset must be within 50C either way") != NULL && strchr(t, '\x02') == NULL, "C: 50C");
+    snprintf(body, sizeof(body), "%s,\"cooling_safe_open_dc\":5000}", WP9_BODY_HEAD);
+    t = restore_page_text(body, true);
+    TEST_CHECK(strstr(t, "the safe opening temperature must be between 100.0F and 300.0F") != NULL && strchr(t, '\x01') == NULL && strstr(t, "cooling_safe_open_dc") == NULL,
+               "F: the safe opening range 37.8..148.9 C reads 100.0F and 300.0F");
+    t = restore_page_text(body, false);
+    TEST_CHECK(strstr(t, "the safe opening temperature must be between 37.8C and 148.9C") != NULL && strchr(t, '\x01') == NULL, "C: 37.8C and 148.9C");
+    static const struct { const char *tail; const char *want; } k_cases[] = {
+        { "\"profiles\":[{\"id\":0,\"name\":\"P\",\"zone_mask\":1,\"segments\":[{\"target_c\":99999,\"ramp_c_per_hr\":50,\"dwell_min\":30}]}],\"zones\":[]",
+          "segment 1: target temperature is missing or out of range" },
+        { "\"profiles\":[{\"id\":0,\"name\":\"P\",\"zone_mask\":1,\"segments\":[{\"target_c\":100,\"ramp_c_per_hr\":99999,\"dwell_min\":30}]}],\"zones\":[]",
+          "segment 1: ramp rate is missing or out of range" },
+        { "\"profiles\":[{\"id\":0,\"name\":\"P\",\"zone_mask\":1,\"segments\":[{\"target_c\":100,\"ramp_c_per_hr\":50,\"dwell_min\":99999}]}],\"zones\":[]",
+          "segment 1: hold time is missing or out of range" },
+        { "\"profiles\":[],\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"max_temp_c\":3000,\"min_temp_c\":-20}]",
+          "Max temp or Min temp is out of range" },
+        { "\"profiles\":[],\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"max_temp_c\":1300}]",
+          "Max temp and Min temp must both be given" },
+        { "\"profiles\":[],\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"model_fit_temp_c\":500,\"model_fit_ambient_c\":5000}]",
+          "the model fit temperature or ambient temperature is out of range" },
+        { "\"profiles\":[],\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"model_fit_temp_c\":500}]",
+          "the model fit temperature and ambient temperature must both be given" },
+    };
+    for (size_t i = 0; i < sizeof(k_cases) / sizeof(k_cases[0]); i++) {
+        snprintf(body, sizeof(body), "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,%s}", k_cases[i].tail);
+        for (int f = 1; f >= 0; f--) {
+            t = restore_page_text(body, f != 0);
+            TEST_CHECK(strstr(t, k_cases[i].want) != NULL && strchr(t, '\x01') == NULL && strchr(t, '\x02') == NULL &&
+                           strstr(t, "_c") == NULL,
+                       f ? "F: restore text in words, no field name, no marker" : "C: restore text in words, no field name, no marker");
+        }
+    }
 }
 
 static void test_witness_offsets_unwritable_store_refuses_whole_restore(void)
@@ -10740,6 +10797,7 @@ void run_test_backup_import(void)
     test_relay_cycles_bad_input_refuses_whole_restore();
     test_witness_offsets_round_trip_and_absent_preserves();
     test_witness_offsets_bad_input_refuses_whole_restore();
+    test_restore_texts_in_words_and_the_users_unit();
     test_witness_offsets_unwritable_store_refuses_whole_restore();
     test_witness_offsets_unreadable_store_skips_without_refusing();
     test_aux_outputs_import_applies_and_persists();

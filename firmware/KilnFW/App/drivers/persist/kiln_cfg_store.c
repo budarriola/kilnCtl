@@ -2222,8 +2222,8 @@ bool kiln_cfg_store_apply(int32_t id, bool ack_no_safety_processor, bool ack_har
             if (max_zone_temp_c > 0.0f && live_abs_max_temp_c < max_zone_temp_c) {
                 char msg[256];
                 snprintf(msg, sizeof(msg),
-                         "this controller's live safety-processor ceiling (abs_max_temp_c=%.1f" UT_ABS ") is "
-                         "lower than this kiln's highest configured zone max_temp_c (%.1f" UT_ABS ") -- the "
+                         "this controller's live safety-processor ceiling (%.1f" UT_ABS ") is "
+                         "lower than this kiln's highest configured zone Max temp (%.1f" UT_ABS ") -- the "
                          "safety ceiling must never be tighter than the kiln it is armed for",
                          live_abs_max_temp_c, max_zone_temp_c);
                 return set_reason(reason_out, reason_cap, msg);
@@ -3089,7 +3089,7 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
         }
         if (max_zone_temp_c > 0.0f) {
             if (!have_abs_max && !allow_unset_ceiling) {
-                IMPORT_REFUSE("package's safety-processor section has no abs_max_temp_c ceiling set, "
+                IMPORT_REFUSE("package's safety-processor section has no ceiling temperature set, "
                               "so it cannot be checked against the package's own configured zone "
                               "temperatures -- refused rather than assumed safe");
             }
@@ -3106,8 +3106,8 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
                  * buffers). */
                 char msg[256];
                 snprintf(msg, sizeof(msg),
-                         "package's safety-processor ceiling (abs_max_temp_c=%.1f" UT_ABS ") is lower than its "
-                         "own highest configured zone max_temp_c (%.1f" UT_ABS ") -- the safety ceiling must "
+                         "package's safety-processor ceiling (%.1f" UT_ABS ") is lower than its "
+                         "own highest configured zone Max temp (%.1f" UT_ABS ") -- the safety ceiling must "
                          "never be tighter than the kiln it packages with",
                          pico_abs_max_temp_c, max_zone_temp_c);
                 IMPORT_REFUSE(msg);
@@ -3120,7 +3120,7 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
              * too. */
             char msg[256];
             snprintf(msg, sizeof(msg),
-                     "package's safety-processor ceiling (abs_max_temp_c=%.1f" UT_ABS ") exceeds this "
+                     "package's safety-processor ceiling (%.1f" UT_ABS ") exceeds this "
                      "firmware's absolute sanity ceiling (%.1f" UT_ABS ")",
                      pico_abs_max_temp_c, (float)ZONE_MAX_TEMP_C_MAX);
             IMPORT_REFUSE(msg);

@@ -559,7 +559,7 @@ static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char 
         }
         if (!isfinite(z->cal_offset_c) || z->cal_offset_c < ZONE_CAL_OFFSET_MIN_C ||
             z->cal_offset_c > ZONE_CAL_OFFSET_MAX_C) {
-            *err_reason = "zone cal_offset_c out of range";
+            *err_reason = "zone Calibration offset is out of range";
             return false;
         }
         /* ZONES_CFG_VERSION 26->27: protection-tube tau, 0 = off. */
@@ -611,12 +611,12 @@ static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char 
         }
         if (!isfinite(z->max_ramp_c_per_hr) || z->max_ramp_c_per_hr < 0.0f ||
             z->max_ramp_c_per_hr > ZONE_MAX_RAMP_C_PER_HR_MAX) {
-            *err_reason = "zone max_ramp_c_per_hr out of range";
+            *err_reason = "zone Max ramp rate is out of range";
             return false;
         }
         if (!isfinite(z->sanity_rate_c_per_min) || z->sanity_rate_c_per_min < 0.0f ||
             z->sanity_rate_c_per_min > ZONE_SANITY_RATE_MAX_C_PER_MIN) {
-            *err_reason = "zone sanity_rate_c_per_min out of range";
+            *err_reason = "zone Minimum rise rate is out of range";
             return false;
         }
         if (z->control_mode > (uint8_t)ZONE_CONTROL_MODE_PID_FUZZY) {
@@ -645,7 +645,7 @@ static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char 
         }
         if (!isfinite(z->hyst_c) || z->hyst_c < 0.0f || z->hyst_c > ZONE_HYST_C_MAX ||
             (z->hyst_c != 0.0f && z->hyst_c < ZONE_HYST_C_MIN)) {
-            *err_reason = "zone hyst_c out of range";
+            *err_reason = "zone Temperature hysteresis is out of range";
             return false;
         }
         if (z->min_on_s > ZONE_MIN_ON_OFF_S_MAX ||
@@ -707,12 +707,12 @@ static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char 
             return false;
         }
         if (!isfinite(z->max_temp_c) || z->max_temp_c < 0.0f || z->max_temp_c > ZONE_MAX_TEMP_C_MAX) {
-            *err_reason = "zone max_temp_c out of range";
+            *err_reason = "zone Max temp is out of range";
             return false;
         }
         if (!isfinite(z->min_temp_c) || z->min_temp_c < ZONE_MIN_TEMP_C_MIN ||
             z->min_temp_c > ZONE_MIN_TEMP_C_MAX) {
-            *err_reason = "zone min_temp_c out of range";
+            *err_reason = "zone Min temp is out of range";
             return false;
         }
         if (!isfinite(z->heater_window_ms) || z->heater_window_ms < 0.0f ||
@@ -745,7 +745,7 @@ static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char 
         }
         if (!isfinite(z->guard_wrong_dir_rate_c_per_min) || z->guard_wrong_dir_rate_c_per_min < 0.0f ||
             z->guard_wrong_dir_rate_c_per_min > ZONE_GUARD_RATE_C_PER_MIN_MAX) {
-            *err_reason = "zone guard_wrong_dir_rate_c_per_min out of range";
+            *err_reason = "zone Wrong-direction rate is out of range";
             return false;
         }
         if (!isfinite(z->guard_off_settle_s) || z->guard_off_settle_s < 0.0f ||
@@ -755,12 +755,12 @@ static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char 
         }
         if (!isfinite(z->guard_runaway_rate_c_per_min) || z->guard_runaway_rate_c_per_min < 0.0f ||
             z->guard_runaway_rate_c_per_min > ZONE_GUARD_RATE_C_PER_MIN_MAX) {
-            *err_reason = "zone guard_runaway_rate_c_per_min out of range";
+            *err_reason = "zone Runaway rate is out of range";
             return false;
         }
         if (!isfinite(z->guard_runaway_margin_c) || z->guard_runaway_margin_c < 0.0f ||
             z->guard_runaway_margin_c > ZONE_GUARD_MARGIN_C_MAX) {
-            *err_reason = "zone guard_runaway_margin_c out of range";
+            *err_reason = "zone Runaway margin is out of range";
             return false;
         }
         if (!isfinite(z->guard_drift_period_s) || z->guard_drift_period_s < 0.0f ||
@@ -780,7 +780,7 @@ static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char 
         }
         if (!isfinite(z->cross_zone_max_delta_c) || z->cross_zone_max_delta_c < 0.0f ||
             z->cross_zone_max_delta_c > ZONE_CROSS_ZONE_DELTA_C_MAX) {
-            *err_reason = "zone cross_zone_max_delta_c out of range";
+            *err_reason = "zone Cross-zone plausibility is out of range";
             return false;
         }
         /* The nine timing-override checks that used to live here moved to the
@@ -881,7 +881,7 @@ static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char 
             (z->approach_rate_cap_c_per_hr != 0.0f &&
              (z->approach_rate_cap_c_per_hr < ZONE_APPROACH_RATE_CAP_C_PER_HR_MIN ||
               z->approach_rate_cap_c_per_hr > ZONE_APPROACH_RATE_CAP_C_PER_HR_MAX))) {
-            *err_reason = "zone approach_rate_cap_c_per_hr out of range";
+            *err_reason = "zone Approach-rate cap is out of range";
             return false;
         }
         /* ZONES_CFG_VERSION 18->19 (PID_EXPANSION_PLAN.md sec 3.6g): same
@@ -892,14 +892,14 @@ static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char 
         if (!isfinite(z->error_band_c) ||
             (z->error_band_c != 0.0f &&
              (z->error_band_c < ZONE_ERROR_BAND_C_MIN || z->error_band_c > ZONE_ERROR_BAND_C_MAX))) {
-            *err_reason = "zone error_band_c out of range";
+            *err_reason = "zone Fuzzy error band is out of range";
             return false;
         }
         if (!isfinite(z->rate_band_c_per_s) ||
             (z->rate_band_c_per_s != 0.0f &&
              (z->rate_band_c_per_s < ZONE_RATE_BAND_C_PER_S_MIN ||
               z->rate_band_c_per_s > ZONE_RATE_BAND_C_PER_S_MAX))) {
-            *err_reason = "zone rate_band_c_per_s out of range";
+            *err_reason = "zone Fuzzy rate band is out of range";
             return false;
         }
         /* ZONES_CFG_VERSION 21->22 (docs/audits/consumer_without_producer_
@@ -909,7 +909,7 @@ static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char 
         if (!isfinite(z->progress_band_c) ||
             (z->progress_band_c != 0.0f &&
              (z->progress_band_c < ZONE_PROGRESS_BAND_C_MIN || z->progress_band_c > ZONE_PROGRESS_BAND_C_MAX))) {
-            *err_reason = "zone progress_band_c out of range";
+            *err_reason = "zone Guard 1 progress/arrival band is out of range";
             return false;
         }
         /* settings_source[group]: either the CUSTOM sentinel, or a real zone

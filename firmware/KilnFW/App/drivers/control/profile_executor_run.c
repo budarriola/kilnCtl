@@ -787,7 +787,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
             xSemaphoreGive(s_exec.lock);
             if (err_msg) {
                 snprintf(err_msg, err_cap,
-                         "zone %u has no ramp ceiling configured (max_ramp_c_per_hr is 0) -- "
+                         "zone %u has no ramp ceiling configured (its Max ramp rate is 0) -- "
                          "commission the zone in Settings > Zones before firing it",
                          (unsigned)zi + 1u);
             }
@@ -820,7 +820,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
                      * never been configured at all. Say which it is. */
                     if (ceiling <= 0.0f) {
                         snprintf(err_msg, err_cap,
-                                 "zone %u has no ramp ceiling configured (max_ramp_c_per_hr is 0) -- "
+                                 "zone %u has no ramp ceiling configured (its Max ramp rate is 0) -- "
                                  "commission the zone in Settings > Zones before firing it",
                                  (unsigned)zi + 1u);
                     } else {
@@ -1076,8 +1076,8 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
             xSemaphoreGive(s_exec.lock);
             if (err_msg) {
                 snprintf(err_msg, err_cap,
-                         "zone %u has no absolute temperature ceiling configured (max_temp_c is 0) -- "
-                         "set Max Temp (C) for this zone in Settings > Zones before firing it",
+                         "zone %u has no absolute temperature ceiling configured (its Max Temp is 0) -- "
+                         "set Max Temp for this zone in Settings > Zones before firing it",
                          (unsigned)missing_zone + 1u);
             }
             return false;

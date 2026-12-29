@@ -17,6 +17,7 @@
 #include <string.h>
 
 #include "http_form.h"
+#include "../common/unit_text.h" /* UT_DELTA in the hysteresis default; zones_http_post.c renders it */
 #include "zone_settings_source_chain.h"
 
 /* Blank-tolerant presence for the guard fields and z%u_xzone: pre-strict-parse these
@@ -260,7 +261,7 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
         if (zones_config_json_field_present(body, key)) {
             if (!zones_config_json_parse_float_field(body, key, 0.0f, ZONE_HYST_C_MAX, &z->hyst_c) ||
                 (z->hyst_c != 0.0f && z->hyst_c < ZONE_HYST_C_MIN)) {
-                *err_reason = "zone hyst_c out of range (0 = firmware default 2.0 C)";
+                *err_reason = "zone Temperature hysteresis is out of range (0 = firmware default " "2.0" UT_DELTA ")";
                 return false;
             }
         } else {
@@ -412,7 +413,7 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
      * anything a real PID loop on this hardware would ever be tuned to. */
     snprintf(key, sizeof(key), "z%u_cal", i);
     if (!zones_config_json_parse_float_field(body, key, ZONE_CAL_OFFSET_MIN_C, ZONE_CAL_OFFSET_MAX_C, &z->cal_offset_c)) {
-        *err_reason = "zone cal_offset_c missing or out of range";
+        *err_reason = "zone Calibration offset is missing or out of range";
         return false;
     }
     /* ZONES_CFG_VERSION 26->27: protection-tube tau, next to the offset it
@@ -534,7 +535,7 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
     }
     snprintf(key, sizeof(key), "z%u_ramp", i);
     if (!zones_config_json_parse_float_field(body, key, 0.0f, ZONE_MAX_RAMP_C_PER_HR_MAX, &z->max_ramp_c_per_hr)) {
-        *err_reason = "zone max_ramp_c_per_hr missing or out of range";
+        *err_reason = "zone Max ramp rate is missing or out of range";
         return false;
     }
     /* 0 = "never configured" (profile_executor.c substitutes its own
@@ -543,7 +544,7 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
      * against a typo. */
     snprintf(key, sizeof(key), "z%u_sanity", i);
     if (!zones_config_json_parse_float_field(body, key, 0.0f, ZONE_SANITY_RATE_MAX_C_PER_MIN, &z->sanity_rate_c_per_min)) {
-        *err_reason = "zone sanity_rate_c_per_min missing or out of range";
+        *err_reason = "zone Minimum rise rate is missing or out of range";
         return false;
     }
     snprintf(key, sizeof(key), "z%u_mode", i);
@@ -557,12 +558,12 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
      * so a guard 5 limit is never tighter than what a profile can request. */
     snprintf(key, sizeof(key), "z%u_maxtemp", i);
     if (!zones_config_json_parse_float_field(body, key, 0.0f, ZONE_MAX_TEMP_C_MAX, &z->max_temp_c)) {
-        *err_reason = "zone max_temp_c missing or out of range";
+        *err_reason = "zone Max temp is missing or out of range";
         return false;
     }
     snprintf(key, sizeof(key), "z%u_mintemp", i);
     if (!zones_config_json_parse_float_field(body, key, ZONE_MIN_TEMP_C_MIN, ZONE_MIN_TEMP_C_MAX, &z->min_temp_c)) {
-        *err_reason = "zone min_temp_c missing or out of range";
+        *err_reason = "zone Min temp is missing or out of range";
         return false;
     }
     /* 0 = "not configured" (caller substitutes PROFILE_EXECUTOR_DEFAULT_*_MS,
@@ -637,7 +638,7 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
         char probe[16];
         if (zones_http_field_nonblank(body, key)) {
             if (!zones_config_json_parse_float_field(body, key, 0.0f, ZONE_GUARD_RATE_C_PER_MIN_MAX, &z->guard_wrong_dir_rate_c_per_min)) {
-                *err_reason = "zone guard_wrong_dir_rate_c_per_min out of range";
+                *err_reason = "zone Wrong-direction rate is out of range";
                 return false;
             }
         } else { /* blank OR missing */
@@ -661,7 +662,7 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
         char probe[16];
         if (zones_http_field_nonblank(body, key)) {
             if (!zones_config_json_parse_float_field(body, key, 0.0f, ZONE_GUARD_RATE_C_PER_MIN_MAX, &z->guard_runaway_rate_c_per_min)) {
-                *err_reason = "zone guard_runaway_rate_c_per_min out of range";
+                *err_reason = "zone Runaway rate is out of range";
                 return false;
             }
         } else { /* blank OR missing */
@@ -673,7 +674,7 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
         char probe[16];
         if (zones_http_field_nonblank(body, key)) {
             if (!zones_config_json_parse_float_field(body, key, 0.0f, ZONE_GUARD_MARGIN_C_MAX, &z->guard_runaway_margin_c)) {
-                *err_reason = "zone guard_runaway_margin_c out of range";
+                *err_reason = "zone Runaway margin is out of range";
                 return false;
             }
         } else { /* blank OR missing */
@@ -731,7 +732,7 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
         char probe[16];
         if (zones_http_field_nonblank(body, key)) {
             if (!zones_config_json_parse_float_field(body, key, 0.0f, ZONE_CROSS_ZONE_DELTA_C_MAX, &z->cross_zone_max_delta_c)) {
-                *err_reason = "zone cross_zone_max_delta_c out of range";
+                *err_reason = "zone Cross-zone plausibility is out of range";
                 return false;
             }
         } else { /* blank OR missing */
@@ -946,7 +947,7 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
                                    &z->approach_rate_cap_c_per_hr) ||
                 (z->approach_rate_cap_c_per_hr != 0.0f &&
                  z->approach_rate_cap_c_per_hr < ZONE_APPROACH_RATE_CAP_C_PER_HR_MIN)) {
-                *err_reason = "zone approach_rate_cap_c_per_hr out of range (0 = uncapped)";
+                *err_reason = "zone Approach-rate cap is out of range (0 = uncapped)";
                 return false;
             }
         } else {
@@ -973,7 +974,7 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
             if (!zones_config_json_parse_float_field(body, key, 0.0f, ZONE_ERROR_BAND_C_MAX,
                                    &z->error_band_c) ||
                 (z->error_band_c != 0.0f && z->error_band_c < ZONE_ERROR_BAND_C_MIN)) {
-                *err_reason = "zone error_band_c out of range (0 = firmware default)";
+                *err_reason = "zone Fuzzy error band is out of range (0 = firmware default)";
                 return false;
             }
         } else {
@@ -986,7 +987,7 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
             if (!zones_config_json_parse_float_field(body, key, 0.0f, ZONE_RATE_BAND_C_PER_S_MAX,
                                    &z->rate_band_c_per_s) ||
                 (z->rate_band_c_per_s != 0.0f && z->rate_band_c_per_s < ZONE_RATE_BAND_C_PER_S_MIN)) {
-                *err_reason = "zone rate_band_c_per_s out of range (0 = firmware default)";
+                *err_reason = "zone Fuzzy rate band is out of range (0 = firmware default)";
                 return false;
             }
         } else {
@@ -1003,7 +1004,7 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
             if (!zones_config_json_parse_float_field(body, key, 0.0f, ZONE_PROGRESS_BAND_C_MAX,
                                    &z->progress_band_c) ||
                 (z->progress_band_c != 0.0f && z->progress_band_c < ZONE_PROGRESS_BAND_C_MIN)) {
-                *err_reason = "zone progress_band_c out of range (0 = firmware default)";
+                *err_reason = "zone Guard 1 progress/arrival band is out of range (0 = firmware default)";
                 return false;
             }
         } else {

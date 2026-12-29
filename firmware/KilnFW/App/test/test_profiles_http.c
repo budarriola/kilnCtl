@@ -5354,7 +5354,7 @@ static void test_profiles_http_save_accepts_2015c_gas_kiln_profile_on_80c_zone(v
      * would be a stale-literal regression on any prior hardcoded version)
      * fails the same way. */
     char expected_bound[32];
-    snprintf(expected_bound, sizeof(expected_bound), "(%.0f-%.0f)", (double)PROFILE_TARGET_C_MIN,
+    snprintf(expected_bound, sizeof(expected_bound), "%.0f C and %.0f C", (double)PROFILE_TARGET_C_MIN,
              (double)PROFILE_TARGET_C_MAX);
     TEST_CHECK(strstr(err_msg2, expected_bound) != NULL,
               "the refusal message must state the bound matching PROFILE_TARGET_C_MIN/MAX exactly, not a "
@@ -5892,8 +5892,86 @@ static void test_profile_post_strict_floats_hr03(void)
     memset(&s_profiles, 0, sizeof(s_profiles));
     run_profile_post("id=-1&name=StrictRule&zone_mask=1&seg_count=1&seg0_target=100&seg0_ramp=50&seg0_dwell=5&"
                      "rule0_zone=0&rule0_segment=0&rule0_enable=1&rule0_temp_cmp=1&rule0_temp_source=1&rule0_temp_c=12abc");
-    TEST_CHECK(strstr(s_resp_capture, "temp_c not a finite number") != NULL,
+    TEST_CHECK(strstr(s_resp_capture, "rule 0: temperature threshold is not a valid number") != NULL && strstr(s_resp_capture, "temp_c") == NULL,
                "a malformed rule temp_c is refused by the strict parse (not by a later check)");
+}
+
+void unit_pref_fake_set(int pref); /* unit_pref_fake.c */
+/* WEBUNIT-2: the range refusals name the field as the page does and read in the user's unit (F and C), JSON as sent. */
+static void test_profile_range_refusals_follow_the_unit(void)
+{
+    TEST_SECTION("profile_post_handler() / profiles_validate_candidate() -- WEBUNIT-2 range refusals, words and the user's unit");
+    static const char *k_head = "id=-1&name=Rng&zone_mask=1&seg_count=1";
+    const float sv_max = g_stub_zone_max_temp_c[0], sv_ramp = g_stub_zone_max_ramp_c_per_hr[0];
+    g_stub_zone_max_temp_c[0] = 5000.0f; /* the zone ceilings must not answer before the range does */
+    g_stub_zone_max_ramp_c_per_hr[0] = 5000.0f;
+    char body[300];
+    for (int f = 1; f >= 0; f--) {
+        unit_pref_fake_set(f ? UNIT_PREF_FAHRENHEIT : UNIT_PREF_CELSIUS);
+        memset(&s_profiles, 0, sizeof(s_profiles));
+        snprintf(body, sizeof(body), "%s&seg0_target=2100&seg0_ramp=50&seg0_dwell=5", k_head);
+        run_profile_post(body);
+        TEST_CHECK(strstr(s_resp_capture, f ? "segment 1: target temperature is missing or not between 32 F and 3659 F"
+                                            : "segment 1: target temperature is missing or not between 0 C and 2015 C") != NULL &&
+                       strchr(s_resp_capture, '\x01') == NULL && strstr(s_resp_capture, "target_c") == NULL && !profiles_slot_used(0),
+                   f ? "F: form target refusal reads 32F..3659F, no field name, no marker" : "C: form target refusal reads 0C..2015C");
+        memset(&s_profiles, 0, sizeof(s_profiles));
+        snprintf(body, sizeof(body), "%s&seg0_target=100&seg0_ramp=1500&seg0_dwell=5", k_head);
+        run_profile_post(body);
+        TEST_CHECK(strstr(s_resp_capture, f ? "segment 1: ramp rate is missing or not between 0 F/hr and 1800 F/hr"
+                                            : "segment 1: ramp rate is missing or not between 0 C/hr and 1000 C/hr") != NULL &&
+                       strchr(s_resp_capture, '\x02') == NULL && strstr(s_resp_capture, "ramp_c_per_hr") == NULL,
+                   f ? "F: form ramp refusal reads 0F/hr..1800F/hr" : "C: form ramp refusal reads 0C/hr..1000C/hr");
+        memset(&s_profiles, 0, sizeof(s_profiles));
+        snprintf(body, sizeof(body), "%s&seg0_target=100&seg0_ramp=50&seg0_dwell=2000", k_head);
+        run_profile_post(body);
+        TEST_CHECK(strstr(s_resp_capture, "segment 1: hold time is missing or not between 0 and 1440 min") != NULL && strstr(s_resp_capture, "dwell_min") == NULL,
+                   "form hold-time refusal names the field as the page does");
+        /* the validator (import, live and API paths) through the same web escaper */
+        profile_t p;
+        memset(&p, 0, sizeof(p));
+        strcpy(p.name, "Rng");
+        p.zone_mask = 0x01;
+        p.segment_count = 1;
+        p.segments[0].target_c = 2100.0f;
+        p.segments[0].ramp_c_per_hr = 50.0f;
+        char err[224] = "", esc[448];
+        uint8_t sv_id = 0, sv_warn = 0;
+        TEST_CHECK(!profiles_http_save(PROFILES_MAX_COUNT, &p, &sv_id, &sv_warn, err, sizeof(err)), "save refuses the target");
+        kiln_json_escape_ctl(err, esc, sizeof(esc));
+        TEST_CHECK(strcmp(esc, f ? "segment 1: target temperature must be between 32 F and 3659 F"
+                                 : "segment 1: target temperature must be between 0 C and 2015 C") == 0,
+                   f ? "F: save target text as the web sends it" : "C: save target text as the web sends it");
+        p.segments[0].target_c = 100.0f;
+        p.segments[0].ramp_c_per_hr = 1500.0f;
+        TEST_CHECK(!profiles_http_save(PROFILES_MAX_COUNT, &p, &sv_id, &sv_warn, err, sizeof(err)), "save refuses the ramp");
+        kiln_json_escape_ctl(err, esc, sizeof(esc));
+        TEST_CHECK(strcmp(esc, f ? "segment 1: ramp rate must be between 0 F/hr and 1800 F/hr"
+                                 : "segment 1: ramp rate must be between 0 C/hr and 1000 C/hr") == 0,
+                   f ? "F: save ramp text as the web sends it" : "C: save ramp text as the web sends it");
+    }
+    /* WEBUNIT-2 review: the on/off rule's threshold range has the same limits and must read the same way. */
+    for (int f = 1; f >= 0; f--) {
+        unit_pref_fake_set(f ? UNIT_PREF_FAHRENHEIT : UNIT_PREF_CELSIUS);
+        memset(&s_profiles, 0, sizeof(s_profiles));
+        g_stub_zone_type[1] = ZONE_TYPE_ON_OFF;
+        profile_t r = make_stored_profile();
+        rt_rule(&r, 0, 1, 0, 1, ON_OFF_TEMP_CMP_ABOVE);
+        r.on_off_rules[0].temp_threshold_c = 2100.0f;
+        char err[224] = "";
+        uint8_t rid = 0, rwarn = 0;
+        TEST_CHECK(!profiles_http_save(PROFILES_MAX_COUNT, &r, &rid, &rwarn, err, sizeof(err)), "save refuses the rule threshold");
+        TEST_CHECK(strcmp(err, f ? "rule 0: temperature threshold must be between 32 F and 3659 F"
+                                 : "rule 0: temperature threshold must be between 0 C and 2015 C") == 0,
+                   f ? "F: rule threshold range reads 32 F and 3659 F" : "C: rule threshold range reads 0 C and 2015 C");
+        r.on_off_rules[0].temp_threshold_c = PROFILE_TARGET_C_MAX;
+        TEST_CHECK(profiles_http_save(PROFILES_MAX_COUNT, &r, &rid, &rwarn, err, sizeof(err)), "the shown limit itself is accepted");
+        g_stub_zone_type[1] = ZONE_TYPE_HEATER;
+    }
+    memset(&s_profiles, 0, sizeof(s_profiles));
+    unit_pref_fake_set(UNIT_PREF_CELSIUS);
+    g_stub_zone_max_temp_c[0] = sv_max;
+    g_stub_zone_max_ramp_c_per_hr[0] = sv_ramp;
 }
 
 static void test_profile_favorite_empty_slot_refused(void)
@@ -7314,6 +7392,7 @@ void run_test_profiles_http(void)
     test_profile_name_nul_refused();
     test_profile_rule_temp_nan_refused_even_with_cmp_none();
     test_profile_post_strict_floats_hr03();
+    test_profile_range_refusals_follow_the_unit();
     test_profile_favorite_empty_slot_refused();
     test_fuzz_small_body_handlers();
     test_delete_rev_unknown_is_409();

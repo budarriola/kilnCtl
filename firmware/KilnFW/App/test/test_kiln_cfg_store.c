@@ -3706,7 +3706,7 @@ static void test_import_refuses_abs_max_temp_c_tighter_than_zone_max(void)
     char reason[200] = {0};
     bool ok = kiln_cfg_store_import_package_json(json, &new_id, reason, sizeof(reason));
     TEST_CHECK(!ok, "refuses a Pico ceiling tighter than the package's own zone max_temp_c");
-    TEST_CHECK(strstr(reason, "abs_max_temp_c") != NULL, "reason names the field");
+    TEST_CHECK(strstr(reason, "safety-processor") != NULL && strstr(reason, "abs_max_temp_c") == NULL, "reason names the safety-processor ceiling in words");
     uint8_t after = kiln_cfg_store_list(rows, KILN_CFG_MAX_COUNT);
     TEST_CHECK(after == before, "no slot was allocated on refusal");
 
@@ -3910,7 +3910,7 @@ static void test_import_refuses_abs_max_temp_c_above_firmware_ceiling(void)
     char reason[200] = {0};
     bool ok = kiln_cfg_store_import_package_json(json, &new_id, reason, sizeof(reason));
     TEST_CHECK(!ok, "refuses a Pico ceiling above this firmware's absolute sanity ceiling");
-    TEST_CHECK(strstr(reason, "abs_max_temp_c") != NULL, "reason names the field");
+    TEST_CHECK(strstr(reason, "safety-processor") != NULL && strstr(reason, "abs_max_temp_c") == NULL, "reason names the safety-processor ceiling in words");
     uint8_t after = kiln_cfg_store_list(rows, KILN_CFG_MAX_COUNT);
     TEST_CHECK(after == before, "no slot was allocated on refusal");
 
@@ -3949,7 +3949,7 @@ static void test_import_refuses_missing_abs_max_temp_c_when_zone_configured(void
     char reason[200] = {0};
     bool ok = kiln_cfg_store_import_package_json(json, &new_id, reason, sizeof(reason));
     TEST_CHECK(!ok, "refuses rather than assuming a missing ceiling is safe");
-    TEST_CHECK(strstr(reason, "abs_max_temp_c") != NULL, "reason names the field");
+    TEST_CHECK(strstr(reason, "safety-processor") != NULL && strstr(reason, "abs_max_temp_c") == NULL, "reason names the safety-processor ceiling in words");
 
     free(json);
 }
@@ -4021,7 +4021,7 @@ static void test_restore_path_accepts_unset_ceiling_but_still_checks_a_set_one(v
     new_id = -1;
     TEST_CHECK(!kiln_cfg_store_import_package_json(unset, &new_id, reason, sizeof(reason)),
                "hand-upload path still refuses an unset ceiling");
-    TEST_CHECK(strstr(reason, "abs_max_temp_c") != NULL, "reason names the field");
+    TEST_CHECK(strstr(reason, "safety-processor") != NULL && strstr(reason, "abs_max_temp_c") == NULL, "reason names the safety-processor ceiling in words");
     free(unset);
 
     char *tight = build_ceiling_test_json("Tight", 1200.0f, true, 900.0f);
@@ -4029,7 +4029,7 @@ static void test_restore_path_accepts_unset_ceiling_but_still_checks_a_set_one(v
     TEST_CHECK(!kiln_cfg_store_validate_package_json(tight, name_out, sizeof(name_out), &schema, &hash_out, reason,
                                                      sizeof(reason)),
                "restore dry-run still refuses a SET ceiling tighter than the zones");
-    TEST_CHECK(strstr(reason, "abs_max_temp_c") != NULL, "reason names the field");
+    TEST_CHECK(strstr(reason, "safety-processor") != NULL && strstr(reason, "abs_max_temp_c") == NULL, "reason names the safety-processor ceiling in words");
     reason[0] = '\0';
     TEST_CHECK(!kiln_cfg_store_import_package_json_as(tight, "Tight", &new_id, reason, sizeof(reason)),
                "restore create still refuses a SET ceiling tighter than the zones");
@@ -4507,7 +4507,7 @@ static void test_apply_refuses_live_ceiling_tighter_than_zone_max(void)
                                         reason, sizeof(reason));
     TEST_CHECK(!applied, "apply is refused -- the live ceiling is tighter than the kiln's own zone max, "
                          "and NO ack bypasses this (it is never a confirmable hardware-shape difference)");
-    TEST_CHECK(strstr(reason, "abs_max_temp_c") != NULL, "reason names the ceiling field");
+    TEST_CHECK(strstr(reason, "safety-processor ceiling") != NULL && strstr(reason, "abs_max_temp_c") == NULL, "reason names the ceiling in words");
 }
 
 // C3 round 2 HIGH-3: a saved slot holding a raw v28 blob (896 B, old zone stride) must be DECODED, never
@@ -4556,7 +4556,7 @@ static void test_v28_slot_apply_ceiling_check_decodes(void)
     char reason[200] = {0};
     bool applied = kiln_cfg_store_apply(id, true, true, reason, sizeof(reason));
     TEST_CHECK(!applied, "apply refused: zone 2 max 1300 > live 900 (only visible after decoding)");
-    TEST_CHECK(strstr(reason, "abs_max_temp_c") != NULL, "reason names the ceiling field");
+    TEST_CHECK(strstr(reason, "safety-processor ceiling") != NULL && strstr(reason, "abs_max_temp_c") == NULL, "reason names the ceiling in words");
     test_stub_kiln_cfg_export_content_reset();
 }
 
