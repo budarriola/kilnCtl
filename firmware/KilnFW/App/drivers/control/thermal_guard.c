@@ -459,6 +459,7 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state)
     state->progress_window_elapsed_s = 0.0f;
     state->progress_window_min_c = 0.0f;
     state->progress_window_max_c = 0.0f;
+    state->g1_rise_peak_c = state->g1_rise_blk_sum = state->g1_rise_blk_s = 0.0f;
     state->progress_window_min_duty = 0.0f;
     state->progress_window_duty_s = state->progress_window_cmd_duty_s = 0.0f;
     state->progress_window_ct_s = 0.0f;
@@ -587,6 +588,22 @@ static float g12_duty_frac(const thermal_guard_input_t *in)
 }
 
 /* G1QUICK-M4 round 6: guard 1's own window (and its minimum duty) counts what the PID asked while a probe forces the zone to its rail (g1_pid_duty > 0 only then); every other guard keeps the commanded duty. */
+static void g1_rise_restart(thermal_guard_state_t *state, float m)
+{
+    state->g1_rise_peak_c = m;
+    state->g1_rise_blk_sum = state->g1_rise_blk_s = 0.0f;
+}
+static void g1_rise_tick(thermal_guard_state_t *state, const thermal_guard_input_t *in)
+{
+    if (!isfinite(in->measurement_c)) return;
+    state->g1_rise_blk_sum += in->measurement_c * in->dt_s;
+    state->g1_rise_blk_s += in->dt_s;
+    if (state->g1_rise_blk_s >= 60.0f) {
+        const float mean = state->g1_rise_blk_sum / state->g1_rise_blk_s;
+        if (mean > state->g1_rise_peak_c) state->g1_rise_peak_c = mean;
+        state->g1_rise_blk_sum = state->g1_rise_blk_s = 0.0f;
+    }
+}
 static float g1_win_duty(const thermal_guard_input_t *in)
 {
     const float c = isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f;
@@ -1050,6 +1067,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
             state->progress_window_elapsed_s = 0.0f;
             state->progress_window_min_c = in->measurement_c;
             state->progress_window_max_c = in->measurement_c;
+            g1_rise_restart(state, in->measurement_c);
             state->progress_window_start_sp_c = in->setpoint_c;
             state->sp_prev_c = in->setpoint_c;
             state->sp_mark_s = 0.0f;
@@ -1083,6 +1101,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
             if (in->measurement_c > state->progress_window_max_c) {
                 state->progress_window_max_c = in->measurement_c;
             }
+            g1_rise_tick(state, in);
             if (in->relay_min_swing_c > 0.0f) {
                 /* --- Relay-cycling discriminator (guards 1/2, RELAY mode) ---
                  * See thermal_guard_input_t.relay_min_swing_c for the full
@@ -1264,6 +1283,8 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                      * leaves at most one step in the window, and with uneven steps (one side under EDGE_C) the plain sum runs away in one direction. */
                     const float jump_back_c = -state->progress_window_jump_c;
                     if (jump_back_c > 0.0f) delta += jump_back_c < state->progress_window_jump_down_c ? jump_back_c : state->progress_window_jump_down_c;
+                    /* G1FRAME: the rise is also the highest 60 s MEAN of the window minus its start reading: a zone whose duty cycles (the ramp lock of a large kiln) swings by 10 C within a window and may close on a trough, but it has risen at some moment; a dead element has not. A single noisy or spiked sample cannot count (the mean of 60 s), and a fall is never turned into a rise (only a peak above the start counts). */
+                    if (climbing && state->g1_rise_peak_c > state->progress_window_start_c && state->g1_rise_peak_c - state->progress_window_start_c > delta) delta = state->g1_rise_peak_c - state->progress_window_start_c;
                     float delta_comp = delta + (lead_c - state->progress_window_start_lead_c);
                     if (state->progress_window_start_edge || state->g1_edge_left_s > 0.0f) delta_comp = delta; /* ONEZONE-G1: a lead pulse of a heater edge earns no credit */
                     if (delta_comp < delta) {
@@ -1374,6 +1395,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                     state->progress_window_duty_s = state->progress_window_cmd_duty_s = 0.0f;
                     state->progress_window_ct_s = 0.0f;
                     g1ct_slope_reset(state);
+                    g1_rise_restart(state, in->measurement_c);
                 }
             }
         }

@@ -555,6 +555,10 @@ typedef struct {
      * a populated window instead of one sample wide. */
     float progress_window_min_c;
     float progress_window_max_c;
+    /* G1FRAME: guard 1's rise within the window: the highest 60 s MEAN of the reading seen in it (a single noisy or spiked sample cannot count), and the running block. A zone that swings with a duty cycle has risen at some moment. */
+    float g1_rise_peak_c;
+    float g1_rise_blk_sum;
+    float g1_rise_blk_s;
     /* G1QUICK-M4: the below-rail probe tracker (its own window, separate from the progress window) and its output. All zero = idle; reset, restart_windows and probe_clear zero them together. */
     bool  g1_probe;          /* output: the executor commands this zone at its rail while set */
     bool  g1_probe_new;      /* set at the probe start; the executor reads and clears it to log once per probe */
