@@ -37,7 +37,11 @@
 #      check_no_orphaned_checks.ps1, so this is coverage-by-a-covered-check,
 #      not a dead end.
 #
-# A file satisfying none of the three is an orphan: nothing in this repo's
+#   4. Its basename appears in a non-comment line of tools\wizdrive\build.cmd,
+#      the build of the wizard page test, and tools\check_wizard_drive.ps1
+#      (which runs that build) still names both the folder and build.cmd.
+#
+# A file satisfying none of the four is an orphan: nothing in this repo's
 # automated tooling ever compiles it, so it cannot even prove it still
 # builds, let alone that it passes.
 #
@@ -77,6 +81,18 @@ function Strip-ScriptComments {
         if ($_ -match '^\s*#') { '' } else { $_ -replace '(?<!\S)#.*$', '' }
     }
     return ($lines -join "`n")
+}
+
+# Rule 4 source: the compile lines of tools\wizdrive\build.cmd ("rem" lines
+# removed), only while check_wizard_drive.ps1 really uses that build.
+$wizBuildText = ""
+$wizCheck = Join-Path $repoRoot "tools\check_wizard_drive.ps1"
+$wizBuild = Join-Path $repoRoot "tools\wizdrive\build.cmd"
+if ((Test-Path $wizCheck) -and (Test-Path $wizBuild)) {
+    $wizCheckText = Strip-ScriptComments (Get-Content -Raw -Path $wizCheck)
+    if ($wizCheckText -match 'tools\\wizdrive' -and $wizCheckText -match 'build\.cmd') {
+        $wizBuildText = (Get-Content -Path $wizBuild | Where-Object { $_ -notmatch '^\s*(rem\b|::)' }) -join "`n"
+    }
 }
 
 $orphans = @()
@@ -147,6 +163,10 @@ foreach ($testDir in $testDirs) {
         }
 
         if (-not $wired -and $driftCheckText -match [regex]::Escape($name)) {
+            $wired = $true
+        }
+
+        if (-not $wired -and $wizBuildText -match ('[\\/]' + [regex]::Escape($name))) {
             $wired = $true
         }
 

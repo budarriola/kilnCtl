@@ -41,7 +41,7 @@ static void pico_init(void)
     for (int i = 0; i < (int)SAFETY_CFG_PARAM_COUNT; i++) s_pico[i].set = !unset_by_default(SAFETY_CFG_PARAM_TABLE[i].id);
 }
 static int idx_of_id(uint16_t id) { for (int i = 0; i < (int)SAFETY_CFG_PARAM_COUNT; i++) if (SAFETY_CFG_PARAM_TABLE[i].id == id) return i; return -1; }
-static uint16_t pico_crc(void)
+static uint16_t pico_cfg_hash(void)
 {
     pico_init();
     uint32_t h = 2166136261u;
@@ -56,7 +56,7 @@ static uint16_t pico_crc(void)
  * a link that just re-established knows no peer version, so every value reads set:false and unset_reporting_reliable:false. */
 static bool s_link_up = true, s_peer_known = true;
 void wiz_pico_set_link(bool up, bool peer_known) { s_link_up = up; s_peer_known = peer_known; }
-void wiz_pico_refetch(SafetyLinkClass *link) { (void)safety_cfg_store_refetch(link, pico_crc()); }
+void wiz_pico_refetch(SafetyLinkClass *link) { (void)safety_cfg_store_refetch(link, pico_cfg_hash()); }
 int wiz_pico_param_set(uint16_t id, float *v) { int i = idx_of_id(id); if (i < 0 || !s_pico[i].set) return 0; if (v) *v = s_pico[i].v.f32_val; return 1; }
 
 esp_err_t safety_link_send_set_param(SafetyLinkClass *link, uint16_t id, uint8_t type, kilnlink_param_value_t value)
@@ -140,7 +140,7 @@ esp_err_t safety_link_get_fault_edges(SafetyLinkClass *link, safety_fault_edge_s
 esp_err_t safety_link_get_peer_build_status(SafetyLinkClass *link, bool *known, bool *dirty, uint8_t *cb, uint8_t *cl, uint8_t *db, uint8_t *dl, uint8_t *cv, uint16_t *crc)
 {
     (void)link; (void)cb; (void)db;
-    if (known) *known = true; if (dirty) *dirty = false; if (cl) *cl = 0; if (dl) *dl = 0; if (cv) *cv = 1; if (crc) *crc = pico_crc();
+    if (known) *known = true; if (dirty) *dirty = false; if (cl) *cl = 0; if (dl) *dl = 0; if (cv) *cv = 1; if (crc) *crc = pico_cfg_hash();
     return ESP_OK;
 }
 esp_err_t safety_link_get_peer_version_status(SafetyLinkClass *link, bool *known, bool *ok, uint16_t *proto, uint16_t *minc)
