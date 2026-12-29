@@ -92,13 +92,19 @@ static BaseType_t test_recv_or_exit(QueueHandle_t q, void *out, TickType_t t)
 // same "wider stub surface than the test itself touches" reasoning
 // test_board_temps.c/test_ota_http.c already document.
 
+/* Fake expander register file: a write lands, a read returns what is there (RELAYSTEP P1b). */
+static uint8_t g_fake_regs[256];
+static bool g_fake_read_fail;
 esp_err_t SX1509_write_reg(SX1509Class *e, uint8_t reg, uint8_t value)
 {
-    g_sx_calls++; (void)e; (void)reg; (void)value; return ESP_OK;
+    g_sx_calls++; (void)e; g_fake_regs[reg] = value; return ESP_OK;
 }
 esp_err_t SX1509_read_regs(SX1509Class *e, uint8_t reg, uint8_t *out, size_t len)
 {
-    (void)e; (void)reg; if (out && len) memset(out, 0, len); return ESP_OK;
+    (void)e;
+    if (g_fake_read_fail) return ESP_FAIL;
+    for (size_t i = 0; i < len; i++) out[i] = g_fake_regs[(uint8_t)(reg + i)];
+    return ESP_OK;
 }
 esp_err_t SX1509_set_dir(SX1509Class *e, uint16_t dir_mask) { g_sx_calls++; (void)e; (void)dir_mask; return ESP_OK; }
 esp_err_t SX1509_set_pullup(SX1509Class *e, uint16_t mask) { g_sx_calls++; (void)e; (void)mask; return ESP_OK; }
@@ -689,30 +695,89 @@ static void test_owner_task_dispatch_refuses_relay_pin_reconfig(void)
     TEST_CHECK(r.sx_result == KILN_IO_OWNER_SX_OK && g_sx_calls == 1, "LED_DRIVER on non-relay pin allowed");
 }
 
-static void test_owner_task_dispatch_write_reg_relay_on_gate(void)
+static owner_result_t wr(uint8_t reg, uint8_t value)
 {
-    TEST_SECTION("owner_task() dispatch -- SX_WRITE_REG that sets a relay bit goes through relay_on_blocked()");
-    s_stub_danger_mode = false; s_stub_updating = false; s_stub_crash_unacked = false;
     owner_cmd_t c;
-    memset(&c, 0, sizeof(c)); c.type = CMD_SX_WRITE_REG; c.args.sx_write_reg.reg = SX1509_REG_DATA_A; c.args.sx_write_reg.value = 0x01;
+    memset(&c, 0, sizeof(c)); c.type = CMD_SX_WRITE_REG; c.args.sx_write_reg.reg = reg; c.args.sx_write_reg.value = value;
+    g_sx_calls = 0;
+    return dispatch(c);
+}
 
-    s_stub_safety_blocked = true; s_stub_safety_sources = 0x04u;
-    owner_result_t r = dispatch(c);
-    TEST_CHECK(r.sx_result == KILN_IO_OWNER_SX_REFUSED_RELAY && g_sx_calls == 0, "safety fault: relay-bit RegData write refused");
-    TEST_CHECK(r.safety_sources == 0x04u, "refusal carries the safety source mask");
+static void test_owner_task_dispatch_write_reg_protects_relay_pins(void)
+{
+    TEST_SECTION("RELAYSTEP D2/D3 -- SX_WRITE_REG never changes a relay pin's data or pin set-up bits, never resets or re-clocks; other pins stay usable");
+    s_stub_danger_mode = false; s_stub_updating = false; s_stub_crash_unacked = false; s_stub_safety_blocked = false;
+    owner_result_t r;
+    memset(g_fake_regs, 0, sizeof(g_fake_regs));
+    g_fake_read_fail = false;
 
-    s_stub_safety_blocked = false;
-    r = dispatch(c);
-    TEST_CHECK(r.sx_result == KILN_IO_OWNER_SX_OK && g_sx_calls == 1, "no gate active: write reaches the expander");
-
-    s_stub_safety_blocked = true;
-    c.args.sx_write_reg.value = 0x00; /* clearing relay bits is never gated */
-    r = dispatch(c);
-    TEST_CHECK(r.sx_result == KILN_IO_OWNER_SX_OK && g_sx_calls == 1, "clearing relay bits passes even with a safety fault");
-    c.args.sx_write_reg.reg = 0x20; c.args.sx_write_reg.value = 0xFF; /* not RegData */
-    r = dispatch(c);
-    TEST_CHECK(r.sx_result == KILN_IO_OWNER_SX_OK && g_sx_calls == 1, "non-RegData write is not a relay write");
-    s_stub_safety_blocked = false; s_stub_safety_sources = 0;
+    /* every per-pin register of bank A (relay pins 0-3): a change of bits 0-3 is refused, the chip is not written */
+    static const uint8_t bank_a_regs[] = { SX1509_REG_INPUT_DISABLE_A, SX1509_REG_LONG_SLEW_A, SX1509_REG_LOW_DRIVE_A,
+        SX1509_REG_PULLUP_A, SX1509_REG_PULLDOWN_A, SX1509_REG_OPEN_DRAIN_A, SX1509_REG_POLARITY_A, SX1509_REG_DIR_A,
+        SX1509_REG_DATA_A, SX1509_REG_INT_MASK_A, SX1509_REG_LED_ENABLE_A, SX1509_REG_DEBOUNCE_EN_A, SX1509_REG_HIGH_INPUT_A };
+    for (size_t i = 0; i < sizeof(bank_a_regs); i++) {
+        uint8_t reg = bank_a_regs[i];
+        g_fake_regs[reg] = 0x00;
+        r = wr(reg, 0x04);
+        TEST_CHECK(r.sx_result == KILN_IO_OWNER_SX_REFUSED_REGISTER && g_sx_calls == 0 && g_fake_regs[reg] == 0x00,
+                   "bank A register: relay bit change refused, chip untouched");
+        r = wr(reg, 0x10);
+        TEST_CHECK(r.sx_result == KILN_IO_OWNER_SX_OK && g_fake_regs[reg] == 0x10, "bank A register: non-relay pin bit still writable");
+        g_fake_regs[reg] = 0x05; /* relay bits 0 and 2 currently set */
+        r = wr(reg, 0x15);       /* same relay bits, other bit changes */
+        if (reg == SX1509_REG_DATA_A) { /* a relay is ON: a raw 1 could re-close it after an all-off that went around this task */
+            TEST_CHECK(r.sx_result == KILN_IO_OWNER_SX_REFUSED_REGISTER && g_sx_calls == 0, "RegData with a relay bit set is refused even when unchanged");
+            continue;
+        }
+        TEST_CHECK(r.sx_result == KILN_IO_OWNER_SX_OK && g_fake_regs[reg] == 0x15, "relay bits unchanged: write allowed");
+        r = wr(reg, 0x01);       /* clears relay bit 2 */
+        TEST_CHECK(r.sx_result == KILN_IO_OWNER_SX_REFUSED_REGISTER && g_fake_regs[reg] == 0x15, "clearing a relay bit raw is refused too (use ALL_RELAYS_OFF / SET_RELAY)");
+    }
+    /* the ON path that used to exist, and the polarity hole */
+    memset(g_fake_regs, 0, sizeof(g_fake_regs));
+    r = wr(SX1509_REG_DATA_A, 0x01);
+    TEST_CHECK(r.sx_result == KILN_IO_OWNER_SX_REFUSED_REGISTER && g_sx_calls == 0, "raw RegData ON of a relay refused even with no fault");
+    r = wr(SX1509_REG_POLARITY_A, 0x0F);
+    TEST_CHECK(r.sx_result == KILN_IO_OWNER_SX_REFUSED_REGISTER && g_sx_calls == 0, "polarity of the relay pins refused (would close the relays)");
+    /* bank B holds no relay pin: free */
+    r = wr(SX1509_REG_POLARITY_B, 0xFF);
+    TEST_CHECK(r.sx_result == KILN_IO_OWNER_SX_OK && g_fake_regs[SX1509_REG_POLARITY_B] == 0xFF, "bank B (pins 8-15) polarity writable");
+    r = wr(SX1509_REG_DATA_B, 0xA5);
+    TEST_CHECK(r.sx_result == KILN_IO_OWNER_SX_OK && g_fake_regs[SX1509_REG_DATA_B] == 0xA5, "bank B data writable");
+    /* interrupt sense: 2 bits per pin, 0x17 = pins 0-3 */
+    r = wr(SX1509_REG_SENSE_LOW_A, 0x01);
+    TEST_CHECK(r.sx_result == KILN_IO_OWNER_SX_REFUSED_REGISTER, "sense of a relay pin refused");
+    r = wr(SX1509_REG_SENSE_HIGH_A, 0x01);
+    TEST_CHECK(r.sx_result == KILN_IO_OWNER_SX_OK, "sense of pins 4-7 allowed");
+    /* per-pin LED registers: pin 2 (0x2F..0x31) refused, pin 12 (0x55..0x59) allowed */
+    r = wr(0x2F, 0x10);
+    TEST_CHECK(r.sx_result == KILN_IO_OWNER_SX_REFUSED_REGISTER, "LED register of relay pin 2 refused");
+    r = wr(0x34, 0x10);
+    TEST_CHECK(r.sx_result == KILN_IO_OWNER_SX_REFUSED_REGISTER, "LED register of relay pin 3 (last of its three) refused");
+    r = wr(0x35, 0x10);
+    TEST_CHECK(r.sx_result == KILN_IO_OWNER_SX_OK, "LED register of pin 4 allowed");
+    r = wr(0x59, 0x10);
+    TEST_CHECK(r.sx_result == KILN_IO_OWNER_SX_OK, "LED register of pin 12 allowed");
+    /* registers that change the meaning of every pin, reset and test, unknown */
+    static const uint8_t refused[] = { SX1509_REG_RESET, SX1509_REG_TEST_1, SX1509_REG_TEST_2, SX1509_REG_CLOCK, SX1509_REG_MISC,
+        SX1509_REG_LEVEL_SHIFTER_1, SX1509_REG_LEVEL_SHIFTER_2, SX1509_REG_KEY_CONFIG_1, SX1509_REG_KEY_CONFIG_2, 0x6B, 0x7C, 0xFF };
+    for (size_t i = 0; i < sizeof(refused); i++) {
+        g_fake_regs[refused[i]] = 0;
+        r = wr(refused[i], 0x12);
+        TEST_CHECK(r.sx_result == KILN_IO_OWNER_SX_REFUSED_REGISTER && g_sx_calls == 0 && g_fake_regs[refused[i]] == 0,
+                   "reset/test/clock/misc/level-shifter/keypad/unknown register refused");
+    }
+    r = wr(0x22, 0x03);
+    TEST_CHECK(r.sx_result == KILN_IO_OWNER_SX_OK, "debounce time allowed");
+    r = wr(SX1509_REG_EVENT_STATUS_A, 0xFF);
+    TEST_CHECK(r.sx_result == KILN_IO_OWNER_SX_OK, "write-one-to-clear flags allowed");
+    /* a failed chip read cannot be used to sneak a write through */
+    g_fake_read_fail = true;
+    r = wr(SX1509_REG_DATA_A, 0x00);
+    TEST_CHECK(r.sx_result == KILN_IO_OWNER_SX_IO_FAIL && g_sx_calls == 0, "relay-bit register with an unreadable chip: refused, I/O failure");
+    r = wr(SX1509_REG_DATA_B, 0x01);
+    TEST_CHECK(r.sx_result == KILN_IO_OWNER_SX_OK, "bank B needs no read");
+    g_fake_read_fail = false;
 }
 
 static void test_authorized_on_queued_before_all_off_is_dropped(void)
@@ -853,7 +918,7 @@ int main(void)
     test_relay_off_writes_pass_through_while_running();
     test_relays_off_ms_saturates_below_the_relay_on_sentinel();
     test_owner_task_dispatch_refuses_relay_pin_reconfig();
-    test_owner_task_dispatch_write_reg_relay_on_gate();
+    test_owner_task_dispatch_write_reg_protects_relay_pins();
     test_authorized_on_queued_before_all_off_is_dropped();
     test_owner_task_sx_reset_notes_off_tracker();
     test_epoch_stamp_and_stale_semantics();

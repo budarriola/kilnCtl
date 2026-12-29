@@ -343,9 +343,10 @@ static uint8_t g_last_relay_write_value = 0;
 /* Spare-relay WP-3: full write history (a run makes several writes, and the
  * aux tests need to ask "was OFF written to exactly this mask, and after
  * which ON"), plus a failure injector for the failed-run-end-OFF retry path. */
-static struct { uint8_t mask; uint8_t value; } g_aux_write_log[64];
+static struct { uint8_t mask; uint8_t value; } g_aux_write_log[1024];
 static int g_aux_write_log_n = 0;
 static bool g_relay_write_fail = false;
+static bool g_shadow_follows_writes = false; /* RELAYSTEP: a successful write also moves the known relay state, as the real kiln_io does */
 static void (*g_relay_write_hook)(int call_no) = NULL; /* L2: runs inside every relay write (after the count), e.g. to move an owner between two tries */
 esp_err_t kiln_io_owner_command_set_relay_mask_authorized(uint8_t mask, uint8_t value)
 {
@@ -357,6 +358,9 @@ esp_err_t kiln_io_owner_command_set_relay_mask_authorized(uint8_t mask, uint8_t 
         g_aux_write_log[g_aux_write_log_n].mask = mask;
         g_aux_write_log[g_aux_write_log_n].value = value;
         g_aux_write_log_n++;
+    }
+    if (!g_relay_write_fail && g_shadow_follows_writes) {
+        g_stub_relay_shadow = (uint8_t)((g_stub_relay_shadow & ~mask) | (value & mask));
     }
     return g_relay_write_fail ? ESP_FAIL : ESP_OK;
 }
@@ -4888,8 +4892,10 @@ static void test_io_seg_dropped_on_retried_through_gate(void)
     TEST_CHECK(g_relay_write_calls == 1 && (g_last_relay_write_value & 0x02u) != 0 && s_exec.io_segs[0].state_on,
                "gate clear: ON is applied once and state_on follows");
     g_relay_write_calls = 0;
+    g_stub_relay_shadow = 0x02; /* the known relay state follows the write */
     io_segs_retry_on(false);
     TEST_CHECK(g_relay_write_calls == 0, "no repeat writes once ON");
+    g_stub_relay_shadow = 0;
     io_seg_finish(0, false);
 
     /* leave_on must not hand over a relay that is physically OFF */
@@ -4950,11 +4956,14 @@ static void test_f5holderfx_retry_semantics(void)
     s_exec.io_segs[1].state_on = false;
     s_test_relay_authority_blocked = false;
     io_seg_finish(1, false);
-    TEST_CHECK(!s_exec.io_segs[0].wants_on, "MED-1: B's finish clears A's pending retry (no unowned ON)");
+    TEST_CHECK(s_exec.io_segs[0].wants_on && (s_exec.claimed_relay_mask & 0x02u) != 0,
+               "MED-1: B's finish keeps A's pending ON only together with the run's claim (no unowned ON)");
     g_relay_write_calls = 0;
     io_segs_retry_on(false);
-    TEST_CHECK(g_relay_write_calls == 0, "MED-1: no retry after the other segment released the relay");
+    TEST_CHECK(g_relay_write_calls == 1 && s_exec.io_segs[0].state_on, "MED-1: A's own ON is applied, still claimed");
     io_segs_force_all_off(false);
+    TEST_CHECK((s_exec.claimed_relay_mask & 0x02u) == 0 && (g_last_relay_write_value & 0x02u) == 0,
+               "MED-1: the last step to end opens the relay and drops the claim");
 
     /* LOW-1: fresh Pico TRIPPED report refuses the retry; clears when it is gone. */
     reset_io_seg_test_state();
@@ -24387,6 +24396,123 @@ static void test_aux_failed_off_write_is_retried(void)
     profile_executor_halt();
 }
 
+static void relaystep_seg(profile_segment_t *seg, uint8_t relay)
+{
+    memset(seg, 0, sizeof(*seg));
+    seg->seg_kind = PROFILE_SEG_KIND_RELAY_IO;
+    seg->io_target = relay;
+    seg->io_state = 1;
+    seg->dwell_min = 5;
+}
+
+static void relaystep_sweep_ticks(int n)
+{
+    for (int i = 0; i < n; i++) {
+        sweep_unowned_relays(); /* no real lock in this fixture (memset state), as the io_seg tests above */
+    }
+}
+
+static void test_relaystep_relay_step_survives_sweep(void)
+{
+    TEST_SECTION("RELAYSTEP D1 -- a profile relay step stays on through the unowned-relay sweep, goes off at its end / stop / pause / trip");
+    profile_segment_t seg;
+    relaystep_seg(&seg, 2); /* relay 2 = bit 0x02, in no zone mask and no aux */
+    uint8_t sv_thermo_count = g_stub_thermo_count;
+    g_stub_thermo_count = 0; /* no zone owns the step's relay (the start check refuses such a run) */
+    g_shadow_follows_writes = true;
+
+    for (int zones = 0; zones < 2; zones++) { /* 0: no zone active, 1: one active zone (one-zone kiln) */
+        reset_io_seg_test_state();
+        g_stub_relay_shadow = 0;
+        if (zones) s_exec.zones[0].active = true;
+        io_seg_start(0, &seg);
+        TEST_CHECK(g_stub_relay_shadow == 0x02 && g_relay_write_calls == 1, "step ON written, known state follows");
+        relaystep_sweep_ticks(50);
+        TEST_CHECK(g_stub_relay_shadow == 0x02 && g_relay_write_calls == 1,
+                   "50 sweep ticks: the step's relay is not opened again and nothing is written");
+        io_seg_finish(0, false);
+        TEST_CHECK(g_stub_relay_shadow == 0, "step end: relay off");
+    }
+
+    reset_io_seg_test_state(); g_stub_relay_shadow = 0;
+    io_seg_start(0, &seg);
+    relaystep_sweep_ticks(3);
+    io_segs_force_all_off(false);
+    TEST_CHECK(g_stub_relay_shadow == 0, "Stop: relay off");
+
+    reset_io_seg_test_state(); g_stub_relay_shadow = 0;
+    io_seg_start(0, &seg);
+    relaystep_sweep_ticks(3);
+    io_segs_pause_all_off();
+    TEST_CHECK(g_stub_relay_shadow == 0, "pause: relay off (present behaviour: segments off during a pause)");
+
+    reset_io_seg_test_state(); g_stub_relay_shadow = 0;
+    io_seg_start(0, &seg);
+    relaystep_sweep_ticks(3);
+    force_all_relays_off();
+    io_segs_force_all_off(false); /* what a guard trip to FAULTED runs */
+    TEST_CHECK(g_stub_relay_shadow == 0, "guard trip: relay off");
+
+    /* REV-1: an OFF step whose write failed on a closed relay is opened by the next sweep, not kept as "owned" */
+    reset_io_seg_test_state(); g_stub_relay_shadow = 0x02;
+    seg.io_state = 0;
+    g_relay_write_fail = true;
+    io_seg_start(0, &seg);
+    g_relay_write_fail = false;
+    TEST_CHECK(g_stub_relay_shadow == 0x02, "REV-1: the OFF write failed, relay still closed");
+    relaystep_sweep_ticks(1);
+    TEST_CHECK(g_stub_relay_shadow == 0, "REV-1: OFF step with a failed write: relay opened by the sweep");
+    /* the same through an older ON step overruled by the OFF step */
+    reset_io_seg_test_state(); g_stub_relay_shadow = 0;
+    seg.io_state = 1;
+    io_seg_start(0, &seg);
+    seg.io_state = 0;
+    g_relay_write_fail = true;
+    io_seg_start(1, &seg);
+    g_relay_write_fail = false;
+    relaystep_sweep_ticks(1);
+    TEST_CHECK(g_stub_relay_shadow == 0, "REV-1: ON step, then OFF step whose write failed: relay opened");
+    seg.io_state = 1;
+
+    /* REV-2: a step that lost its relay (failed start write; an all-off or expander repair) gets it back */
+    reset_io_seg_test_state(); g_stub_relay_shadow = 0;
+    g_relay_write_fail = true;
+    io_seg_start(0, &seg);
+    g_relay_write_fail = false;
+    io_segs_retry_on(false);
+    TEST_CHECK(g_stub_relay_shadow == 0x02, "REV-2: failed start write: ON retried");
+    g_stub_relay_shadow = 0;
+    io_segs_retry_on(true);
+    TEST_CHECK(g_stub_relay_shadow == 0, "REV-2: not while the Pico is tripped");
+    s_test_relay_authority_blocked = true;
+    io_segs_retry_on(false);
+    s_test_relay_authority_blocked = false;
+    TEST_CHECK(g_stub_relay_shadow == 0, "REV-2: not while the gate is closed");
+    uint8_t sv_mask0 = g_stub_relay_mask[0];
+    g_stub_relay_mask[0] = 0x02;
+    g_stub_thermo_count = 1;
+    io_segs_retry_on(false);
+    g_stub_relay_mask[0] = sv_mask0;
+    g_stub_thermo_count = 0;
+    TEST_CHECK(g_stub_relay_shadow == 0, "REV-2: not a relay that now belongs to a zone");
+    io_segs_retry_on(false);
+    TEST_CHECK(g_stub_relay_shadow == 0x02, "REV-2: relay opened behind the step: closed again");
+
+    /* a truly forgotten relay (claimed by this run, no owner) is still swept, also beside a live step */
+    reset_io_seg_test_state(); g_stub_relay_shadow = 0;
+    io_seg_start(0, &seg);
+    s_exec.claimed_relay_mask |= 0x04;
+    g_stub_relay_shadow |= 0x04;
+    g_aux_write_log_n = 0;
+    relaystep_sweep_ticks(1);
+    TEST_CHECK(aux_test_wrote(0x04, 0x00) && g_stub_relay_shadow == 0x02, "stray relay 3 swept, step relay 2 kept");
+    io_segs_force_all_off(false);
+
+    g_stub_thermo_count = sv_thermo_count;
+    g_shadow_follows_writes = false;
+    g_stub_relay_shadow = 0;
+}
+
 static void test_aux_sweep_does_not_flag_a_driven_aux(void)
 {
     TEST_SECTION("aux WP-3: the unowned-relay sweep treats a driven aux as owned, a disabled one as stray");
@@ -24693,6 +24819,203 @@ static void monitor_only_one_tick(int i, float zone1_c)
     set_test_thermo_reading(0, (i % 2) ? 100.1f : 100.0f);
     set_test_thermo_reading(1, zone1_c);
     aux_test_run_task_ticks(1);
+}
+
+static uint8_t s_pub_during_on_write; /* RELAYSTEP-R2: what the link task would read while the ON write is under way */
+static void r2_note_pub_on_write(int call_no) { (void)call_no; s_pub_during_on_write = profile_executor_step_relay_pub_mask(); }
+
+/* RELAYSTEP-R2: a blocked second ON step outlives the first one and a pause; the retry publishes before it closes the
+ * relay; the limit on relays on at once does not refuse a start because of a relay step. */
+static void test_relaystep_r2_pending_overlap_publish_order_and_start_limit(void)
+{
+    TEST_SECTION("RELAYSTEP R2: overlapping ON steps, the second one blocked at its start");
+    profile_segment_t on2;
+    memset(&on2, 0, sizeof(on2));
+    on2.seg_kind = PROFILE_SEG_KIND_RELAY_IO;
+    on2.io_target = 2;
+    on2.io_state = 1;
+    on2.dwell_min = 5;
+
+    for (int paused = 0; paused < 2; paused++) {
+        reset_io_seg_test_state();
+        memset(g_stub_relay_mask, 0, sizeof(g_stub_relay_mask));
+        g_stub_thermo_count = 1;
+        g_stub_relay_mask[0] = 0x01;
+        g_stub_relay_shadow = 0;
+        g_shadow_follows_writes = true;
+        io_seg_start(0, &on2);
+        s_test_relay_authority_blocked = true;
+        s_test_relay_authority_blocked_sources = SAFETY_FAULT_SRC_SAFETY_LINK;
+        io_seg_start(1, &on2);
+        TEST_CHECK(s_exec.io_segs[1].wants_on && !s_exec.io_segs[1].state_on && g_stub_relay_shadow == 0, "R2: second ON is held back");
+        if (paused) {
+            io_segs_pause_all_off();
+            TEST_CHECK((s_exec.claimed_relay_mask & 0x02u) == 0 && g_stub_relay_shadow == 0, "R2: pause opens the relay and drops the claim");
+            s_test_relay_authority_blocked = false;
+            io_segs_resume_pending(false);
+            TEST_CHECK(s_exec.io_segs[0].wants_on && s_exec.io_segs[1].wants_on && g_stub_relay_shadow == 0x02,
+                       "R2: both ON steps come back ON after the pause");
+            io_seg_finish(0, false);
+        } else {
+            io_seg_finish(0, false);
+            TEST_CHECK(g_stub_relay_shadow == 0 && s_exec.io_segs[1].wants_on && (s_exec.claimed_relay_mask & 0x02u) != 0,
+                       "R2: the first step ends while the second is still held back: open, claimed, request kept");
+            s_test_relay_authority_blocked = false;
+            s_pub_during_on_write = 0;
+            g_relay_write_hook = r2_note_pub_on_write;
+            io_segs_retry_on(false);
+            g_relay_write_hook = NULL;
+            TEST_CHECK(s_pub_during_on_write == 0x02, "R2: the retry publishes the relay before the write that closes it");
+        }
+        TEST_CHECK(g_stub_relay_shadow == 0x02 && s_exec.io_segs[1].state_on, "R2: the second step gets its relay once the block clears");
+        io_seg_finish(1, false);
+        TEST_CHECK(g_stub_relay_shadow == 0 && (s_exec.claimed_relay_mask & 0x02u) == 0 && profile_executor_step_relay_pub_mask() == 0,
+                   "R2: its end opens the relay, drops the claim, publishes nothing");
+    }
+
+    TEST_SECTION("RELAYSTEP R2: a failed retry write leaves nothing published");
+    reset_io_seg_test_state();
+    s_test_relay_authority_blocked = true;
+    io_seg_start(0, &on2);
+    s_test_relay_authority_blocked = false;
+    g_relay_write_fail = true;
+    io_segs_retry_on(false);
+    g_relay_write_fail = false;
+    TEST_CHECK(!s_exec.io_segs[0].state_on && profile_executor_step_relay_pub_mask() == 0, "R2: failed ON: still off, not published");
+    io_segs_force_all_off(false);
+    g_shadow_follows_writes = false;
+    g_stub_relay_shadow = 0;
+
+    TEST_SECTION("RELAYSTEP R2: relay steps never refuse a start because of the limit on relays on at once");
+    {
+        profile_t p;
+        memset(&p, 0, sizeof(p));
+        p.zone_mask = 0x01;
+        p.segment_count = 3;
+        p.segments[0] = zone_ramp_seg(301.0f, 500.0f, 0);
+        p.segments[1] = on2;
+        p.segments[2] = zone_ramp_seg(305.0f, 100.0f, 30);
+        warm_start_test_setup(&p, 300.0f);
+        aux_test_reset_stubs();
+        memset(g_stub_relay_mask, 0, sizeof(g_stub_relay_mask));
+        memset(g_stub_zone_monitor_only, 0, sizeof(g_stub_zone_monitor_only));
+        g_stub_relay_mask[0] = 0x01;
+        g_stub_max_temp_c[0] = 1300.0f;
+        g_stub_thermo_count = 1;
+        g_stub_max_simultaneous_relays = 1;
+        char err[256] = {0};
+        TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "R2: one zone, limit 1, one vent step: starts");
+        g_stub_max_simultaneous_relays = 0;
+        profile_executor_halt();
+    }
+}
+
+/* RELAYSTEP-R1 (M3, L4, L5): published step-relay mask, overlapping steps, the real executor tick. */
+static void test_relaystep_r1_published_mask_and_overlap(void)
+{
+    TEST_SECTION("RELAYSTEP R1 M3: a step relay is published for the link strip, a zone relay never");
+    profile_segment_t on2;
+    memset(&on2, 0, sizeof(on2));
+    on2.seg_kind = PROFILE_SEG_KIND_RELAY_IO;
+    on2.io_target = 2;
+    on2.io_state = 1;
+    on2.dwell_min = 5;
+    profile_segment_t off2 = on2;
+    off2.io_state = 0;
+
+    reset_io_seg_test_state();
+    memset(g_stub_relay_mask, 0, sizeof(g_stub_relay_mask));
+    g_stub_thermo_count = 1;
+    g_stub_relay_mask[0] = 0x01;
+    TEST_CHECK(profile_executor_step_relay_pub_mask() == 0x00, "M3: nothing published before a step");
+    io_seg_start(0, &on2);
+    TEST_CHECK(profile_executor_step_relay_pub_mask() == 0x02, "M3: relay 2 held ON by a step is published");
+    io_seg_finish(0, false);
+    TEST_CHECK(profile_executor_step_relay_pub_mask() == 0x00, "M3: published mask is empty again after the step ended");
+
+    reset_io_seg_test_state();
+    g_stub_relay_mask[0] = 0x03; /* the zone has taken relay 2 since the start check */
+    io_seg_start(0, &on2);
+    TEST_CHECK(s_exec.io_segs[0].state_on && profile_executor_step_relay_pub_mask() == 0x00,
+               "M3: a relay that is also in a zone's mask is never published (that would hide heat)");
+    io_seg_finish(0, false);
+    memset(g_stub_relay_mask, 0, sizeof(g_stub_relay_mask));
+
+    TEST_SECTION("RELAYSTEP R1 L4: the relay stays ON until the last step that wants it ON ends");
+    reset_io_seg_test_state();
+    io_seg_start(0, &on2);
+    io_seg_start(1, &on2);
+    g_relay_write_calls = 0;
+    io_seg_finish(0, false);
+    TEST_CHECK(g_relay_write_calls == 0 && s_exec.io_segs[1].active && s_exec.io_segs[1].wants_on,
+               "L4: the first of two ON steps ends: no OFF write, the second still holds it");
+    TEST_CHECK(profile_executor_step_relay_pub_mask() == 0x02, "L4: still published while one step holds it");
+    io_seg_finish(1, false);
+    TEST_CHECK(g_relay_write_calls == 1 && (g_last_relay_write_value & 0x02u) == 0, "L4: the last ending step opens it");
+    TEST_CHECK(profile_executor_step_relay_pub_mask() == 0x00, "L4: and nothing is published");
+
+    reset_io_seg_test_state();
+    io_seg_start(0, &on2);
+    io_seg_start(1, &off2);
+    TEST_CHECK(!s_exec.io_segs[0].wants_on && (g_last_relay_write_value & 0x02u) == 0,
+               "L4: an OFF step that starts later wins over the earlier ON step");
+    g_relay_write_calls = 0;
+    io_seg_finish(1, false);
+    io_seg_finish(0, false);
+    TEST_CHECK(s_exec.io_segs[0].active == false && s_exec.io_segs[1].active == false, "L4: both ended");
+
+    reset_io_seg_test_state();
+    io_seg_start(0, &off2);
+    io_seg_start(1, &on2);
+    g_relay_write_calls = 0;
+    io_seg_finish(0, false);
+    TEST_CHECK(g_relay_write_calls == 0 && s_exec.io_segs[1].wants_on, "L4: an OFF step ending does not open the relay a later ON step holds");
+    io_seg_finish(1, false);
+
+    TEST_SECTION("RELAYSTEP R1 L5: a relay step over its start and end through executor_task_entry()");
+    {
+        profile_t p;
+        memset(&p, 0, sizeof(p));
+        p.zone_mask = 0x01;
+        p.segment_count = 3;
+        p.segments[0] = zone_ramp_seg(301.0f, 500.0f, 0); /* a cold start (a warm replay of the step would hold it for the whole run) */
+        p.segments[1] = on2;
+        p.segments[1].dwell_min = 1; /* 60 s */
+        p.segments[2] = zone_ramp_seg(305.0f, 100.0f, 30);
+        warm_start_test_setup(&p, 300.0f);
+        aux_test_reset_stubs();
+        memset(g_stub_relay_mask, 0, sizeof(g_stub_relay_mask));
+        memset(g_stub_zone_monitor_only, 0, sizeof(g_stub_zone_monitor_only));
+        g_stub_relay_mask[0] = 0x01;
+        g_stub_max_temp_c[0] = 1300.0f;
+        g_stub_thermo_count = 1;
+        char err[128];
+        err[0] = '\0';
+        TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "L5: run starts");
+        g_aux_write_log_n = 0;
+        g_stub_relay_shadow = 0;
+        g_shadow_follows_writes = true; /* the known relay state follows a write, as the real kiln_io does */
+        int on_writes = 0, off_writes = 0;
+        bool published_seen = false, published_after_end = false;
+        for (int i = 0; i < 160 && s_exec.state == PROFILE_EXEC_RUNNING; i++) {
+            g_test_stub_tick += (TickType_t)configTICK_RATE_HZ; /* one second per tick */
+            set_test_thermo_reading(0, 300.0f);
+            aux_test_run_task_ticks(1);
+            if (profile_executor_step_relay_pub_mask() == 0x02) published_seen = true;
+            if (i > 120 && profile_executor_step_relay_pub_mask() != 0) published_after_end = true;
+        }
+        for (int k = 0; k < g_aux_write_log_n; k++) {
+            if (g_aux_write_log[k].mask & 0x02u) {
+                if (g_aux_write_log[k].value & 0x02u) on_writes++; else off_writes++;
+            }
+        }
+        TEST_CHECK(on_writes == 1, "L5: the relay is switched ON once over the whole step (no rewrite per tick)");
+        TEST_CHECK(off_writes == 1, "L5: and switched OFF once when the step ends");
+        TEST_CHECK(published_seen && !published_after_end, "L5: published while the step runs, not after it ended");
+        g_shadow_follows_writes = false;
+        g_stub_relay_shadow = 0;
+        profile_executor_halt();
+    }
 }
 
 /* F1 (docs/audits/FLASH_WORKER_LOCK_INVERSION_AUDIT_2026-10-09.md): the
@@ -27282,6 +27605,7 @@ static void run_test_aux_wp3(void)
     test_aux_off_on_every_end_path();
     test_aux_failed_off_write_is_retried();
     test_aux_sweep_does_not_flag_a_driven_aux();
+    test_relaystep_relay_step_survives_sweep();
     test_aux_start_refused_when_cap_unsatisfiable();
     test_med2_restore_at_cap_and_no_rule_sites();
     test_aux_relay_io_refusal_is_logged();
@@ -27297,6 +27621,8 @@ static void run_test_aux_wp3(void)
     test_guard_trip_tick_never_writes_relay_on_first();
     test_elapsed_accumulates_ms_without_rounding_loss();
     test_relay_cycles_persist_runs_after_lock_give();
+    test_relaystep_r1_published_mask_and_overlap();
+    test_relaystep_r2_pending_overlap_publish_order_and_start_limit();
     test_wp11_step_peak_real_stepping();
     test_wp11_look_window_zone_set_plateau_and_budget();
     test_relay_cycles_persist_runs_on_idle_tick();
@@ -28594,7 +28920,9 @@ static void test_safetyfx7_stale_diag_on_gates(void)
     io_segs_retry_on(false);
     TEST_CHECK(g_relay_write_calls == 0 && !s_exec.io_segs[0].state_on, "stale DIAG: retry does not switch ON");
     safetyfx7_set_diag(0, SAFETY_LINK_DIAG_STATE_ARMED);
+    uint8_t sv_tc = g_stub_thermo_count; g_stub_thermo_count = 0; /* no zone owns the step's relay */
     io_segs_retry_on(false);
+    g_stub_thermo_count = sv_tc;
     TEST_CHECK(g_relay_write_calls == 1 && s_exec.io_segs[0].state_on, "fresh DIAG: retry switches ON");
     safetyfx7_set_diag(stale, SAFETY_LINK_DIAG_STATE_ARMED);
     g_relay_write_calls = 0;
@@ -31567,6 +31895,7 @@ static void test_zone_off_pending_retry_ownership_edges(void)
     s_exec.io_segs[0].active = true;
     s_exec.io_segs[0].is_relay = true;
     s_exec.io_segs[0].target = PROFILE_IO_TARGET_RELAY_BASE + 1; /* relay 2 -> bit 0x02 */
+    s_exec.io_segs[0].wants_on = s_exec.io_segs[0].state_on = true; /* the step holds it ON */
     s_exec.io_segs[1].active = false; /* inactive segment owns nothing */
     s_exec.io_segs[1].is_relay = true;
     s_exec.io_segs[1].target = PROFILE_IO_TARGET_RELAY_BASE + 2;
@@ -31585,6 +31914,7 @@ static void test_zone_off_pending_retry_ownership_edges(void)
     s_exec.io_segs[0].active = true;
     s_exec.io_segs[0].is_relay = true;
     s_exec.io_segs[0].target = PROFILE_IO_TARGET_RELAY_BASE + 1; /* relay 2 */
+    s_exec.io_segs[0].wants_on = s_exec.io_segs[0].state_on = true; /* the step holds it ON */
     g_relay_write_calls = 0;
     apply_relay(0, false); /* zone 0 mask unreadable */
     TEST_CHECK(g_relay_write_calls == 1 && g_last_relay_write_mask == 0x01,

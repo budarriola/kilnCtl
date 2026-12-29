@@ -403,12 +403,11 @@ static void io_bridge_task(void *arg)
                 uint32_t sources = 0;
                 kiln_io_owner_sx_result_t sr =
                     kiln_io_owner_command_sx_write_reg(msg.payload[1], msg.payload[2], &sources);
-                if (sr == KILN_IO_OWNER_SX_REFUSED_RELAY) {
-                    ESP_LOGW(TAG, "io: SX_WRITE_REG reg 0x%02X val 0x%02X refused -- would energize a "
-                                  "relay pin while safety fault sources 0x%02X asserted (safety wins, "
-                                  "see docs/SAFETY_MODEL.md)", msg.payload[1], msg.payload[2],
-                             (unsigned)sources);
-                    bridge_reply_reject(ctx->proto, &msg, UART_TASK_ID_IO, subcmd, "safety");
+                if (sr == KILN_IO_OWNER_SX_REFUSED_REGISTER) {
+                    ESP_LOGW(TAG, "io: SX_WRITE_REG reg 0x%02X val 0x%02X refused -- it would change a relay "
+                                  "pin or every pin's meaning (use SET_RELAY/ALL_RELAYS_OFF/SX_RESET)",
+                             msg.payload[1], msg.payload[2]);
+                    bridge_reply_reject(ctx->proto, &msg, UART_TASK_ID_IO, subcmd, "protected register: use the relay commands");
                     rejected = true;
                     break;
                 }

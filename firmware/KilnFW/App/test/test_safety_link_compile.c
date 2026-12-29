@@ -89,6 +89,8 @@ esp_err_t MAX31856_read_all(MAX31856BusClass *bus, MAX31856Reading *out, size_t 
 static uint8_t s_stub_relay_shadow = 0;
 uint8_t kiln_io_get_relay_shadow(const kiln_io_t *io) { (void)io; return s_stub_relay_shadow; }
 uint8_t aux_outputs_cfg_enabled_mask(void) { return 0; } /* WP-9: safety_pico_relay_mask() */
+static uint8_t s_stub_step_relay_pub = 0; /* RELAYSTEP M3: relays held ON by profile relay steps */
+uint8_t profile_executor_step_relay_pub_mask(void) { return s_stub_step_relay_pub; }
 static bool s_stub_zones_active = false; /* WP6b test: report zones active with the own setpoints below */
 static float s_stub_own_sp[3] = {0.0f, 0.0f, 0.0f};
 static float s_stub_trim[3] = {0.0f, 0.0f, 0.0f};
@@ -852,6 +854,26 @@ static void test_context_zone_blocks_a4_b4(void)
     memset(s_stub_tmask, 0, sizeof(s_stub_tmask));
     memset(s_stub_rmask, 0, sizeof(s_stub_rmask));
     s_stub_reading_count = 0;
+    s_stub_relay_shadow = 0;
+}
+
+static void test_context_step_relay_not_reported(void)
+{
+    TEST_SECTION("RELAYSTEP M3: a relay held ON by a profile relay step is not in the relay mask sent to the Pico; a heater relay is");
+    SafetyLinkClass link = make_link();
+    link.context_io = (void *)&link;
+    link.context_thermo_bus = (void *)&link;
+    s_stub_relay_shadow = 0x0Cu;     /* relay 3 (heater) and relay 4 (vent step) on */
+    s_stub_step_relay_pub = 0x08u;
+    s_stub_broadcast_count = 0;
+    safety_build_and_send_context(&link);
+    kilnlink_context_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    TEST_CHECK(s_stub_broadcast_count == 1 && kilnlink_context_decode(s_stub_broadcast_last_payload,
+               s_stub_broadcast_last_len, &ctx) == KILNLINK_CONTEXT_OK, "M3: context frame decodes");
+    TEST_CHECK(ctx.relay_now_mask == 0x04u, "M3: the step relay is stripped, the heater relay stays");
+    TEST_CHECK((ctx.relay_recent_mask & 0x08u) == 0u, "M3: the step relay never enters the recent mask");
+    s_stub_step_relay_pub = 0;
     s_stub_relay_shadow = 0;
 }
 
@@ -5320,6 +5342,7 @@ int main(void)
     test_context_zone_setpoint_is_own_wp6b();
     test_context_s2_cool_floor_wiring();
     test_context_zone_blocks_review_lows();
+    test_context_step_relay_not_reported();
     test_safety_tc_is_separate_physical_sensor_predicate();
     test_apply_status_temp_valid_flag_is_sole_authority();
     test_apply_status_ignores_peer_link_up_and_fault_bits();

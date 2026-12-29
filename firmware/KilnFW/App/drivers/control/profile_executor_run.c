@@ -1220,6 +1220,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
      * (which segment was active, what its remaining_s countdown was) has no
      * meaning against a freshly (re)started schedule. */
     memset(s_exec.io_segs, 0, sizeof(s_exec.io_segs));
+    exec_publish_step_relay_mask();
     /* Warm-start state, same "starts owing nothing" reasoning -- overwritten
      * below if this run actually warm-starts. */
     s_exec.warm_started = false;
@@ -1382,6 +1383,8 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
         for (uint8_t b = 0; b < AUX_OUTPUTS_COUNT; b++) {
             if (aux_seen_mask & (1u << b)) n_aux++;
         }
+        /* RELAYSTEP L2: relay steps are not counted here. A step is never denied its relay and holds it for part of
+         * the firing only, so it cannot lock an on/off device out for the whole run; the tick loop counts it. */
         if (n_aux > 0 && (uint16_t)n_on_off_zones + n_aux >= cap_for_on_off_check) {
             run_refuse_unlock(done_snap);
             if (err_msg) {

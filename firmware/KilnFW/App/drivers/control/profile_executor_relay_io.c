@@ -38,12 +38,81 @@ uint8_t exec_io_segment_relay_mask(void)
     uint8_t m = 0;
     for (uint8_t i = 0; i < PROFILE_MAX_SEGMENTS; i++) {
         const io_seg_runtime_t *r = &s_exec.io_segs[i];
-        if (r->active && r->is_relay && r->target >= PROFILE_IO_TARGET_RELAY_BASE &&
+        /* Only a step that holds its relay ON owns it. An OFF step, a gate-dropped ON or a step overruled by a
+         * newer one wants the contact OPEN: if that OFF write failed, the sweep and the pending retry must still
+         * open it, not take it for a relay in use. */
+        if (r->active && r->is_relay && r->wants_on && r->state_on && r->target >= PROFILE_IO_TARGET_RELAY_BASE &&
             r->target < PROFILE_IO_TARGET_RELAY_BASE + KILN_IO_RELAY_COUNT) {
             m |= (uint8_t)(1u << (r->target - PROFILE_IO_TARGET_RELAY_BASE));
         }
     }
     return m;
+}
+
+/* Relays held ON by active relay steps that are NOT heat, published for the link task. Owner ruling
+ * (RELAYSTEP M3): a step relay (vent, damper) is not heat, so it is stripped from the relays-on mask reported
+ * to the safety processor exactly like a spare output (safety_pico_relay_mask.h): S3 stays armed for the
+ * heater contactors. Limit, same as for spare outputs: a vent wired through a zone's current sensor looks like
+ * a miswire and may raise S3/S4. One owner: written only by exec_publish_step_relay_mask() with s_exec.lock
+ * held; the link task reads this single byte without the lock (a byte read is atomic). A relay that is in a
+ * zone's mask is never published (that would hide heat). */
+static volatile uint8_t s_step_relay_pub_mask;
+
+uint8_t profile_executor_step_relay_pub_mask(void)
+{
+    return s_step_relay_pub_mask;
+}
+
+/* Must be called with s_exec.lock held, after every change to an io_segs[] slot's active/wants_on/state_on,
+ * and BEFORE the write that closes the relay (so the link never reports a step relay as commanded). */
+void exec_publish_step_relay_mask(void)
+{
+    uint8_t m = exec_io_segment_relay_mask();
+    for (uint8_t b = 0; b < KILN_IO_RELAY_COUNT; b++) {
+        if ((m & (uint8_t)(1u << b)) != 0 && relay_io_target_is_zone_owned((uint8_t)(b + 1u), NULL)) {
+            m &= (uint8_t)~(1u << b);
+        }
+    }
+    s_step_relay_pub_mask = m;
+}
+
+/* The one answer to "which relays does this run rightly own besides an active zone's mask":
+ * the spare outputs it drives and the relays of its active relay steps. The unowned-relay
+ * sweep, the running pending-OFF retry and apply_relay()'s unreadable-mask fallback all use
+ * it, so a relay step (in no zone mask, not a spare output) is never mistaken for a stray.
+ * aux_enabled_only: the sweep drops a spare output that was disabled mid-run (it IS stray
+ * then); the other two keep every claimed one. Must be called with s_exec.lock held. */
+uint8_t exec_owned_nonzone_relay_mask(bool aux_enabled_only)
+{
+    uint8_t aux = s_exec.aux_claim_mask;
+    if (aux_enabled_only) {
+        aux &= aux_outputs_cfg_enabled_mask();
+    }
+    return (uint8_t)(aux | exec_io_segment_relay_mask());
+}
+
+/* Relays this run rightly owns: every active (or autotune-driven) zone's mask plus the
+ * non-zone owners above. *zone_mask_unreadable (may be NULL) is set when an owning zone's
+ * mask cannot be read: the sweep ignores that (the zone adds nothing), the pending retry
+ * writes nothing for the cycle. Must be called with s_exec.lock held. */
+uint8_t exec_owned_relay_mask(bool aux_enabled_only, bool *zone_mask_unreadable)
+{
+    uint8_t owned = 0;
+    if (zone_mask_unreadable) {
+        *zone_mask_unreadable = false;
+    }
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        if (!s_exec.zones[zi].active && !autotune_engine_is_active_on_zone(zi)) {
+            continue;
+        }
+        uint8_t zm = 0;
+        if (zones_config_get_relay_mask(zi, &zm)) {
+            owned |= zm;
+        } else if (zone_mask_unreadable) {
+            *zone_mask_unreadable = true;
+        }
+    }
+    return (uint8_t)(owned | exec_owned_nonzone_relay_mask(aux_enabled_only));
 }
 
 void apply_relay(uint8_t zi, bool want_on)
@@ -64,8 +133,7 @@ void apply_relay(uint8_t zi, bool want_on)
                 fb &= (uint8_t)~om;
             }
         }
-        fb &= (uint8_t)~s_exec.aux_claim_mask;
-        fb &= (uint8_t)~exec_io_segment_relay_mask();
+        fb &= (uint8_t)~exec_owned_nonzone_relay_mask(false);
         for (uint8_t ai = 0; ai < AUX_OUTPUTS_COUNT; ai++) {
             if (s_exec.aux[ai].commanded_on || s_exec.aux[ai].actuated_on) {
                 fb &= (uint8_t)~(1u << ai);
@@ -634,19 +702,11 @@ void zone_off_pending_retry_running(TickType_t now)
     s_exec.zone_off_pending_retry_seen = true;
     s_exec.zone_off_pending_retry_tick = now;
 
-    uint8_t owned = 0;
-    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
-        if (!s_exec.zones[zi].active && !autotune_engine_is_active_on_zone(zi)) {
-            continue;
-        }
-        uint8_t zm = 0;
-        if (!zones_config_get_relay_mask(zi, &zm)) {
-            return; /* cannot attribute ownership: write nothing this cycle */
-        }
-        owned |= zm;
+    bool zone_unreadable = false;
+    uint8_t owned = exec_owned_relay_mask(false, &zone_unreadable);
+    if (zone_unreadable) {
+        return; /* cannot attribute ownership: write nothing this cycle */
     }
-    owned |= s_exec.aux_claim_mask;
-    owned |= exec_io_segment_relay_mask();
     mask &= (uint8_t)~owned;
     for (uint8_t b = 0; b < 8; b++) {
         if (!(mask & (1u << b))) continue;
@@ -1316,12 +1376,15 @@ void io_seg_start_since_pico(uint8_t idx, const profile_segment_t *seg, uint32_t
     if (r->is_relay) {
         /* F5HOLDERFX MED-1: newest request wins -- an earlier still-active segment on this relay must
          * not retry its gate-dropped ON over this segment's command (non-blocking segments, warm replay). */
-        io_segs_clear_wants_on_others(idx, seg->io_target);
+        if (seg->io_state == 0) {
+            io_segs_clear_wants_on_others(idx, seg->io_target);
+        }
     }
     r->target = seg->io_target;
     r->blocking = seg->io_blocking != 0;
     r->state_on = seg->io_state != 0;
     r->wants_on = r->state_on;
+    exec_publish_step_relay_mask(); /* before the write below closes the contact */
     r->leave_on_at_end = seg->io_leave_on_at_end != 0;
     r->remaining_s = (float)(seg->dwell_min * 60u);
 
@@ -1353,6 +1416,7 @@ void io_seg_start_since_pico(uint8_t idx, const profile_segment_t *seg, uint32_t
             drive_on = false;
             r->state_on = false;
         }
+        exec_publish_step_relay_mask(); /* the gate may have dropped the ON */
         if (s_exec.io) {
             esp_err_t err = kiln_io_owner_command_set_relay_mask_authorized_since(bit, drive_on ? bit : 0, off_epoch_since);
             if (err != ESP_OK) {
@@ -1404,6 +1468,29 @@ void io_seg_finish(uint8_t idx, bool honor_leave_on)
     }
     bool leave_on = honor_leave_on && r->leave_on_at_end && r->state_on;
 
+    /* RELAYSTEP L4: another still-active step on this relay that wants it ON (and holds it ON) keeps it
+     * closed: the relay opens when the LAST step that wants it ON ends. An explicit OFF step that starts later
+     * has already cleared the older steps' wants_on (io_seg_start), so a later OFF wins.
+     * other_wants: such a step whose ON is still held back by the gate. The relay is opened below, but the claim
+     * and that step's request stay, so io_segs_retry_on() closes it once the gate allows (also across a pause). */
+    bool other_wants = false;
+    if (r->is_relay) {
+        for (uint8_t j = 0; j < PROFILE_MAX_SEGMENTS; j++) {
+            const io_seg_runtime_t *o = &s_exec.io_segs[j];
+            if (j != idx && o->active && o->is_relay && o->target == r->target && o->wants_on) {
+                if (o->state_on) {
+                    r->active = false;
+                    exec_publish_step_relay_mask();
+                    return;
+                }
+                other_wants = true;
+            }
+        }
+    }
+    if (other_wants) {
+        leave_on = false;
+    }
+
     if (r->is_relay) {
         uint8_t bit = (uint8_t)(1u << (r->target - PROFILE_IO_TARGET_RELAY_BASE));
         if (leave_on) {
@@ -1430,10 +1517,10 @@ void io_seg_finish(uint8_t idx, bool honor_leave_on)
          * relay_authority claim in both cases means the relay is reachable
          * from /api/relay and the UART bridge again either way, exactly as
          * if no profile had ever touched it. */
-        s_exec.claimed_relay_mask &= (uint8_t)~bit;
-        relay_authority_release_mask(bit);
-        /* F5HOLDERFX MED-1: this bit was just released/forced OFF; no other segment may retry it ON unowned. */
-        io_segs_clear_wants_on_others(idx, r->target);
+        if (!other_wants) { /* F5HOLDERFX MED-1: released only when no step may still retry it ON, so never unowned */
+            s_exec.claimed_relay_mask &= (uint8_t)~bit;
+            relay_authority_release_mask(bit);
+        }
     } else if (!leave_on && s_exec.io) {
         esp_err_t err = kiln_io_owner_command_set_io(r->target - PROFILE_IO_TARGET_IO_BASE + 1u, false);
         if (err != ESP_OK) {
@@ -1447,6 +1534,7 @@ void io_seg_finish(uint8_t idx, bool honor_leave_on)
                  idx + 1);
     }
     r->active = false;
+    exec_publish_step_relay_mask();
 }
 
 /* Sweeps every segment this run has ever started -- the DONE/FAULTED/HALT/
@@ -1542,8 +1630,17 @@ void io_segs_retry_on(bool pico_tripped)
     }
     for (uint8_t i = 0; i < PROFILE_MAX_SEGMENTS; i++) {
         io_seg_runtime_t *r = &s_exec.io_segs[i];
-        if (!(r->active && r->is_relay && r->wants_on && !r->state_on)) {
+        if (!(r->active && r->is_relay && r->wants_on)) {
             continue;
+        }
+        /* Also when the step believes it is ON but the relay is known to be open (failed start write, expander
+         * repair, all-off): zones and spare outputs are rewritten every tick, a step only here. */
+        if (r->state_on &&
+            (kiln_io_get_relay_shadow(s_exec.io) & (uint8_t)(1u << (r->target - PROFILE_IO_TARGET_RELAY_BASE))) != 0) {
+            continue;
+        }
+        if (relay_io_target_is_zone_owned(r->target, NULL)) {
+            continue; /* never re-close a relay a zone has taken since the start check */
         }
         const uint32_t off_epoch_since = kiln_io_relay_off_epoch();
         uint32_t blocked_sources = 0;
@@ -1551,8 +1648,13 @@ void io_segs_retry_on(bool pico_tripped)
             continue;
         }
         uint8_t bit = (uint8_t)(1u << (r->target - PROFILE_IO_TARGET_RELAY_BASE));
-        if (kiln_io_owner_command_set_relay_mask_authorized_since(bit, bit, off_epoch_since) == ESP_OK) {
-            r->state_on = true;
+        const bool was_on = r->state_on;
+        r->state_on = true;
+        exec_publish_step_relay_mask(); /* before the write closes the contact, so the link never reports it as heat */
+        if (kiln_io_owner_command_set_relay_mask_authorized_since(bit, bit, off_epoch_since) != ESP_OK) {
+            r->state_on = was_on;
+            exec_publish_step_relay_mask();
+        } else {
             s_exec.zone_off_pending_mask &= (uint8_t)~bit;
             ESP_LOGI(PE_TAG, "relay/IO segment %u: relay %u ON applied after the authority block cleared", i + 1, r->target);
         }
@@ -2665,21 +2767,8 @@ void sweep_unowned_relays(void)
         return;
     }
 
-    uint8_t owned = 0;
-    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
-        if (!s_exec.zones[zi].active && !autotune_engine_is_active_on_zone(zi)) {
-            continue;
-        }
-        uint8_t mask = 0;
-        if (zones_config_get_relay_mask(zi, &mask)) {
-            owned |= mask;
-        }
-    }
-
-    /* Spare-relay WP-3: an aux this run is still driving is owned too, or
-     * every healthy aux relay would be flagged a stray and chattered off. An
-     * aux disabled mid-run drops out of this and IS swept. */
-    owned |= (uint8_t)(s_exec.aux_claim_mask & aux_outputs_cfg_enabled_mask());
+    /* An unreadable zone mask adds nothing here (deliberate, see the doc comment above). */
+    uint8_t owned = exec_owned_relay_mask(true, NULL);
 
     uint8_t stray = (uint8_t)(kiln_io_get_relay_shadow(s_exec.io) & s_exec.claimed_relay_mask & (uint8_t)~owned);
     if (stray == 0) {

@@ -147,7 +147,7 @@ static SemaphoreHandle_t s_slot_lock;
 
 /* ---- Gate logic -- the one place these checks live now (this header's
  * top comment). Ported from uart_bridge.c's io_relay_on_blocked()/
- * sx_write_reg_touches_relay_on()/sx_set_dir_touches_relay(), unchanged in
+ * sx_write_reg_refused()/sx_set_dir_touches_relay(), unchanged in
  * substance. ---- */
 
 /* This is the ONE choke point every MANUAL relay-ON command reaches
@@ -317,29 +317,84 @@ static bool relay_on_blocked(uint32_t *out_sources, bool *out_updating, bool *ou
     return false;
 }
 
-static bool sx_write_reg_touches_relay_on(uint8_t reg, uint8_t new_byte, uint32_t *out_sources)
+/* SX_WRITE_REG policy (RELAYSTEP D2/D3). The raw single-register write cannot be allowed to
+ * reach a relay pin: the SX1509 polarity register inverts an output too (data sheet, RegPolarity:
+ * "RegData[x] = !IO[x] for both input and output configured IOs"), so writing it closes a relay
+ * with no gate; a raw data write moves the pin without the known relay state, the off-time or the
+ * owner check (the dedicated commands do all three); a reset opens every relay behind the
+ * firmware's back. The dedicated commands (SET_RELAY, ALL_RELAYS_OFF, SX_RESET, SX_SET_*) do
+ * those jobs, so this path refuses them. Allow-list: a register not named here is refused.
+ *   SX_REG_ALLOW      no effect on the relay pins or on the meaning of any pin
+ *   SX_REG_REFUSE     reset/test, clock, misc, level shifter, keypad engine, unknown registers
+ *   SX_REG_CHECK_BITS per-pin register: the write may not change the bits in *prot (the caller
+ *                     compares with the chip's current byte); the other pins stay usable. */
+typedef enum { SX_REG_ALLOW = 0, SX_REG_REFUSE, SX_REG_CHECK_BITS } sx_reg_class_t;
+
+static sx_reg_class_t sx_write_reg_classify(uint8_t reg, uint16_t relay_mask, uint8_t *prot)
 {
-    uint16_t relay_mask = kiln_io_relay_pin_mask();
-    uint8_t relay_bits_in_byte;
-    if (reg == SX1509_REG_DATA_A) {
-        relay_bits_in_byte = (uint8_t)(relay_mask & 0xFFu);
-    } else if (reg == SX1509_REG_DATA_B) {
-        relay_bits_in_byte = (uint8_t)((relay_mask >> 8) & 0xFFu);
-    } else {
-        return false; /* not a RegData write -- no pin state changes */
+    *prot = 0;
+    /* Pairs (bank B pins 8-15 at the even/lower address, bank A pins 0-7 above it). */
+    if ((reg <= SX1509_REG_INT_MASK_A) || reg == SX1509_REG_LED_ENABLE_B || reg == SX1509_REG_LED_ENABLE_A ||
+        reg == SX1509_REG_DEBOUNCE_EN_B || reg == SX1509_REG_DEBOUNCE_EN_A ||
+        reg == SX1509_REG_HIGH_INPUT_B || reg == SX1509_REG_HIGH_INPUT_A) {
+        bool bank_a = (reg <= SX1509_REG_INT_MASK_A) ? ((reg & 1u) != 0u)
+                                                     : (reg == SX1509_REG_LED_ENABLE_A || reg == SX1509_REG_DEBOUNCE_EN_A ||
+                                                        reg == SX1509_REG_HIGH_INPUT_A); /* B is the lower address of the first group only */
+        *prot = bank_a ? (uint8_t)(relay_mask & 0xFFu) : (uint8_t)((relay_mask >> 8) & 0xFFu);
+        return *prot ? SX_REG_CHECK_BITS : SX_REG_ALLOW;
     }
-    if ((new_byte & relay_bits_in_byte) == 0) {
-        return false; /* doesn't set any relay pin high */
+    if (reg >= SX1509_REG_SENSE_HIGH_B && reg <= SX1509_REG_SENSE_LOW_A) {
+        /* 2 bits per pin: 0x14 pins 12-15, 0x15 pins 8-11, 0x16 pins 4-7, 0x17 pins 0-3 */
+        static const uint8_t base_pin[4] = { 12, 8, 4, 0 };
+        uint8_t base = base_pin[reg - SX1509_REG_SENSE_HIGH_B];
+        for (uint8_t i = 0; i < 4; i++) {
+            if (relay_mask & (1u << (base + i))) {
+                *prot |= (uint8_t)(3u << (2u * i));
+            }
+        }
+        return *prot ? SX_REG_CHECK_BITS : SX_REG_ALLOW;
     }
-    /* This raw-register path only ever reported ERR_REFUSED_RELAY (a single,
-     * generic kiln_io_owner_sx_result_t value -- see kiln_io_owner.h's top
-     * comment) regardless of which check blocked it, unlike the two manual
-     * relay commands below; that generic result is out of scope for this
-     * pass's fix (the owner's report named relay_on_blocked()'s manual-relay
-     * callers specifically), so this call site keeps discarding the
-     * updating-vs-safety distinction rather than half-wiring it through a
-     * result type that has nowhere to carry it yet. */
-    return relay_on_blocked(out_sources, NULL, NULL, NULL);
+    if (reg >= SX1509_REG_INT_SOURCE_B && reg <= SX1509_REG_EVENT_STATUS_A) {
+        return SX_REG_ALLOW; /* write-one-to-clear flags */
+    }
+    if (reg == SX1509_REG_DEBOUNCE_CONFIG) {
+        return SX_REG_ALLOW; /* input debounce time only */
+    }
+    if (reg >= 0x29u && reg <= 0x68u) { /* per-pin LED driver registers: 3 per pin on 0-3 and 8-11, 5 per pin on 4-7 and 12-15 */
+        uint8_t pin;
+        if (reg < 0x35u)      pin = (uint8_t)((reg - 0x29u) / 3u);
+        else if (reg < 0x49u) pin = (uint8_t)(4u + (reg - 0x35u) / 5u);
+        else if (reg < 0x55u) pin = (uint8_t)(8u + (reg - 0x49u) / 3u);
+        else                  pin = (uint8_t)(12u + (reg - 0x55u) / 5u);
+        return (relay_mask & (1u << pin)) ? SX_REG_REFUSE : SX_REG_ALLOW;
+    }
+    return SX_REG_REFUSE;
+}
+
+/* Returns true when the write must be refused. *io_fail: the check needed a chip read and it failed
+ * (refused as well; reported as an I/O failure). */
+static bool sx_write_reg_refused(uint8_t reg, uint8_t value, bool *io_fail)
+{
+    *io_fail = false;
+    uint8_t prot = 0;
+    sx_reg_class_t c = sx_write_reg_classify(reg, kiln_io_relay_pin_mask(), &prot);
+    if (c == SX_REG_ALLOW) {
+        return false;
+    }
+    if (c == SX_REG_REFUSE) {
+        return true;
+    }
+    uint8_t cur = 0;
+    if (SX1509_read_regs(s_io->exp, reg, &cur, 1) != ESP_OK) {
+        *io_fail = true;
+        return true;
+    }
+    if (reg == SX1509_REG_DATA_A || reg == SX1509_REG_DATA_B) {
+        /* Never write a 1 to a relay bit, not even an unchanged one: a fail-safe all-off goes around this task and
+         * could land between the read above and the write, which would then close the relay again. */
+        return ((cur | value) & prot) != 0;
+    }
+    return ((cur ^ value) & prot) != 0;
 }
 
 /* Generalized from the direction-only sx_set_dir_touches_relay() this
@@ -517,10 +572,15 @@ static void owner_task(void *arg)
             r.err = kiln_io_read(s_io, &r.read_state);
             break;
         case CMD_SX_WRITE_REG:
-            if (sx_write_reg_touches_relay_on(cmd.args.sx_write_reg.reg, cmd.args.sx_write_reg.value,
-                                              &r.safety_sources)) {
-                r.sx_result = KILN_IO_OWNER_SX_REFUSED_RELAY;
-                break;
+            {
+                bool chk_io_fail = false;
+                if (sx_write_reg_refused(cmd.args.sx_write_reg.reg, cmd.args.sx_write_reg.value, &chk_io_fail)) {
+                    r.sx_result = chk_io_fail ? KILN_IO_OWNER_SX_IO_FAIL : KILN_IO_OWNER_SX_REFUSED_REGISTER;
+                    if (chk_io_fail) {
+                        r.err = ESP_FAIL;
+                    }
+                    break;
+                }
             }
             r.err = SX1509_write_reg(s_io->exp, cmd.args.sx_write_reg.reg, cmd.args.sx_write_reg.value);
             r.sx_result = (r.err == ESP_OK) ? KILN_IO_OWNER_SX_OK : KILN_IO_OWNER_SX_IO_FAIL;

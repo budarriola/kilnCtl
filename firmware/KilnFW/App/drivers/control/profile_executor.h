@@ -748,6 +748,10 @@ bool profile_executor_zone_is_active(uint8_t zone_index);
  * profile_executor_get_status() from any task with a tight stack budget
  * (e.g. uart_bridge_ext_control.c's bx_flash_worker handlers). */
 bool profile_executor_get_active_id(uint8_t *out_id);
+
+/* Relays held ON by active profile relay steps, minus any zone's relay (RELAYSTEP M3). Lock-free byte read for
+ * the link task; the safety link strips it from the relays-on mask it reports, like spare outputs. */
+uint8_t profile_executor_step_relay_pub_mask(void);
 /* COOLING M1: what the firing did, as "[kind,seconds,kind,seconds,...]" (kind 0 heating, 1 hold, 2 cooling, 3 unknown; run_kinds.h): at most 32
  * pairs, seconds without pauses, kept after the run ends (done, stopped or faulted) until the next start. Returns the length, 0 when buf is too
  * small (RUNK_JSON_MAX is enough). A separate narrow getter because profile_exec_status_t is at its size ceiling. */

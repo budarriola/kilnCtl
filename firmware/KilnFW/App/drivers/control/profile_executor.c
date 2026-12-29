@@ -2702,6 +2702,13 @@ void executor_task_entry(void *arg)
                     relays_on_count++;
                 }
             }
+            /* RELAYSTEP L2: relays held ON by active relay steps take a slot like a spare output;
+             * the step itself is never denied (an explicit command), it only squeezes on/off devices. */
+            for (uint8_t b = 0; b < KILN_IO_RELAY_COUNT; b++) {
+                if ((exec_io_segment_relay_mask() & (uint8_t)(1u << b)) != 0) {
+                    relays_on_count++;
+                }
+            }
         }
         guard3_ct_refresh(); /* H2/L6: one link status read and one param scan per tick */
         tcstep_clock(dt_s); /* tcstep: one shared 10 s sample clock for every zone */

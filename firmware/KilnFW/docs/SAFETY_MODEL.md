@@ -208,21 +208,27 @@ into a clear message instead of an unexplained non-response. A future wire
 version could add one; today it does not exist.
 
 **`SX_WRITE_REG` / `SX_SET_DIR` bypassing the relay gate — closed
-(2026-08-11).** These raw-register debug subcommands write straight to the
+(2026-08-11), widened (2026-12-28).** These raw-register debug subcommands write straight to the
 SX1509 through `kiln_io->exp`, not through
 `kiln_io_set_relay`/`kiln_io_set_relay_mask`, so they never passed through
-the same gate. Fixed with a per-pin guard in `uart_bridge.c`
-(`sx_write_reg_touches_relay_on()`/`sx_set_dir_touches_relay()`), reading the
-relay-pin bitmap from a new `kiln_io_relay_pin_mask()` getter rather than
-duplicating the board's pin map — the other 12 expander pins stay fully
-reachable for debug. `SX_WRITE_REG` is refused exactly when it would set a
-relay pin's `RegData` bit high while `relay_authority_on_blocked()` says no
-(fault-gated, same rule as `SET_RELAY`/`SET_RELAY_MASK`). `SX_SET_DIR` is
-refused unconditionally whenever it would flip a relay pin to an input
-(independent of fault state — an input relay pin can't be commanded off
-either, so a fault-gated check alone would miss the "already-on relay gets
-stuck on" failure mode). See `TODO.md` section 6A.6 for the implementation
-note.
+the same gate. The 2026-08-11 guard only looked at the two `RegData` bytes and
+only refused a bit going high during a fault. That left holes (the SX1509 data
+sheet: `RegPolarity` inverts the pin "for both input and output configured IOs"):
+writing the polarity register of a relay pin closed the relay with no gate at all,
+a raw reset opened every relay behind the firmware's back, and a permitted raw data
+write left the known relay state, the off time and the wear count wrong. Now
+`kiln_io_owner.c` (`sx_write_reg_classify()`/`sx_write_reg_refused()`) works by allow-list:
+a raw write may not change the bits of a relay pin (`kiln_io_relay_pin_mask()`) in any
+per-pin register (data, direction, polarity, pull-up/down, open drain, slew, drive,
+input disable, interrupt mask and sense, LED enable and the per-pin LED registers,
+debounce enable, high-input), clearing a relay bit included. The reset, test, clock,
+misc, level-shifter and keypad registers and any unnamed register are refused outright.
+The dedicated commands (`SET_RELAY`, `ALL_RELAYS_OFF`, `SX_RESET`, `SX_SET_*`)
+do those jobs with the gate, the known state and the bookkeeping. The other 12 expander
+pins stay fully reachable. The refusal is unconditional (no fault needed) and the
+PC gets the reason `protected register: use the relay commands`. `SX_SET_DIR` and the other mask commands
+stay refused unconditionally on a relay pin as before. Host test:
+`test_kiln_io_owner.c` (fake register file).
 
 **RESOLVED, docs previously lagged the fix.** A prior revision of this
 section claimed `SAFETY_FAULT_SRC_APP` latches forever once guard 9 sets it
@@ -300,7 +306,7 @@ exercised on hardware.
 | Safety processor link down | Yes (once Pico firmware exists) | Yes (`SAFETY_LINK`) | No — only blocks new "on" | **host-tested** for the staleness/liveness logic itself (`firmware/CommonFW/docs/LINK_PROTOCOL.md` §8, `test/test_safety_link.c:77-92`, pinned 2026-09-04); the link genuinely exists and has carried real traffic (`docs/SAFETY_LINK.md`, 2026-08-23) but **nobody has held the link down on the bench and watched the fault assert with a stopwatch** — `docs/SAFETY_CASE.md` §4/§2 and `ROADMAP.md` both say so explicitly; do not read "Yes (once Pico firmware exists)" as hardware-verified |
 | Safety processor reports E-stop/fault | Surfaced in `GET_STATUS`, not acted on | **No** | **No** | **not a guard — open gap**, one-directional link (see "Nothing on the main board reacts…" above); nothing to cite beyond that design gap |
 | Manual assert via `SET_FAULT_OUT` | Yes | Yes (`MANUAL`) | No — only blocks new "on" | **argued only** — mask-OR logic is simple and code-reviewed; no host test or bench record specifically provoking `SET_FAULT_OUT` was found |
-| Raw `SX_WRITE_REG`/`SX_SET_DIR` at a relay pin | N/A | Yes (per-pin guard, 2026-08-11) | N/A | **argued only** — `sx_write_reg_touches_relay_on()`/`sx_set_dir_touches_relay()` are code-reviewed (see "closed (2026-08-11)" above); no host test or bench record found exercising the refusal path itself |
+| Raw `SX_WRITE_REG`/`SX_SET_DIR` at a relay pin | N/A | Yes (refused unconditionally, allow-list of registers, 2026-12-28) | N/A | **host-tested** — `test_kiln_io_owner.c` (`sx_write_reg_refused()` on the real owner code with a fake register file) |
 | Malformed/truncated frame | Yes | Rejected outright | N/A | **argued + host-tested** — length/range checks are simple and code-reviewed (`docs/UART_PROTOCOL.md`); the framing layer itself (`kilnlink_frame_decode`, `kilnlink_unstuff`) is fuzz-covered by the pre-existing `firmware/CommonFW/test/test_fuzz.c`, and the payload layer one level up (the ~27 `kilnlink_*_decode` codecs) is fuzz-covered by `ccb23ac` (`firmware/CommonFW/test/test_fuzz_payloads.c`) — neither exercises this file's own per-subcommand range checks by name |
 
 **Disagreement found while adding this column (2026-09-04), reported rather
@@ -335,8 +341,9 @@ expectation of "flip the two rows... into Yes", only the thermo-channel row
 actually flips this pass — the "safety processor reports E-stop/fault" row
 is untouched, since it needs the RP2040 firmware (which still doesn't exist)
 and an isolated-link path this pass didn't add. `SX_WRITE_REG`/`SX_SET_DIR`
-also remain unaddressed (TODO.md 6A.6's own "should land before the first
-unattended firing" item, not done here). Everything else is implemented and
+were unaddressed at that time (TODO.md 6A.6) -- CLOSED since: a raw expander register write can no longer
+reach the relay pins or reset the chip (RELAYSTEP D2/D3, `kiln_io_owner.c`), and a profile relay step's
+relay is no longer reported to the safety processor as commanded (RELAYSTEP M3). Everything else is implemented and
 covered by the ESP-IDF build (`idf.py build`, clean under
 `-Wall -Wextra -Werror` as of this writing) but **untested on real hardware**
 unless stated otherwise above — see `docs/PROJECT_STATUS.md` for what "done"

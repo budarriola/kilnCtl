@@ -34,6 +34,7 @@
 #include "time_sync.h"
 #include "hal_time.h"
 #include "safety_pico_relay_mask.h"
+#include "profile_executor.h" /* profile_executor_step_relay_pub_mask() */
 
 #include <inttypes.h>
 #include <math.h>
@@ -555,6 +556,9 @@ void safety_build_and_send_context(SafetyLinkClass *link)
      * (the recent-mask bookkeeping below must never see an aux transition). Live
      * read of the aux config every tick -- never a boot snapshot. */
     uint8_t relay_now_mask = io ? safety_pico_relay_mask(kiln_io_get_relay_shadow(io)) : 0u;
+    /* RELAYSTEP M3: a relay held ON by a profile relay step (vent) is not heat: strip it the same way, from the
+     * lock-free published byte (never the executor lock from this task). Never contains a zone's relay. */
+    relay_now_mask = (uint8_t)(relay_now_mask & (uint8_t)~profile_executor_step_relay_pub_mask());
     uint8_t relay_recent_mask = safety_context_update_relay_recent(link, relay_now_mask);
 
     /* Runs on safety_poll_task every poll iteration (safety_link_poll.c),
