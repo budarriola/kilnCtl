@@ -171,8 +171,8 @@ bool validate_on_off_rules_in_state(const profile_t *candidate, const profile_va
              * first match and never looks for a second (profile_executor.c). */
             if (candidate->on_off_rules[j].segment_index == r->segment_index &&
                 candidate->on_off_rules[j].zone_index == r->zone_index) {
-                snprintf(err_msg, err_cap, "rule %u: duplicates rule %u (segment %u, target %u) -- one rule per "
-                         "segment and target", i + 1u, j + 1u, r->segment_index + 1u, r->zone_index);
+                snprintf(err_msg, err_cap, "rule %u: duplicates rule %u (segment %u, same zone or relay) -- one rule per "
+                         "segment and target", i + 1u, j + 1u, r->segment_index + 1u);
                 return false;
             }
         }
