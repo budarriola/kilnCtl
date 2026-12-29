@@ -654,7 +654,7 @@ static GUARD3_NOINLINE void guard3_fill_input(thermal_guard_input_t *gin, uint8_
     gin->full_power_rate_c_per_min = guard3_full_power_rate(z, temp_c, s_exec.ambient_c);
     gin->natural_cool_rate_c_per_min = exec_zone_natural_cool_rate(z, temp_c, s_exec.ambient_c);
     gin->natural_cool_rate_tail_c_per_min = exec_zone_natural_cool_rate_tail(z, temp_c, s_exec.ambient_c);
-    s_exec.guard_sp_c[zi] = gin->setpoint_c; /* g1ct G-P: peers judge each other against their own effective setpoint */
+    s_exec.guard_sp_c[zi] = gin->setpoint_c - gin->cal_offset_c; /* g1ct G-P: peers judge each other against their own effective setpoint, in the frame of peer_c (raw readings): without the offset an offset of -8 C or more read as over-fired and took the relief away */
     gin->peer_setpoint_c = s_exec.guard_sp_c;
     gin->g1_alone_ok = exec_g1_alone_ok(zi, temp_c); /* TCTWO-ALONE */
     float dsum = 0.0f;

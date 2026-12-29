@@ -13838,6 +13838,17 @@ static bool g3pr_one_zone(int a1, bool exempt1, bool at_run, bool f1)
 static void test_g3planrise_neighbours_wiring(void)
 {
     TEST_SECTION("G3PLANRISE: guard3_fill_input hands guard 3 g3_neighbours only for a driven, unfaulted, guarded neighbour outside an autotune run");
+    { /* COOLFIX review 2: guard 1's relief compares a peer's RAW reading with the peer's setpoint, so the setpoint handed over is in the raw frame too: with a calibration offset of -8 C a zone exactly at 1000 C reads 1008 C raw */
+        g3_wiring_reset();
+        bool exempt[MAX31856_CHANNEL_COUNT] = { false };
+        thermal_guard_input_t gin;
+        memset(&gin, 0, sizeof(gin));
+        gin.setpoint_c = 1000.0f; gin.cal_offset_c = -8.0f;
+        guard3_ct_refresh();
+        guard3_fill_input(&gin, 0, 1008.0f, 1.0f, exempt);
+        TEST_CHECK(gin.peer_setpoint_c != NULL && fabsf(gin.peer_setpoint_c[0] - 1008.0f) < 0.01f, "the setpoint peers judge a zone against is in the frame of its raw reading (offset -8 C)");
+        s_exec.guard_sp_c[0] = 0.0f;
+    }
     TEST_CHECK(g3pr_neighbours(1, 1, 0, false, false, false, 0.5f), "a driven neighbour: g3_neighbours set");
     TEST_CHECK(g3pr_neighbours(1, 1, 0, false, false, false, 0.0f), "a neighbour at zero duty still counts (it may be driven earlier in the window)");
     TEST_CHECK(!g3pr_neighbours(1, 1, 0, false, true, false, 0.5f), "the only neighbour is on/off or monitor-only (exempt): not set");
