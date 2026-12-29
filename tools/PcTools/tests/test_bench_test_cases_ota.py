@@ -1203,7 +1203,6 @@ class Ote07Ote08DefaultHeatTest(unittest.TestCase):
             unittest.mock.patch.object(H, "_cleanup_bench_profile", cleanup_profile),
             unittest.mock.patch.object(A, "_cleanup_autotune", cleanup_at),
             unittest.mock.patch.object(A, "_relays_off", lambda ctx: st["relays_off"]),
-            unittest.mock.patch.object(A, "_at_preflight", lambda ctx: (True, "")),
             unittest.mock.patch.object(A, "_ramp_assist_enabled", lambda ctx: (False, "")),
         ]
         for p in patches:

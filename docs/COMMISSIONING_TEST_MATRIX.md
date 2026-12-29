@@ -109,7 +109,7 @@ against the board. A single root cause -- the never-verified E-stop
 interlock (`estop_verified`, itself gated behind C5, which this run was
 forbidden to touch) -- accounts for 9 of the 12 (C1, C2, C9, C10, C11, C12,
 C13, C14, C15): `profiles_start`, `zone_current_sweep_start`, and
-`autotune_start` all refuse with the identical readiness-interlock text. The
+`autotune_start` (the one-zone MCP tool, removed 2026-12-28; the web start is now the all-zones autotune) all refuse with the identical readiness-interlock text. The
 remaining rows (C17, C18, C19, C20) are blocked by the safety processor's
 ARMED/GRACE config-write gate, which only accepts a commit during the 60 s
 window after a Pico reset; this run's scope forbade resetting the Pico, so
@@ -626,9 +626,9 @@ equivalent -- Testable on bench vs hardware-gated -- Result.
 | Sweep status poll | `GET /api/zones/current_sweep/status` | ADMIN | `zone_current_sweep_status` | -- | Testable | PASS 2026-09-21 (A12) |
 | CT channel map read | `GET /api/zones/ct_channel_map` | ADMIN | none direct | -- | Testable | PASS 2026-09-21 (A13) |
 | Recommend (`tuningRecGoBtn`) | `GET /api/tuning_recommendations` | ADMIN | none direct | -- | **Hardware-gated**: recommendations are derived from the current-sweep result above | PASS 2026-09-21 (A17 read; C2 read-half PASS -- route returns a body cleanly; acting on the recommendation still needs C1/C9's sweep, NOT ATTEMPTED this session) |
-| Start step test (`atStartBtn`) | `POST /api/autotune/start` | ADMIN | `autotune_start` | -- | Testable on bench (closed-loop step response exists even at 4 W, though gains found are not representative of a real kiln -- see `project_bench_identification_limits`) | PARTIAL 2026-09-21 (C10: ran 180s settle + ~190s real closed-loop stepping, temperature rise ~25.4C->~32.6C observed, then deliberately autotune_abort()'d rather than run the full 4-hour max-duration step-identify phase -- mechanism confirmed working, full accept path not exercised) |
+| Start step test (`atStartBtn`; the one-zone step test and its MCP tool `autotune_start` were removed 2026-12-28, the page now starts the all-zones autotune; this row is the 2026-09-21 record) | `POST /api/autotune/start` | ADMIN | (none) | -- | Testable on bench (closed-loop step response exists even at 4 W, though gains found are not representative of a real kiln -- see `project_bench_identification_limits`) | PARTIAL 2026-09-21 (C10: ran 180s settle + ~190s real closed-loop stepping, temperature rise ~25.4C->~32.6C observed, then deliberately autotune_abort()'d rather than run the full 4-hour max-duration step-identify phase -- mechanism confirmed working, full accept path not exercised) |
 | Abort (`atAbortBtn`) | `POST /api/autotune/abort` | ADMIN | `autotune_abort` | -- | Testable | |
-| Accept proposed gains (`atAcceptBtn`) | `POST /api/autotune/accept` | ADMIN | `autotune_accept` | -- | Testable | NOT ATTEMPTED 2026-09-21 (C10: autotune was deliberately aborted before reaching accept, to keep the heat run short, see Start step test row) |
+| Accept proposed gains (`atAcceptBtn`; the one-zone MCP tool `autotune_accept` was removed 2026-12-28) | `POST /api/autotune/accept` | ADMIN | (none) | -- | Testable | NOT ATTEMPTED 2026-09-21 (C10: autotune was deliberately aborted before reaching accept, to keep the heat run short, see Start step test row) |
 | Autotune status/matrix | `GET /api/autotune`, `GET /api/autotune/matrix` | ADMIN | `autotune_get_status` | -- | Testable | PASS 2026-09-21 (A14) |
 | Autotune trace CSV | `GET /api/autotune/trace.csv` | ADMIN | none direct | -- | Testable | PASS 2026-09-21 (A15) |
 | Adaptive-tune revert (per-zone) | `POST /api/adaptive_tune/revert` | ADMIN | `adaptive_tune_revert` | -- | Testable | |

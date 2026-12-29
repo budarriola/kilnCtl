@@ -1430,7 +1430,7 @@ function zoneBlock(z, i, relayCount, thermoCount) {
     '<option value="2"' + (mode === 2 ? ' selected' : '') + '>PID — classic (time-proportioned)</option>' +
     '<option value="3"' + (mode === 3 ? ' selected' : '') + '>PID — fuzzy-adjusted</option>' +
     '</select>';
-  /* Read-only on purpose: these three come out of an autotune step test, not
+  /* Read-only on purpose: these three come out of an autotune, not
      out of an operator's head, so there is nothing sensible to type here.
      They are still carried in the save body (see the save handler) because
      this endpoint takes whole-page submits -- a page that displayed the

@@ -6430,7 +6430,7 @@ function rcBoot() {
 // records the ONE zone under test (autotune_engine.c drives/samples a
 // single zone at a time) -- there is no server-side history for the other
 // zones' temperatures during a run. But cross-zone coupling on this board
-// is real and large (5-12 C/duty measured) -- a single-zone step test
+// is real and large (5-12 C/duty measured) -- a heating run on one zone
 // visibly warms its neighbours, and THAT is diagnostic: it is the coupling
 // being measured, not noise. So the other zones' traces are built
 // client-side from the SAME /api/status channel readings the idle dots and
@@ -6646,7 +6646,7 @@ function sampleFiringZoneTemps(data, st) {
 // a multi-hour firing profile would squash a 10-20 minute autotune trace
 // into a sliver. Kept even with three zones now on screen: it is a single
 // distinct dashed purple line, visually unlike any of the solid per-zone
-// colours, and an operator who ran a step test to prepare for a specific
+// colours, and an operator who ran an autotune to prepare for a specific
 // profile still benefits from seeing that profile's own curve for
 // reference -- it was judged not to add clutter, only one more line.
 function drawAutotuneChart(st, trace) {

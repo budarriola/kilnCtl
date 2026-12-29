@@ -189,43 +189,6 @@ def test_evaluate_spread_no_valid_samples_fails():
 
 
 # ---------------------------------------------------------------------------
-# autotune_refusal_reason
-# ---------------------------------------------------------------------------
-
-def test_autotune_refusal_reason_none_when_clean():
-    status = {"state": "done", "model_valid": True, "refusal": "ok", "refusal_reason": ""}
-    assert pv.autotune_refusal_reason(status) is None
-
-
-def test_autotune_refusal_reason_flags_aborted():
-    status = {"state": "aborted", "abort_reason": "operator abort"}
-    reason = pv.autotune_refusal_reason(status)
-    assert reason is not None and "aborted" in reason
-
-
-def test_autotune_refusal_reason_flags_non_ok_refusal():
-    """NEGATIVE TEST directly targeting the "refused tune looked like success"
-    bug class (commit 813ad90): a refusal code other than 'ok' must produce
-    a non-None reason even when the state made it to 'done'."""
-    status = {"state": "done", "model_valid": True,
-              "refusal": "nonpositive_gain", "refusal_reason": "k_dc <= 0"}
-    reason = pv.autotune_refusal_reason(status)
-    assert reason is not None and "nonpositive_gain" in reason
-
-
-def test_autotune_refusal_reason_flags_invalid_model():
-    status = {"state": "done", "model_valid": False, "refusal": "ok"}
-    reason = pv.autotune_refusal_reason(status)
-    assert reason is not None and "model" in reason
-
-
-def test_autotune_refusal_reason_flags_wrong_state():
-    status = {"state": "stepping"}
-    reason = pv.autotune_refusal_reason(status)
-    assert reason is not None and "stepping" in reason
-
-
-# ---------------------------------------------------------------------------
 # diff_backup_zones
 # ---------------------------------------------------------------------------
 

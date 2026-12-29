@@ -1284,8 +1284,8 @@ function ctVerifyCheckBusy() {
     var exec = r[0], at = r[1];
     // State strings are LOWERCASE on the wire: exec_state_name()
     // (dashboard_exec_http.c) emits idle/running/paused/done/faulted, and
-    // autotune_state_name() (dashboard_json.c) emits idle/settling/stepping/
-    // relay_approach/relay_cycling/done/aborted. This function previously
+    // autotune_state_name() (dashboard_json.c) emits idle/allzones/done/aborted
+    // (the one-zone states went with the one-zone autotunes). This function previously
     // compared against 'RUNNING'/'PAUSED'/'IDLE', which matched nothing the
     // firmware ever sends -- a live firing did NOT refuse the sweep, while a
     // finished autotune ('done') falsely reported busy forever. Same
