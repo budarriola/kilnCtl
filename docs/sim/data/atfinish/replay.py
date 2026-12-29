@@ -1,5 +1,5 @@
 import csv, sys
-R='C:/Users/budar/OneDrive/Desktop/kilnCtl/logs/kiln_runs/autotune_2026-12-25/readings.csv'
+R='logs/kiln_runs/autotune_2026-12-25/readings.csv'
 rows=list(csv.DictReader(open(R)))
 T0=38300
 def col(z,name):

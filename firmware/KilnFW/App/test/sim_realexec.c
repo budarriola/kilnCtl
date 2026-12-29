@@ -452,7 +452,7 @@ static void rx_configure_zones(int nz, float kiln_max_c)
         g_stub_max_ramp_c_per_hr[z] = s_maxramp;
         g_stub_relay_mask[z] = (uint8_t)(1u << (z + 1));
         g_stub_tc_sheath_tau_s[z] = 60.0f;
-        g_stub_coupling_present[z] = false; /* an autotune accept stores no coupling row */
+        if (!g_stub_cfg_persist) g_stub_coupling_present[z] = false; /* an autotune accept stores no coupling row (ADAPTCMP: with the learner's writes persisted the row it wrote stays) */
     }
     g_stub_peek_max_c = kiln_max_c;
     { const char *rc = getenv("RX_COUPLING"); /* tcgap_review3 M4 (default off): a stored coupling matrix; RX_COUPLING = ratio x K_dc of the heating zone (coupling_coeff is C per unit duty, the unit of model_k_dc); RX_COUPLING_ROW=1 takes the receiving zone's K_dc. Before rev 3 the value was used raw (0.15 C per duty, a ratio of about 0.0001, i.e. no coupling) */
@@ -606,6 +606,58 @@ static void rx_probelog(double t, int nz)
 }
 
 static bool s_rx_alone_seed; static float s_rx_alone_max_left; static float s_rx_alone_at_start_left; static uint8_t s_rx_alone_at_start_lost; /* TCTWO-ALONE: s_exec.g1_alone_left_s / g1_alone_lost right after profile_executor_run() returned */
+/* AGEWATCH phase 1c (test code, default off): mains and current-sensor model. RX_MAINS_SEED=<n> turns it on: the plant's supply multiplier is v^2 (heating power follows the square), the sensor reads v (current follows linearly).
+ * v (per unit of nominal) = RX_MAINS_BASE (this firing's mean, the driver draws it between firings) + RX_MAINS_DRIFT*sin(slow, 5 to 9 h period) + slow walk - RX_MAINS_SAG*(on-zones/zones) (the drop under load), clamped 0.95 to 1.03.
+ * Sensor: I = RX_CT_ON_A*element fraction*v*g(T)*gain[z] + noise (RX_CT_SD A rms) rounded to RX_CT_RES A; g(T) = 1/(1+RX_CT_RT*T/1100) (resistance rising with the element temperature);
+ * RX_CT_GAIN=g0,g1,g2 the constant gain error per zone; RX_CT_MASK bit z = a sensor is fitted on zone z. RX_CTLOG=<csv>: one row per relay on-period, the 4th second of it (the sensor's 1 s peak envelope has settled):
+ * t,zone,amps,T reading,v true,true power fraction of the element. Nothing here feeds the executor (the executor's own CT feed stays ideal). */
+static struct { bool on; uint32_t rng; double every, base, drift, sag, ph, per_s, walk, sd, res, rt, gain[NZ]; unsigned mask; int run[NZ]; FILE *log; double v; } s_mn;
+static double rx_mn_rand(void) { s_mn.rng ^= s_mn.rng << 13; s_mn.rng ^= s_mn.rng >> 17; s_mn.rng ^= s_mn.rng << 5; return ((double)s_mn.rng + 1.0) / 4294967297.0; }
+static double rx_mn_gauss(void) { return sqrt(-2.0 * log(rx_mn_rand())) * cos(6.283185307179586 * rx_mn_rand()); }
+static void rx_mn_init(void)
+{
+    memset(&s_mn, 0, sizeof s_mn);
+    const char *sd = getenv("RX_MAINS_SEED");
+    if (!sd || !*sd) return;
+    s_mn.on = true; s_mn.rng = (uint32_t)strtoul(sd, NULL, 10) * 2654435761u + 88172645u; if (!s_mn.rng) s_mn.rng = 1u;
+    s_mn.base = getenv("RX_MAINS_BASE") ? atof(getenv("RX_MAINS_BASE")) : 1.0;
+    s_mn.drift = getenv("RX_MAINS_DRIFT") ? atof(getenv("RX_MAINS_DRIFT")) : 0.01;
+    s_mn.sag = getenv("RX_MAINS_SAG") ? atof(getenv("RX_MAINS_SAG")) : 0.02;
+    s_mn.per_s = (5.0 + 4.0 * rx_mn_rand()) * 3600.0; s_mn.ph = 6.283185307179586 * rx_mn_rand();
+    s_mn.every = getenv("RX_CT_EVERY") ? atof(getenv("RX_CT_EVERY")) : 0.0;
+    s_mn.sd = getenv("RX_CT_SD") ? atof(getenv("RX_CT_SD")) : 0.15;
+    s_mn.res = getenv("RX_CT_RES") ? atof(getenv("RX_CT_RES")) : 0.05;
+    s_mn.rt = getenv("RX_CT_RT") ? atof(getenv("RX_CT_RT")) : 0.03;
+    s_mn.mask = getenv("RX_CT_MASK") ? (unsigned)atoi(getenv("RX_CT_MASK")) : 7u;
+    for (int z = 0; z < NZ; z++) s_mn.gain[z] = 1.0;
+    if (getenv("RX_CT_GAIN")) sscanf(getenv("RX_CT_GAIN"), "%lf,%lf,%lf", &s_mn.gain[0], &s_mn.gain[1], &s_mn.gain[2]);
+    s_mn.v = s_mn.base;
+    if (getenv("RX_CTLOG")) { s_mn.log = fopen(getenv("RX_CTLOG"), "wb"); if (s_mn.log) fprintf(s_mn.log, "t,z,amps,tc,v,frac\n"); }
+}
+static void rx_mn_power(double t, const float *duty, int nz)
+{
+    if (!s_mn.on) return;
+    int non = 0;
+    for (int z = 0; z < nz; z++) if (duty[z] > 0.5f) non++;
+    s_mn.walk += 0.0004 * rx_mn_gauss(); if (s_mn.walk > 0.01) s_mn.walk = 0.01; if (s_mn.walk < -0.01) s_mn.walk = -0.01;
+    double v = s_mn.base + s_mn.drift * sin(6.283185307179586 * t / s_mn.per_s + s_mn.ph) + s_mn.walk - s_mn.sag * (double)non / (double)nz;
+    if (v < 0.95) v = 0.95; if (v > 1.03) v = 1.03;
+    s_mn.v = v; s_ps.supply_mult = (float)(v * v);
+}
+static void rx_mn_sample(double t, const float *duty, const float *meas, int nz)
+{
+    if (!s_mn.on) return;
+    for (int z = 0; z < nz; z++) {
+        if (duty[z] > 0.5f) s_mn.run[z]++; else s_mn.run[z] = 0;
+        if (!(s_mn.run[z] == 4 || (s_mn.every > 0.0 && s_mn.run[z] > 4 && fmod((double)(s_mn.run[z] - 4), s_mn.every) == 0.0)) || !((s_mn.mask >> z) & 1u) || !s_mn.log) continue; /* RX_CT_EVERY=<s>: while the relay stays on, one more sample every that many seconds (a long on-period at full duty carries no other sample) */
+        const double tc = (double)meas[z], fr = (double)s_elem_frac[z];
+        double a = (double)RX_CT_ON_A * fr * s_mn.v / (1.0 + s_mn.rt * tc / 1100.0) * s_mn.gain[z] + s_mn.sd * rx_mn_gauss();
+        if (a < 0.0) a = 0.0;
+        if (s_mn.res > 0.0) a = floor(a / s_mn.res + 0.5) * s_mn.res;
+        fprintf(s_mn.log, "%.0f,%d,%.2f,%.1f,%.4f,%.4f\n", t, z, a, tc, s_mn.v, fr * s_mn.v * s_mn.v);
+    }
+}
+
 static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float fault_at_c, rx_out_t *o)
 {
     memset(o, 0, sizeof(*o));
@@ -721,6 +773,10 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         for (int z = 0; z < MAX31856_CHANNEL_COUNT && *q; z++) { g_stub_coil_power_w[z] = (float)atof(q); while (*q && *q != ',') q++; if (*q == ',') q++; }
         printf("RX_COIL_W: nameplates %.0f %.0f %.0f W\n", (double)g_stub_coil_power_w[0], (double)g_stub_coil_power_w[1], (double)g_stub_coil_power_w[2]);
     }
+    if (getenv("RX_AGE_X")) { /* ADAPTCMP (default off): RX_AGE_X=<f> every element at fraction f of its power AND its CT current (aged elements), unlike RX_PWR_X which leaves the CT at the new-element value */
+        const float af = (float)atof(getenv("RX_AGE_X"));
+        if (af > 0.0f && af < 1.0f) for (int az = 0; az < nz; az++) { sim_kiln_inject_element_weak(&s_ps, &s_pc, az, af); s_elem_frac[az] = af; }
+    }
     if (getenv("RX_WEAK_FRAC")) {
         const int wz = getenv("RX_WEAK_ZONE") ? atoi(getenv("RX_WEAK_ZONE")) : 2;
         const float wf = (float)atof(getenv("RX_WEAK_FRAC"));
@@ -763,6 +819,8 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
      * (reading the executor sees, commanded setpoint, PID duty and post-gate relay duty, CT, model hold duty, ride-through flag, true node). RX_RT_AT=<s> [RX_RT_ZONE, default
      * RX_FAULT_ZONE]: PROTOTYPE of a response, not production: at that simulated second the zone is put into ride-through (ridethru_try_enter) and latched there, as if a detector had fired. */
     FILE *trace2 = getenv("RX_TRACE2") ? fopen(getenv("RX_TRACE2"), "wb") : NULL;
+    rx_mn_init();
+    if (s_mn.on) s_pc.supply_walk_amp = 1.0e-9f; /* the walk is replaced by rx_mn_power; any positive amp turns the plant's multiplier on */
     double t2_pd[NZ] = {0, 0, 0}, t2_on[NZ] = {0, 0, 0}, t2_ct[NZ] = {0, 0, 0}, t2_n = 0.0;
     if (trace2) fprintf(trace2, "t,seg,dwell,state,sp,inj,r0,r1,r2,c0,c1,c2,pd0,pd1,pd2,on0,on1,on2,ct0,ct1,ct2,uh0,uh1,uh2,rt0,rt1,rt2,s0,s1,s2\n");
     const double rt_at_s = getenv("RX_RT_AT") ? atof(getenv("RX_RT_AT")) : -1.0;
@@ -789,6 +847,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         fake_time_advance_ms(1000);
         const bool ls_pico_down = rx_ls_step(t, injected, inj_t); /* LINKSIL: before the tick, as the poll and the watchdog task run beside the control task */
         rx_one_tick();
+        if (getenv("RX_STOP_AT_S") && t >= atof(getenv("RX_STOP_AT_S")) && s_exec.state == PROFILE_EXEC_RUNNING) { printf("RX_STOP_AT_S: profile_executor_halt() at %.0f s\n", t); profile_executor_halt(); } /* ADAPTCMP (default off): the operator stops the firing (the REAL halt, which calls adaptive_tune_run_end with clean = false) */
         exec_k4_timer_tick(true, (TickType_t)g_test_stub_tick); /* the 3 s contactor timer of watchdog_task_entry (it is not run here); the real firing has K4 closed, so the G12 no-current notice can appear */
         /* PAUSEG4 study (docs/sim/PAUSEG4_STUDY.md), default off: RX_PAUSE_AT_C=<C> pauses through the REAL profile_executor_pause() the first time the hottest reading on the way up reaches <C>
          * (RX_PAUSE_HOLD=1: RX_PAUSE_AT_C ignored, the pause starts RX_PAUSE_DELAY_S after the peak hold dwell began); RX_PAUSE_S=<s> later the REAL profile_executor_resume() is called.
@@ -928,6 +987,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
                 printf("RX_LID: t=%.0f s every zone extra loss x%.2f of its element power at 1100 C\n", (double)t, (double)lf);
             }
         }
+        rx_mn_power(t, duty, nz);
         sim_kiln_step(&s_ps, &s_pc, duty, 1.0f);
         if (s_shadow) sim_kiln_step(&s_ps2, &s_pc2, duty, 1.0f);
         if (s_exec.state == PROFILE_EXEC_RUNNING) for (int z = 0; z < nz; z++) { /* HWINDOW instrumentation */
@@ -954,6 +1014,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         if (rx_use_ct()) for (int z = 0; z < nz; z++) g_stub_ct_a[z] = ((cmd_override && z == fault_zone) ? s_exec.zones[z].relay_commanded_on : duty[z] > 0.5f) ? fmaxf(0.0f, RX_CT_ON_A * s_elem_frac[z] + rx_ct_noise()) : 0.0f; /* RX_EST 3|4: the CT follows the executor's own command so guard 3 is not exercised on the overridden zone (study artefact) */
         if (rx_use_ct() && s_weld_zone >= 0) g_stub_ct_a[s_weld_zone] = getenv("RX_CT_ZERO") ? 0.0f : RX_CT_ON_A * s_elem_frac[s_weld_zone]; /* a welded contact carries current whatever the command (RX_WELD_FRAC: its fraction; RX_CT_ZERO=1, G3EARLY review study: the sensor reads 0 A from the weld on) */
         if (rx_use_ct() && rx_ct_env()) for (int z = 0; z < nz; z++) { s_ct_env[z] = fmaxf(g_stub_ct_a[z], s_ct_env[z] * 0.36787944f); g_stub_ct_a[z] = s_ct_env[z]; } /* peak envelope, 1 s decay: the reading is the larger of this second's current and the last reading decayed */
+        rx_mn_sample(t, duty, meas, nz);
         cur_duty[0] = duty[0], cur_duty[1] = duty[1], cur_duty[2] = duty[2];
         for (int z = 0; z < nz; z++) {
             const float s = s_ps.zone[z].sensor_node_c;
@@ -1035,6 +1096,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         float meas_pico[NZ];
         for (int z = 0; z < nz; z++) {
             meas[z] = sim_max31856_quantize_tc(sim_kiln_reading_c(&s_ps, &s_pc, z));
+            if (getenv("RX_TC_BIAS")) { int bz = -1; double bc = 0.0; if (sscanf(getenv("RX_TC_BIAS"), "%d,%lf", &bz, &bc) == 2 && bz == z) meas[z] += (float)bc; } /* ADAPTCMP (default off): RX_TC_BIAS=<zone>,<C> that zone's thermocouple reads <C> off (the executor and the Pico see the same reading) */
             if (fault == RXF_TC_STEP && injected && (z == fault_zone || s_step_all || (getenv("RX_STEP_ZONES") && ((atoi(getenv("RX_STEP_ZONES")) >> z) & 1)))) {
                 /* RX_STEP_C=<C> (default -200): the size of the reading step, sign included. Permanent by default. Tcstep switches (default off): RX_STEP_DUR=<s> the step ends after that many
                  * seconds (a spike that returns); RX_STEP_FALL_S=<s> the step arrives linearly over that time instead of at once; RX_STEP_REC_S=<s> after the fall it recovers linearly to 0 over that time (a lid opening). */
@@ -1234,6 +1296,9 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
             break;
         }
     }
+    if (getenv("RX_RUNEND_TICKS")) { /* ADAPTCMP (default off): the production order -- the task's next iteration after DONE / FAULTED finalizes the firing stats and calls adaptive_tune_run_end() (profile_executor.c, the non-RUNNING branch) */
+        for (int rk = 0; rk < atoi(getenv("RX_RUNEND_TICKS")); rk++) { g_test_stub_tick += 1000; fake_time_advance_ms(1000); rx_one_tick(); }
+    }
     o->ticks = (long)t;
     for (int z = 0; z < nz; z++) o->off_run[z] = rx_off(row, hw, z);
     for (int z = 0; z < nz; z++) if (!tail_done[z]) o->off_tail[z] = log(hw[z].f[row->xc >= 0 ? row->xc : row->cone] / tail_planf) / (row->lpc > 0.0 ? row->lpc : 1.0);
@@ -1242,6 +1307,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
     if (!o->finished && !o->faulted) { o->t_end_s = t; if (!hold_noted) for (int z = 0; z < nz; z++) o->off_end[z] = rx_off(row, hw, z); rx_sec_note(row, o); }
     if (trace) fclose(trace);
     if (trace2) fclose(trace2);
+    if (s_mn.log) fclose(s_mn.log);
     o->wall_s = (double)(clock() - c0) / CLOCKS_PER_SEC;
     (void)inj_t; (void)peak;
     return true;
@@ -2056,6 +2122,7 @@ static int rx_selfcheck(void)
     return s_sc_fail ? 1 : 0;
 }
 
+#ifndef RX_NO_MAIN /* sim_adaptcmp.c includes this file with its own main */
 int main(void)
 {
     const char *file = getenv("RX_FILE"), *id = getenv("RX_ROW");
@@ -2145,3 +2212,4 @@ int main(void)
     rx_report(&row, &o);
     return 0;
 }
+#endif /* RX_NO_MAIN */

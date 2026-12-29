@@ -1,6 +1,6 @@
 import csv, sys
 from atlib import *
-R='C:/Users/budar/OneDrive/Desktop/kilnCtl/logs/kiln_runs/autotune_2026-12-25/readings.csv'
+R='logs/kiln_runs/autotune_2026-12-25/readings.csv'
 rows=list(csv.DictReader(open(R)))
 ph=[(float(x['elapsed_s']),x['at_phase'],x.get('at_sub_phase')) for x in rows]
 # first row where at_phase == 'dwell' / what values

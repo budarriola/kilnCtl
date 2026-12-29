@@ -1,0 +1,18 @@
+ADCHEAD tag oz22 seq d learn 1 nz 1 kmult 1.00
+ADCFIRE tag oz22 seq d learn 1 k 0 prof "cone 04 hold 0 min" hours 9.716 finished 1 faulted 0 trips 0 cone +0.013 K_before 2236.0 K_after 2236.0 Kp_before 0.02230 Kp_after 0.02230 Ki_after 9.3879e-05 ring 1 applied 0 ratio 1.000/0/0 fit 432.9/1 base 2236.0 coupling_writes 0 end_state 3 peak 1067
+ADCWHY tag oz22 seq d learn 1 k 0 zone 0 refusal "only 1/4 dwell observations" ki_reason "only 1/12 within-dwell trace samples"
+ADCFIRE tag oz22 seq d learn 1 k 1 prof "cone 6 hold 0 min" hours 9.013 finished 1 faulted 0 trips 0 cone +0.017 K_before 2236.0 K_after 2236.0 Kp_before 0.02230 Kp_after 0.02230 Ki_after 9.3879e-05 ring 1 applied 0 ratio 1.000/0/0 fit 432.9/1 base 2236.0 coupling_writes 0 end_state 3 peak 1223
+ADCWHY tag oz22 seq d learn 1 k 1 zone 0 refusal "only 1/4 dwell observations" ki_reason "only 4/12 within-dwell trace samples"
+ADCFIRE tag oz22 seq d learn 1 k 2 prof "cone 04 hold 0 min" hours 9.717 finished 1 faulted 0 trips 0 cone +0.013 K_before 2236.0 K_after 2236.0 Kp_before 0.02230 Kp_after 0.02230 Ki_after 9.3879e-05 ring 2 applied 0 ratio 1.000/0/0 fit 405.7/2 base 2236.0 coupling_writes 0 end_state 3 peak 1067
+ADCWHY tag oz22 seq d learn 1 k 2 zone 0 refusal "only 2/4 dwell observations" ki_reason "only 1/12 within-dwell trace samples"
+ADCFIRE tag oz22 seq d learn 1 k 3 prof "cone 6 hold 0 min" hours 9.012 finished 1 faulted 0 trips 0 cone +0.015 K_before 2236.0 K_after 2236.0 Kp_before 0.02230 Kp_after 0.02230 Ki_after 9.3879e-05 ring 2 applied 0 ratio 1.000/0/0 fit 405.7/2 base 2236.0 coupling_writes 0 end_state 3 peak 1223
+ADCWHY tag oz22 seq d learn 1 k 3 zone 0 refusal "only 2/4 dwell observations" ki_reason "only 6/12 within-dwell trace samples"
+ADCFIRE tag oz22 seq d learn 1 k 4 prof "cone 04 hold 0 min" hours 9.716 finished 1 faulted 0 trips 0 cone +0.012 K_before 2236.0 K_after 2236.0 Kp_before 0.02230 Kp_after 0.02230 Ki_after 9.3879e-05 ring 3 applied 0 ratio 1.000/0/0 fit 347.3/3 base 2236.0 coupling_writes 0 end_state 3 peak 1067
+ADCWHY tag oz22 seq d learn 1 k 4 zone 0 refusal "only 3/4 dwell observations" ki_reason "only 1/12 within-dwell trace samples"
+ADCFIRE tag oz22 seq d learn 1 k 5 prof "cone 6 hold 0 min" hours 9.012 finished 1 faulted 0 trips 0 cone +0.014 K_before 2236.0 K_after 2236.0 Kp_before 0.02230 Kp_after 0.02230 Ki_after 9.3879e-05 ring 3 applied 0 ratio 1.000/0/0 fit 347.3/3 base 2236.0 coupling_writes 0 end_state 3 peak 1223
+ADCWHY tag oz22 seq d learn 1 k 5 zone 0 refusal "only 3/4 dwell observations" ki_reason "only 4/12 within-dwell trace samples"
+ADCFIRE tag oz22 seq d learn 1 k 6 prof "cone 04 hold 0 min" hours 9.717 finished 1 faulted 0 trips 0 cone +0.014 K_before 2236.0 K_after 2236.0 Kp_before 0.02230 Kp_after 0.02230 Ki_after 9.3879e-05 ring 4 applied 0 ratio 1.000/0/0 fit 359.8/4 base 2236.0 coupling_writes 0 end_state 3 peak 1067
+ADCWHY tag oz22 seq d learn 1 k 6 zone 0 refusal "fit 359.8161 is implausible against autotune baseline K 2236.0046 (>5x)" ki_reason "only 1/12 within-dwell trace samples"
+ADCFIRE tag oz22 seq d learn 1 k 7 prof "cone 6 hold 0 min" hours 9.013 finished 1 faulted 0 trips 0 cone +0.012 K_before 2236.0 K_after 2236.0 Kp_before 0.02230 Kp_after 0.02230 Ki_after 9.3879e-05 ring 4 applied 0 ratio 1.000/0/0 fit 359.8/4 base 2236.0 coupling_writes 0 end_state 3 peak 1223
+ADCWHY tag oz22 seq d learn 1 k 7 zone 0 refusal "fit 359.8161 is implausible against autotune baseline K 2236.0046 (>5x)" ki_reason "only 6/12 within-dwell trace samples"
+WALL 93 s

@@ -1,0 +1,18 @@
+ADCHEAD tag oz22 seq h1 learn 1 nz 1 kmult 1.00
+ADCFIRE tag oz22 seq h1 learn 1 k 0 prof "cone 04 hold 20 min" hours 9.863 finished 1 faulted 0 trips 0 cone -0.253 K_before 2236.0 K_after 2236.0 Kp_before 0.02230 Kp_after 0.02230 Ki_after 9.3879e-05 ring 1 applied 0 ratio 1.000/0/0 fit 348.3/1 base 2236.0 coupling_writes 0 end_state 3 peak 1052
+ADCWHY tag oz22 seq h1 learn 1 k 0 zone 0 refusal "only 1/4 dwell observations" ki_reason "no Ki correction indicated (verdict 1)"
+ADCFIRE tag oz22 seq h1 learn 1 k 1 prof "cone 6 hold 10 min" hours 9.133 finished 1 faulted 0 trips 0 cone -0.196 K_before 2236.0 K_after 2236.0 Kp_before 0.02230 Kp_after 0.02230 Ki_after 9.3879e-05 ring 1 applied 0 ratio 1.000/0/0 fit 348.3/1 base 2236.0 coupling_writes 0 end_state 3 peak 1212
+ADCWHY tag oz22 seq h1 learn 1 k 1 zone 0 refusal "only 1/4 dwell observations" ki_reason "no Ki correction indicated (verdict 1)"
+ADCFIRE tag oz22 seq h1 learn 1 k 2 prof "cone 04 hold 20 min" hours 9.863 finished 1 faulted 0 trips 0 cone -0.254 K_before 2236.0 K_after 2236.0 Kp_before 0.02230 Kp_after 0.02230 Ki_after 9.3879e-05 ring 2 applied 0 ratio 1.000/0/0 fit 328.3/2 base 2236.0 coupling_writes 0 end_state 3 peak 1052
+ADCWHY tag oz22 seq h1 learn 1 k 2 zone 0 refusal "only 2/4 dwell observations" ki_reason "no Ki correction indicated (verdict 1)"
+ADCFIRE tag oz22 seq h1 learn 1 k 3 prof "cone 6 hold 10 min" hours 9.130 finished 1 faulted 0 trips 0 cone -0.198 K_before 2236.0 K_after 2236.0 Kp_before 0.02230 Kp_after 0.02230 Ki_after 9.3879e-05 ring 2 applied 0 ratio 1.000/0/0 fit 328.3/2 base 2236.0 coupling_writes 0 end_state 3 peak 1212
+ADCWHY tag oz22 seq h1 learn 1 k 3 zone 0 refusal "only 2/4 dwell observations" ki_reason "no Ki correction indicated (verdict 1)"
+ADCFIRE tag oz22 seq h1 learn 1 k 4 prof "cone 04 hold 20 min" hours 9.863 finished 1 faulted 0 trips 0 cone -0.253 K_before 2236.0 K_after 2236.0 Kp_before 0.02230 Kp_after 0.02230 Ki_after 9.3879e-05 ring 3 applied 0 ratio 1.000/0/0 fit 320.2/3 base 2236.0 coupling_writes 0 end_state 3 peak 1052
+ADCWHY tag oz22 seq h1 learn 1 k 4 zone 0 refusal "only 3/4 dwell observations" ki_reason "no Ki correction indicated (verdict 1)"
+ADCFIRE tag oz22 seq h1 learn 1 k 5 prof "cone 6 hold 10 min" hours 9.130 finished 1 faulted 0 trips 0 cone -0.199 K_before 2236.0 K_after 2236.0 Kp_before 0.02230 Kp_after 0.02230 Ki_after 9.3879e-05 ring 3 applied 0 ratio 1.000/0/0 fit 320.2/3 base 2236.0 coupling_writes 0 end_state 3 peak 1211
+ADCWHY tag oz22 seq h1 learn 1 k 5 zone 0 refusal "only 3/4 dwell observations" ki_reason "diagnostic only (v4 -20%) -- SIMC is the sole automatic gain writer"
+ADCFIRE tag oz22 seq h1 learn 1 k 6 prof "cone 04 hold 20 min" hours 9.863 finished 1 faulted 0 trips 0 cone -0.254 K_before 2236.0 K_after 2236.0 Kp_before 0.02230 Kp_after 0.02230 Ki_after 9.3879e-05 ring 4 applied 0 ratio 1.000/0/0 fit 345.0/4 base 2236.0 coupling_writes 0 end_state 3 peak 1052
+ADCWHY tag oz22 seq h1 learn 1 k 6 zone 0 refusal "fit 345.0120 is implausible against autotune baseline K 2236.0046 (>5x)" ki_reason "no Ki correction indicated (verdict 1)"
+ADCFIRE tag oz22 seq h1 learn 1 k 7 prof "cone 6 hold 10 min" hours 9.130 finished 1 faulted 0 trips 0 cone -0.198 K_before 2236.0 K_after 2236.0 Kp_before 0.02230 Kp_after 0.02230 Ki_after 9.3879e-05 ring 4 applied 0 ratio 1.000/0/0 fit 345.0/4 base 2236.0 coupling_writes 0 end_state 3 peak 1211
+ADCWHY tag oz22 seq h1 learn 1 k 7 zone 0 refusal "fit 345.0120 is implausible against autotune baseline K 2236.0046 (>5x)" ki_reason "no Ki correction indicated (verdict 1)"
+WALL 105 s

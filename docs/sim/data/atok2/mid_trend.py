@@ -1,5 +1,5 @@
 import csv
-R='C:/Users/budar/OneDrive/Desktop/kilnCtl/logs/kiln_runs/autotune_2026-12-25/readings.csv'
+R='logs/kiln_runs/autotune_2026-12-25/readings.csv'
 rows=list(csv.DictReader(open(R)))
 t=[];c=[];r=[]
 for x in rows:

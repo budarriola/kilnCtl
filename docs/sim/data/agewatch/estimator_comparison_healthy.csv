@@ -1,0 +1,19 @@
+estimator,plant,n_zone_firings,mean,sd,min,max
+"A free regression u=a*l(T)+b*dT/dt, T<=1060 C",large,60,0.921,0.112,0.713,1.126
+"A free regression u=a*l(T)+b*dT/dt, T<=1060 C",ok2,60,0.989,0.062,0.850,1.132
+"A free regression u=a*l(T)+b*dT/dt, T<=1060 C",ok5,60,0.994,0.082,0.782,1.134
+"A free regression u=a*l(T)+b*dT/dt, T<=1060 C",oz22,20,0.964,0.067,0.849,1.088
+"A free regression u=a*l(T)+b*dT/dt, T<=1060 C",oz44,20,1.002,0.058,0.923,1.115
+"A free regression u=a*l(T)+b*dT/dt, T<=1060 C",small,60,0.948,0.090,0.765,1.139
+"B same, slow windows only (|dT/dt|<=0.02 C/s)",large,60,0.982,0.114,0.687,1.374
+"B same, slow windows only (|dT/dt|<=0.02 C/s)",ok2,60,1.007,0.058,0.880,1.254
+"B same, slow windows only (|dT/dt|<=0.02 C/s)",ok5,60,0.988,0.125,0.633,1.230
+"B same, slow windows only (|dT/dt|<=0.02 C/s)",oz22,20,0.978,0.071,0.861,1.112
+"B same, slow windows only (|dT/dt|<=0.02 C/s)",oz44,20,0.974,0.128,0.688,1.147
+"B same, slow windows only (|dT/dt|<=0.02 C/s)",small,60,1.006,0.148,0.706,1.363
+"C table of duty vs temperature from the first two firings (all windows)",large,60,0.989,0.044,0.899,1.082
+"C table of duty vs temperature from the first two firings (all windows)",ok2,60,1.003,0.033,0.944,1.103
+"C table of duty vs temperature from the first two firings (all windows)",ok5,60,0.996,0.035,0.835,1.067
+"C table of duty vs temperature from the first two firings (all windows)",oz22,20,1.003,0.052,0.906,1.100
+"C table of duty vs temperature from the first two firings (all windows)",oz44,20,1.010,0.045,0.926,1.080
+"C table of duty vs temperature from the first two firings (all windows)",small,60,1.014,0.059,0.853,1.135

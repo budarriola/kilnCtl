@@ -1,0 +1,29 @@
+| Healthy series | series | firings with a figure | shown loss above 10% (kiln) | any zone below 85% | worst kiln figure |
+|---|---|---|---|---|---|
+| events | 72 | 41 | 0 (in 0 series) | 0 | 0.933 |
+| mix | 132 | 129 | 3 (in 3 series) | 0 | 0.887 |
+| noCT+tube60 | 6 | 5 | 0 (in 0 series) | 0 | 0.931 |
+| tube60 | 6 | 6 | 0 (in 0 series) | 0 | 0.944 |
+| all | 216 | 181 | 3 | 0 | |
+
+| scenario (mixed cones, loads, supply) | firings after the reference | n | mean error (points of power, + = loss under-stated) | mean abs error | within 7 points | recognised (shown loss >= 10%) |
+|---|---|---|---|---|---|---|
+| 15% over 3 firings, 2 healthy before | 1 | 15 | +7.2 | 14.0 | 27% | 40% |
+| 15% over 3 firings, 2 healthy before | 2 | 15 | +12.9 | 14.3 | 40% | 27% |
+| 15% over 3 firings, 2 healthy before | 3 | 15 | +9.9 | 10.1 | 33% | 20% |
+| 15% over 3 firings, 2 healthy before | 4 or more | 23 | +12.8 | 13.3 | 13% | 4% |
+| 10% over 3 | 1 | 5 | +11.5 | 13.5 | 40% | 40% |
+| 10% over 3 | 2 | 5 | +14.7 | 14.7 | 40% | 40% |
+| 10% over 3 | 3 | 5 | +9.4 | 9.4 | 20% | 20% |
+| 10% over 3 | 4 or more | 8 | +15.6 | 15.6 | 0% | 0% |
+| 30% over 3 | 1 | 5 | +7.8 | 12.9 | 40% | 40% |
+| 30% over 3 | 2 | 5 | +17.2 | 17.2 | 40% | 40% |
+| 30% over 3 | 3 | 5 | +16.5 | 16.5 | 40% | 40% |
+| 30% over 3 | 4 or more | 8 | +13.8 | 16.4 | 38% | 38% |
+| 30% over 8 from firing 0 | 1 | 5 | +1.6 | 2.8 | 100% | 40% |
+| 30% over 8 from firing 0 | 2 | 5 | +6.2 | 6.2 | 40% | 20% |
+| 30% over 8 from firing 0 | 3 | 5 | +8.0 | 8.0 | 40% | 40% |
+| 30% over 8 from firing 0 | 4 or more | 11 | +10.3 | 10.5 | 18% | 73% |
+| 15% over 3 from firing 0 | 1 | 5 | +3.8 | 5.7 | 80% | 20% |
+| 15% over 3 from firing 0 | 2 | 5 | +9.1 | 9.1 | 60% | 0% |
+| 15% over 3 from firing 0 | 3 | 2 | +5.0 | 5.0 | 100% | 0% |

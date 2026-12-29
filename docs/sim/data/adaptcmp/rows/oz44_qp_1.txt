@@ -1,0 +1,18 @@
+ADCHEAD tag oz44 seq qp learn 1 nz 1 kmult 1.30
+ADCFIRE tag oz44 seq qp learn 1 k 0 prof "cone 6 hold 10 min" hours 22.733 finished 1 faulted 0 trips 0 cone -0.037 K_before 3038.8 K_after 3038.8 Kp_before 0.02330 Kp_after 0.02330 Ki_after 7.7654e-05 ring 1 applied 0 ratio 1.000/0/0 fit 1013.0/1 base 3038.8 coupling_writes 0 end_state 3 peak 1214
+ADCWHY tag oz44 seq qp learn 1 k 0 zone 0 refusal "only 1/4 dwell observations" ki_reason "no Ki correction indicated (verdict 1)"
+ADCFIRE tag oz44 seq qp learn 1 k 1 prof "cone 6 hold 10 min" hours 22.716 finished 1 faulted 0 trips 0 cone -0.037 K_before 3038.8 K_after 3038.8 Kp_before 0.02330 Kp_after 0.02330 Ki_after 7.7654e-05 ring 2 applied 0 ratio 1.000/0/0 fit 1016.6/2 base 3038.8 coupling_writes 0 end_state 3 peak 1214
+ADCWHY tag oz44 seq qp learn 1 k 1 zone 0 refusal "only 2/4 dwell observations" ki_reason "no Ki correction indicated (verdict 1)"
+ADCFIRE tag oz44 seq qp learn 1 k 2 prof "cone 6 hold 10 min" hours 22.732 finished 1 faulted 0 trips 0 cone -0.038 K_before 3038.8 K_after 3038.8 Kp_before 0.02330 Kp_after 0.02330 Ki_after 7.7654e-05 ring 3 applied 0 ratio 1.000/0/0 fit 1023.2/3 base 3038.8 coupling_writes 0 end_state 3 peak 1214
+ADCWHY tag oz44 seq qp learn 1 k 2 zone 0 refusal "only 3/4 dwell observations" ki_reason "no Ki correction indicated (verdict 1)"
+ADCFIRE tag oz44 seq qp learn 1 k 3 prof "cone 6 hold 10 min" hours 22.700 finished 1 faulted 0 trips 0 cone -0.037 K_before 3038.8 K_after 3038.8 Kp_before 0.02330 Kp_after 0.02330 Ki_after 7.7654e-05 ring 4 applied 0 ratio 1.000/0/0 fit 1018.8/4 base 3038.8 coupling_writes 0 end_state 3 peak 1214
+ADCWHY tag oz44 seq qp learn 1 k 3 zone 0 refusal "observations too clustered (duty spread 0.011 < 0.050)" ki_reason "no Ki correction indicated (verdict 1)"
+ADCFIRE tag oz44 seq qp learn 1 k 4 prof "cone 6 hold 10 min" hours 22.716 finished 1 faulted 0 trips 0 cone -0.036 K_before 3038.8 K_after 3038.8 Kp_before 0.02330 Kp_after 0.02330 Ki_after 7.7654e-05 ring 5 applied 0 ratio 1.000/0/0 fit 1016.1/5 base 3038.8 coupling_writes 0 end_state 3 peak 1214
+ADCWHY tag oz44 seq qp learn 1 k 4 zone 0 refusal "observations too clustered (duty spread 0.011 < 0.050)" ki_reason "no Ki correction indicated (verdict 1)"
+ADCFIRE tag oz44 seq qp learn 1 k 5 prof "cone 6 hold 10 min" hours 22.721 finished 1 faulted 0 trips 0 cone -0.033 K_before 3038.8 K_after 3038.8 Kp_before 0.02330 Kp_after 0.02330 Ki_after 7.7654e-05 ring 6 applied 0 ratio 1.000/0/0 fit 1011.7/6 base 3038.8 coupling_writes 0 end_state 3 peak 1214
+ADCWHY tag oz44 seq qp learn 1 k 5 zone 0 refusal "observations too clustered (duty spread 0.016 < 0.050)" ki_reason "no Ki correction indicated (verdict 1)"
+ADCFIRE tag oz44 seq qp learn 1 k 6 prof "cone 6 hold 10 min" hours 22.734 finished 1 faulted 0 trips 0 cone -0.035 K_before 3038.8 K_after 3038.8 Kp_before 0.02330 Kp_after 0.02330 Ki_after 7.7654e-05 ring 7 applied 0 ratio 1.000/0/0 fit 1013.5/7 base 3038.8 coupling_writes 0 end_state 3 peak 1214
+ADCWHY tag oz44 seq qp learn 1 k 6 zone 0 refusal "observations too clustered (duty spread 0.016 < 0.050)" ki_reason "no Ki correction indicated (verdict 1)"
+ADCFIRE tag oz44 seq qp learn 1 k 7 prof "cone 6 hold 10 min" hours 22.717 finished 1 faulted 0 trips 0 cone -0.039 K_before 3038.8 K_after 3038.8 Kp_before 0.02330 Kp_after 0.02330 Ki_after 7.7654e-05 ring 9 applied 0 ratio 1.000/0/0 fit 1123.1/9 base 3038.8 coupling_writes 0 end_state 3 peak 1214
+ADCWHY tag oz44 seq qp learn 1 k 7 zone 0 refusal "observations too clustered (duty spread 0.023 < 0.050)" ki_reason "no Ki correction indicated (verdict 1)"
+WALL 293 s

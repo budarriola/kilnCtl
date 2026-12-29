@@ -1370,6 +1370,25 @@ try {
     }
     Invoke-HostTestExe -Name "sim_realexec" -ExePath $exeRx -BuildCmd $cmdRx
 
+    # ---- sim_adaptcmp.c: ADAPTCMP study driver (docs/sim/ADAPTCMP_STUDY.md): sim_realexec.c #included (RX_NO_MAIN) plus a multi-firing main that runs the REAL adaptive_tune_run_end() between firings. Same derivation as sim_realexec; with no ADC_* variable it only prints its usage.
+    $exeAc = Join-Path $outDir "kilnctl_host_tests_sim_adaptcmp.exe"
+    $acObjDir = Join-Path $outDir "sim_adaptcmp"
+    New-Item -ItemType Directory -Force -Path $acObjDir | Out-Null
+    $cmdAc = $cmdRx.Replace("`"$rxObjDir\`"", "`"$acObjDir\`"").Replace("`"$exeRx`"", "`"$exeAc`"").Replace("sim_realexec.c", "sim_adaptcmp.c")
+    if ($cmdAc -eq $cmdRx -or -not $cmdAc.Contains('sim_adaptcmp.c')) {
+        throw "sim_adaptcmp: `$cmdAc derivation from `$cmdRx failed (Replace() no longer matches); refusing to build a renamed copy of the realexec test"
+    }
+    Invoke-HostTestExe -Name "sim_adaptcmp" -ExePath $exeAc -BuildCmd $cmdAc
+    # ---- sim_agewatch.c: AGEWATCH study driver (docs/sim/AGEWATCH_STUDY.md): sim_realexec.c #included (RX_NO_MAIN) plus a multi-firing main that runs the REAL adaptive_tune_run_end() between firings. Same derivation as sim_realexec; with no ADC_* variable it only prints its usage.
+    $exeAw = Join-Path $outDir "kilnctl_host_tests_sim_agewatch.exe"
+    $awObjDir = Join-Path $outDir "sim_agewatch"
+    New-Item -ItemType Directory -Force -Path $awObjDir | Out-Null
+    $cmdAw = $cmdRx.Replace("`"$rxObjDir\`"", "`"$awObjDir\`"").Replace("`"$exeRx`"", "`"$exeAw`"").Replace("sim_realexec.c", "sim_agewatch.c")
+    if ($cmdAw -eq $cmdRx -or -not $cmdAw.Contains('sim_agewatch.c')) {
+        throw "sim_agewatch: `$cmdAw derivation from `$cmdRx failed (Replace() no longer matches); refusing to build a renamed copy of the realexec test"
+    }
+    Invoke-HostTestExe -Name "sim_agewatch" -ExePath $exeAw -BuildCmd $cmdAw
+
     # ---- test_autotune_engine_prestart.c: its own FIFTH, separate executable --
     # Same reasoning as test_profile_executor_prestart.c immediately above, for
     # autotune_engine.c's identical pre-start guard (begin_run_locked()'s
@@ -4306,7 +4325,8 @@ try {
     # 135 -> 132: TUNERDEAD removed iter_tune_http, firing_compare_alloc and sim_strength_pct_adapt (the trial-and-error tuner)
     # 132 -> 133: sim_oldtune_study (OLDTUNE phase 1 comparison, measurement only)
     # 133 -> 130: OLDTUNE-C removed sim_autotune_engine, sim_autotune_szct and sim_oldtune_study (the one-zone runs they drove are gone)
-    $totalExpected = 130 - $script:tierSkipped.Count
+    # 130 -> 132: sim_agewatch and sim_adaptcmp (study drivers, print their usage only without AW_* / ADC_*)
+    $totalExpected = 132 - $script:tierSkipped.Count
     if ($Only) {
         if ($script:onlySelected.Count -eq 0) {
             Write-Host "-Only '$Only' matched no host-test executable"

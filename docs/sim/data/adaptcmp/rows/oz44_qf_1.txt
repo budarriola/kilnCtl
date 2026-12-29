@@ -1,0 +1,18 @@
+ADCHEAD tag oz44 seq qf learn 1 nz 1 kmult 1.00
+ADCFIRE tag oz44 seq qf learn 1 k 0 prof "cone 6 hold 10 min" hours 22.686 finished 1 faulted 0 trips 0 cone -0.017 K_before 2337.6 K_after 2337.6 Kp_before 0.03029 Kp_after 0.03029 Ki_after 1.0095e-04 ring 1 applied 0 ratio 1.000/0/0 fit 1061.0/1 base 2337.6 coupling_writes 0 end_state 3 peak 1214
+ADCWHY tag oz44 seq qf learn 1 k 0 zone 0 refusal "only 1/4 dwell observations" ki_reason "no Ki correction indicated (verdict 1)"
+ADCFIRE tag oz44 seq qf learn 1 k 1 prof "cone 6 hold 10 min" hours 22.699 finished 1 faulted 0 trips 0 cone +0.002 K_before 2337.6 K_after 2337.6 Kp_before 0.03029 Kp_after 0.03029 Ki_after 1.0095e-04 ring 2 applied 0 ratio 1.000/0/0 fit 1027.5/2 base 2337.6 coupling_writes 0 end_state 3 peak 1214
+ADCWHY tag oz44 seq qf learn 1 k 1 zone 0 refusal "only 2/4 dwell observations" ki_reason "no Ki correction indicated (verdict 1)"
+ADCFIRE tag oz44 seq qf learn 1 k 2 prof "cone 6 hold 10 min" hours 22.717 finished 1 faulted 0 trips 0 cone -0.036 K_before 2337.6 K_after 2337.6 Kp_before 0.03029 Kp_after 0.03029 Ki_after 1.0095e-04 ring 3 applied 0 ratio 1.000/0/0 fit 1013.8/3 base 2337.6 coupling_writes 0 end_state 3 peak 1213
+ADCWHY tag oz44 seq qf learn 1 k 2 zone 0 refusal "only 3/4 dwell observations" ki_reason "diagnostic only (v5 -20%) -- SIMC is the sole automatic gain writer"
+ADCFIRE tag oz44 seq qf learn 1 k 3 prof "cone 6 hold 10 min" hours 22.702 finished 1 faulted 0 trips 0 cone -0.071 K_before 2337.6 K_after 2134.5 Kp_before 0.03029 Kp_after 0.03317 Ki_after 1.1055e-04 ring 4 applied 1 ratio 0.913/0/0 fit 983.8/4 base 2337.6 coupling_writes 0 end_state 3 peak 1213
+ADCWHY tag oz44 seq qf learn 1 k 3 zone 0 refusal "" ki_reason "Ki diagnosis skipped this run -- the model/PID refinement already rewrote Ki from SIMC, see ada"
+ADCFIRE tag oz44 seq qf learn 1 k 4 prof "cone 6 hold 10 min" hours 23.076 finished 1 faulted 0 trips 0 cone +0.127 K_before 2134.5 K_after 1958.6 Kp_before 0.03317 Kp_after 0.03614 Ki_after 1.2048e-04 ring 5 applied 1 ratio 0.838/0/0 fit 962.0/5 base 2337.6 coupling_writes 0 end_state 3 peak 1213
+ADCWHY tag oz44 seq qf learn 1 k 4 zone 0 refusal "" ki_reason "Ki diagnosis skipped this run -- the model/PID refinement already rewrote Ki from SIMC, see ada"
+ADCFIRE tag oz44 seq qf learn 1 k 5 prof "cone 6 hold 10 min" hours 23.335 finished 1 faulted 0 trips 0 cone +0.332 K_before 1958.6 K_after 1803.8 Kp_before 0.03614 Kp_after 0.03925 Ki_after 1.3082e-04 ring 6 applied 1 ratio 0.772/0/0 fit 926.3/6 base 2337.6 coupling_writes 0 end_state 3 peak 1213
+ADCWHY tag oz44 seq qf learn 1 k 5 zone 0 refusal "" ki_reason "Ki diagnosis skipped this run -- the model/PID refinement already rewrote Ki from SIMC, see ada"
+ADCFIRE tag oz44 seq qf learn 1 k 6 prof "cone 6 hold 10 min" hours 24.691 finished 1 faulted 0 trips 0 cone +0.872 K_before 1803.8 K_after 1803.8 Kp_before 0.03925 Kp_after 0.03925 Ki_after 1.3082e-04 ring 7 applied 1 ratio 0.772/0/0 fit 893.9/7 base 2337.6 coupling_writes 0 end_state 3 peak 1213
+ADCWHY tag oz44 seq qf learn 1 k 6 zone 0 refusal "run stretched 9918 s (>10% of planned) -- not used as training data" ki_reason "run stretched 9918 s (>10% of planned) -- not used as training data"
+ADCFIRE tag oz44 seq qf learn 1 k 7 prof "cone 6 hold 10 min" hours 25.731 finished 1 faulted 0 trips 0 cone +1.123 K_before 1803.8 K_after 1803.8 Kp_before 0.03925 Kp_after 0.03925 Ki_after 1.3082e-04 ring 8 applied 1 ratio 0.772/0/0 fit 870.1/8 base 2337.6 coupling_writes 0 end_state 3 peak 1212
+ADCWHY tag oz44 seq qf learn 1 k 7 zone 0 refusal "run stretched 15702 s (>10% of planned) -- not used as training data" ki_reason "run stretched 15702 s (>10% of planned) -- not used as training data"
+WALL 148 s

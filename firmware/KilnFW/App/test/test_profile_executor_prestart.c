@@ -1456,6 +1456,11 @@ void autotune_engine_abort(const char *reason)
  * distinct legal states zones_http.h's real getter can return. */
 static float g_stub_coupling[MAX31856_CHANNEL_COUNT][MAX31856_CHANNEL_COUNT];
 static bool  g_stub_coupling_present[MAX31856_CHANNEL_COUNT] = {true, true, true};
+/* ADAPTCMP study (docs/sim/ADAPTCMP_STUDY.md): default false = the stubs below keep their "accept and forget" behaviour, so every existing test is
+ * unchanged. sim_adaptcmp.c sets it so the REAL adaptive_tune_run_end() writes land in the stored values the next firing starts from. */
+static bool g_stub_cfg_persist = false;
+static float g_stub_base_k_dc[MAX31856_CHANNEL_COUNT]; /* the autotune baseline K (zones_config_set_autotune_baseline_k_dc), 0 = not recorded */
+static int g_stub_coupling_cell_writes;                /* coupling cells the learner wrote (persist mode) */
 bool zones_config_get_coupling(uint8_t zone_index, float out_row[MAX31856_CHANNEL_COUNT])
 {
     if (zone_index >= MAX31856_CHANNEL_COUNT) return false;
@@ -1604,6 +1609,10 @@ bool zones_config_get_coupling_dead_time(uint8_t zone_index, float out_row[MAX31
 bool zones_config_set_coupling_cell(uint8_t zone_index, uint8_t neighbor_index, float coeff, float tau_s,
                                      float dead_time_s)
 {
+    if (g_stub_cfg_persist && zone_index < MAX31856_CHANNEL_COUNT && neighbor_index < MAX31856_CHANNEL_COUNT) {
+        g_stub_coupling[zone_index][neighbor_index] = coeff, g_stub_coupling_present[zone_index] = true;
+        g_stub_coupling_cell_writes++;
+    }
     (void)zone_index; (void)neighbor_index; (void)coeff; (void)tau_s; (void)dead_time_s;
     return true;
 }
@@ -1643,6 +1652,9 @@ static int g_zc_set_calls; /* E3i: every persisted-config setter below counts he
 bool zones_config_set_model(uint8_t zone_index, float k_dc, float tau_s, float dead_time_s)
 {
     g_zc_set_calls++;
+    if (g_stub_cfg_persist && zone_index < MAX31856_CHANNEL_COUNT) {
+        g_stub_model_k_dc[zone_index] = k_dc, g_stub_model_tau_s[zone_index] = tau_s, g_stub_model_dead_s[zone_index] = dead_time_s;
+    }
     (void)zone_index; (void)k_dc; (void)tau_s; (void)dead_time_s;
     return true;
 }
@@ -1654,18 +1666,26 @@ bool zones_config_set_model(uint8_t zone_index, float k_dc, float tau_s, float d
  * before it would ever reach these. */
 bool zones_config_get_autotune_baseline_k_dc(uint8_t zone_index, float *out_k_dc)
 {
-    (void)zone_index;
+    if (g_stub_cfg_persist && zone_index < MAX31856_CHANNEL_COUNT && g_stub_base_k_dc[zone_index] > 0.0f) {
+        if (out_k_dc) *out_k_dc = g_stub_base_k_dc[zone_index];
+        return true;
+    }
     if (out_k_dc) *out_k_dc = 0.0f;
     return false;
 }
 bool zones_config_set_autotune_baseline_k_dc(uint8_t zone_index, float k_dc)
 {
+    if (g_stub_cfg_persist && zone_index < MAX31856_CHANNEL_COUNT) g_stub_base_k_dc[zone_index] = k_dc;
     (void)zone_index; (void)k_dc;
     return true;
 }
 bool zones_config_set_pid(uint8_t zone_index, float kp, float ki, float kd)
 {
     g_zc_set_calls++;
+    if (g_stub_cfg_persist && zone_index < 8u) {
+        g_stub_pid_present = true, g_stub_pid_zone_on[zone_index] = true;
+        g_stub_pid_zone_gains[zone_index][0] = kp, g_stub_pid_zone_gains[zone_index][1] = ki, g_stub_pid_zone_gains[zone_index][2] = kd;
+    }
     (void)zone_index; (void)kp; (void)ki; (void)kd;
     return true;
 }
