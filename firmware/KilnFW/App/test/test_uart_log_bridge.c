@@ -145,6 +145,25 @@ static void test_verbatim_forward(void)
                "non-empty line forwarded byte-for-byte, CRLF stripped");
 }
 
+/* WEBUNIT: a guard text logged with its unit markers reaches the PC log as plain Celsius, also in a cut line. */
+static void test_unit_markers_do_not_reach_the_pc_log(void)
+{
+    uart_log_bridge_early_init();
+    memset(g_stub_last_queue_item, 0, sizeof(g_stub_last_queue_item));
+    call_uart_log_vprintf("W (12) profile_exec: zone 1 at %.1f\x01" "C, rise %.2f\x02" "C/min\r\n", 1400.0, 0.9);
+    char text[160];
+    captured_entry_text(text, sizeof(text));
+    TEST_CHECK(strcmp(text, "W (12) profile_exec: zone 1 at 1400.0C, rise 0.90C/min") == 0, "plain Celsius text, no marker byte, CRLF still stripped");
+
+    char pad[151];
+    memset(pad, 'x', sizeof(pad) - 1);
+    pad[sizeof(pad) - 1] = '\0';
+    call_uart_log_vprintf("%s 12.5\x01" "C and more text\r\n", pad); /* cut at 159 bytes, just after the C */
+    char cut[200];
+    captured_entry_text(cut, sizeof(cut));
+    TEST_CHECK(strchr(cut, '\x01') == NULL && strstr(cut, "x 12.5C a...[+") != NULL, "a cut line: marker gone, the cut is still announced");
+}
+
 static void test_forwards_empty_message_faithfully(void)
 {
     uart_log_bridge_early_init();
@@ -519,6 +538,7 @@ void run_test_uart_log_bridge(void)
 {
     TEST_SECTION("uart_log_bridge");
     test_verbatim_forward();
+    test_unit_markers_do_not_reach_the_pc_log();
     test_forwards_empty_message_faithfully();
     test_one_enqueue_per_call();
     test_full_queue_error_evicts_oldest();

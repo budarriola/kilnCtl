@@ -90,24 +90,7 @@
  * profiles_*_http.c files. */
 static inline void profiles_http_json_escape(const char *src, char *out, size_t out_cap)
 {
-    size_t o = 0;
-    for (const char *p = src; *p && o + 1 < out_cap; p++) {
-        if (kiln_json_unit_marker_at(p)) continue; /* unit marker: JSON is a machine exit, plain Celsius */
-        unsigned char c = (unsigned char)*p;
-        if (c == '"' || c == '\\') {
-            if (o + 2 >= out_cap) break;
-            out[o++] = '\\';
-            out[o++] = (char)c;
-        } else if (c < 0x20) {
-            if (o + 6 >= out_cap) break;
-            int n = snprintf(&out[o], 7, "\\u%04x", c);
-            if (n != 6) break;
-            o += 6;
-        } else {
-            out[o++] = (char)c;
-        }
-    }
-    out[o] = '\0';
+    kiln_json_escape_ctl(src, out, out_cap); /* WEBUNIT: one shared escaper, renders unit markers in the user's unit */
 }
 
 /* Opus review nit N5: profiles_http_save() (profiles_http.c) and

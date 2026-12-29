@@ -371,6 +371,36 @@ static void test_ea_med1_stretch_budget_round_trip_and_v1_compat(void)
     TEST_CHECK(rb.weak_mask == 0 && rb.weak_reason == 0, "WP-WZ: an older blob reads the weak-zone bytes as 0 (no version bump)");
 }
 
+/* WEBUNIT: the stored last-run cause is 64 bytes, the guard text up to 96: the copy must not end inside a number (a
+ * "12" left of "1234.5" would read as a real, wrong temperature), and a whole text keeps its marker for the web exit. */
+static void test_fault_reason_copy_never_cuts_a_number(void)
+{
+    TEST_SECTION("WEBUNIT: the 64-byte stored fault reason never ends in half a temperature and survives a reboot with its marker");
+    reset_all();
+    TEST_CHECK(run_state_init() == ESP_OK, "fixture: first boot init");
+    run_state_snapshot_t snap;
+    memset(&snap, 0, sizeof(snap));
+    snap.profile_id = 5;
+    snap.zone_mask = 0x01;
+    size_t cap = sizeof(((run_state_record_t *)0)->fault_reason);
+    for (size_t lead = cap - 10; lead < cap; lead++) { /* the cut walks over every byte of the number, its marker and its C */
+        char full[128];
+        memset(full, 'a', lead);
+        full[lead - 1] = ' ';
+        snprintf(full + lead, sizeof(full) - lead, "-1234.5\x01" "C limit");
+        snap.fault_reason = full;
+        run_state_note(RUN_STATE_PHASE_FAULTED, &snap);
+        TEST_CHECK(run_state_init() == ESP_OK, "reboot");
+        run_state_record_t rb;
+        TEST_CHECK(run_state_get_boot_record(&rb), "the record is there");
+        const char *tail = rb.fault_reason + lead;
+        bool whole = strncmp(tail, "-1234.5\x01" "C", 9) == 0;
+        TEST_CHECK(strncmp(rb.fault_reason, full, lead) == 0 && (whole || tail[0] == '\0'), "either the whole number with marker and C, or nothing of it");
+        TEST_CHECK(whole == (lead + 9 <= cap - 1), "a number that fits is kept");
+    }
+    reset_all();
+}
+
 static void test_boot_interrupted_latch_survives_acknowledge(void)
 {
     TEST_SECTION("WP7a: the boot-interrupted latch (hot start input) survives the banner acknowledge; only consume clears it");
@@ -453,6 +483,7 @@ static void test_fsnotice_finish_short_survives_reboot(void)
 void run_test_run_state(void)
 {
     test_fsnotice_finish_short_survives_reboot();
+    test_fault_reason_copy_never_cuts_a_number();
     test_boot_interrupted_latch_survives_acknowledge();
     test_psram_stack_run_state_note_hops_to_flash_worker();
     test_ea_med1_stretch_budget_round_trip_and_v1_compat();

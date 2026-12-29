@@ -17,6 +17,7 @@ int g_test_count = 0;
 
 #include "../drivers/persist/telemetry_format.c"
 #include "../drivers/persist/autotune_event_edge.h"
+#include "../drivers/common/unit_text.h"
 
 // Local mirror of telemetry_log.c's TELEMETRY_LOG_LINE_BUF (320) -- large
 // enough to hold a real 3-zone/full-model line without truncating.
@@ -224,6 +225,22 @@ static void test_autotune_aborted_sanitizes_reason(void)
         }
         TEST_CHECK(clean, "sanitized reason contains no raw space/tab/quote/'=' that would break key=value parsing");
     }
+}
+
+static void test_autotune_aborted_reason_is_plain_celsius(void)
+{
+    TEST_SECTION("telemetry_format_autotune() -- a guard text with unit markers leaves as plain Celsius, no marker byte");
+
+    autotune_engine_status_t st;
+    memset(&st, 0, sizeof(st));
+    st.state = AUTOTUNE_ENGINE_ABORTED;
+    st.method = AUTOTUNE_METHOD_ALLZONES;
+    snprintf(st.abort_reason, sizeof(st.abort_reason), "zone 1 over limit: 1400.0" UT_ABS ", rate 0.90" UT_DELTA "/min");
+
+    char out[TELEMETRY_LOG_LINE_BUF_TEST];
+    (void)telemetry_format_autotune(&st, out, sizeof(out));
+    TEST_CHECK(strstr(out, "reason=zone_1_over_limit:_1400.0C,_rate_0.90C/min") != NULL, "the numbers stay Celsius with their C");
+    TEST_CHECK(strchr(out, '\x01') == NULL && strchr(out, '\x02') == NULL, "no marker byte in the line");
 }
 
 // ---------------------------------------------------------------------------
@@ -556,6 +573,7 @@ int main(void)
     test_autotune_stepping();
     test_autotune_done_step_model();
     test_autotune_aborted_sanitizes_reason();
+    test_autotune_aborted_reason_is_plain_celsius();
     test_firing_undersized_buffer_never_overflows();
     test_autotune_undersized_buffer_never_overflows();
     test_encode_rate_byte_never_produces_zero();

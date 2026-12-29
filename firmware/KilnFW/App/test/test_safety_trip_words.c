@@ -310,11 +310,56 @@ static void test_json_escape_drops_unit_markers(void)
     TEST_CHECK(strcmp(out, "a\\u0001b") == 0, "a control byte that is not a unit marker is still escaped");
 }
 
+/* WEBUNIT: unit_text_trim_cut (a hard cut of a marked text into a smaller field never leaves half a number). */
+static void test_webunit_trim_cut(void)
+{
+    const char *full = "heating but rose only 0.50\x02" "C in 5.0min (need >=1.25\x02" "C)";
+    for (size_t cap = 1; cap <= strlen(full) + 1; cap++) {
+        char b[96];
+        memset(b, 0, sizeof(b));
+        strncpy(b, full, cap - 1);
+        unit_text_trim_cut(b, full);
+        size_t n = strlen(b);
+        TEST_CHECK(strncmp(b, full, n) == 0, "webunit trim: still a prefix");
+        if (n > 0 && n < strlen(full)) {
+            const char *e = full + n;
+            while ((*e >= '0' && *e <= '9') || *e == '.') e++;
+            const int marked_next = (*e == '\x01' || *e == '\x02');
+            TEST_CHECK(b[n - 1] != '\x02' && !(b[n - 1] >= '0' && b[n - 1] <= '9' && marked_next),
+                       "webunit trim: never ends inside a marked number");
+        }
+    }
+    char whole[96];
+    strncpy(whole, full, sizeof(whole) - 1);
+    whole[sizeof(whole) - 1] = '\0';
+    unit_text_trim_cut(whole, full);
+    TEST_CHECK(strcmp(whole, full) == 0, "webunit trim: an uncut text is untouched");
+    /* the longest text through the web exit in both units: whole numbers or none, in a buffer one byte at a time */
+    const char *longest = "1234.5\x01" "C differs from zone 3's 1234.5\x01" "C by 1234.5\x02" "C (>1234.5\x02" "C) for 3600s";
+    char c_full[200], f_full[200];
+    kiln_json_escape_ctl_mode(longest, c_full, sizeof(c_full), 0);
+    kiln_json_escape_ctl_mode(longest, f_full, sizeof(f_full), 1);
+    TEST_CHECK(strcmp(c_full, "1234.5C differs from zone 3's 1234.5C by 1234.5C (>1234.5C) for 3600s") == 0, "webunit: C rendering is the plain text");
+    TEST_CHECK(strcmp(f_full, "2254.1F differs from zone 3's 2254.1F by 2222.1F (>2222.1F) for 3600s") == 0, "webunit: F rendering converts abs and delta");
+    for (int u = 0; u < 2; u++) {
+        const char *f = u ? f_full : c_full;
+        for (size_t cap = 1; cap < strlen(f) + 2; cap++) {
+            char o[200];
+            kiln_json_escape_ctl_mode(longest, o, cap, u);
+            size_t n = strlen(o);
+            TEST_CHECK(n < cap && strncmp(o, f, n) == 0, "webunit: short buffer is a clean prefix");
+            if (n > 0 && n < strlen(f) && o[n - 1] >= '0' && o[n - 1] <= '9' && n < 60)
+                TEST_CHECK(!((f[n] >= '0' && f[n] <= '9') || f[n] == '.' || f[n] == 'C' || f[n] == 'F'), "webunit: no number cut in the middle");
+        }
+    }
+}
+
 int main(void)
 {
     test_cause_follows_the_chosen_unit();
     test_unit_text_renderer_edges();
     test_json_escape_drops_unit_markers();
+    test_webunit_trim_cut();
     TEST_SECTION("safety_trip_words_cause_numbered");
 
     test_s1_overtemp_has_numbers();

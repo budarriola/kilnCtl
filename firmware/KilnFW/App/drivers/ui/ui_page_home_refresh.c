@@ -6,6 +6,7 @@
  * ui_page_home.c's own header comment for the full "why" history behind
  * each section below. See ui_page_home_internal.h for the shared
  * statics/prototypes this file reaches across the split. */
+#include "../common/unit_text.h"
 #include "zones_thermo_mask.h"
 #include "persist_scratch.h" /* RAM-02: status structs from PSRAM, internal fallback */
 #include "ui_page_home_internal.h"
@@ -569,6 +570,7 @@ void ui_home_refresh_cb(lv_timer_t *timer)
                 s_cool_lead = boot_reason == (uint8_t)WZR_HEATWORK_END ? COOLING_LEAD_CONE : (boot_reason >= (uint8_t)WZR_DRIFT_END ? COOLING_LEAD_SHORT : COOLING_LEAD_TARGET);
             }
         }
+        if (fs_text) unit_text_render_inplace(fs_buf, sizeof(fs_buf), unit_pref_get() == UNIT_PREF_FAHRENHEIT); /* WEBUNIT: a notice text may carry unit markers */
         /* Every notice but the TCNOISE line uses the standard strip height; the TCNOISE line (below) uses the height of the progress block it alternates with, so the flex-grow chart keeps its size
          * when the line and the progress block take turns every few seconds (LCD: no scrolling, no resizing chart). */
         lv_obj_set_height(s_ui_home_lag_notice, UI_PAGE_HOME_STRIP_HEIGHT_PX);

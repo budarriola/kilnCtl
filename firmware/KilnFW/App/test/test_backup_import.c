@@ -4311,6 +4311,67 @@ static void test_ot01_mirror_skipped_keeps_exactly_one(void)
     test_stub_kiln_cfg_export_content_ensure_zone();
 }
 
+/* WEBUNIT review: the refusal text of a kiln package is sent as text/plain, past every JSON escaper: the restore page
+ * must get the temperatures in the user's unit and never the marker byte. */
+static void test_webunit_restore_refusal_uses_the_users_unit(void)
+{
+    TEST_SECTION("backup_import_job -- a refused kiln package names its temperatures in the user's unit, no marker byte");
+    reset_stub_state();
+    TEST_CHECK(hal_kv_init_partition("kiln_nvs") == HAL_OK, "setup: kiln_nvs partition is up");
+    test_stub_kiln_cfg_export_content_ensure_zone();
+    int32_t id = -1;
+    char reason[200] = {0};
+    const int32_t active0 = kiln_cfg_store_get_active_id();
+    TEST_CHECK(kiln_cfg_store_save_current("Hot Ceiling", -1, &id, reason, sizeof(reason)), "setup: slot saved");
+    static uint8_t blob[ZONES_CONFIG_BLOB_MAX_SIZE];
+    static kiln_pkg_safety_t pico;
+    uint16_t blen = 0, schema = 0;
+    TEST_CHECK(kiln_cfg_store_get_full_package(id, blob, sizeof(blob), &blen, &pico, NULL, 0) &&
+                   kiln_cfg_store_get_package_identity(id, NULL, &schema, NULL), "setup: slot read back");
+    (void)kiln_cfg_store_set_active_id_raw(KILN_CFG_NO_ACTIVE_ID, reason, sizeof(reason));
+    TEST_CHECK(kiln_cfg_store_delete(id, true, reason, sizeof(reason)), "setup: slot removed again");
+    (void)kiln_cfg_store_set_active_id_raw(active0, reason, sizeof(reason));
+
+    /* the package asks for a 3000 C safety ceiling (the firmware allows 2500) */
+    uint8_t at = 0;
+    while (at < pico.count && pico.entries[at].param_id != 0x0104u) at++;
+    if (at == pico.count) pico.count++;
+    union { float f; uint32_t u; } v = {.f = 3000.0f};
+    pico.entries[at].param_id = 0x0104u;
+    pico.entries[at].type = KILNLINK_PARAM_TYPE_F32;
+    pico.entries[at].flags = KILN_PKG_PARAM_FLAG_SET;
+    pico.entries[at].value_bits = v.u;
+    uint32_t hash = 0;
+    char *pkg = (char *)malloc(KILN_PKG_JSON_MAX_LEN);
+    char *body = (char *)malloc(KILN_PKG_JSON_MAX_LEN + 256);
+    size_t plen = 0;
+    TEST_CHECK(pkg && body && kiln_package_compute_hash(schema, blob, blen, &pico, &hash) &&
+                   kiln_package_export_json("Hot Ceiling", schema, blob, blen, &pico, hash, 0x11223344u, pkg, KILN_PKG_JSON_MAX_LEN, &plen),
+               "setup: package built");
+    if (pkg && body) {
+        snprintf(body, KILN_PKG_JSON_MAX_LEN + 256,
+                 "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],\"zones\":[],"
+                 "\"kiln_configs\":[{\"is_active\":false,\"package\":%s}]}", pkg);
+        const unit_pref_t unit0 = unit_pref_get();
+        (void)unit_pref_set(UNIT_PREF_FAHRENHEIT);
+        s_send_last_body[0] = '\0';
+        run_backup_import_job_with_body_mode(body, KILN_CFG_RESTORE_MERGE);
+        TEST_CHECK(strstr(s_send_last_body, "abs_max_temp_c=5432.0F") != NULL && strstr(s_send_last_body, "4532.0F") != NULL,
+                   "Fahrenheit chosen: 3000 C and 2500 C read 5432 F and 4532 F");
+        TEST_CHECK(strchr(s_send_last_body, '\x01') == NULL, "no marker byte in the answer");
+        (void)unit_pref_set(UNIT_PREF_CELSIUS);
+        s_send_last_body[0] = '\0';
+        run_backup_import_job_with_body_mode(body, KILN_CFG_RESTORE_MERGE);
+        TEST_CHECK(strstr(s_send_last_body, "abs_max_temp_c=3000.0C") != NULL && strstr(s_send_last_body, "2500.0C") != NULL &&
+                       strchr(s_send_last_body, '\x01') == NULL, "Celsius chosen: plain Celsius, no marker byte");
+        (void)unit_pref_set(unit0);
+    }
+    free(body);
+    free(pkg);
+    test_stub_kiln_cfg_export_content_reset();
+    test_stub_kiln_cfg_export_content_ensure_zone();
+}
+
 /* BACKUP-GAPS F8: restoring onto the board that made the backup. */
 static size_t f8_slot_count(void)
 {
@@ -10722,6 +10783,7 @@ void run_test_backup_import(void)
     test_ot01_backup_legacy_mask_warns();
     test_ot01_backup_zero_zone_slot_skipped();
     test_ot01_backup_legacy_slot_warns();
+    test_webunit_restore_refusal_uses_the_users_unit();
     test_ot01_dry_run_shows_topology_line();
     test_ot01_backup_keyless_counts();
     test_ot01_plan_warning_order();

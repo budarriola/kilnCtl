@@ -4,12 +4,14 @@
 // the identity) without linking the NVS/cfg_fs persistence behind the real module. A test picks
 // the unit with unit_pref_fake_set(); the default is Celsius so pinned C messages stay unchanged.
 #include "unit_pref.h"
+#include "../drivers/common/json_escape_ctl.h"
 
 static unit_pref_t s_fake_unit = UNIT_PREF_CELSIUS;
 
 void unit_pref_fake_set(unit_pref_t pref)
 {
     s_fake_unit = pref;
+    kiln_json_fahrenheit = (pref == UNIT_PREF_FAHRENHEIT);
 }
 
 unit_pref_t unit_pref_get(void)

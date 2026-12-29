@@ -1,4 +1,5 @@
 #include "kiln_cfg_store.h"
+#include "../common/unit_text.h" /* WEBUNIT: UT_ABS, rendered at the web exit */
 
 #include <ctype.h>
 #include <stdio.h>
@@ -2202,8 +2203,8 @@ bool kiln_cfg_store_apply(int32_t id, bool ack_no_safety_processor, bool ack_har
             if (max_zone_temp_c > 0.0f && live_abs_max_temp_c < max_zone_temp_c) {
                 char msg[256];
                 snprintf(msg, sizeof(msg),
-                         "this controller's live safety-processor ceiling (abs_max_temp_c=%.1f C) is "
-                         "lower than this kiln's highest configured zone max_temp_c (%.1f C) -- the "
+                         "this controller's live safety-processor ceiling (abs_max_temp_c=%.1f" UT_ABS ") is "
+                         "lower than this kiln's highest configured zone max_temp_c (%.1f" UT_ABS ") -- the "
                          "safety ceiling must never be tighter than the kiln it is armed for",
                          live_abs_max_temp_c, max_zone_temp_c);
                 return set_reason(reason_out, reason_cap, msg);
@@ -3083,8 +3084,8 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
                  * buffers). */
                 char msg[256];
                 snprintf(msg, sizeof(msg),
-                         "package's safety-processor ceiling (abs_max_temp_c=%.1f C) is lower than its "
-                         "own highest configured zone max_temp_c (%.1f C) -- the safety ceiling must "
+                         "package's safety-processor ceiling (abs_max_temp_c=%.1f" UT_ABS ") is lower than its "
+                         "own highest configured zone max_temp_c (%.1f" UT_ABS ") -- the safety ceiling must "
                          "never be tighter than the kiln it packages with",
                          pico_abs_max_temp_c, max_zone_temp_c);
                 IMPORT_REFUSE(msg);
@@ -3097,8 +3098,8 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
              * too. */
             char msg[256];
             snprintf(msg, sizeof(msg),
-                     "package's safety-processor ceiling (abs_max_temp_c=%.1f C) exceeds this "
-                     "firmware's absolute sanity ceiling (%.1f C)",
+                     "package's safety-processor ceiling (abs_max_temp_c=%.1f" UT_ABS ") exceeds this "
+                     "firmware's absolute sanity ceiling (%.1f" UT_ABS ")",
                      pico_abs_max_temp_c, (float)ZONE_MAX_TEMP_C_MAX);
             IMPORT_REFUSE(msg);
         }

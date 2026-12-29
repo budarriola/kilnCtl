@@ -408,6 +408,7 @@ static void apply_live_gated(void *user_data)
     if (!live_edit_apply(s_pg->working, &s_pg->ctx, err, sizeof(err))) {
         char msg[144];
         snprintf(msg, sizeof(msg), "Refused: %s", err);
+        unit_text_render_inplace(msg, sizeof(msg), unit_pref_get() == UNIT_PREF_FAHRENHEIT); /* WEBUNIT: the live-edit refusal carries unit markers */
         set_status(msg);
     } else {
         s_pg->applied_generation = s_pg->ctx.generation;

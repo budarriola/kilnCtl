@@ -1,4 +1,5 @@
 #include "autotune_engine_internal.h"
+#include "../common/unit_text.h" /* WEBUNIT: UT_ABS / UT_DELTA */
 #include "backup_restore_state.h" /* backup_import_restore_in_flight() */
 #include "pid_range_model.h" /* the shared range formula (E3u) */
 #include "danger_mode.h"          /* danger_mode_blocks_start() */
@@ -679,7 +680,7 @@ static AZ_NOINLINE void az_rl_trip(az_ws_t *w, uint8_t k)
     } else {
         relay_authority_set_zone_blocked(zi, true);
     }
-    snprintf(w->msg, sizeof(w->msg), "zone %u: relay guard tripped: %.60s", (unsigned)zi + 1u, gs->detail);
+    snprintf(w->msg, sizeof(w->msg), "zone %u: relay guard tripped: %s", (unsigned)zi + 1u, gs->detail);
     az_rl_end_run(w, false);
 }
 
@@ -719,7 +720,7 @@ static AZ_NOINLINE bool az_rl_weld_or_release(az_ws_t *w, uint8_t hot)
         const bool rose = az_rl_hist_mean(w, k) - w->rl_off_c[k] >= AZ_RL_KILN_RISE_C;
         if (rose && ((gs->off_window_active && gs->off_window_elapsed_s >= settle) || (float)w->rl_off_s[k] >= settle)) {
             az_rl_raise_global(false);
-            snprintf(w->msg, sizeof(w->msg), "zone %u: possible welded relay or SSR (%.1fC at the kiln limit with heat commanded off %us)", (unsigned)w->zi[k] + 1u,
+            snprintf(w->msg, sizeof(w->msg), "zone %u: possible welded relay or SSR (%.1f" UT_ABS " at the kiln limit with heat commanded off %us)", (unsigned)w->zi[k] + 1u,
                      (double)w->last_good_c[k], (unsigned)w->rl_off_s[k]);
             w->rl_vf = false;
             az_rl_end_run(w, false);
@@ -729,7 +730,7 @@ static AZ_NOINLINE bool az_rl_weld_or_release(az_ws_t *w, uint8_t hot)
     w->rl_vf = false;
     az_relay_release(w); /* relays off, claims and K4 released now */
     w->flags |= AUTOTUNE_AZ_FLAG_RELAY_LIMIT;
-    snprintf(w->msg, sizeof(w->msg), "zone %u: %.1fC is at the kiln limit: Quick result", (unsigned)w->zi[hot] + 1u, (double)w->last_good_c[hot]);
+    snprintf(w->msg, sizeof(w->msg), "zone %u: %.1f" UT_ABS " is at the kiln limit: Quick result", (unsigned)w->zi[hot] + 1u, (double)w->last_good_c[hot]);
     az_rl_end_run(w, true);
     return true;
 }
@@ -812,7 +813,7 @@ static AZ_NOINLINE bool az_rl_limit(az_ws_t *w)
 #endif
         if (best >= (double)AZ_RL_WELD_SLOPE_C_MIN) {
             az_rl_raise_global(false);
-            snprintf(w->msg, sizeof(w->msg), "zone %u: possible welded relay or SSR (%.1fC over T_test, still rising %.2f C/min after %us with every relay commanded off)",
+            snprintf(w->msg, sizeof(w->msg), "zone %u: possible welded relay or SSR (%.1f" UT_DELTA " over T_test, still rising %.2f" UT_DELTA "/min after %us with every relay commanded off)",
                      (unsigned)w->zi[bk] + 1u, (double)(w->last_good_c[bk] - w->t_test_c), best, (unsigned)w->rl_vf_s);
             az_rl_end_run(w, false);
             return true;
@@ -825,13 +826,13 @@ static AZ_NOINLINE bool az_rl_limit(az_ws_t *w)
         return false;
     }
     if (w->last_good_c[hot] - w->last_good_c[cold] > 1.5f * bmax) { /* one zone far below the others: its element is weak or dead (the others carry the common input) */
-        snprintf(w->msg, sizeof(w->msg), "zone %u: element weak or dead during the relay (zone %u is %.0fC over)", (unsigned)w->zi[cold] + 1u, (unsigned)w->zi[hot] + 1u,
+        snprintf(w->msg, sizeof(w->msg), "zone %u: element weak or dead during the relay (zone %u is %.0f" UT_DELTA " over)", (unsigned)w->zi[cold] + 1u, (unsigned)w->zi[hot] + 1u,
                  (double)(c - w->t_test_c));
         az_rl_end_run(w, false);
         return true;
     }
     w->flags |= AUTOTUNE_AZ_FLAG_RELAY_LIMIT;
-    snprintf(w->msg, sizeof(w->msg), "zone %u: %.1fC is over the relay limit: Quick result", (unsigned)w->zi[hot] + 1u, (double)c);
+    snprintf(w->msg, sizeof(w->msg), "zone %u: %.1f" UT_ABS " is over the relay limit: Quick result", (unsigned)w->zi[hot] + 1u, (double)c);
     az_rl_end_run(w, true);
     return true;
 }

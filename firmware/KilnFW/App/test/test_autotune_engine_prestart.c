@@ -3187,6 +3187,20 @@ static void test_e3k_abort_paths(void)
     (void)autotune_az_task_tick();
     k_expect_ended("watchdog abort", AUTOTUNE_ENGINE_ABORTED, "link silent");
 
+    /* WEBUNIT: the run-end text is up to 127 characters, the status field holds 95: the cut never leaves half a temperature */
+    k_start();
+    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+    k_feed(0, false, 30.0f, 0.5f, 0.5f);
+    {
+        const size_t lead = sizeof(s_at.abort_reason) - 1 - 5; /* the cut falls after "1234." */
+        char full[128];
+        memset(full, 'a', lead);
+        snprintf(full + lead, sizeof(full) - lead, "1234.5" UT_ABS " limit");
+        az_finish(s_at.az_ws, false, full);
+        TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strlen(s_at.abort_reason) == lead && strncmp(s_at.abort_reason, full, lead) == 0,
+                   "the half number is dropped, the text before it stays");
+    }
+
     /* 16 h whole-run timeout: no result */
     k_start();
     TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");

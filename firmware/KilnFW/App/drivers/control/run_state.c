@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "esp_log.h"
+#include "../common/unit_text.h"
 #include "hal_time.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -398,6 +399,7 @@ static void fill_live_locked(run_state_phase_t phase, const run_state_snapshot_t
     r->finish_short = snap->finish_short ? 1u : 0u;
     copy_str(r->profile_name, sizeof(r->profile_name), snap->profile_name);
     copy_str(r->fault_reason, sizeof(r->fault_reason), snap->fault_reason);
+    unit_text_trim_cut(r->fault_reason, snap->fault_reason); /* WEBUNIT: no number cut in the middle */
 }
 
 esp_err_t run_state_init(void)

@@ -8,22 +8,26 @@
  * key=value parsing (space/tab, '=', '"') with '_', in place, so a free-text
  * field (only abort_reason today) can be embedded without quoting rules a
  * simple split(" ") parser would otherwise need to understand. Truncates at
- * cap-1 and always NUL-terminates, same convention as json_escape()
+ * cap-1 and always NUL-terminates; a unit marker byte (unit_text.h) is
+ * dropped, telemetry is plain Celsius. Same convention as json_escape()
  * (dashboard_json.c) for the equivalent problem in JSON. */
 static void telemetry_sanitize_token(const char *in, char *out, size_t cap)
 {
     if (cap == 0) {
         return;
     }
-    size_t i = 0;
-    for (; in != NULL && in[i] != '\0' && i < cap - 1; i++) {
+    size_t o = 0;
+    for (size_t i = 0; in != NULL && in[i] != '\0' && o < cap - 1; i++) {
         char c = in[i];
+        if (c == '\x01' || c == '\x02') {
+            continue;
+        }
         if (c == ' ' || c == '\t' || c == '=' || c == '"' || c == '\n' || c == '\r') {
             c = '_';
         }
-        out[i] = c;
+        out[o++] = c;
     }
-    out[i] = '\0';
+    out[o] = '\0';
 }
 
 /* Worst case at MAX31856_CHANNEL_COUNT==5 all-active zones: header (~70B at

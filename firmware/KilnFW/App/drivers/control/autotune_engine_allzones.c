@@ -1,4 +1,5 @@
 #include "autotune_engine_internal.h"
+#include "../common/unit_text.h"
 #include "persist_scratch.h"
 #include "profile_feasibility.h"
 #include "safety_cfg_store.h"
@@ -1060,6 +1061,7 @@ AZ_NOINLINE void az_finish(az_ws_t *w, bool ok_result, const char *reason)
         if (reason) {
             xSemaphoreTake(s_at.lock, portMAX_DELAY);
             snprintf(s_at.abort_reason, sizeof(s_at.abort_reason), "%s", reason);
+            unit_text_trim_cut(s_at.abort_reason, reason); /* w->msg is longer: no number cut in the middle */
             xSemaphoreGive(s_at.lock);
         }
     }

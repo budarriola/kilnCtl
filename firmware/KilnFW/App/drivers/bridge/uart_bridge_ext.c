@@ -28,6 +28,7 @@
 // map and the symbol-widening audit this move required.
 #include "uart_bridge.h"
 #include "uart_bridge_ext_internal.h"
+#include "../common/unit_text.h"
 
 #include "bx_worker_reentrancy.h"
 
@@ -998,11 +999,13 @@ size_t uart_bridge_ext_put_lstring(uint8_t *out, size_t cap, size_t o, const cha
     if (len > 255) {
         len = 255;
     }
-    out[o++] = (uint8_t)len;
+    size_t len_at = o++;
     if (len > 0) {
         memcpy(&out[o], text, len);
+        len = unit_text_strip_markers((char *)&out[o], len); /* the link carries plain Celsius text */
         o += len;
     }
+    out[len_at] = (uint8_t)len;
     return o;
 }
 

@@ -579,6 +579,28 @@ static void test_witness_slot_independent_of_recapture_slot(void)
     check_lock_quiescent();
 }
 
+// WEBUNIT: a text with unit markers (autotune abort reason) goes over the PC link as plain Celsius; the length byte
+// matches what was written, and nothing is written past the cap.
+static void test_put_lstring_drops_unit_markers(void)
+{
+    uint8_t out[64];
+    memset(out, 0xEE, sizeof(out));
+    size_t o = uart_bridge_ext_put_lstring(out, sizeof(out), 1, "at 1400.0\x01" "C, 0.90\x02" "C/min");
+    const char *want = "at 1400.0C, 0.90C/min";
+    CHECK(out[1] == strlen(want));
+    CHECK(o == 2 + strlen(want));
+    CHECK(memcmp(&out[2], want, strlen(want)) == 0);
+    CHECK(out[0] == 0xEE);
+    /* cut right after the marker byte: no lone marker, no overrun */
+    memset(out, 0xEE, sizeof(out));
+    o = uart_bridge_ext_put_lstring(out, 12, 1, "at 1400.0\x01" "C");
+    CHECK(o == 11 && out[1] == 9 && memcmp(&out[2], "at 1400.0", 9) == 0);
+    CHECK(out[12] == 0xEE);
+    /* other text is untouched */
+    o = uart_bridge_ext_put_lstring(out, sizeof(out), 0, "Cone 6");
+    CHECK(o == 7 && out[0] == 6 && memcmp(&out[1], "Cone 6", 6) == 0);
+}
+
 // FWSLOT-L5: lvgl_port.c's task loop must never vTaskDelay(0) (pdMS_TO_TICKS(1..9) is 0 at 100 Hz). Source pin.
 #include <stdio.h>
 static void test_lvgl_task_delay_never_zero_ticks(void)
@@ -619,6 +641,7 @@ int main(void)
     test_trace_slot_independent_of_recapture_slot();
     test_witness_slot_independent_of_recapture_slot();
     test_lvgl_task_delay_never_zero_ticks();
+    test_put_lstring_drops_unit_markers();
     CHECK(g_task_create_calls == 1);
     CHECK(g_q.send_while_full == 0);
 

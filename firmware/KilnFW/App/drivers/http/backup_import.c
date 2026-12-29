@@ -95,6 +95,7 @@
 #include "time_sync.h" /* top-level "tz" */
 #include "energy_rates_cfg.h" /* top-level "energy_rates" rate schedule (ROADMAP COST r1) */
 #include "unit_pref.h" /* top-level "unit" */
+#include "../common/unit_text.h" /* the refusal text's temperatures, in the user's unit */
 #include "zones_config_accessors.h"
 #include "zones_config_json.h" /* relay_type/ease_off_window_mult/approach_rate_cap/
                                  * error_band_c/rate_band_c_per_s setters --
@@ -5885,6 +5886,13 @@ static BACKUP_IMPORT_NOINLINE void backup_import_send_commit_ok(httpd_req_t *asy
     free(wj);
 }
 
+/* A kiln package refusal carries marked temperatures (kiln_cfg_store.c); the answer is plain text, so no JSON escaper
+ * renders them. NOINLINE: inlined, its scratch stays on the job task's stack under the whole backup_import_apply(). */
+static BACKUP_IMPORT_NOINLINE void backup_import_refusal_in_user_unit(char *text, size_t cap)
+{
+    unit_text_render_inplace(text, cap, unit_pref_get() == UNIT_PREF_FAHRENHEIT);
+}
+
 /* The slow tail of backup_import_post_handler() (docs/HTTP_POST_OWNER_
  * MIGRATION_PLAN.md slice A4) -- runs on its own task via
  * http_async_job_try_start(), not on httpd_worker: reads the (possibly up to
@@ -5988,6 +5996,7 @@ static void backup_import_job_inner(httpd_req_t *async_req, void *arg)
          * any write, httpd's own) by this header, set only where backup_import_apply reports it. */
         if (partial_write) httpd_resp_set_hdr(async_req, "X-Kiln-Partial-Write", "1");
         httpd_resp_set_type(async_req, "text/plain");
+        backup_import_refusal_in_user_unit(err_msg, sizeof(err_msg));
         httpd_resp_send(async_req, err_msg, strlen(err_msg));
         free(plan);
         return;

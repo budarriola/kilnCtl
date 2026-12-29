@@ -1,11 +1,13 @@
 // unit_text.h -- temperatures inside prose (AUDIT5 LOW-1).
 //
 // Owner rule 2026-12-05: every temperature a person sees follows the chosen unit (C or F); storage and the link stay
-// Celsius. Only two texts carry the markers below: the safety trip cause and the live-edit refusal. Both are built
-// in C by snprintf, kept in state and shown LATER on the LCD, so the number carries its kind and the LCD renderer
-// (unit_text_render) rewrites it where it is shown. Every other exit (JSON, log, PC link, web pages) is plain C:
-// the JSON escapers drop the marker byte, so the web never sees one and has no renderer for it. Guard,
-// autotune and start-refusal texts are NOT marked.
+// Celsius. A text built in C by snprintf and shown LATER carries the kind of each number as a marker, and the exit that
+// shows it converts. Who writes markers and where each text ends: docs/WEBUNIT_TEXTS.md (pinned by
+// tools/PcTools/tests/test_unit_marker_exits.py). Exits:
+//   LCD, plain-text web answers   unit_text_render_inplace()
+//   JSON for the pages            kiln_json_escape_ctl() (json_escape_ctl.h)
+//   stored records                keep the marker (unit_text_trim_cut() at a shorter field)
+//   PC link, log lines, telemetry plain Celsius: the marker byte is dropped (unit_text_strip_markers())
 //
 //     "%.1f" UT_ABS     a real reading / limit / setpoint     -> C*9/5+32
 //     "%.1f" UT_DELTA   a difference, a rate (/hr, /min)      -> C*9/5, NO +32
@@ -153,6 +155,41 @@ static inline void unit_text_render_inplace(char *buf, size_t cap, bool fahrenhe
             i = j + 1;
         }
     }
+}
+
+/* Machine exits (PC link, log lines): drop the marker bytes of the first `len` bytes in place, the text stays Celsius.
+ * Returns the new length; does not write a terminator. No scratch buffer, no float formatting: safe on a small stack. */
+static inline size_t unit_text_strip_markers(char *buf, size_t len)
+{
+    size_t o = 0;
+    for (size_t i = 0; i < len; i++) {
+        if ((buf[i] == '\x01' || buf[i] == '\x02') && (i + 1 == len || buf[i + 1] == 'C')) {
+            continue;
+        }
+        buf[o++] = buf[i];
+    }
+    return o;
+}
+
+/* WEBUNIT: after a hard cut of `full` into `buf` (strncpy to a smaller field), never leave a number cut in the middle:
+ * if the cut fell inside "<number><marker>C" (or between the marker and its C), the written part of that number goes. */
+static inline void unit_text_trim_cut(char *buf, const char *full)
+{
+    size_t n = strlen(buf);
+    if (!full || strlen(full) <= n) {
+        return;
+    }
+    const char *q = full + n;
+    const char *r = q;
+    while ((*r >= '0' && *r <= '9') || *r == '.') r++;
+    int in_num = (*r == '\x01' || *r == '\x02') && r[1] == 'C' && (r != q || (n > 0 && buf[n - 1] >= '0' && buf[n - 1] <= '9'));
+    int after_marker = (n > 0 && (buf[n - 1] == '\x01' || buf[n - 1] == '\x02')) || (*q == 'C' && n > 0 && (full[n - 1] == '\x01' || full[n - 1] == '\x02'));
+    if (!in_num && !after_marker) {
+        return;
+    }
+    if (n > 0 && (buf[n - 1] == '\x01' || buf[n - 1] == '\x02')) buf[--n] = '\0';
+    while (n > 0 && ((buf[n - 1] >= '0' && buf[n - 1] <= '9') || buf[n - 1] == '.')) buf[--n] = '\0';
+    if (n > 0 && buf[n - 1] == '-') buf[--n] = '\0';
 }
 
 #ifdef __cplusplus

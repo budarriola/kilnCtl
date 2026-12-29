@@ -2,6 +2,7 @@
 
 #include "ident_floor.h" /* AUTOTUNE_L_FLOOR_MIN_S: the dead-time floor the fits carry (A0b); leaf header, no autotune dependency */
 
+#include "../common/unit_text.h" /* WEBUNIT: UT_ABS / UT_DELTA, rendered at the exits */
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -748,7 +749,7 @@ static bool g1_probe_tick(thermal_guard_state_t *state, const thermal_guard_cfg_
         if (!ended && state->g1_pr_w_elapsed_s >= pw) { /* the probe's own window is complete: judged at the rail like guard 1's own, whichever trips first ends it */
             float delta = 0.0f, expected = 0.0f;
             if (g1_probe_win_fails(state, in, lead_c, rate_cfg, &delta, &expected)) {
-                trip(state, THERMAL_GUARD_TRIP_HEATING_FAILED, "heating but rose only %.2fC in %.1fmin (need >=%.2fC)", (double)delta, (double)(state->g1_pr_w_elapsed_s / 60.0f), (double)expected);
+                trip(state, THERMAL_GUARD_TRIP_HEATING_FAILED, "heating but rose only %.2f" UT_DELTA " in %.1fmin (need >=%.2f" UT_DELTA ")", (double)delta, (double)(state->g1_pr_w_elapsed_s / 60.0f), (double)expected);
                 return true;
             }
             state->g1_pr_w_start_c = in->measurement_c;
@@ -1007,12 +1008,12 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
      * value checked, so this can only trip earlier than raw alone. */
     float max_check_c = in->measurement_c + (lead_c > 0.0f ? lead_c : 0.0f);
     if (cfg->max_temp_c > 0.0f && max_check_c >= cfg->max_temp_c) {
-        trip(state, THERMAL_GUARD_TRIP_MAX_TEMP, "%.1fC >= max_temp_c %.1fC", (double)max_check_c,
+        trip(state, THERMAL_GUARD_TRIP_MAX_TEMP, "%.1f" UT_ABS " >= max_temp_c %.1f" UT_ABS, (double)max_check_c,
              (double)cfg->max_temp_c);
         return true;
     }
     if (in->measurement_c <= cfg->min_temp_c) {
-        trip(state, THERMAL_GUARD_TRIP_MIN_TEMP, "%.1fC <= min_temp_c %.1fC", (double)in->measurement_c,
+        trip(state, THERMAL_GUARD_TRIP_MIN_TEMP, "%.1f" UT_ABS " <= min_temp_c %.1f" UT_ABS, (double)in->measurement_c,
              (double)cfg->min_temp_c);
         return true;
     }
@@ -1036,7 +1037,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
         } else {
             state->frozen_elapsed_s += in->dt_s;
             if (state->frozen_elapsed_s >= effective_f(cfg->frozen_window_s, FROZEN_WINDOW_S)) {
-                trip(state, THERMAL_GUARD_TRIP_FROZEN, "reading unchanged at %.1fC for %.0fs while duty > 0",
+                trip(state, THERMAL_GUARD_TRIP_FROZEN, "reading unchanged at %.1f" UT_ABS " for %.0fs while duty > 0",
                      (double)in->measurement_c, (double)state->frozen_elapsed_s);
                 return true;
             }
@@ -1146,7 +1147,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                     if (swing < in->relay_min_swing_c) {
                         float elapsed_min = state->progress_window_elapsed_s / 60.0f;
                         trip(state, THERMAL_GUARD_TRIP_RELAY_STALLED,
-                             "relay cycling but only %.2fC swing in %.1fmin (need %.2fC): "
+                             "relay cycling but only %.2f" UT_DELTA " swing in %.1fmin (need %.2f" UT_DELTA "): "
                              "element may be dead", (double)swing, (double)elapsed_min,
                              (double)in->relay_min_swing_c);
                         return true;
@@ -1228,7 +1229,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                             in->setpoint_c - in->measurement_c > effective_f(cfg->progress_band_c, PROGRESS_BAND_C)) exempt2 = true;
                         if (!exempt2 && g12_window_at_rail(state->g2_duty_s, state->g2_elapsed_s) && fr2 > effective_f(cfg->wrong_dir_rate_c_per_min, WRONG_DIR_RATE_C_PER_MIN)) {
                             trip(state, THERMAL_GUARD_TRIP_WRONG_DIRECTION,
-                                 "heating commanded but temperature falling %.2fC/min (2nd window)", (double)fr2);
+                                 "heating commanded but temperature falling %.2f" UT_DELTA "/min (2nd window)", (double)fr2);
                             return true;
                         }
                         state->g2_armed = false;
@@ -1360,7 +1361,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                                 goto g1_probe_requested;
                             }
                             trip(state, THERMAL_GUARD_TRIP_HEATING_FAILED,
-                                 "heating but rose only %.2fC in %.1fmin (need >=%.2fC)", (double)delta,
+                                 "heating but rose only %.2f" UT_DELTA " in %.1fmin (need >=%.2f" UT_DELTA ")", (double)delta,
                                  (double)elapsed_min, (double)expected);
                             return true;
                         }
@@ -1562,7 +1563,7 @@ g1_probe_requested:
             if (in->g3_one_zone && state->runaway_baseline_c < GUARD3_NBR_HEAT_COLD_C && !cond && !in->ct_evidence && guard3_catching_up(state)) nbr_heat_c = GUARD3_CATCH_EXTRA_C;
             if (state->off_window_elapsed_s >= off_settle_s && delta - plan_allow_c - nbr_heat_c > runaway_margin_cfg) {
                 trip(state, THERMAL_GUARD_TRIP_RUNAWAY,
-                     "heat commanded off %.0fs but temperature rose %.1fC -- possible welded relay",
+                     "heat commanded off %.0fs but temperature rose %.1f" UT_DELTA " -- possible welded relay",
                      (double)state->off_window_elapsed_s, (double)delta);
                 return true;
             }
@@ -1636,7 +1637,7 @@ g1_probe_requested:
                     state->runaway_rate_elapsed_s = 0.0f;
                     if (trip_rate) {
                         trip(state, THERMAL_GUARD_TRIP_RUNAWAY,
-                             "heat commanded off %.0fs but temp rose %.1fC (rate %.2fC/min): possible welded relay",
+                             "heat commanded off %.0fs but temp rose %.1f" UT_DELTA " (rate %.2f" UT_DELTA "/min): possible welded relay",
                              (double)tripped_s, (double)delta, (double)span_rate);
                         return true;
                     }
@@ -1945,19 +1946,19 @@ g1_probe_requested:
                     const float fell = -state->cool_rise_c;
                     if (state->cool_tail) {
                         trip(state, THERMAL_GUARD_TRIP_DRIFT,
-                             "heat off but temp rose again (%.1fC in %.0fs): >%.0fC over setpoint", (double)state->cool_rise_c,
+                             "heat off but temp rose again (%.1f" UT_DELTA " in %.0fs): >%.0f" UT_DELTA " over setpoint", (double)state->cool_rise_c,
                              (double)state->cool_elapsed_s, (double)drift_band_c);
                     } else if (fell > 0.0f) {
                         trip(state, THERMAL_GUARD_TRIP_DRIFT,
-                             "heat off but temp fell only %.1fC in %.0fs (needs %.1fC): >%.0fC over setpoint",
+                             "heat off but temp fell only %.1f" UT_DELTA " in %.0fs (needs %.1f" UT_DELTA "): >%.0f" UT_DELTA " over setpoint",
                              (double)fell, (double)state->cool_elapsed_s, (double)state->cool_need_c, (double)drift_band_c);
                     } else {
                         trip(state, THERMAL_GUARD_TRIP_DRIFT,
-                             "heat off, not falling: >%.0fC over setpoint for %.0fs (fell %.1fC, needs %.1fC)",
+                             "heat off, not falling: >%.0f" UT_DELTA " over setpoint for %.0fs (fell %.1f" UT_DELTA ", needs %.1f" UT_DELTA ")",
                              (double)drift_band_c, (double)state->at_setpoint_elapsed_s, (double)fell, (double)state->cool_need_c);
                     }
                 } else {
-                    trip(state, THERMAL_GUARD_TRIP_DRIFT, "drifted >%.0fC from setpoint for %.0fs%s",
+                    trip(state, THERMAL_GUARD_TRIP_DRIFT, "drifted >%.0f" UT_DELTA " from setpoint for %.0fs%s",
                          (double)drift_band_c, (double)state->at_setpoint_elapsed_s,
                          state->at_setpoint_window_active ? " after settling" : " (armed by run duration, never settled)");
                 }
@@ -2001,7 +2002,7 @@ g1_probe_requested:
                                                                : CROSS_ZONE_PERIOD_S_DEFAULT;
             if (state->cross_zone_elapsed_s >= period_s) {
                 trip(state, THERMAL_GUARD_TRIP_CROSS_ZONE,
-                     "%.1fC differs from zone %d's %.1fC by %.1fC (>%.1fC) for %.0fs",
+                     "%.1f" UT_ABS " differs from zone %d's %.1f" UT_ABS " by %.1f" UT_DELTA " (>%.1f" UT_DELTA ") for %.0fs",
                      (double)in->measurement_c, worst_peer + 1, /* L4: counted from 1 like every other zone text */ (double)in->peer_c[worst_peer],
                      (double)worst_delta, (double)cfg->cross_zone_max_delta_c,
                      (double)state->cross_zone_elapsed_s);

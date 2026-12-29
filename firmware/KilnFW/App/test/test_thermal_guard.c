@@ -5,6 +5,7 @@
 
 #include "test_common.h"
 #include "../drivers/control/thermal_guard.h"
+#include "../drivers/common/json_escape_ctl.h"
 #define COOL_INBAND_TICK 246
 #define G2B_RAMP_HF_TICK 43 /* measured: guard 1 trips 430 s in (second g2 window is skipped) */
 
@@ -81,6 +82,61 @@ static int g4t_run(thermal_guard_state_t *s, float t0, float delta_per_tick, flo
         t += delta_per_tick;
     }
     return -1;
+}
+
+/* WEBUNIT: guard detail texts carry unit markers; the web exit (kiln_json_escape_ctl) renders them in the user's unit,
+ * every machine exit (log, stored record, kiln_json_escape_ctl_plain) reads plain Celsius, and a short buffer never
+ * leaves half a number. */
+static void webunit_check_text(const char *detail, const char *want_c, const char *want_f, const char *what)
+{
+    char c_out[160], f_out[160], plain[160];
+    kiln_json_escape_ctl_mode(detail, c_out, sizeof(c_out), 0);
+    kiln_json_escape_ctl_mode(detail, f_out, sizeof(f_out), 1);
+    kiln_json_escape_ctl_plain(detail, plain, sizeof(plain));
+    TEST_CHECK(strcmp(c_out, want_c) == 0 && strcmp(plain, want_c) == 0, what);
+    TEST_CHECK(strcmp(f_out, want_f) == 0, what);
+    TEST_CHECK(strchr(c_out, '\x01') == NULL && strchr(f_out, '\x02') == NULL && strstr(f_out, "u000") == NULL, "no marker byte survives a web render");
+    /* the smallest buffers: always NUL-terminated, always a prefix of the full text, and never a number cut in the middle */
+    const char *full[2] = {want_c, want_f};
+    for (int u = 0; u < 2; u++) {
+        for (size_t cap = 1; cap <= strlen(full[u]) + 2; cap++) {
+            char small[160];
+            memset(small, 'x', sizeof(small));
+            kiln_json_escape_ctl_mode(detail, small, cap, u);
+            size_t n = strlen(small);
+            TEST_CHECK(n < cap && strncmp(small, full[u], n) == 0, "short buffer: a clean prefix, terminated");
+            if (n > 0 && n < strlen(full[u]) && (small[n - 1] >= '0' && small[n - 1] <= '9')) {
+                const char nx = full[u][n];
+                TEST_CHECK(!((nx >= '0' && nx <= '9') || nx == '.' || nx == 'C' || nx == 'F'), "short buffer: no number cut in the middle");
+            }
+        }
+    }
+}
+
+static void test_webunit_guard_texts(void)
+{
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .runaway_margin_c = 1e9f, .runaway_rate_c_per_min = 1e9f};
+    thermal_guard_state_t s;
+    thermal_guard_input_t in = base_input();
+    thermal_guard_reset(&s);
+    in.measurement_c = 1400.0f;
+    TEST_CHECK(thermal_guard_tick(&s, &cfg, &in) && s.reason == THERMAL_GUARD_TRIP_MAX_TEMP, "webunit: max temp trips");
+    webunit_check_text(s.detail, "1400.0C >= max_temp_c 1300.0C", "2552.0F >= max_temp_c 2372.0F", "webunit: max temp text, C and F");
+    thermal_guard_reset(&s);
+    in.measurement_c = -30.0f;
+    TEST_CHECK(thermal_guard_tick(&s, &cfg, &in) && s.reason == THERMAL_GUARD_TRIP_MIN_TEMP, "webunit: min temp trips");
+    webunit_check_text(s.detail, "-30.0C <= min_temp_c -20.0C", "-22.0F <= min_temp_c -4.0F", "webunit: min temp text (negative numbers), C and F");
+    /* a difference converts without +32, a rate keeps its per-minute */
+    char o[160];
+    kiln_json_escape_ctl_mode("heating commanded but temperature falling 0.50\x02" "C/min (2nd window)", o, sizeof(o), 1);
+    TEST_CHECK(strcmp(o, "heating commanded but temperature falling 0.90F/min (2nd window)") == 0, "webunit: rate converts x9/5 without +32");
+    kiln_json_escape_ctl_mode("rose 12.5\x02" "C; reads 100.0\x01" "C; end", o, sizeof(o), 1);
+    TEST_CHECK(strcmp(o, "rose 22.5F; reads 212.0F; end") == 0, "webunit: delta and abs in one text, one text");
+    /* the drift texts (g4 cool window) fit the 96 B fault text behind 'zone N: ' with their markers */
+    TEST_CHECK(g4t_run(&s, 60.0f, 0.0f, 0.201f, 20.0f, 180) == 60 && strstr(s.detail, "not falling") != NULL, "webunit: drift text produced");
+    TEST_CHECK(strlen(s.detail) <= 87, "webunit: the marked 'not falling' text still fits behind a lead-in inside 96 B");
+    kiln_json_escape_ctl_mode(s.detail, o, sizeof(o), 1);
+    TEST_CHECK(strstr(o, "F over setpoint") != NULL && strchr(o, 'C') == NULL, "webunit: the drift text shows F only");
 }
 
 static void g4tail_tests(void)
@@ -3560,6 +3616,7 @@ void run_test_thermal_guard(void)
     test_cool_setpoint_drop();
     g4c_tests();
     g4tail_tests();
+    test_webunit_guard_texts();
     g4tail_review_tests();
     test_tcdrop_l5_held_ticks();
     test_atwin_frozen_pauses_while_held_off();

@@ -23,6 +23,7 @@
                               * hands the ~10-15s measurement+commit off to http_async_job_try_start()
                               * instead of blocking httpd_worker inline. */
 #include "http_form.h"
+#include "unit_pref.h" /* WEBUNIT */
 #include "kiln_cfg_store.h" /* kiln_cfg_store_autosave_from_live() -- 2026-09-15 review HIGH 3,
                               * commissioning_post_handler()'s own comment below */
 #include "kiln_package.h" /* kiln_pkg_safety_t -- safety_cfg_http_apply_package_and_confirm(), item 5 */
@@ -2405,8 +2406,12 @@ static esp_err_t rate_guard_auto_post_locked(httpd_req_t *req)
         len = snprintf(resp, sizeof(resp),
                         "{\"ok\":true,\"applied\":false,\"candidate_c_per_min\":%.6g,"
                         "\"current_c_per_min\":%.6g,\"reason\":\"this would LOOSEN the guard from "
-                        "%.6g to %.6g C/min -- POST again with confirm=1 to apply it anyway\"}",
-                        (double)candidate, (double)current, (double)current, (double)candidate);
+                        "%.6g to %.6g %s/min -- POST again with confirm=1 to apply it anyway\"}",
+                        (double)candidate, (double)current,
+                        /* WEBUNIT: the sentence follows the user's unit; the two named fields stay C */
+                        (double)unit_pref_convert(current, unit_pref_get(), UNIT_PREF_KIND_RATE),
+                        (double)unit_pref_convert(candidate, unit_pref_get(), UNIT_PREF_KIND_RATE),
+                        unit_pref_suffix(unit_pref_get()));
         httpd_resp_set_type(req, "application/json");
         return httpd_resp_send(req, resp, len > 0 && (size_t)len < sizeof(resp) ? (size_t)len : strlen(resp));
     }
