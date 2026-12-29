@@ -399,17 +399,6 @@ int update_install_post_boot(const update_install_ops_t *ops, const char *semver
     return 0;
 }
 
-int update_install_drop_stale(bool claimed, int (*req_erase)(void))
-{
-    if (!claimed) {
-        return 1;
-    }
-    if (!req_erase) {
-        return -1;
-    }
-    return req_erase() == 0 ? 0 : -1;
-}
-
 int update_install_drop_stale_recorded(bool claimed, const update_install_ops_t *ops,
                                        bool (*running_matches)(void *ctx, const update_install_req_t *req),
                                        void *match_ctx)

@@ -2,7 +2,7 @@
 #define UART_TASK_IDS_H
 
 /* Shared uart_protocol task_id numbering. Both the ESP firmware and the PC
- * side must agree on these -- see pc_tools/src/kilnctrl/protocol.py for the
+ * side must agree on these -- see tools/PcTools/src/kilnctrl/protocol.py for the
  * matching Python constants and command payload (de)serialization. */
 
 /* Bump this any time a change here would break a peer running the old

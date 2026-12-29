@@ -1,5 +1,5 @@
 ﻿# Builds and runs the host-side unit tests for pid.c / thermal_guard.c /
-# heater_output.c / thermo_combine.c / ota_auth.c / ota_interlock.c /
+# heater_output.c / thermo_combine.c / ota_interlock.c /
 # pid_autotune.c / profile_feasibility.c (+ the sim_plant.c closed-loop
 # check) with MSVC, entirely off-target -- no ESP-IDF, no hardware.
 # TODO.md 5A.1, 6A.8, 10.8.
@@ -98,7 +98,6 @@ try {
         (Join-Path $testDir "test_sim_kiln.c"),
         (Join-Path $testDir "test_autotune_slow_kiln.c"),
         (Join-Path $testDir "test_sim_plant_three_node.c"),
-        (Join-Path $testDir "test_ota_auth.c"),
         (Join-Path $testDir "test_login_backoff.c"),
         # --- GITHUB_RELEASE_UPDATE_PLAN.md update/* tests (WP3); later WPs append their update_* entries here ---
         (Join-Path $testDir "test_update_install_record.c"),
@@ -118,7 +117,7 @@ try {
         # docs/WEB_AUTH_PLAN.md section 7/8 (LCD half only) -- the LCD's
         # own two-PIN keypad and inactivity lock. #includes lcd_auth_state.c
         # directly (same convention as test_boot_guard.c above), which in
-        # turn reuses ota_auth.c's lockout primitive by embedding a fresh
+        # turn reuses login_backoff.c's lockout primitive by embedding a fresh
         # instance, not by calling into a second parallel lockout of its own.
         (Join-Path $testDir "test_lcd_auth_state.c"),
         (Join-Path $testDir "test_security_http_core.c"),
@@ -268,7 +267,7 @@ try {
         # executable already builds against App/test/stubs/esp_http_server.h
         # for zones_http.c/backup_http.c/ota_http.c above), so it joins this
         # combined executable rather than needing its own, same convention
-        # as test_ota_auth.c/ota_auth.c just above it in this file's history.
+        # as the other pure modules in this file.
         (Join-Path $testDir "test_http_auth_enforce.c"),
         (Join-Path $testDir "test_http_session_iface.c"),
         (Join-Path $testDir "test_web_auth_safety_interaction.c"),
@@ -318,7 +317,6 @@ try {
         (Join-Path $driversDir "control/pid_autotune.c"),
         (Join-Path $driversDir "control/pid_fuzzy.c"),
         (Join-Path $driversDir "control/pid_fuzzy_confidence.c"),
-        (Join-Path $driversDir "net/ota_auth.c"),
         (Join-Path $driversDir "http/ota_image_crc.c"),
         (Join-Path $driversDir "http/ota_esp_image_header.c"),
         (Join-Path $driversDir "net/auth_reset_gesture.c"),
@@ -1652,10 +1650,8 @@ try {
     # its own executable -- other host tests already define their OWN fakes for
     # several of the same ESP-IDF/driver symbols this file needs, and both
     # `static const char *TAG` file-scope statics would collide if this were
-    # merged into any of them. ota_auth.c/ota_interlock.c/ota_record.c are linked
-    # in for REAL (already host-tested elsewhere) rather than faked, since
-    # decision 2 (per-context lockout separation) is genuinely exercised through
-    # ota_auth.c's real nonce/lockout state machine, not a stand-in for it.
+    # merged into any of them. ota_interlock.c/ota_record.c are linked
+    # in for REAL (already host-tested elsewhere) rather than faked.
     $exe8 = Join-Path $outDir "kilnctl_host_tests_ota_http.exe"
     $otaObjDir = Join-Path $outDir "ota"
     New-Item -ItemType Directory -Force -Path $otaObjDir | Out-Null
@@ -1663,7 +1659,7 @@ try {
             "/Fo:`"$otaObjDir\\`" /Fe:`"$exe8`" " +
             "`"$(Join-Path $testDir 'test_ota_http.c')`" " +
             "`"$(Join-Path $testDir 'unit_pref_fake.c')`" " +
-            "`"$(Join-Path $driversDir 'net/ota_auth.c')`" `"$(Join-Path $driversDir 'net/ota_interlock.c')`" " +
+            "`"$(Join-Path $driversDir 'net/ota_interlock.c')`" " +
             "`"$(Join-Path $driversDir 'persist/ota_record.c')`" `"$(Join-Path $driversDir 'update/update_semver.c')`" `"$(Join-Path $driversDir 'http/ota_http_util.c')`" " +
             "`"$(Join-Path $driversDir 'persist/legacy_default_nvs.c')`" " +
             # PICO_AUTO_UPDATE.md G1: ota_http_pico.c (#included into
@@ -1750,7 +1746,7 @@ try {
             "/Fo:`"$otaObjDirB\\`" /Fe:`"$exe8b`" " +
             "`"$(Join-Path $testDir 'test_ota_http_refusals.c')`" " +
             "`"$(Join-Path $testDir 'unit_pref_fake.c')`" " +
-            "`"$(Join-Path $driversDir 'net/ota_auth.c')`" `"$(Join-Path $driversDir 'net/ota_interlock.c')`" " +
+            "`"$(Join-Path $driversDir 'net/ota_interlock.c')`" " +
             "`"$(Join-Path $driversDir 'persist/ota_record.c')`" `"$(Join-Path $driversDir 'update/update_semver.c')`" `"$(Join-Path $driversDir 'http/ota_http_util.c')`" " +
             "`"$(Join-Path $driversDir 'persist/legacy_default_nvs.c')`" " +
             # PICO_AUTO_UPDATE.md G1: ota_http_pico.c (#included into
@@ -3432,7 +3428,7 @@ try {
             "`"$(Join-Path $driversDir 'http/http_session_iface.c')`" `"$(Join-Path $driversDir 'net/web_auth_session.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_auth_http.c')`" `"$(Join-Path $driversDir 'http/http_auth_enforce.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_auth_policy_iface.c')`" `"$(Join-Path $testDir 'stubs/wifi_prov_unprovisioned_stub.c')`" " +
-            "`"$(Join-Path $driversDir 'net/ota_auth.c')`" `"$(Join-Path $driversDir 'http/ota_http_util.c')`" " +
+            "`"$(Join-Path $driversDir 'http/ota_http_util.c')`" " +
             "`"$(Join-Path $driversDir 'net/login_backoff.c')`" " +
             "`"$(Join-Path $driversDir 'net/web_auth_login.c')`" " +
             "`"$(Join-Path $driversDir 'http/login_ip_scope.c')`" " +
@@ -3453,7 +3449,7 @@ try {
             "`"$(Join-Path $driversDir 'http/http_session_iface.c')`" `"$(Join-Path $driversDir 'net/web_auth_session.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_auth_http.c')`" `"$(Join-Path $driversDir 'http/http_auth_enforce.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_auth_policy_iface.c')`" `"$(Join-Path $testDir 'stubs/wifi_prov_unprovisioned_stub.c')`" " +
-            "`"$(Join-Path $driversDir 'net/ota_auth.c')`" `"$(Join-Path $driversDir 'http/ota_http_util.c')`" " +
+            "`"$(Join-Path $driversDir 'http/ota_http_util.c')`" " +
             "`"$(Join-Path $driversDir 'net/login_backoff.c')`" `"$(Join-Path $driversDir 'net/web_auth_login.c')`" " +
             "`"$(Join-Path $driversDir 'http/login_ip_scope.c')`" `"$(Join-Path $driversDir 'net/totp.c')`" " +
             "`"$(Join-Path $driversDir 'persist/totp_config.c')`" `"$(Join-Path $driversDir 'http/totp_http_core.c')`" " +
@@ -3477,7 +3473,7 @@ try {
             "`"$(Join-Path $driversDir 'net/auth_reset_gesture.c')`" `"$(Join-Path $driversDir 'net/auth_reset_gesture_wiring.c')`" " +
             "`"$(Join-Path $driversDir 'http/security_http_core.c')`" " +
             "`"$(Join-Path $testDir 'stubs/wifi_prov_unprovisioned_stub.c')`" " +
-            "`"$(Join-Path $driversDir 'net/ota_auth.c')`" `"$(Join-Path $driversDir 'http/ota_http_util.c')`" " +
+            "`"$(Join-Path $driversDir 'http/ota_http_util.c')`" " +
             "`"$(Join-Path $driversDir 'net/login_backoff.c')`" `"$(Join-Path $driversDir 'net/web_auth_login.c')`" " +
             "`"$(Join-Path $driversDir 'http/login_ip_scope.c')`" `"$(Join-Path $driversDir 'net/totp.c')`" " +
             "`"$(Join-Path $driversDir 'persist/totp_config.c')`" `"$(Join-Path $driversDir 'http/totp_http_core.c')`" " +

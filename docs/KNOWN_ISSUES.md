@@ -83,7 +83,7 @@ The single list of open problems (bugs and accepted trade-offs, not planned feat
 - `.cmd`/`.bat` git shim resolution not addressed (TOOLFX12 INFO-5) | INFO | [REVIEW_TOOLFX12](audits/REVIEW_TOOLFX12_2026-10-12.md) | open
 - `check_lcd_admin_gates` R12 false-fail (LCDFX9 LOW-2/LOW-3) and gate semantics resting on host tests (LCDFX7 INFO-3) | LOW | [REVIEW_LCDFX9](audits/REVIEW_LCDFX9_2026-10-12.md), [REVIEW_LCDFX7](audits/REVIEW_LCDFX7_2026-10-11.md) | open
 - Allocation-count gate cannot see a same-file malloc swap (IRAMGATE LOW-2) | LOW | one malloc replaced by another in the same file keeps the count equal; accepted as a cheap-gate design choice | [REVIEW_IRAMGATE](audits/REVIEW_IRAMGATE.md) | accepted, will not fix
-- `log_store` has no host tests for a truncated/empty manifest or a torn final record then append (LOGSTORE_TIME LOW-4/LOW-5); web-auth LRU compare is raw, not wrap-safe (LOW-2); `ota_auth.c` keeps the signed `locked_until_ms` test | LOW | [AUDIT_LOGSTORE_TIME](audits/AUDIT_LOGSTORE_TIME.md) | open
+- `log_store` has no host tests for a truncated/empty manifest or a torn final record then append (LOGSTORE_TIME LOW-4/LOW-5); web-auth LRU compare is raw, not wrap-safe (LOW-2) | LOW | [AUDIT_LOGSTORE_TIME](audits/AUDIT_LOGSTORE_TIME.md) | open
 - `test_mcp_server_backup.py::BackupImportRefusalTest::test_500_partial_write_fails_loud` fails | LOW | already failing at 3f16f7511, before the J7/relay work; not investigated | PcTools test run 2026-11-27 | open
 
 ## Hardware

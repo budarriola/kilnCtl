@@ -32,7 +32,6 @@
 #include "kilnlink/kilnlink_version.h" /* KILNLINK_PROTOCOL_VERSION -- TODO.md 9.4's protocol-version-mismatch warning */
 #include "kiln_io.h"
 #include "MAX31856.h"
-#include "ota_auth.h"
 #include "ota_image_crc.h" /* ota_image_crc32_update() -- the staging CRC32, in the one
                             * parameterization SaftyFW's bootloader_crc32() agrees with */
 #include "ota_pico_relay.h"

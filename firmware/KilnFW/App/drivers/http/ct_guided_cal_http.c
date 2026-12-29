@@ -200,22 +200,12 @@ static const char *resolve_relay(uint8_t ch, int zone, uint8_t *relay_mask)
 }
 
 /* ---- handlers -------------------------------------------------------- */
-static esp_err_t refuse(httpd_req_t *req, const char *status, const char *why)
-{
-    return ctg_refuse(req, status, why);
-}
-
-static esp_err_t send_json(httpd_req_t *req, const char *status, const char *json)
-{
-    return ctg_send_json(req, status, json);
-}
-
 static esp_err_t start_locked(httpd_req_t *req, uint8_t ch, int zone)
 {
     uint8_t mask = 0;
     const char *bad = resolve_relay(ch, zone, &mask);
     if (bad) {
-        return refuse(req, "409 Conflict", bad);
+        return ctg_refuse(req, "409 Conflict", bad);
     }
     bool refused = false;
     esp_err_t pre = ctg_start_preflight(req, &refused);
@@ -226,7 +216,7 @@ static esp_err_t start_locked(httpd_req_t *req, uint8_t ch, int zone)
     const char *why = cgc_start(&s_cgc, ch, mask);
     if (why) {
         ctg_start_abort();
-        return refuse(req, "409 Conflict", why);
+        return ctg_refuse(req, "409 Conflict", why);
     }
     s_cmd_amps_set = false;
     s_cmd_confirm = false;
@@ -235,37 +225,37 @@ static esp_err_t start_locked(httpd_req_t *req, uint8_t ch, int zone)
     if (!ctg_launch(cgc_task, CTG_MODE_CHANNEL)) {
         s_cgc.state = CGC_IDLE;
         publish_snapshot(); /* the poll must read idle, not the stale "sampling_off" published above */
-        return refuse(req, "500 Internal Server Error", "failed to start calibration task");
+        return ctg_refuse(req, "500 Internal Server Error", "failed to start calibration task");
     }
     char tok[48];
     snprintf(tok, sizeof(tok), "{\"ok\":true,\"token\":%lu}", (unsigned long)ctg_token());
-    return send_json(req, NULL, tok);
+    return ctg_send_json(req, NULL, tok);
 }
 
 static esp_err_t post_handler(httpd_req_t *req)
 {
     char body[128];
     if (req->content_len <= 0 || (size_t)req->content_len >= sizeof(body)) {
-        return refuse(req, "400 Bad Request", "missing or oversized body");
+        return ctg_refuse(req, "400 Bad Request", "missing or oversized body");
     }
     int got = httpd_req_recv(req, body, req->content_len);
     if (got != req->content_len) {
-        return refuse(req, "400 Bad Request", "short body");
+        return ctg_refuse(req, "400 Bad Request", "short body");
     }
     body[got] = '\0';
     char act[16] = {0}, t[16] = {0};
     if (http_form_find_field(body, "action", act, sizeof(act)) < 0) {
-        return refuse(req, "400 Bad Request", "expected action=start|amps|cancel");
+        return ctg_refuse(req, "400 Bad Request", "expected action=start|amps|cancel");
     }
     if (ct_commission_http_is_cs_action(act)) {
         return ct_commission_http_post(req, act, body);
     }
     if (strcmp(act, "cancel") == 0) {
         if (ctg_busy() && ctg_mode() == CTG_MODE_COMMISSION) {
-            return refuse(req, "409 Conflict", "CT setup is running in the setup wizard");
+            return ctg_refuse(req, "409 Conflict", "CT setup is running in the setup wizard");
         }
         ctg_request_cancel();
-        return send_json(req, NULL, "{\"ok\":true}");
+        return ctg_send_json(req, NULL, "{\"ok\":true}");
     }
     if (strcmp(act, "confirm") == 0) {
         cgc_t csnap;
@@ -273,19 +263,19 @@ static esp_err_t post_handler(httpd_req_t *req)
         csnap = s_snap;
         portEXIT_CRITICAL(ctg_mux());
         if (csnap.state != CGC_CONFIRM) {
-            return refuse(req, "409 Conflict", "no result is waiting for confirmation");
+            return ctg_refuse(req, "409 Conflict", "no result is waiting for confirmation");
         }
         s_cmd_confirm = true;
-        return send_json(req, NULL, "{\"ok\":true}");
+        return ctg_send_json(req, NULL, "{\"ok\":true}");
     }
     if (strcmp(act, "amps") == 0) {
         char *end = NULL;
         if (http_form_find_field(body, "amps", t, sizeof(t)) < 0) {
-            return refuse(req, "400 Bad Request", "amps missing");
+            return ctg_refuse(req, "400 Bad Request", "amps missing");
         }
         float a = strtof(t, &end);
         if (end == t || *end != '\0' || !isfinite(a) || a < CGC_I_REF_MIN_A || a > CGC_I_REF_MAX_A) {
-            return refuse(req, "400 Bad Request", "amps must be a number between 0.05 and 2000");
+            return ctg_refuse(req, "400 Bad Request", "amps must be a number between 0.05 and 2000");
         }
         cgc_t snap;
         portENTER_CRITICAL(ctg_mux());
@@ -293,20 +283,20 @@ static esp_err_t post_handler(httpd_req_t *req)
         portEXIT_CRITICAL(ctg_mux());
         if (snap.state != CGC_SAMPLING_OFF && snap.state != CGC_ENERGIZED && snap.state != CGC_SAMPLING_ON &&
             snap.state != CGC_AWAIT_AMPS && snap.state != CGC_CONFIRM) {
-            return refuse(req, "409 Conflict", "not waiting for a current reading");
+            return ctg_refuse(req, "409 Conflict", "not waiting for a current reading");
         }
         s_cmd_amps = a;
         s_cmd_amps_set = true;
-        return send_json(req, NULL, "{\"ok\":true}");
+        return ctg_send_json(req, NULL, "{\"ok\":true}");
     }
     if (strcmp(act, "start") == 0) {
         char *end = NULL;
         if (http_form_find_field(body, "ch", t, sizeof(t)) < 0) {
-            return refuse(req, "400 Bad Request", "ch missing");
+            return ctg_refuse(req, "400 Bad Request", "ch missing");
         }
         long ch = strtol(t, &end, 10);
         if (end == t || *end != '\0' || ch < 0 || ch >= (long)CGC_CHANNELS) {
-            return refuse(req, "400 Bad Request", "ch must be 0, 1 or 2");
+            return ctg_refuse(req, "400 Bad Request", "ch must be 0, 1 or 2");
         }
         int zone = -1;
         char zt[8] = {0};
@@ -314,12 +304,12 @@ static esp_err_t post_handler(httpd_req_t *req)
             char *zend = NULL;
             zone = (int)strtol(zt, &zend, 10);
             if (zend == zt || *zend != '\0' || zone < 0 || zone > 7) {
-                return refuse(req, "400 Bad Request", "zone out of range");
+                return ctg_refuse(req, "400 Bad Request", "zone out of range");
             }
         }
         return start_locked(req, (uint8_t)ch, zone);
     }
-    return refuse(req, "400 Bad Request", "unknown action");
+    return ctg_refuse(req, "400 Bad Request", "unknown action");
 }
 
 static const char *json_f(char *b, size_t n, float v, int dec)
@@ -383,7 +373,7 @@ static esp_err_t get_handler(httpd_req_t *req)
                   json_f(k, 16, s.have_old && s.have_result ? s.change_pct : NAN, 1),
                   (unsigned)(CGC_CONFIRM_MAX_MS / 1000u), json_f(j, 16, s.have_result ? s.on_mv[s.ch] : NAN, 2));
     (void)n;
-    return send_json(req, NULL, buf);
+    return ctg_send_json(req, NULL, buf);
 }
 
 bool ct_guided_cal_http_is_active(void)

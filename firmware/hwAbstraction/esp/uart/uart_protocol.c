@@ -131,8 +131,8 @@ static size_t frame_and_send(uart_protocol_t *proto, const uint8_t *raw, size_t 
          * suppressed_retry_logs, but that path fires just as loud for "peer
          * never answers" as for "we can't even get bytes onto the wire" --
          * see this file's frames_deframed/etc. doc comment on not adding an
-         * ambiguous counter). uart_protocol_get_tx_send_failures() now
-         * surfaces this specific failure mode (this call site is the only
+         * ambiguous counter). the tx_send_failures counter
+         * records this specific failure mode (this call site is the only
          * caller of hal_uart_send_blocking in this module) so a caller (e.g.
          * safety_link.c's link-stats mirror) can tell "the wire itself is
          * failing sends" apart from "no reply", which this counter alone
@@ -740,16 +740,6 @@ esp_err_t uart_protocol_get_deframe_stats(uart_protocol_t *proto, uint32_t *out_
         *out_frame_resync = proto->frame_resync;
     }
     return ESP_OK;
-}
-
-uint32_t uart_protocol_get_tx_send_failures(uart_protocol_t *proto)
-{
-    if (!proto || !proto->initialized) {
-        return 0;
-    }
-    /* Single-writer (frame_and_send(), under tx_lock -- see this field's own
-     * doc comment in uart_protocol.h), plain volatile read from any task. */
-    return proto->tx_send_failures;
 }
 
 esp_err_t uart_protocol_receive(QueueHandle_t inbox, uart_proto_message_t *out_msg, TickType_t wait_ticks)

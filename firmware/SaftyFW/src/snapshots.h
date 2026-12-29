@@ -891,18 +891,6 @@ uint32_t link_task_get_relay_on_continuous_ms(void);
 // "stale" means for it).
 bool link_task_get_firing_ceiling(float *out_firing_max_c);
 
-// The most recently decoded SAFETY_CMD_SET_CLOCK (0x0C) epoch, in Unix
-// milliseconds, if link_frame_clock_epoch_is_plausible() judged it plausible
-// at RX time. Purely diagnostic (LINK_PROTOCOL.md section 4: "no guard may
-// ever read this clock") -- no consumer exists in this codebase yet (nothing
-// here is time-based in a way that needs wall-clock time; trip timestamps
-// stay in milliseconds-since-boot, per Frame D's own fixed wire layout), so
-// this is published for a future log/diag consumer the same "exposed but
-// unconsumed" way link_task_get_context_snapshot() originally was. Returns
-// false (and leaves `*out_epoch_ms` at 0) if no plausible SET_CLOCK has ever
-// been decoded this boot.
-bool link_task_get_wall_clock_epoch_ms(uint64_t *out_epoch_ms);
-
 #ifdef __cplusplus
 }
 #endif

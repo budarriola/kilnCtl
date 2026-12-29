@@ -367,10 +367,8 @@ overflow:
 }
 
 /* Own copy of dashboard_http.c's json_escape() -- that one is `static` to its
- * own TU, and duplicating six lines is cheaper (and matches this codebase's
- * existing precedent, e.g. run_state.c/ota_record.c/crash_report.c's three
- * independent nvs_partition_init() copies) than introducing a shared header
- * for one tiny helper. */
+ * own TU, and this one is a thin wrapper over the shared
+ * kiln_json_escape_ctl(), so there is nothing left to duplicate. */
 static void json_escape(const char *src, char *out, size_t out_cap)
 {
     kiln_json_escape_ctl(src, out, out_cap);

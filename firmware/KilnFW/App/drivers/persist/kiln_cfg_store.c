@@ -80,7 +80,7 @@ NVS_KEY_LEN_CHECK(NVS_NAMESPACE);
 NVS_KEY_LEN_CHECK(NVS_KEY_STORE);
 NVS_KEY_LEN_CHECK(NVS_KEY_STORE_REV);
 
-/* KILN_CFG_STORE_VERSION (currently 2) and the current-version
+/* KILN_CFG_STORE_VERSION (currently 4) and the current-version
  * kiln_cfg_entry_t/kiln_cfg_store_blob_t layout now live in
  * kiln_cfg_store_internal.h, shared with kiln_cfg_store_cfg_fs.c (the `cfg`
  * LittleFS dual-write bridge for this whole store, docs/

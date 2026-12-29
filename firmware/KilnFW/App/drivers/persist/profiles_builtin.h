@@ -115,7 +115,6 @@ bool profiles_builtin_get(uint8_t id, profile_t *out);
 const builtin_profile_t *profiles_builtin_entry(uint8_t id);
 
 /* Display helpers for the two new browse fields. */
-const char *profiles_builtin_firing_type_label(profile_firing_type_t type); /* "Bisque" / "Glaze" / "Other" */
 /* Formats a cone field into its printed form ("04", "6", "10") into buf, or
  * "Unrated" for PROFILES_BUILTIN_CONE_UNRATED. buf must be at least 8 bytes
  * (strlen("Unrated") + NUL). */

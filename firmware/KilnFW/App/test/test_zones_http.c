@@ -6464,38 +6464,6 @@ static void test_zones_post_j7_pre19_peer_is_409_and_commits_nothing(void)
     zones_config_json_set_j7_peer_provider(NULL);
 }
 
-/* A1/A6: a stored J7 zone (thermo_mask bit 3) must survive every single-step zone converter, never fold back to a
- * legacy 1 << chan value. v1/v3/v10 derive the mask from the channel index, so they are covered separately below. */
-#include "../drivers/persist/zones_config_json_internal.h"
-static int s_j7_converted;
-#define J7_CONVERT_CHECK(ver)                                                                                  \
-    do {                                                                                                       \
-        zone_cfg_v##ver##_t src_;                                                                              \
-        zone_cfg_t dst_;                                                                                       \
-        memset(&src_, 0, sizeof(src_));                                                                        \
-        memset(&dst_, 0, sizeof(dst_));                                                                        \
-        src_.thermo_mask = THERMO_MASK_SAFETY_TC;                                                              \
-        convert_zone_v##ver(&src_, &dst_);                                                                     \
-        s_j7_converted++;                                                                                      \
-        TEST_CHECK(dst_.thermo_mask == THERMO_MASK_SAFETY_TC, "J7 mask (bit 3) survives convert_zone_v" #ver); \
-    } while (0)
-
-static void test_zone_converters_preserve_j7_mask(void)
-{
-    s_j7_converted = 0;
-    TEST_SECTION("zone converters -- J7 thermo_mask bit 3 is copied through every operator-mask converter");
-    J7_CONVERT_CHECK(4);
-    J7_CONVERT_CHECK(5);
-    J7_CONVERT_CHECK(7);
-    J7_CONVERT_CHECK(8);
-    J7_CONVERT_CHECK(9);
-    J7_CONVERT_CHECK(11);
-    J7_CONVERT_CHECK(12);
-    J7_CONVERT_CHECK(13);
-    J7_CONVERT_CHECK(14);
-    TEST_CHECK(s_j7_converted == 9, "all nine operator-mask converters were exercised");
-}
-
 /* Save mutex (dev review 5 L5): nvs_save()'s rev read, cfg write and rev bump run under the
  * save mutex. The host semaphore stub is single-threaded, so this proves ownership at each
  * seam (g_test_stub_lock_depth > 0) -- the rev read (observed through the first
@@ -7500,8 +7468,8 @@ static void corpus_expired_versions_refused(void)
     static uint8_t blob[sizeof(zones_cfg_t)];
     for (unsigned v = 1; v < ZONES_CFG_MIGRATION_EXPIRY_FLOOR; v++) {
         /* The floor is checked before any length check, so one length serves
-         * every expired version; v18's real size is the closest-to-valid case. */
-        size_t len = (v == 18) ? sizeof(zones_cfg_v18_t) : sizeof(zones_cfg_v26_t);
+         * every expired version. */
+        size_t len = sizeof(zones_cfg_v26_t);
         memset(blob, 0, sizeof(blob));
         blob[0] = (uint8_t)v;
         zones_cfg_t out;
@@ -18675,7 +18643,6 @@ void run_test_zones_http(void)
     test_ot01_restore_validate_and_setter_tolerate_legacy_mask();
     test_zones_post_relay_overlap_is_409_and_commits_nothing();
     test_zones_post_j7_pre19_peer_is_409_and_commits_nothing();
-    test_zone_converters_preserve_j7_mask();
     test_nvs_save_load_round_trip_current_version();
     test_nvs_save_dispatches_the_kiln_config_autosave();
     test_zones_saves_run_in_save_section();

@@ -157,8 +157,7 @@ static void lv_tick_timer_cb(void *arg)
 /* DISPLAY_ST7796_PLAN.md 9.1: the measurement the plan asks for before any
  * DMA/async work is trusted, made reportable rather than requiring a bench
  * session with a scope. Written only from ili9488_flush_cb() (lvgl_port_task,
- * this file's own single-writer convention -- e.g. s_timer_handler_calls
- * below), read by lvgl_port_get_flush_stats() from any task, same pattern.
+ * this file's own single-writer convention), read by lvgl_port_get_flush_stats() from any task, same pattern.
  * s_max_flush_us is a running high-water mark since boot, never reset --
  * exactly what "worst chunked flush this board has actually pushed" needs to
  * mean for a decision like 9.2/9.6's. */
@@ -848,20 +847,6 @@ static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
  * sleep before the next call is needed -- honoured directly rather than a
  * fixed poll period, same idea as every other "sleep until there's real
  * work" task in this codebase. */
-/* ONE-OFF root-cause probe (2026-08-21): touch_read_cb_count staying at 0
- * forever with the indev confirmed to exist (lvgl_port_indev_exists()) means
- * either lv_timer_handler() itself is never being called (this task never
- * runs, or is stuck before its first iteration) or it runs but skips the
- * indev's read timer specifically. This counter settles the first half:
- * incremented on every loop iteration, read back the same way as the other
- * touch diagnostics. */
-static volatile uint32_t s_timer_handler_calls;
-
-void lvgl_port_get_timer_handler_calls(uint32_t *calls)
-{
-    if (calls) *calls = s_timer_handler_calls;
-}
-
 /* screen_idle_task (screen_idle.c) requests a blank purely by flipping its
  * own screen_on flag to false -- it does not touch the display. This is the
  * other half of that handoff: on the on->off edge, this (the sole legal
@@ -1204,7 +1189,6 @@ static void lvgl_port_task(void *arg)
                 xSemaphoreGive(s_ui_walk.done);
             }
         }
-        s_timer_handler_calls++;
         uint32_t sleep_ms = lv_timer_handler();
         if (sleep_ms == LV_NO_TIMER_READY) sleep_ms = 50;
         if (sleep_ms < 1) sleep_ms = 1;
@@ -1353,7 +1337,7 @@ esp_err_t lvgl_port_start(ILI9488Class *display, const touch_dev_t *touch_dev, s
      *
      * "~17KB, comfortably more than the 8KB needed" turned out not to hold:
      * confirmed live on the bench 2026-08-21 (this file's new
-     * touch_read_cb_count / lvgl_port_get_timer_handler_calls() counters,
+     * touch_read_cb_count and a since-removed timer-call counter,
      * added for the "all touch is dead" investigation, both stayed at
      * EXACTLY ZERO forever -- proving lvgl_port_task never ran a single
      * lv_timer_handler() call, not merely that touch itself was
@@ -1537,18 +1521,6 @@ bool lvgl_port_get_inject_verdict(uint32_t seq, bool *out_swallowed)
     return found;
 }
 
-/* ONE-OFF root-cause probe (2026-08-21): is s_port.lv_indev even non-NULL?
- * touch_read_cb_count staying at 0 forever (proven on the bench: it does not
- * move even across several seconds of idling with no injection at all) is
- * consistent with either (a) lv_indev_create() itself failing, in which case
- * touch_read_cb was never registered as anyone's read callback, or (b) the
- * indev existing but its internal read_timer never firing. This resolves
- * which. */
-bool lvgl_port_indev_exists(void)
-{
-    return s_port.lv_indev != NULL;
-}
-
 /* Exposes the touch indev so a caller can attach its own lv_indev_add_event_cb()
  * -- added for ui_lcd_lock.c's inactivity-lock activity hook
  * (docs/WEB_AUTH_PLAN.md section 8: "any touch event delivered to LVGL,
@@ -1556,7 +1528,7 @@ bool lvgl_port_indev_exists(void)
  * an indev-level LV_EVENT_PRESSED callback sees every press regardless of
  * which widget, if any, ends up handling it, unlike a callback attached to
  * one specific widget). Returns NULL before lvgl_port_start() has created
- * the indev, same as lvgl_port_indev_exists() reports false in that window. */
+ * the indev. */
 lv_indev_t *lvgl_port_get_indev(void)
 {
     return s_port.lv_indev;

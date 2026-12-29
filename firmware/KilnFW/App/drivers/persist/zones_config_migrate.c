@@ -44,7 +44,7 @@ static bool convert_versioned_blob_to_current_impl(uint8_t version, const void *
     /* ZONES_CFG_VERSION 16->17: ease_off_window_mult is now PER-ZONE
      * (zone_cfg_t::ease_off_window_mult), not a single field set once here
      * ahead of the switch the way the removed global scalar's default used
-     * to be. Every convert_zone_v*() helper below already memset()s its
+     * to be. Every converter (all deleted since) memset() its
      * destination zone_cfg_t to 0 before filling in the fields its source
      * layout actually has, and 0 IS this field's documented "use the
      * firmware default" sentinel (see ZONE_EASE_OFF_WINDOW_MULT_MIN/MAX/

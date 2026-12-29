@@ -1,4 +1,5 @@
 #include "ui_page_home_graph.h"
+#include "profile_history_search.h"
 
 #include <math.h>
 #include <stdint.h>
@@ -6,7 +7,6 @@
 #include <string.h>
 #include <ctype.h>
 
-#include "profile_history_search.h"
 #include "cooling_text.h"
 
 void ui_page_home_format_mmss(uint32_t seconds, char *out, size_t out_cap)

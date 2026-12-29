@@ -910,11 +910,6 @@ void config_store_boot_load(void)
     s_loaded = true;
 }
 
-bool config_store_i_present_was_clamped(void)
-{
-    return s_loaded && s_load_i_present_clamped;
-}
-
 bool config_store_tc_offset_was_clamped(void)
 {
     return s_loaded && s_load_tc_offset_clamped;

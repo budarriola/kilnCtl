@@ -2120,9 +2120,8 @@ esp_err_t safety_link_get_peer_build_status(SafetyLinkClass *link, bool *out_kno
  * onto SAFETY_FAULT_SRC_MANUAL. Automatic reasons (PC link lost, thermocouple
  * fault, ...) belong in their own source bits via set_fault_source, so that
  * clearing one reason cannot clear another's assertion -- the line is high
- * whenever any source is set. get_fault() reports the resulting line state. */
+ * whenever any source is set. */
 esp_err_t safety_link_set_fault(SafetyLinkClass *link, bool assert_fault);
-bool      safety_link_get_fault(SafetyLinkClass *link);
 /* H2 (LINKSIL): tells the link whether the SAFETY_LINK source bit may keep the isolated line low for now (see
  * safety_link_fault_line_deferred_decide()). Called by the poll every pass, before safety_link_set_fault_source(). */
 void safety_link_set_fault_line_deferred(SafetyLinkClass *link, bool deferred);
@@ -2204,7 +2203,6 @@ esp_err_t safety_link_fault_on_link_loss(SafetyLinkClass *link, bool enable);
  * false again on every exit path (success, refusal, timeout, internal
  * failure) via its single exit point. Safe to call from any task. */
 esp_err_t safety_link_set_update_in_progress(SafetyLinkClass *link, bool in_progress);
-bool      safety_link_get_fault_on_link_loss(SafetyLinkClass *link);
 
 /* --- Phase 10 (SaftyFW) / TODO.md 9.5: Pico firmware-update relay --------
  * Thin, additive wrappers -- App/drivers/net/ota_pico_relay.c is the only

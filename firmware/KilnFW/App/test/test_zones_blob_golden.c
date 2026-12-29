@@ -697,13 +697,13 @@ static void test_zones_v29_fixture_migrates_through_the_step(void)
 static void test_zones_below_expiry_floor_refused(void)
 {
     _Static_assert(ZONES_CFG_MIGRATION_EXPIRY_FLOOR == ZONES_CFG_VERSION - 8, "plan sec 4.2 floor");
-    static uint8_t blob[sizeof(zones_cfg_v18_t)];
+    static uint8_t blob[sizeof(zones_cfg_v22_t)];
     memset(blob, 0, sizeof(blob));
     blob[0] = (uint8_t)(ZONES_CFG_MIGRATION_EXPIRY_FLOOR - 1);
     static zones_cfg_t out;
     const char *reason = NULL;
     TEST_CHECK(blob[0] == 21, "zones expiry: floor - 1 is v21 at ZONES_CFG_VERSION 30");
-    zones_decode_result_t r = zones_config_json_decode_blob(blob, sizeof(zones_cfg_v18_t), &out, &reason);
+    zones_decode_result_t r = zones_config_json_decode_blob(blob, sizeof(zones_cfg_v22_t), &out, &reason);
     TEST_CHECK(r == ZONES_DECODE_CORRUPT, "zones expiry: v21 blob refused");
     TEST_CHECK(reason && strstr(reason, "expiry floor") != NULL, "zones expiry: reason names the expiry floor");
 }

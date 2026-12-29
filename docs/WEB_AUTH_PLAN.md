@@ -528,8 +528,8 @@ in this file -- `route_tier_table.h`'s ADMIN tier is the only gate.
 (The recovery image's own HMAC was retired separately on 2026-10-02: it is now
 unauthenticated, protected only by an LCD-passphrase SoftAP; see
 `docs/RECOVERY_IMAGE_PLAN.md`.)
-`net/ota_auth.c`/`.h` in the main app is unused by any HTTP route now but was
-kept in place rather than deleted. The **separate, standalone recovery
+`net/ota_auth.c`/`.h` in the main app was unused by any HTTP route and was
+deleted 2026-12-28. The **separate, standalone recovery
 firmware image** (`firmware/KilnFW_recovery/`) was unaffected on 2026-09-29;
 on 2026-10-02 it dropped its own AP-password HMAC too (no password, no key;
 the LCD-passphrase SoftAP is the only access control). The rest of this item below is

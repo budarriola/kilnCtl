@@ -77,9 +77,8 @@
  *
  * NAMED profiles_http_json_escape(), NOT json_escape(): dashboard_json.h
  * (included by profiles_live_http.c, among others) already declares a
- * project-wide non-static `void json_escape(...)` with the OLDER, narrower
- * escaping (quote/backslash only -- the same gap this fix closes, but out of
- * scope to widen here per the review). Reusing the bare name `json_escape`
+ * project-wide non-static `void json_escape(...)` (now a wrapper over the
+ * control-character-safe kiln_json_escape_ctl()). Reusing the bare name `json_escape`
  * for this header's `static inline` triggered "static declaration follows
  * non-static declaration" the moment any TU pulled in both headers
  * (profiles_live_http.c does) -- a real conflict discovered while building

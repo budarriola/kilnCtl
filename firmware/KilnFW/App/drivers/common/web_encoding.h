@@ -3,8 +3,8 @@
 //
 // Every *_page.html (and theme.css) is gzipped at configure time by
 // App/drivers/CMakeLists.txt and embedded ONLY in compressed form: the raw
-// pages total 162,728 bytes against 74,720 bytes (5%) free in the app
-// partition, so a second uncompressed copy does not fit, and a runtime
+// pages are about 1.9 MB, far more than the app partition has free, so a second
+// uncompressed copy does not fit, and a runtime
 // inflater was rejected for the same budget reason. That makes gzip the
 // only representation this server can produce for those routes.
 //
@@ -16,8 +16,8 @@
 // told us it could not decode. Those requests now get 406 instead.
 //
 // Deliberately NOT header-only static inline (unlike http_form.h): with the
-// parser inlined into all five *_http.c translation units it cost ~2.8 KB
-// of flash, which is not affordable at 5% free. Prototypes here, one copy
+// parser inlined into every *_http.c translation unit that serves a page it cost ~2.8 KB
+// of flash, which is not affordable. Prototypes here, one copy
 // of the code in web_encoding.c.
 #ifndef WEB_ENCODING_H
 #define WEB_ENCODING_H

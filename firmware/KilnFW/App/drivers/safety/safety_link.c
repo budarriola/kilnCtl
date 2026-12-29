@@ -1306,19 +1306,6 @@ esp_err_t safety_link_set_fault(SafetyLinkClass *link, bool assert_fault)
     return safety_link_set_fault_source(link, SAFETY_FAULT_SRC_MANUAL, assert_fault);
 }
 
-bool safety_link_get_fault(SafetyLinkClass *link)
-{
-    if (!link || !link->initialized) {
-        return false;
-    }
-    if (!safety_lock(link)) {
-        return false;
-    }
-    bool asserted = (link->fault_sources != 0u);
-    safety_unlock(link);
-    return asserted;
-}
-
 uint32_t safety_link_get_fault_sources(SafetyLinkClass *link)
 {
     if (!link || !link->initialized) {
@@ -1412,15 +1399,3 @@ esp_err_t safety_link_set_update_in_progress(SafetyLinkClass *link, bool in_prog
     return ESP_OK;
 }
 
-bool safety_link_get_fault_on_link_loss(SafetyLinkClass *link)
-{
-    if (!link || !link->initialized) {
-        return false;
-    }
-    if (!safety_lock(link)) {
-        return false;
-    }
-    bool enabled = link->fault_on_link_loss;
-    safety_unlock(link);
-    return enabled;
-}

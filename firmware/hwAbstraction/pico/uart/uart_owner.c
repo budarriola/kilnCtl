@@ -86,7 +86,6 @@ static volatile uint32_t s_tx_dropped = 0;
 // register, split by who wrote them. Queued-but-never-sent is the failure
 // this pair exists to make visible -- compare against what link_task says it
 // handed over. Removable once the TX path has been trusted for a while.
-static volatile uint32_t s_tx_bytes_to_fifo = 0;
 static volatile uint32_t s_tx_bytes_from_isr = 0;
 
 // Diagnostic (2026-08-23, size-window investigation): the coordinator's own
@@ -126,17 +125,6 @@ static volatile uint32_t s_tx_isr_pending_entries = 0;
 // requested: the symptom is fixed, the CONDITION stays observable rather
 // than going dark again.
 static volatile uint32_t s_tx_self_start_failures = 0;
-
-// 2026-08-23, coordinator's ring-pointer-bug hypothesis (round 6): DIAG/POWER
-// arrive at the right cadence with valid CRCs but frozen, byte-identical
-// content -- consistent with the ISR replaying the same ring window rather
-// than genuinely advancing. This counts how many times uart_owner_send()'s
-// PRIMING loop actually ran its body at least once (primed_this_call > 0),
-// separate from s_tx_bytes_to_fifo (a byte total, which climbs even if the
-// same bytes were somehow re-primed). If this is NOT climbing at the same
-// rate DIAG/POWER sends happen, priming itself is being skipped for them --
-// if it IS climbing correctly, the fault is downstream of priming.
-static volatile uint32_t s_tx_priming_calls = 0;
 
 // 2026-08-23, coordinator's follow-up: the fix above gets bytes OUT of the
 // ring (self_start_failures counts right, the ring empties) but the ESP
@@ -351,11 +339,7 @@ bool uart_owner_send(const uint8_t *data, size_t len)
     while (uart_is_writable(UART_OWNER_INSTANCE) && s_tx_tail != s_tx_head) {
         uart_get_hw(UART_OWNER_INSTANCE)->dr = s_tx_ring[s_tx_tail];
         s_tx_tail = (s_tx_tail + 1u) % UART_OWNER_TX_RING_SIZE;
-        s_tx_bytes_to_fifo++;
         primed_this_call++;
-    }
-    if (primed_this_call > 0) {
-        s_tx_priming_calls++; // 2026-08-23 diagnostic, see static's own comment
     }
 
     // --- DIAGNOSTIC: 2026-08-23 size-window investigation, see statics
@@ -500,11 +484,6 @@ uint32_t uart_owner_get_tx_bytes_from_isr(void)
     return s_tx_bytes_from_isr;
 }
 
-uint32_t uart_owner_get_tx_bytes_to_fifo(void)
-{
-    return s_tx_bytes_to_fifo;
-}
-
 uint32_t uart_owner_get_tx_self_start_failures(void)
 {
     return s_tx_self_start_failures;
@@ -530,7 +509,3 @@ uint32_t uart_owner_get_tx_tail(void)
     return s_tx_tail;
 }
 
-uint32_t uart_owner_get_tx_last_primed_calls(void)
-{
-    return s_tx_priming_calls;
-}

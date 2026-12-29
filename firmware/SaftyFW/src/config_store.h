@@ -1648,10 +1648,6 @@ bool config_store_is_config_rejected(void);
 // (2026-10-10 review LOW-A). The clamp is also logged on the console at boot.
 bool config_store_tc_offset_was_clamped(void);
 
-// True iff the loaded record's i_present_a was above CONFIG_PARAMS_I_PRESENT_A_MAX and was
-// clamped at load (M-b); logged on the console at boot, same as the tc_offset clamp.
-bool config_store_i_present_was_clamped(void);
-
 // PS2-03: true when a record with a seq above the loaded one was refused at
 // boot (format version too new after a rollback, or a range rule), so the
 // loaded record is OLDER than what the board last committed. Cleared once a

@@ -406,14 +406,13 @@ idf_component_register(SRCS "hw/MAX31856.c"
                        "update/update_settings_http.c"
                        "update/update_install_record.c"
                        "update/update_install_http.c"
-                       "net/ota_auth.c"
                        # 2026-09-28: shared login-lockout ladder, used by both
                        # web_auth_login_http.c and lcd_auth_state.c -- see
                        # login_backoff.h's doc comment.
                        "net/login_backoff.c"
                        "net/auth_reset_gesture.c"
                        # docs/WEB_AUTH_PLAN.md section 4/8 -- the pure session-table/
-                       # timeout module, host-tested alongside ota_auth.c (same
+                       # timeout module, host-tested alongside login_backoff.c (same
                        # no-ESP-IDF-dependency discipline).
                        "net/web_auth_session.c"
                        "net/auth_reset_gesture_wiring.c"
@@ -445,7 +444,7 @@ idf_component_register(SRCS "hw/MAX31856.c"
                        # logic (host-tested, test_http_auth_enforce.c);
                        # http_auth_http.c is the ESP-IDF httpd glue
                        # (untested by host tests by design, same split as
-                       # ota_auth.c/ota_http.c above). http_session_iface.c
+                       # ota_http.c above). http_session_iface.c
                        # and http_auth_policy_iface.c are the two real seam
                        # implementations (session module landed bc481c5a,
                        # policy/credential storage landed c3008eb8) -- see

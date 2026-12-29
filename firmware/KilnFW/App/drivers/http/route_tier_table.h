@@ -27,13 +27,14 @@
  * direction: a real route with no row) but should still be deleted when
  * noticed, so this file does not accumulate stale entries.
  *
- * Route count, and why it is 138 and not the plan's stated 140: the plan's
+ * Route count (historic note from when this table was first built; it has
+ * about 190 rows now and the coverage check keeps it complete): the plan's
  * "140 registered routes" figure counts three `.uri = "..."` occurrences in
  * firmware/KilnFW/App/drivers/http/wifi_provision_http.c's own comment block
  * (the recount history above its route table, e.g. "`grep -n '.uri = ""'`")
  * -- those are prose showing the pattern, not real registrations. Comment-
  * stripped, the same way check_uri_handler_cap.ps1 and this table's own
- * coverage check strip comments, the real count as of this writing is 137
+ * coverage check strip comments, the real count then was 137
  * registered (uri, method) pairs, plus ONE the plan's route tables never
  * named at all: POST /api/dualwrite_window/restore_verified
  * (dualwrite_window_http.c) -- present in code, absent from every table in

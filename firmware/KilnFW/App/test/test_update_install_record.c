@@ -411,9 +411,6 @@ static void test_refusal_clear_failure(void)
                "REFUSAL CLEAR: a working clear keeps the specific reason");
 }
 
-static int g_erase_calls;
-static int g_erase_rc;
-static int stale_erase(void) { g_erase_calls++; return g_erase_rc; }
 
 static void refresh_crc(uint8_t b[UPD_INST_RES_SIZE])
 {
@@ -753,19 +750,6 @@ static void test_drop_stale_recorded(void)
                "OA-03: no request -> no result");
 }
 
-static void test_drop_stale(void)
-{
-    g_erase_calls = 0;
-    g_erase_rc = 0;
-    TEST_CHECK(update_install_drop_stale(true, stale_erase) == 0 && g_erase_calls == 1,
-               "DROP STALE: claimed -> request erased");
-    TEST_CHECK(update_install_drop_stale(false, stale_erase) == 1 && g_erase_calls == 1,
-               "DROP STALE: claim busy -> nothing erased");
-    g_erase_rc = -1;
-    TEST_CHECK(update_install_drop_stale(true, stale_erase) == -1, "DROP STALE: erase failure reported");
-    TEST_CHECK(update_install_drop_stale(true, NULL) == -1, "DROP STALE: no erase op fails closed");
-}
-
 static void test_pre_boot(void)
 {
     TEST_SECTION("update_install_record -- recovery pre/post-boot hooks");
@@ -1072,7 +1056,6 @@ void run_test_update_install_record(void)
     test_codec();
     test_boot_logic();
     test_pre_boot();
-    test_drop_stale();
     test_drop_stale_recorded();
     test_reason_lcd_fits();
     test_res_versions();

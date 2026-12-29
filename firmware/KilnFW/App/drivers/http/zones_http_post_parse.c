@@ -553,9 +553,8 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
         return false;
     }
     z->control_mode = mode_raw;
-    /* 1400C ceiling matches PROFILE_TARGET_C_MAX (profiles_http.c) -- a
-     * guard 5 limit tighter than what a profile could ever request would be
-     * a contradiction between the two checks. */
+    /* ZONE_MAX_TEMP_C_MAX is the ceiling (2500 C), above PROFILE_TARGET_C_MAX,
+     * so a guard 5 limit is never tighter than what a profile can request. */
     snprintf(key, sizeof(key), "z%u_maxtemp", i);
     if (!zones_config_json_parse_float_field(body, key, 0.0f, ZONE_MAX_TEMP_C_MAX, &z->max_temp_c)) {
         *err_reason = "zone max_temp_c missing or out of range";

@@ -438,12 +438,10 @@ esp_err_t safety_link_set_poll_period(SafetyLinkClass *link, uint16_t period_ms)
 esp_err_t safety_link_get_stats(SafetyLinkClass *link, safety_link_stats_t *out);
 
 esp_err_t safety_link_set_fault(SafetyLinkClass *link, bool assert_fault);
-bool      safety_link_get_fault(SafetyLinkClass *link);
 esp_err_t safety_link_set_fault_source(SafetyLinkClass *link, uint32_t source_mask,
                                        bool assert_fault);
 uint32_t  safety_link_get_fault_sources(SafetyLinkClass *link);
 esp_err_t safety_link_fault_on_link_loss(SafetyLinkClass *link, bool enable);
-bool      safety_link_get_fault_on_link_loss(SafetyLinkClass *link);
 
 size_t safety_link_build_status_payload(SafetyLinkClass *link, uint8_t *out); /* 25 bytes */
 size_t safety_link_build_stats_payload(SafetyLinkClass *link, uint8_t *out);  /* 19 bytes */

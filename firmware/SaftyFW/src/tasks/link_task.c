@@ -628,8 +628,7 @@ static volatile uint32_t s_last_power_isr_bytes_from_isr_at_send = 0;
 // what it reads from); if the snapshot visibly changes each read but the
 // ESP still decodes stale content, the bug is downstream in uart_owner.c's
 // ring, exactly the coordinator's hypothesis. s_last_diag_send_seq is a
-// plain monotonic call counter (distinct from uart_owner's own
-// s_tx_priming_calls) so "is link_task_send_diag() even being called at the
+// plain monotonic call counter so "is link_task_send_diag() even being called at the
 // right rate" is answerable from this file alone. The head/tail pair are
 // uart_owner_get_tx_head()/_tail() read immediately after THIS send
 // returns, for direct correlation against uart_owner.c's own free-running
@@ -3867,16 +3866,3 @@ bool link_task_get_firing_ceiling(float *out_firing_max_c)
     return true;
 }
 
-bool link_task_get_wall_clock_epoch_ms(uint64_t *out_epoch_ms)
-{
-    if (out_epoch_ms) {
-        *out_epoch_ms = 0;
-    }
-    if (!s_wall_clock_have) {
-        return false;
-    }
-    if (out_epoch_ms) {
-        *out_epoch_ms = s_wall_clock_epoch_ms;
-    }
-    return true;
-}

@@ -386,12 +386,11 @@ typedef enum {
  * the worst honest mis-entry at roughly a 20x over-read instead of an
  * unbounded one.
  *
- * This bound deliberately lives HERE, on the ESP entry surface, and not on
- * the Pico: config_params.c range-checks gain for finiteness only, because
- * CONFIG_REFERENCE.md documents no constraint on it and inventing one at the
- * protocol layer is exactly the unstated "tight sensible bound" COMMISSIONING.md's
- * discipline forbids. Refusing a nonsensical ENTRY is a different thing from
- * narrowing the protocol's accepted range.
+ * This 0.05..2.0 entry bound lives HERE, on the ESP entry surface, and is
+ * tighter than the Pico's own protocol range (SaftyFW config_params.h:
+ * CT_SCALE 0x0308-0x030A and 0x030B-0x030D accept 1e-4..1e6, ct_cal gain
+ * 0..10). Refusing a nonsensical ENTRY is a different thing from narrowing
+ * the protocol's accepted range.
  *
  * Note that cs_counts_to_amps() already substitutes CS_DEFAULT_GAIN for a
  * stored value <= 0. That fallback is a last-ditch guard against an

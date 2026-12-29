@@ -138,7 +138,6 @@ size_t uart_owner_get_tx_capacity(void);
 // Safe to delete once the size-window question is settled.
 size_t uart_owner_get_last_send_remainder(void);
 uint32_t uart_owner_get_tx_bytes_from_isr(void);
-uint32_t uart_owner_get_tx_bytes_to_fifo(void);
 
 // Times uart_owner_send() had to force a fresh TX-interrupt re-arm because
 // the priming write got zero bytes into the hardware FIFO (the FIFO was
@@ -167,15 +166,9 @@ uint32_t uart_owner_get_tx_self_start_failures(void);
 // now reads a permanent 0 -- the self-start-failure condition this file's
 // forced re-arm exists for no longer occurs at all post-narrowing, which
 // means priming alone (not the forced re-arm) is now the mechanism getting
-// DIAG/POWER's bytes out. uart_owner_get_tx_last_primed_calls() is a
-// monotonic per-call counter of the PRIMING loop specifically (distinct
-// from s_tx_bytes_to_fifo, a byte count) -- if this is climbing at the same
-// rate DIAG/POWER are sent, priming is genuinely running fresh each call
-// (ruling out "the priming loop itself is being skipped and something else
-// is replaying old FIFO state").
+// DIAG/POWER's bytes out.
 uint32_t uart_owner_get_tx_head(void);
 uint32_t uart_owner_get_tx_tail(void);
-uint32_t uart_owner_get_tx_last_primed_calls(void);
 
 #ifdef __cplusplus
 }
