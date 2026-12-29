@@ -733,7 +733,7 @@
   // AGEFW-3: the notice next to the program choice. DISPLAY ONLY: no start is refused, nothing asks for a confirmation, no decision of the kiln reads it. el = the "elements" object,
   // prog = { topC: the highest target of the chosen program (C), limitC: the highest stated maximum of its heating zones (C, 0 = unknown), zones: bit mask of the zones that heat in
   // it }, topText = the program's top in the user's unit ("1222 °C"), names = the user's zone names. The rule of element_watch_start_note() (persist/element_watch_text.c): every zone
-  // weaker, one zone weaker, or a step, by 15 percent or more, in a zone that heats in this program, and a top above 80 percent of the maximum ("may not reach"). A zone that drew no
+  // weaker, one zone weaker, or a step, by 15 percent or more, in a zone that heats in this program, and a top above 75 percent of the maximum ("may not reach"). A zone that drew no
   // current at all gives no heat, so there the top does not matter ("will probably not reach").
   window.kcElementsStartNote = function (el, prog, topText, names) {
     if (!el || !prog || !(Number(prog.topC) > 0)) return null;

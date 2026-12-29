@@ -783,11 +783,16 @@ static int self_test(const char *self_arg)
         TEST_CHECK(run(self, "fill rt_u 3 rt_u1.json rt_u1.txt") == 0 && run(self, "elem rt_u put") == 0 && run(self, "ewcut rt_u rt_1.json") == 0,
                    "element record: deleted before the other kiln's zones are written (no power cut can leave both)");
         TEST_CHECK(run(self, "elem rt_u has") != 0, "element record: and gone at the end of that restore");
-        /* The same restore, but the flash refuses the zones write: this kiln's zones stay, so its own record must stay too. */
+        /* The same restore, but the flash refuses the zones write. The live zones are the other kiln's from then on, so any later save would write them: the
+         * record must be gone at once, and also after the user's second try without a restart (that one compares equal). */
         (void)system("rmdir /s /q rt_u 2>nul");
         TEST_CHECK(run(self, "fill rt_u 3 rt_u1.json rt_u1.txt") == 0 && run(self, "elem rt_u put") == 0 && run(self, "ewfail rt_u rt_1.json") == 0,
                    "element record: the other kiln's zones are refused by the flash, the restore says so");
-        TEST_CHECK(run(self, "elem rt_u has") == 0, "element record: this kiln keeps its own record when the restore could not write the zones");
+        TEST_CHECK(run(self, "elem rt_u has") != 0, "element record: gone, the other kiln's zones are live and any later save writes them");
+        (void)system("rmdir /s /q rt_u 2>nul");
+        TEST_CHECK(run(self, "fill rt_u 3 rt_u1.json rt_u1.txt") == 0 && run(self, "elem rt_u put") == 0 && run(self, "ewfail rt_u rt_1.json again") == 0,
+                   "element record: the zones write fails, the same restore again without a restart works");
+        TEST_CHECK(run(self, "elem rt_u has") != 0, "element record: the other kiln does not get this kiln's record from the second try");
     }
     /* Zones refused, and a file that names no active configuration: the board's own choice and its content must be as the rules say. */
     {
@@ -962,7 +967,7 @@ static bool ewcut_hook(void)
     s_ewcut_n++;
     return false;
 }
-/* The one write after the record was put aside is the zones write: that one fails, every other write works. */
+/* The one write after the record was deleted is the zones write: that one fails, every other write works. */
 static bool s_ewfail_done;
 static bool ewfail_hook(void)
 {
@@ -1052,7 +1057,9 @@ int main(int argc, char **argv)
         bool ok = do_import(argv[3]);
         cfg_fs_set_write_refuse_hook(NULL);
         printf("ewfail ok=%d refused=%d zones_on_flash=%d\n", (int)ok, (int)s_ewfail_done, (int)zones_config_persisted_equals_ram());
-        return !ok && s_ewfail_done && !zones_config_persisted_equals_ram() ? 0 : 1;
+        const bool refused = !ok && s_ewfail_done && !zones_config_persisted_equals_ram();
+        if (!refused || argc < 5) return refused ? 0 : 1;
+        return do_import(argv[3]) && zones_config_persisted_equals_ram() ? 0 : 1; /* "again": the user tries once more, no restart in between */
     }
     if (!strcmp(m, "relaycount")) { /* dir file n */
         s_fail_at = atoi(argv[4]);

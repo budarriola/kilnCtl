@@ -4034,8 +4034,8 @@ function fetchProfileFeas(id) {
     profileFeasCache[id] = data;
     return data;
   }).catch(function () {
-    profileFeasCache[id] = null; // degrade like every other optional endpoint on this page: no icon, no gate
-    return null;
+    return null; // degrade like every other optional endpoint on this page: no icon, no gate, no elements notice. NOT cached: a dashboard stays open for days, and one
+                 // failed read (a busy kiln, a program picked while logged out) would hide them until the page is loaded again
   });
 }
 

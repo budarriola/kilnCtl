@@ -31,11 +31,4 @@ bool element_watch_store_erase(void);
 /* kiln_scope_cfg_files.c (reset) and kiln_cfg_store.c (different kiln): delete the file and bump the generation (plus a clear request). ESP_ERR_NOT_FOUND when there was none. */
 esp_err_t element_watch_store_erase_for_reset(void);
 
-/* The restore of another kiln's backup, around the write of its zones. set_aside() takes the file away BEFORE that write (a power cut in between must never leave
- * the other kiln's zones with this kiln's record) and hands back a copy; settle() ends it exactly once: forget = the zones were written, the record is gone for good
- * (file and RAM copy); not forget = the write failed, this kiln comes back at the next start, so its record is put back. NULL aside = there was no usable record. */
-void *element_watch_store_set_aside(void);
-void element_watch_store_settle(void *aside, bool forget);
-
-
 #endif /* ELEMENT_WATCH_STORE_H */

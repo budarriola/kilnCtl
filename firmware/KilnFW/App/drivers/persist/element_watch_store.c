@@ -1,12 +1,9 @@
 #include "element_watch_store.h"
 
-#include <stdlib.h>
-
 #include "cfg_fs.h"
 #include "element_watch_state.h"
 #include "esp_log.h"
 #include "flash_hop.h"
-#include "persist_scratch.h" /* persist_scratch_alloc(): PSRAM first */
 #include "pref_cfg_fs.h"
 
 _Static_assert(sizeof(ew_rec_t) <= PREF_CFG_FS_MAX_LARGE_ITEM, "record must fit the pref_cfg_fs large-item cap");
@@ -112,25 +109,4 @@ esp_err_t element_watch_store_erase_for_reset(void)
     ews_job_t j = {0};
     if (!ews_run(&j)) return ESP_FAIL;
     return j.existed ? ESP_OK : ESP_ERR_NOT_FOUND;
-}
-
-void *element_watch_store_set_aside(void)
-{
-    ew_rec_t *copy = (ew_rec_t *)persist_scratch_alloc(sizeof(*copy));
-    if (copy != NULL && element_watch_store_read(copy) != EWS_READ_OK) {
-        free(copy);
-        copy = NULL;
-    }
-    (void)element_watch_store_erase();
-    return copy;
-}
-
-void element_watch_store_settle(void *aside, bool forget)
-{
-    if (forget) {
-        (void)element_watch_store_erase_for_reset(); /* also what the feed task wrote or still holds */
-    } else if (aside != NULL) {
-        (void)element_watch_store_write((const ew_rec_t *)aside, element_watch_state_gen());
-    }
-    free(aside);
 }
