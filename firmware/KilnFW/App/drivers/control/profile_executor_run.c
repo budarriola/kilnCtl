@@ -143,15 +143,15 @@ static int8_t profile_executor_baseline_zone(uint8_t zone_mask)
  * FAULTED refusal right after xSemaphoreTake() already rejects this attempt
  * before any of this snapshot is used -- so no separate re-validation is
  * needed here; a discarded snapshot on a refused start is harmless. */
-static void profile_executor_capture_baseline(uint8_t zone_mask,
+static STACK32_NOINLINE void profile_executor_capture_baseline(uint8_t zone_mask, /* STACK32: its snapshot buffers stay out of the start frame */
                                                bool *out_baseline_valid, float *out_baseline_c,
                                                float *out_warm_start_coolest_c,
                                                bool *out_ambient_valid, float *out_ambient_c,
                                                int8_t *out_bad_tc_zone,
-                                               float *out_zone_c, bool *out_zone_ok) /* ATWIN M4: each driving zone's calibrated start reading (guard 8 start check) */
+                                               float *out_zone_c) /* ATWIN M4: each driving zone's calibrated start reading (guard 8 start check) */
 {
     *out_bad_tc_zone = -1;
-    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) { out_zone_c[zi] = NAN; out_zone_ok[zi] = false; }
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) out_zone_c[zi] = NAN; /* NaN = no reading */
     *out_baseline_valid = false;
     *out_baseline_c = NAN;
     *out_warm_start_coolest_c = NAN;
@@ -212,7 +212,6 @@ static void profile_executor_capture_baseline(uint8_t zone_mask,
         if (!w_valid) continue;
         float w_c = zones_config_apply_cal(wzi, w_combined);
         out_zone_c[wzi] = w_combined; /* raw, as guard 8 compares */
-        out_zone_ok[wzi] = true;
         if (isnan(*out_warm_start_coolest_c) || w_c < *out_warm_start_coolest_c) {
             *out_warm_start_coolest_c = w_c;
         }
@@ -347,6 +346,38 @@ bool profile_executor_start_gate_tc_suspect(uint8_t zone_mask, char *err_msg, si
     if (!tc_suspect_start_refusal(start_usable_zone_mask(zone_mask), err_msg, err_cap)) return false;
     s_start_refusal_item = "tc_suspect";
     return true;
+}
+
+/* STACK32: the warm-start plan of profile_executor_run(), out of line so its plan struct is not part of the start frame.
+ * Called with s_exec.lock held, exactly where the inline block was; returns the segment to replay (0 = none). */
+static STACK32_NOINLINE uint8_t run_apply_warm_start(const profile_t *pp, bool at_run, float warm_start_coolest_c, float *baseline_target_c)
+{
+    uint8_t warm_replay_end = 0;
+    /* E3g: an autotune run always starts at segment 0 (no warm start, no replay of its RAM schedule). */
+    profile_warm_start_plan_t plan = {0};
+    if (!at_run) {
+        plan = profile_executor_plan_warm_start(pp, warm_start_coolest_c);
+    }
+    if (plan.warm_started) {
+        s_exec.segment_index = plan.entry_segment_index;
+        s_exec.dwelling = plan.entry_dwelling;
+        s_exec.segment_elapsed_s = plan.entry_segment_elapsed_s;
+        s_exec.segment_elapsed_rem_ms = 0;
+        *baseline_target_c = plan.entry_target_c;
+
+        s_exec.warm_started = true;
+        snprintf(s_exec.warm_start_reason, sizeof(s_exec.warm_start_reason),
+                 "starting at segment %u -- kiln already at %.1f %s",
+                 (unsigned)plan.entry_segment_index + 1,
+                 (double)unit_pref_convert(warm_start_coolest_c, unit_pref_get(), UNIT_PREF_KIND_ABSOLUTE),
+                 unit_pref_suffix(unit_pref_get()));
+        ESP_LOGI(PE_TAG, "warm start: %s (dwelling=%d, entry target %.1fC, %lus into the entry segment)",
+                 s_exec.warm_start_reason, (int)plan.entry_dwelling, (double)plan.entry_target_c,
+                 (unsigned long)plan.entry_segment_elapsed_s);
+
+        warm_replay_end = plan.entry_segment_index; /* replayed after the last refusal, below */
+    }
+    return warm_replay_end;
 }
 
 bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
@@ -669,11 +700,12 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     bool ambient_valid = false;
     float ambient_c_captured = 0.0f;
     int8_t bad_tc_zone = -1;
+    s_exec_state_t *done_snap = NULL; /* MED-2: see run_refuse_unlock() */
+    { /* STACK32: the per-zone start readings live only to the guard 8 start check below, so the block scope lets their slot be shared */
     float start_zone_c[MAX31856_CHANNEL_COUNT];
-    bool start_zone_ok[MAX31856_CHANNEL_COUNT];
     profile_executor_capture_baseline(p.zone_mask, &baseline_valid, &baseline_c,
                                        &warm_start_coolest_captured,
-                                       &ambient_valid, &ambient_c_captured, &bad_tc_zone, start_zone_c, start_zone_ok);
+                                       &ambient_valid, &ambient_c_captured, &bad_tc_zone, start_zone_c);
     if (!at_run && bad_tc_zone >= 0) {
         s_start_refusal_item = "tc_fault";
         if (err_msg) {
@@ -685,7 +717,6 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
         return false;
     }
 
-    s_exec_state_t *done_snap = NULL; /* MED-2: see run_refuse_unlock() */
     xSemaphoreTake(s_exec.lock, portMAX_DELAY);
 
     /* E3g: board-wide refusal while an executor autotune run (or its hand-over gap, when the executor is IDLE but
@@ -710,11 +741,12 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     }
     /* ATWIN M4: guard 8 on and the zones already further apart than the zones can even out within its period: refuse in plain words (it would trip one period, default 10 min, after the start).
      * Autotune runs through here too. Not when guard 8 is off (limit 0). Behind "already running" and "guard latched", which the user must read first. */
-    if (cross_zone_start_refuse(start_zone_c, start_zone_ok, MAX31856_CHANNEL_COUNT, err_msg, err_msg ? err_cap : 0u)) {
+    if (cross_zone_start_refuse(start_zone_c, MAX31856_CHANNEL_COUNT, err_msg, err_msg ? err_cap : 0u)) {
         xSemaphoreGive(s_exec.lock);
         ESP_LOGW(PE_TAG, "profile_executor_run(%u) refused: zones further apart than the cross-zone limit", (unsigned)profile_id);
         return false;
     }
+    } /* end of the start_zone_c scope */
 
     /* E3i: a bootstrap zone needs a max temperature the bootstrap PI accepts (it fails closed otherwise). Refused here,
      * before any claim, with nothing changed. */
@@ -1638,33 +1670,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
      * overridden) when the plan actually warm-started -- the "not
      * warm-started" branch leaves every one of those exactly as the
      * pre-feature code already set them, byte-for-byte. */
-    uint8_t warm_replay_end = 0;
-    {
-        /* E3g: an autotune run always starts at segment 0 (no warm start, no replay of its RAM schedule). */
-        profile_warm_start_plan_t plan = {0};
-        if (!at_run) {
-            plan = profile_executor_plan_warm_start(&p, warm_start_coolest_c);
-        }
-        if (plan.warm_started) {
-            s_exec.segment_index = plan.entry_segment_index;
-            s_exec.dwelling = plan.entry_dwelling;
-            s_exec.segment_elapsed_s = plan.entry_segment_elapsed_s;
-            s_exec.segment_elapsed_rem_ms = 0;
-            baseline_target_c = plan.entry_target_c;
-
-            s_exec.warm_started = true;
-            snprintf(s_exec.warm_start_reason, sizeof(s_exec.warm_start_reason),
-                     "starting at segment %u -- kiln already at %.1f %s",
-                     (unsigned)plan.entry_segment_index + 1,
-                     (double)unit_pref_convert(warm_start_coolest_c, unit_pref_get(), UNIT_PREF_KIND_ABSOLUTE),
-                     unit_pref_suffix(unit_pref_get()));
-            ESP_LOGI(PE_TAG, "warm start: %s (dwelling=%d, entry target %.1fC, %lus into the entry segment)",
-                     s_exec.warm_start_reason, (int)plan.entry_dwelling, (double)plan.entry_target_c,
-                     (unsigned long)plan.entry_segment_elapsed_s);
-
-            warm_replay_end = plan.entry_segment_index; /* replayed after the last refusal, below */
-        }
-    }
+    const uint8_t warm_replay_end = run_apply_warm_start(&p, at_run, warm_start_coolest_c, &baseline_target_c);
 
     s_exec.target_c = baseline_target_c;
     s_exec.run_start_c = baseline_target_c;

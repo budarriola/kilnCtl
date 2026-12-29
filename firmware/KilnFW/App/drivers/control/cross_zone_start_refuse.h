@@ -2,16 +2,28 @@
 #ifndef CROSS_ZONE_START_REFUSE_H
 #define CROSS_ZONE_START_REFUSE_H
 
+#include <math.h>
 #include <string.h>
 
 #include "cross_zone_start_gate.h"
 #include "unit_pref.h"
 #include "zones_config_accessors.h"
 
-// The whole start check for the executor and the autotune start: c[]/use[] indexed by zone (n zones), limits and names from the zones config,
+#ifndef STACK32_NOINLINE
+#if defined(_MSC_VER)
+#define STACK32_NOINLINE
+#else
+#define STACK32_NOINLINE __attribute__((noinline))
+#endif
+#endif
+
+// The whole start check for the executor and the autotune start: c[] indexed by zone (NaN = no reading, not used) (n zones), limits and names from the zones config,
 // numbers in the user's unit. Returns true (and fills err) when the start must be refused.
-static inline bool cross_zone_start_refuse(const float *c, const bool *use, unsigned n, char *err, size_t cap)
+/* STACK32: out of line, so its lim/per/name buffers are not part of the executor start frame. */
+static STACK32_NOINLINE bool cross_zone_start_refuse(const float *c, unsigned n, char *err, size_t cap)
 {
+    bool use[MAX31856_CHANNEL_COUNT]; /* a zone takes part when it has a calibrated start reading (NaN = none) */
+    for (unsigned i = 0; i < n && i < MAX31856_CHANNEL_COUNT; i++) use[i] = !isnan(c[i]);
     float lim[MAX31856_CHANNEL_COUNT], per[MAX31856_CHANNEL_COUNT];
     if (n > MAX31856_CHANNEL_COUNT) n = MAX31856_CHANNEL_COUNT;
     for (unsigned i = 0; i < n; i++) {

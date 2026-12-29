@@ -1600,6 +1600,21 @@ static BACKUP_IMPORT_NOINLINE void backup_import_note_j7_rewrites(const zone_can
     }
 }
 
+/* CFGOWN K, STACK32: the post-commit write of the measured zone normals, out of line and straight from the validated candidates
+ * (static, still held; file order) so the apply function carries no local copy of them. */
+static BACKUP_IMPORT_NOINLINE bool backup_import_save_zone_normals(const zone_candidate_t *zone_candidates, size_t n,
+                                                                    char *err_msg, size_t err_cap)
+{
+    for (size_t zi = 0; zi < n; zi++) {
+        const zone_candidate_t *zn = &zone_candidates[zi];
+        if (zn->has_normal_current_a && !zone_normals_set(zn->index, zn->normal_current_a)) {
+            snprintf(err_msg, err_cap, "zone %u: the measured normal current could not be saved", (unsigned)zn->index + 1u);
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t err_cap,
                                         profile_candidate_t *candidates, zone_candidate_t *zone_candidates,
                                         timing_profile_candidate_t *timing_profile_candidates,
@@ -3384,8 +3399,6 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
      * restore it first. */
     zones_cfg_t zones_snapshot;
     zones_config_get_full_copy(&zones_snapshot);
-    float deferred_normal_a[MAX31856_CHANNEL_COUNT] = { 0 }; /* CFGOWN K: saved after the commit */
-    uint8_t deferred_normal_mask = 0;
     /* Topology first (unconfigured board only, planned in pass 1): the per-zone setters below refuse any
      * index >= thermo_count and any relay_mask past relay_count. RAM only; the batch's single save persists
      * it, and the snapshot above restores it on a mid-batch failure. */
@@ -3410,7 +3423,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         zc->tuning_matches_pre_commit =
             zc->has_tuning_quality && backup_tuning_quality_matches_live(zc->index, &zc->tuning_quality);
     }
-    bool relay_type_changed[MAX31856_CHANNEL_COUNT] = {0};
+    uint8_t relay_type_changed = 0; /* bit per zone */
     uint64_t setter_loop_start_us = hal_time_now_us();
 
     for (size_t i = 0; i < timing_profile_candidate_count; i++) {
@@ -3691,7 +3704,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             return false;
         }
         if (zc->has_relay_type) {
-            relay_type_changed[zc->index] = true;
+            relay_type_changed = (uint8_t)(relay_type_changed | (1u << zc->index));
         }
         if (zc->has_progress_band_c && !zones_config_set_progress_band_c_no_save(zc->index, zc->progress_band_c)) {
             snprintf(err_msg, err_cap,
@@ -3804,8 +3817,6 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                 zones_config_restore_snapshot_no_save(&zones_snapshot);
                 return false;
             }
-            deferred_normal_a[zc->index] = zc->normal_current_a;
-            deferred_normal_mask = (uint8_t)(deferred_normal_mask | (1u << zc->index));
         }
         /* 2026-09-16 backup-round-trip-gap closure, group 1/2/3. The
          * timing_profiles[] bundle itself is already committed above, so
@@ -4033,7 +4044,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         /* Push relay_type changes to hardware only now that the save
          * backing them is confirmed -- see the _no_save() comment above. */
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
-            if (relay_type_changed[zi]) {
+            if ((relay_type_changed & (1u << zi)) != 0) {
                 zones_config_push_relay_type(zi);
             }
         }
@@ -4046,11 +4057,8 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
     }
     *zones_landed_out = true;
     /* CFGOWN K: the zone normals are their own store; they are written only now that the zones are committed. */
-    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
-        if ((deferred_normal_mask & (1u << zi)) != 0 && !zone_normals_set(zi, deferred_normal_a[zi])) {
-            snprintf(err_msg, err_cap, "zone %u: the measured normal current could not be saved", (unsigned)zi + 1u);
-            return false; /* zones already landed: reported as a partial write by the caller */
-        }
+    if (!backup_import_save_zone_normals(zone_candidates, zone_candidate_count, err_msg, err_cap)) {
+        return false; /* zones already landed: reported as a partial write by the caller */
     }
 
     /* ---- Commit order: kiln_configs, aux phase 1 (disables), zones, update_repo, aux phase 2 (enables),
