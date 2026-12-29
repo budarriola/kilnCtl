@@ -287,6 +287,11 @@ def profile_exec(req):
         d["weak_release"] = True
         d["weak_release_mask"] = 4
         d["weak_release_reason"] = 1
+    dv = (P.scen.get("run") or {}).get("deferred")   # G4SAG-R1: the firing is put off while a zone still creeps toward its peak ("creep") or the lead back-off was released ("backoff")
+    if dv and st in ("heating", "held_back"):
+        d["weak_release"] = {"zone": -1, "mask": 0, "reason": "none", "held_min": 0.0, "e": -1.0, "s": -1.0, "deferred": True, "deferred_wait": True, "deferred_about": True}
+        if dv == "creep": d["weak_release"]["deferred_why"] = "creep"
+        d["remaining_is_estimate"] = True
     return d
 
 

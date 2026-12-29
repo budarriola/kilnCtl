@@ -711,6 +711,12 @@ void ui_page_home_format_plan_time(uint32_t seconds, char *out, size_t out_cap)
 
 size_t ui_page_home_progress_text_ex(uint32_t elapsed_s, int64_t remaining_s, const char *finish_clock, bool may_end_sooner, char *out, size_t out_cap)
 {
+    return ui_page_home_progress_text_about(elapsed_s, remaining_s, finish_clock, may_end_sooner, false, out, out_cap);
+}
+
+/* G4SAG-R2: the same line; about = the remaining time is counted from the kiln's measured climb while the firing is put off, so the page says "about" and the LCD says it too (dashboard_json.c deferred_about) */
+size_t ui_page_home_progress_text_about(uint32_t elapsed_s, int64_t remaining_s, const char *finish_clock, bool may_end_sooner, bool about, char *out, size_t out_cap)
+{
     if (out == NULL || out_cap == 0) {
         return 0;
     }
@@ -720,8 +726,12 @@ size_t ui_page_home_progress_text_ex(uint32_t elapsed_s, int64_t remaining_s, co
     if (remaining_s < 0) {
         n = snprintf(out, out_cap, "%s elapsed", e);
     } else {
-        char r[24];
+        char r[32];
         ui_page_home_format_hm_words((uint32_t)remaining_s, r, sizeof(r));
+        if (about) { /* the figure is a measured guess: "about 8 h 08 min left, done 1:36 AM" (the clock then needs no "about" of its own) */
+            if (finish_clock != NULL && finish_clock[0] != '\0') n = snprintf(out, out_cap, "%s elapsed, about %s left, done %s", e, r, finish_clock);
+            else n = snprintf(out, out_cap, "%s elapsed, about %s left", e, r);
+        } else
         if (finish_clock != NULL && finish_clock[0] != '\0') {
             n = may_end_sooner ? snprintf(out, out_cap, isalpha((unsigned char)finish_clock[0]) ? "%s elapsed, %s left, %s or sooner" : "%s elapsed, %s left, %s, maybe sooner", e, r, finish_clock) : snprintf(out, out_cap, isalpha((unsigned char)finish_clock[0]) ? "%s elapsed, %s left, done %s" : "%s elapsed, %s left, done about %s", e, r, finish_clock); /* a day-named finish drops "about": the line must stay on one 464 px row */
         } else {

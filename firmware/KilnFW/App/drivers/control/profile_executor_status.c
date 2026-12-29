@@ -1730,6 +1730,14 @@ float profile_executor_kiln_log_live_c(void)
     return v;
 }
 
+bool profile_executor_get_defer_estimate(float *rate_c_per_hr, float *peak_c, float *reading_c)
+{
+    if (s_exec.lock != NULL) xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    const bool ok = exec_defer_estimate(rate_c_per_hr, peak_c, reading_c);
+    if (s_exec.lock != NULL) xSemaphoreGive(s_exec.lock);
+    return ok;
+}
+
 /* WP-WZ: run-summary of the weak-zone release (profile_executor_weak_release.h). A narrow accessor instead of new fields
  * in profile_exec_status_t (its size is cited by many stack-budget comments and a static assert). Per run. */
 void profile_executor_get_weak_release(profile_exec_weak_release_t *out)
@@ -1745,8 +1753,10 @@ void profile_executor_get_weak_release(profile_exec_weak_release_t *out)
     out->hold_heat_end_s = s_exec.hh_end_s;
     out->exec_state = (uint8_t)s_exec.state;
     out->lb_deferred = s_exec.lb_deferred_run;
-    out->lb_wait = s_exec.lb_seg != 0u && s_exec.state == PROFILE_EXEC_RUNNING && (leadback_waiting() || (!s_exec.dwelling && !exec_guard_sp_cooling(&s_exec, &s_exec.zones[0]))); /* L5: waiting (the same test as the executor's), or climbing in a ramp; not a timed hold, not a cool */
+    out->lb_wait = (s_exec.lb_seg != 0u || s_exec.pk_defer) && s_exec.state == PROFILE_EXEC_RUNNING && (leadback_waiting() || (!s_exec.dwelling && !exec_guard_sp_cooling(&s_exec, &s_exec.zones[0]))); /* L5: waiting (the same test as the executor's), or climbing in a ramp; not a timed hold, not a cool */
     out->lb_zone = s_exec.lb_zone;
+    out->lb_why = s_exec.lb_why;
+    { float dr, dp, dd; out->defer_slow = exec_defer_estimate(&dr, &dp, &dd); }
     out->held_s = s_exec.wzr.released ? s_exec.wzr.rel_held_s : s_exec.wzr.held_s;
     if (s_exec.wzr.released) {
         out->mask = s_exec.wzr.rel_mask;

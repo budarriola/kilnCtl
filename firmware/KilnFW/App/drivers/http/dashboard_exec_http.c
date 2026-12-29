@@ -109,8 +109,10 @@ void dashboard_plan_exec_fields(const profile_exec_status_t *st, int64_t *out_to
     float left_s = 0.0f;
     bool known = false;
     if (live && st->segment_count > 0 && isfinite(st->target_c)) {
-        (void)profile_plan_remaining_rate(st->segments, st->segment_count, st->segment_index, st->dwelling,
-                                          st->target_c, (float)st->dwell_remaining_s, NULL, 0, &left_s, &known, st->resume_climb_rate_c_per_hr);
+        float sr = 0.0f, sp = NAN, sd = NAN; /* G4SAG-R1 M6: while a deferral lasts, the measured climb from the reading to the peak (profile_plan_remaining_slow) */
+        if (!profile_executor_get_defer_estimate(&sr, &sp, &sd)) sr = 0.0f;
+        (void)profile_plan_remaining_slow(st->segments, st->segment_count, st->segment_index, st->dwelling,
+                                          st->target_c, (float)st->dwell_remaining_s, NULL, 0, &left_s, &known, st->resume_climb_rate_c_per_hr, sr, sp, sd);
     }
     if (live && !known && st->profile_id == PROFILE_EXEC_AT_PROFILE_ID) {
         float est = autotune_engine_get_est_remaining_s();

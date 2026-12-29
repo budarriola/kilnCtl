@@ -489,6 +489,7 @@ void ui_page_home_format_plan_time(uint32_t seconds, char *out, size_t out_cap);
  * ATCANDLE-L5: may_end_sooner true while the autotune's candle warm-up hold may still end early: "3 h 43 min elapsed, 1 h 05 min left, 1:36 AM, maybe sooner". Not a bound: the
  * later phases are counted at their expected length. */
 size_t ui_page_home_progress_text_ex(uint32_t elapsed_s, int64_t remaining_s, const char *finish_clock, bool may_end_sooner, char *out, size_t out_cap);
+size_t ui_page_home_progress_text_about(uint32_t elapsed_s, int64_t remaining_s, const char *finish_clock, bool may_end_sooner, bool about, char *out, size_t out_cap); /* G4SAG-R2: "about" while the finish time is a measured guess */
 
 /* Kiln average of the zones in mask with a finite reading (drop-outs are skipped, never counted as 0); NAN when none. */
 float ui_page_home_kiln_mean(const float *vals, uint8_t mask, size_t nz);

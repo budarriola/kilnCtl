@@ -48,6 +48,9 @@ eq(w.kcLeftText(800 * 60, NOW), '13 h 20 min left, done around Fri 6:25 AM', '80
 eq(w.kcLeftText(45 * 60, NOW), '45 min left, done around 5:50 PM', '45 min left');
 eq(w.kcLeftText(null, NOW), '', 'unknown remaining time gives no text');
 eq(w.kcLeftText(45 * 60, NOW, true), '45 min left, done around 5:50 PM, maybe sooner (the warm-up hold can end early)', 'ATCANDLE-L5: the hold may end early: maybe sooner, no promise of a latest time');
+eq(w.kcLeftText(800 * 60, NOW, false, true), 'about 13 h 20 min left, done around Fri 6:25 AM', 'G4SAG-R1 M6: counted from the measured climb of a put-off firing: about');
+eq(w.kcLeftText(800 * 60, NOW, false, false), '13 h 20 min left, done around Fri 6:25 AM', 'G4SAG-R1 M6: no flag, no about');
+eq(w.kcLeftText(800 * 60, NOW, undefined, undefined), '13 h 20 min left, done around Fri 6:25 AM', 'G4SAG-R1 M6: an old caller (three arguments) is unchanged');
 eq(w.kcLeftText(null, NOW, true), '', 'ATCANDLE-L5: unknown stays empty too');
 // ---- kcAtHoldText (ATDWELL-A: the autotune hold sentence; est = testing + wait to the next check, max_left = latest end of the hold, relay_need = testing alone)
 const NOW2 = at(2026, 12, 26, 0, 59); // 12:59 AM
@@ -79,7 +82,7 @@ const D = resolveDriversDir(__dirname);
 const rd = (f) => fs.readFileSync(resolveDriverFile(D, f), 'utf8');
 const MAIN = rd('main_page.html'), ZONES = rd('zones_page.html');
 assert(/function fmtDuration\(s\) \{\s*return window\.kcDur\(s\);/.test(MAIN), 'dashboard fmtDuration (elapsed, dwell, stretch, held) is the shared formatter');
-assert(/window\.kcLeftText\(st\.remaining_s, undefined, st\.at_warmup_hold === true\)/.test(MAIN) && /window\.kcLeftText\(at\.est_remaining_s, undefined, at\.az_warmup_hold === true\)/.test(MAIN) && /window\.kcAtHoldText\(\(typeof lastExecStatus/.test(MAIN), 'dashboard progress line and autotune banner use the shared remaining-time text');
+assert(/window\.kcLeftText\(st\.remaining_s, undefined, st\.at_warmup_hold === true, !!\(st\.weak_release && st\.weak_release\.deferred_about\)\)/.test(MAIN) && /window\.kcLeftText\(at\.est_remaining_s, undefined, at\.az_warmup_hold === true\)/.test(MAIN) && /window\.kcAtHoldText\(\(typeof lastExecStatus/.test(MAIN), 'dashboard progress line and autotune banner use the shared remaining-time text');
 assert(/window\.kcLeftText\(rem, undefined, warmHold === true\)/.test(ZONES) && /return window\.kcDur\(s\);/.test(ZONES), 'zones page remaining-time and firing-stats elapsed use the shared formatter');
 assert(!/Math\.round\(at\.est_remaining_s \/ 60\) \+ ' min left'/.test(MAIN) && !/Math\.round\(rem \/ 60\) \+ ' min left'/.test(ZONES), 'no hand-made "N min left" remains');
 console.log(failed ? 'FAILED ' + failed : 'all passed');

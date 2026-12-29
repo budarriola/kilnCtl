@@ -40,6 +40,12 @@ extern "C" {
 #define PLATEAU_PEER_WORSE_C 0.25f        /* C10G4: a sag the peers share is the kiln, not a thermocouple: each of the zone's last two climbs may be at most this much below the peers' mean climb (C10G4_STUDY: the kiln's own sag is within +0.35, a sliding thermocouple is 0.30 to 0.49 worse) */
 #define PLATEAU_PEER_FLOOR_C (-3.0f)      /* C10G4: even a shared fall may not be steeper than this per 10 minutes (a thermocouple pulled or detached falls faster; a common cause that big is not a plateau) */
 #define PLATEAU_PEER_STOP_SHARE 0.5f      /* C10G4: an abrupt stop is shared when the peers' climb fell by at least this share of the zone's own fall */
+#define PLATEAU_GOON_NEED_MAX_S (12.0f * 3600.0f) /* PLATEAU-KNIFE: a zone that still climbs goes on while it needs at most this long to reach the program's peak at its measured rate. Justified (docs/sim/G4SEED_STUDY.md section 8.5, review table of 71 healthy one-zone rows) TOGETHER with the heat-work stop of plateau_goes_on_now: with the stop, 12 h rescues 16 of 33 deferral rows and over-fires none, 8 h loses the knife kiln (it needs 8.7 h), 48 h rescues 5 more rows for up to 9.7 h of extra firing; without the stop the same 12 h over-fires 9 rows (to +1.35 cone). The canonical creeping plateau of the unit fixtures (1 to 2 C per 10 min, 180 C to go) needs 15 to 28 h and still ends */
+#define PLATEAU_STALL_OWN_MAX_C 1.25f     /* G4SAG: the zone's own climbs in the three newest windows are at most this (it stopped climbing at least 20 minutes ago); 1.0 was 0.01 short of ok3_3z stored gains cone 6 seed 3 after INTBAND (1.01, -0.94, -1.27) */
+#define PLATEAU_STALL_BETTER_C 1.0f       /* G4SAG: and this zone may not be better than the peers by more than this per 10 minutes (a frozen reading beside sagging peers is not the kiln) */
+#define PLATEAU_STALL_SAG_MIN_C 0.2f      /* G4SAG-R1 L3: each of the zone's last two climbs of the stalled clause must be this far below zero: a flat noisy reading has climbs of 0 +- noise, both negative by chance (the study's sags were -0.9 and more; noise of 0.3 C moves a 10 minute climb by 0.03 C, 3 C by 0.3) */
+#define PLATEAU_STUCK_FLAT_C 0.3f         /* G4SAG-R1 M3: a zone whose four 10 minute climbs are all within this (flat within its own noise over the history) ... */
+#define PLATEAU_STUCK_PEER_MOVE_C 1.0f    /* ... while some peer's climb in one of those windows is at least this (the others move) is a stuck reading: never deferred */
 #define PLATEAU_PEER_OWN_MAX_CLIMB_C 2.5f /* C10G4 M1: the peer rule is offered only when none of the zone's own four 10 minute climbs exceeds this (the kiln was already near its ceiling); a weakened element that still showed a climb above this is a fault, not a shared sag */
 #define PLATEAU_ONEZONE_DECAY_FLOOR_C 8.0f   /* ONEZONE-G1: on a kiln with no other driving zone the abrupt-stop clause judges only climbs above this (C per 10 min; 1.0 elsewhere). A kiln at its power limit climbs 2 to 7 C per 10 min and then stops;
                                                a thermocouple that sticks, a sliding one (3 C/min) or a quarter-power element stops from a climb of 8 C and more, or falls, and keeps the fault (ONEZONE_G1_STUDY section 3) */
@@ -83,6 +89,17 @@ static inline void plateau_hist_tick(plateau_hist_t *h, float meas_c, float dt_s
  *   (a) each of the zone's last two climbs is at most PLATEAU_PEER_WORSE_C below the peers' and at least PLATEAU_PEER_FLOOR_C, and
  *   (b) every abrupt stop it shows is shared: the peers' climb fell by at least PLATEAU_PEER_STOP_SHARE of what the zone's fell.
  * The heat-proven, 600 C, still-climbing and history clauses are never relaxed. No peers: exactly the old test. */
+static inline bool plateau_stalled_kiln(const float *climb, const float *peer_climb_c)
+{
+    if (!isfinite(peer_climb_c[2]) || !isfinite(peer_climb_c[3])) return false;
+    bool stalled = climb[2] < -PLATEAU_STALL_SAG_MIN_C && climb[3] < -PLATEAU_STALL_SAG_MIN_C; /* a sag that exceeds the noise, not a flat line or a climb */
+    for (unsigned k = 1u; k < 4u; k++) if (climb[k] > PLATEAU_STALL_OWN_MAX_C) stalled = false; /* the zone itself has not climbed for 30 minutes: only the oldest window may (a sudden loss on a climbing kiln stays refused) */
+    for (unsigned k = 2u; k < 4u; k++) {
+        if (climb[k] - peer_climb_c[k] < -PLATEAU_PEER_WORSE_C || climb[k] - peer_climb_c[k] > PLATEAU_STALL_BETTER_C || climb[k] < PLATEAU_PEER_FLOOR_C) stalled = false;
+    }
+    return stalled;
+}
+
 static inline bool plateau_shape_ok_floor(const plateau_hist_t *h, float meas_c, const float *peer_climb_c, float decay_floor_c)
 {
     if (h == NULL || !isfinite(meas_c) || meas_c < PLATEAU_MIN_C) return false;
@@ -97,6 +114,10 @@ static inline bool plateau_shape_ok_floor(const plateau_hist_t *h, float meas_c,
     }
     if (own_fall_ok && own_stop_ok) return true;
     if (peer_climb_c == NULL) return false;
+    /* G4SAG (docs/sim/G4SEED_STUDY.md): a kiln that has stalled as a whole. This zone's last two climbs (both negative) are within
+     * [peers - PLATEAU_PEER_WORSE_C, peers + PLATEAU_STALL_BETTER_C] and not under PLATEAU_PEER_FLOOR_C: the zone does what the whole kiln does, so what it did 20 minutes ago (a stop from a climb, a fall
+     * beyond the zone's own limit, a small climb) is the kiln's. A zone sagging faster than its peers, a frozen reading while the peers sag, and a zone that falls with peers that do not are all refused. */
+    if (plateau_stalled_kiln(climb, peer_climb_c)) return true;
     for (unsigned k = 0; k < 4u; k++) {
         if (climb[k] > PLATEAU_PEER_OWN_MAX_CLIMB_C) return false; /* M1: not near the ceiling: the peers' sag is no excuse */
     }
@@ -128,6 +149,33 @@ static inline bool plateau_climbs(const plateau_hist_t *h, float *out)
     if (h == NULL || h->n < PLATEAU_BUCKETS) return false;
     for (unsigned k = 0; k < 4u; k++) out[k] = h->mean_c[PLATEAU_BUCKETS - 1u - 2u * (3u - k)] - h->mean_c[PLATEAU_BUCKETS - 3u - 2u * (3u - k)];
     return true;
+}
+
+/* PLATEAU-KNIFE (docs/sim/G4SEED_STUDY.md section 8): a kiln that still climbs enough to reach the plan's peak within `need_max_s` goes on; one that has really stopped (or falls) does not.
+ * The climb is the smaller of the last two 10 minute climbs (both must be positive: a stop or a sag in either refuses), the time still needed is (peak - reading) at that rate. A reading at or
+ * above the peak, an unfull history, a non-finite figure: false (the plateau end decides as before). Pure: the executor passes the peak and the limit (PLATEAU_GOON_NEED_MAX_S). */
+static inline bool plateau_goes_on(const plateau_hist_t *h, float meas_c, float peak_c, float need_max_s)
+{
+    float climb[4];
+    if (!plateau_climbs(h, climb) || !isfinite(meas_c) || !isfinite(peak_c) || !(need_max_s > 0.0f)) return false;
+    const float c10 = climb[2] < climb[3] ? climb[2] : climb[3];
+    const float remaining_c = peak_c - meas_c;
+    if (!(c10 > 0.0f) || !(remaining_c > 0.0f)) return false;
+    return remaining_c / (c10 / (2.0f * PLATEAU_BUCKET_S)) <= need_max_s;
+}
+
+/* G4SAG-R1 M3: the zone's reading is stuck: all four 10 minute climbs within PLATEAU_STUCK_FLAT_C while a peer's climb in one of them is at least PLATEAU_STUCK_PEER_MOVE_C (peer_climb_c = the peers' mean climbs in the
+ * same windows, NULL = no peers: never stuck by this test; a kiln at its limit is flat too, only the others' movement tells). A deferral (LEADBACK, PLATEAU-KNIFE) must not carry such a zone on: the trip stays a fault. */
+static inline bool plateau_reading_stuck(const plateau_hist_t *h, const float *peer_climb_c)
+{
+    float climb[4];
+    if (peer_climb_c == NULL || !plateau_climbs(h, climb)) return false;
+    float peer_max = 0.0f;
+    for (unsigned k = 0; k < 4u; k++) {
+        if (!isfinite(peer_climb_c[k]) || !isfinite(climb[k]) || fabsf(climb[k]) > PLATEAU_STUCK_FLAT_C) return false;
+        if (fabsf(peer_climb_c[k]) > peer_max) peer_max = fabsf(peer_climb_c[k]);
+    }
+    return peer_max >= PLATEAU_STUCK_PEER_MOVE_C;
 }
 
 /* The current rule for a zone with a current sensor, one place for guard 4 and guard 1. `sensor_seen` = this sensor read on-current with the relay on at some time this run;

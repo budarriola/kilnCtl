@@ -751,6 +751,12 @@ void run_test_ui_page_home_graph(void)
         TEST_CHECK(strcmp(t, "3 h 43 min elapsed, 8 h 8 min left, 1:36 AM, maybe sooner") == 0 && strlen(t) <= 66, "ATCANDLE-L5: the hold may end early: maybe sooner, no promise of a latest time");
         ui_page_home_progress_text_ex(3u * 3600u + 43u * 60u, 8 * 3600 + 8 * 60, NULL, true, t, sizeof(t));
         TEST_CHECK(strcmp(t, "3 h 43 min elapsed, 8 h 8 min left, maybe less") == 0, "ATCANDLE-L5: maybe less, without a clock");
+        ui_page_home_progress_text_about(3u * 3600u + 43u * 60u, 8 * 3600 + 8 * 60, "1:36 AM", false, true, t, sizeof(t));
+        TEST_CHECK(strcmp(t, "3 h 43 min elapsed, about 8 h 8 min left, done 1:36 AM") == 0, "G4SAG-R2: a measured finish time says about, once");
+        ui_page_home_progress_text_about(3u * 3600u + 43u * 60u, 8 * 3600 + 8 * 60, "", false, true, t, sizeof(t));
+        TEST_CHECK(strcmp(t, "3 h 43 min elapsed, about 8 h 8 min left") == 0, "G4SAG-R2: about without a clock");
+        ui_page_home_progress_text_about(3u * 3600u + 43u * 60u, 8 * 3600 + 8 * 60, "1:36 AM", false, false, t, sizeof(t));
+        TEST_CHECK(strcmp(t, "3 h 43 min elapsed, 8 h 8 min left, done about 1:36 AM") == 0, "G4SAG-R2: without the flag the line is as before");
         ui_page_home_progress_text_ex(600, -1, "1:36 AM", true, t, sizeof(t));
         TEST_CHECK(strcmp(t, "10 min elapsed") == 0, "ATCANDLE-L5: unknown remaining stays elapsed only");
         char tiny[8];

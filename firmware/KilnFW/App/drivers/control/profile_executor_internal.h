@@ -749,6 +749,14 @@ typedef struct {
     bool     weak_released;     /* WP-WZ: released from the hold-back for the rest of the run; its finish-short latch survives NaN resets and pause/resume */
     float    wzr_defer_s;       /* weaktop: continuous seconds this zone has been passed g1_defer by the rule (WZR_G1_DEFER_MAX_S cap) */
     bool     wzr_defer_dropped; /* weaktop: the cap was reached: no more rule deferral for this zone in this run */
+    float    ds_ema_c;   /* G4SAG M4 (dropmark): trailing level (about 20 s) of this zone's raw reading; NAN = not primed */
+    float    ds_ref_c;   /* the level before a sudden fall (valid while ds_pending) */
+    float    ds_age_s;   /* seconds since that fall */
+    float    ds_slope_c_s; /* the climb of the trailing level (C/s, about 2 minutes mean) */
+    float    ds_rise_c_s;  /* that climb when the fall was found: the old level moves on at it */
+    float    ds_mid_c;     /* the reading two minutes after the fall (a slip climbs on parallel to the old level at about its climb, a ramp that ended or a plateau does not) */
+    bool     ds_pending; /* a fall of DS_DROP_C or more: waiting for the reading to come back */
+    bool     ds_marked;  /* the fall did not come back within DS_BACK_S: no put-off ending for this zone in this run (never a fault, a stop or a duty change) */
     float    lead_backoff_c;    /* weaktop lead back-off (profile_executor_weak_release.h WZR_LEAD_BACKOFF_C): <= 0, added to this zone's commanded setpoint while a lagging zone holds the schedule and this zone reads far above the lowest; 0 otherwise (zone_commanded_setpoint_c) */
 
     /* PID_EXPANSION_PLAN.md sec 7.3: dwell credit. Heat-work-weighted
@@ -1176,6 +1184,9 @@ typedef struct {
     bool paused_run;           /* PAUSELIM: this run was resumed from a pause (cleared at a start) */
     bool pause_end_waited;     /* PAUSELIM: a finish-short end was put off because of a pause: the 0.30 cone look runs (cleared at a start and at the end of a run) */
     bool lb_defer_tick;        /* LEADBACK round 3: the guard chain of this tick deferred a verdict: the trip is cleared, not escalated */
+    bool pk_defer;             /* G4SAG-R1 (M6): PLATEAU-KNIFE deferred a verdict in this run (the zone still creeps toward the peak): the status shows the longer firing and the finish time uses the measured climb. One owner: the executor task writes it under the lock (finish_short_*_end), clears it at a run start, a run end and a live plan edit; get_weak_release only reads it */
+    uint8_t pk_zone;           /* the zone of that deferral (valid while pk_defer) */
+    uint8_t lb_why;            /* why lb_deferred_run was first set: 1 = the lead back-off withheld heat (LEADBACK), 2 = the kiln creeps toward its peak (PLATEAU-KNIFE); picks the dashboard text and the event note */
     float wzr_arr_s[MAX31856_CHANNEL_COUNT]; /* seconds each zone has been not-arrived at the dwell gate (sustained-lag rule for the arrival path) */
     bool hh_arrived;           /* peakfix part H: every driving zone has arrived once in this dwell (latched; cleared at dwell entry, live edit, pause, run start) */
     float hh_wall_s;           /* peakfix part H: seconds of this dwell since that first arrival */
@@ -1769,6 +1780,8 @@ bool leadback_verdict_valid(uint8_t zi);
 bool leadback_latched(void);
 bool leadback_deferred_take(void);
 bool leadback_withholding(void);
+float exec_plateau_peak_c(void); /* G4SAG-R1 L2: the highest ZONE_RAMP target from the current segment onward (NAN: none) */
+bool exec_defer_estimate(float *rate_c_per_hr, float *peak_c, float *reading_c); /* G4SAG-R1 M6: while the knife rule or LEADBACK defers: the measured climb of the deferred zone (C/h), the peak and the zone's calibrated reading; false = no estimate (use the plan). Lock held. */
 #define LB_RESP_S 3600.0f       /* response test: one hour of running after the deferral ... */
 #define LB_RESP_MIN_C 3.0f      /* ... the zone of the verdict reads at least this much more (healthy releases: 5 to 22 C; a sliding thermocouple: -6 to +1 C) */
 #define LB_CAP_FROM_S 43200.0f  /* run-on limit: from 12 h of running after the deferral ... */
@@ -2389,6 +2402,7 @@ bool ridethru_j7_pico_ready(void);
 /* MED-5: a valid reading of a ride-through zone at or above its max temperature (escalate MAX_TEMP). */
 bool ridethru_maxtemp_trip(uint8_t zi, float raw_c, bool sensor_ok);
 bool ridethru_maxtemp_tick(uint8_t zi, float raw_c, bool sensor_ok);
+void dropmark_tick(uint8_t zi, const float *raw_c, const bool *ok, float dt_s); /* G4SAG M4: marks a zone whose reading made a sudden fall that did not come back (no put-off ending afterwards); advice to the end rules only */
 void tcstep_clock(float dt_s); /* tcstep: advance the shared sample clock, once per executor tick */
 void tcstep_mark_pause_fall(uint8_t zi, float fall_c); /* PAUSEFIX H1: the zone's reading fell in a pause: the reading-step notice (a latch kept for the firing) */
 void tcstep_tick(uint8_t zi, const float *raw_c, const bool *ok, float dt_s); /* tcstep: persisting reading-step notice (advice only) */

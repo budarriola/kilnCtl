@@ -953,6 +953,8 @@ typedef struct {
     uint16_t hold_heat_end_s; /* peakfix part H: this run's peak hold ended on heat work after this many seconds from the arrival of the median driving zone (never the ramp stretch; 0 = it did not; 65535 = ended before the median zone arrived, no length known) */
     bool lb_deferred;   /* LEADBACK round 3: a finish-short verdict was deferred in this run (the lead back-off is off for the rest of the run); not a fault; kept after the run has ended until the next start */
     uint8_t lb_zone;    /* the zone of that verdict (valid while lb_deferred) */
+    uint8_t lb_why;     /* G4SAG-R1: 1 = the lead back-off withheld heat, 2 = the zone creeps toward its peak (PLATEAU-KNIFE); 0 = not deferred */
+    bool defer_slow;    /* G4SAG-R1 M6: the finish time is now counted from the deferred zone's measured climb to the peak (profile_executor_get_defer_estimate): the page and the LCD say "about" */
     bool lb_wait;       /* second review M4/L3: the firing is running after the deferral and still climbing or waiting for a zone (not in a timed hold, not in a programmed cool): the dashboard line about the longer firing shows only then */
     uint8_t exec_state; /* profile_exec_state_t read under the same lock as the fields above (finshort: the telemetry end note must not mix a state and a release of two different moments) */
     uint8_t boot_fs;     /* FSNOTICE-REBOOT: 1 = the executor is IDLE after a reboot and the last run (stored in the run-state record) ended finished short; set by the dashboard route, 0 from the getter */
@@ -960,6 +962,9 @@ typedef struct {
     uint8_t boot_mask;   /* FSNOTICE-REBOOT: its zone mask (several bits on a plateau end = check every zone's elements) */
 } profile_exec_weak_release_t;
 void profile_executor_get_weak_release(profile_exec_weak_release_t *out);
+/* G4SAG-R1 M6: while a deferral lasts (LEADBACK or PLATEAU-KNIFE) and the deferred zone's measured climb is known: true, with that climb (C/h), the peak ahead and the zone's calibrated reading (C). The finish time then
+ * counts from the reading to the peak at that rate (profile_plan_remaining_slow). A narrow accessor: profile_exec_status_t keeps its size. */
+bool profile_executor_get_defer_estimate(float *rate_c_per_hr, float *peak_c, float *reading_c);
 
 #ifdef __cplusplus
 }

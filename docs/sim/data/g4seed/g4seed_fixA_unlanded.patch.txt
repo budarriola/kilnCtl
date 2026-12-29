@@ -1,0 +1,58 @@
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor.c b/firmware/KilnFW/App/drivers/control/profile_executor.c
+index 3c63bb59e..2b64d4a64 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor.c
+@@ -2306,7 +2306,7 @@ void executor_task_entry(void *arg)
+                         new_target = ramp_assist_stretch_target_c(s_exec.target_c, direction, stretch_rate_c_per_s,
+                                                                   seg->ramp_c_per_hr / 3600.0f, dt_s, stretch_cap_c);
+                         /* the advance actually made, so feedforward and guard 1 see the real rise (a capped tick is 0) */
+-                        rate_c_per_hr = fabsf(new_target - s_exec.target_c) * 3600.0f / dt_s;
++                        rate_c_per_hr = direction * (new_target - s_exec.target_c) * 3600.0f / dt_s;
+                     } else {
+                         new_target = s_exec.target_c + direction * rate_c_per_hr * (dt_s / 3600.0f);
+                     }
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c b/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c
+index 123bc42e4..dd8261fab 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c
+@@ -139,6 +139,10 @@ float ramp_assist_stretch_target_c(float target_c, float direction, float stretc
+     float nt = target_c + direction * rate * dt_s;
+     if (direction > 0.0f && nt > cap_c) {
+         nt = (cap_c > target_c) ? cap_c : target_c;
++        if (cap_c < target_c) { /* G4SEED (docs/sim/G4SEED_STUDY.md): the zone sagged under the cap while the lock holds the ramp: the target follows it down at most 0.2 C/min and never below the cap, so the gap stays inside guard 4's band; a zone that really fails falls faster and still opens the gap */
++            const float dn = target_c - (0.2f / 60.0f) * dt_s;
++            nt = (dn > cap_c) ? dn : cap_c;
++        }
+     }
+     return nt;
+ }
+diff --git a/firmware/KilnFW/App/test/test_ramp_lock_onesided.c b/firmware/KilnFW/App/test/test_ramp_lock_onesided.c
+index 638f5fd50..95fb7c757 100644
+--- a/firmware/KilnFW/App/test/test_ramp_lock_onesided.c
++++ b/firmware/KilnFW/App/test/test_ramp_lock_onesided.c
+@@ -146,6 +146,10 @@ float ramp_assist_stretch_target_c(float target_c, float direction, float stretc
+     float nt = target_c + direction * rate * dt_s;
+     if (direction > 0.0f && nt > cap_c) {
+         nt = (cap_c > target_c) ? cap_c : target_c;
++        if (cap_c < target_c) { /* G4SEED (docs/sim/G4SEED_STUDY.md): the zone sagged under the cap while the lock holds the ramp: the target follows it down at most 0.2 C/min and never below the cap, so the gap stays inside guard 4's band; a zone that really fails falls faster and still opens the gap */
++            const float dn = target_c - (0.2f / 60.0f) * dt_s;
++            nt = (dn > cap_c) ? dn : cap_c;
++        }
+     }
+     return nt;
+ }
+diff --git a/firmware/KilnFW/App/test/test_sim_firing_eval.c b/firmware/KilnFW/App/test/test_sim_firing_eval.c
+index c8659c08b..cdfd4f662 100644
+--- a/firmware/KilnFW/App/test/test_sim_firing_eval.c
++++ b/firmware/KilnFW/App/test/test_sim_firing_eval.c
+@@ -540,7 +540,9 @@ static void test_stretch_cap(void)
+     TEST_CHECK_NEAR(ramp_assist_stretch_target_c(500.0f, 1.0f, 0.2f, 0.1f, 1.0f, INFINITY), 500.1f, 1e-4f, "rate clamp: a stretch rate above the commanded rate advances at the commanded rate");
+     TEST_CHECK_NEAR(ramp_assist_stretch_target_c(500.0f, 1.0f, 0.05f, 0.1f, 1.0f, INFINITY), 500.05f, 1e-4f, "a slower stretch rate is kept");
+     TEST_CHECK_NEAR(ramp_assist_stretch_target_c(500.0f, 1.0f, 0.1f, 0.1f, 1.0f, 500.04f), 500.04f, 1e-4f, "heating: the target is held at the gap cap");
+-    TEST_CHECK_NEAR(ramp_assist_stretch_target_c(500.0f, 1.0f, 0.1f, 0.1f, 1.0f, 480.0f), 500.0f, 1e-4f, "heating: a cap below the target never moves it back");
++    TEST_CHECK_NEAR(ramp_assist_stretch_target_c(500.0f, 1.0f, 0.1f, 0.1f, 1.0f, 480.0f), 500.0f - 0.2f / 60.0f, 1e-5f, "heating: a cap below the target follows it down at most 0.2 C/min (G4SEED)");
++    TEST_CHECK_NEAR(ramp_assist_stretch_target_c(500.0f, 1.0f, 0.1f, 0.1f, 1.0f, 499.999f), 499.999f, 1e-4f, "heating: the follow-down never goes below the cap");
++    TEST_CHECK_NEAR(ramp_assist_stretch_target_c(500.0f, 1.0f, 0.1f, 0.1f, 600.0f, 480.0f), 498.0f, 1e-3f, "heating: ten minutes under a cap far below lower the target by 2 C, not to the cap");
+     TEST_CHECK_NEAR(ramp_assist_stretch_target_c(500.0f, -1.0f, 0.1f, 0.1f, 1.0f, 480.0f), 499.9f, 1e-4f, "cooling: the cap does not apply");
+     TEST_CHECK_NEAR(ramp_assist_stretch_gap_cap_c(900.0f, 0.0f, 25.0f, 0.0f), 928.0f, 1e-4f, "gap cap = actual + (lock band + 5) - 2 = actual + 28");
+     TEST_CHECK_NEAR(ramp_assist_stretch_gap_cap_c(900.0f, 40.0f, 25.0f, 0.0f), 938.0f, 1e-4f, "a wider configured guard-4 band raises the cap");

@@ -78,6 +78,8 @@ const pw = (state, reason, zone, e) => ({ state: state, weak_release: { zone: zo
 h = pe(pw('done', 'plateau_end', 1, 1052.4));
 check(h.indexOf('Mid could not climb further at 1052 C abs at full power') >= 0 && h.indexOf('finished short instead of a fault') >= 0 && h.indexOf('Heat is off.') >= 0 && h.indexOf('The kiln stopped getting hotter at full power: check the elements, the relay and the thermocouple.') >= 0 && h.indexOf('the ware can be over-fired') >= 0 && h.indexOf('check the thermocouples and the ware or witness cones') >= 0,
       'G4CLIMB: the plateau_end notice names the zone and the temperature, says it could not climb further at full power, finished short not a fault, check the elements, a low-reading thermocouple can over-fire');
+check(h.indexOf('Low mains voltage or an open door or lid gives the same picture') >= 0 && h.indexOf('check the elements, the relay and the thermocouple. Low mains') >= 0, 'G4SAG L4: the plateau_end notice also names low mains and an open door or lid');
+check(j(jw('done', 'j7_end', 1043.4, 1038.2)).indexOf('A thermocouple that reads low gives the same picture, so also check the thermocouples.') >= 0, 'G4SAG L4: the j7_end notice also names a thermocouple that reads low');
 check(pe(pw('done', 'plateau_end', 1, -1)).indexOf('could not climb further at full power') >= 0, 'G4CLIMB: a missing temperature still shows the notice, without a temperature');
 check(pe(pw('faulted', 'plateau_end', 1, 1052)) === '' && pe(pw('running', 'plateau_end', 1, 1052)) === '' && pe(pw('done', 'drift_end', 1, 1052)) === '' && pe(pw('done', 'plateau_end', -1, 1052)) === '' && pe({ state: 'done' }) === '',
       'G4CLIMB: only a done firing with reason plateau_end and a zone');
@@ -97,6 +99,7 @@ h = hw(pw('done', 'heatwork_end', 1, 1052.4));
 check(h.indexOf('The kiln stopped climbing at 1052 C abs with the heaters at full power') >= 0 && h.indexOf('had already collected the heat work of its cone') >= 0 && h.indexOf('finished short instead of a fault') >= 0 && h.indexOf('Heat is off.') >= 0 &&
       h.indexOf('check the witness cones') >= 0 && h.indexOf('could not climb') < 0 && h.indexOf('Check the elements') < 0 && h.indexOf('too weak') < 0,
       'STALLEND: the heatwork_end notice says the cone heat work was reached and the peak was not; it does not say the kiln could not climb or send the user to the elements');
+check(h.indexOf('or climbed only very slowly') >= 0 && h.indexOf('thermocouple that reads low') >= 0, 'G4SAG review 2: a kiln that still creeps ends here too, and a thermocouple that reads low gives the same picture');
 check(hw(pw('done', 'heatwork_end', 1, -1)).indexOf('stopped climbing with the heaters') >= 0, 'STALLEND: a missing temperature still shows the notice, without a temperature');
 check(hw(pw('faulted', 'heatwork_end', 1, 1052)) === '' && hw(pw('running', 'heatwork_end', 1, 1052)) === '' && hw(pw('done', 'plateau_end', 1, 1052)) === '' && hw(pw('done', 'heatwork_end', -1, 1052)) === '' && hw({ state: 'done' }) === '',
       'STALLEND: only a done firing with reason heatwork_end and a zone');
@@ -140,6 +143,12 @@ const dw2 = (state, deferred, wait) => ({ state, weak_release: { zone: -1, mask:
 check(ld(dw2('running', true, true)).indexOf('The kiln is close to its power limit. All zones now get full heat, so the firing takes longer.') >= 0, 'LEADBACK: while the firing goes on after a deferral one plain line says why it takes longer');
 check(ld(dw2('running', false, false)) === '' && ld(dw2('running', undefined, undefined)) === '' && ld(dw2('done', true, false)) === '' && ld(dw2('idle', true, false)) === '' && ld({ state: 'running' }) === '', 'LEADBACK: no line without a deferral, after the end, or on older firmware');
 check(ld(dw2('running', true, false)) === '' && ld(dw2('paused', true, false)) === '', 'LEADBACK: no line in a timed hold or a programmed cool (deferred but not waiting), nor while paused');
+// G4SAG-R1 (M6): the knife rule's deferral (a zone still heats, slowly, toward its peak: no lead back-off) has its own plain reason; the lead back-off text is unchanged
+const dwc = (state, why) => ({ state, weak_release: { zone: -1, mask: 0, reason: 'none', deferred: true, deferred_wait: true, deferred_why: why, deferred_about: true } });
+const creep = ld(dwc('running', 'creep'));
+check(creep.indexOf('The kiln is close to its power limit.') >= 0 && creep.indexOf('still heats, slowly, toward the peak') >= 0 && creep.indexOf('All zones now get full heat') < 0, 'G4SAG-R1: a creeping zone: the power-limit line with its own reason, not the back-off text');
+check(ld(dwc('running', undefined)).indexOf('All zones now get full heat') >= 0, 'G4SAG-R1: no reason given (the lead back-off): the old text');
+check(ld(dwc('done', 'creep')) === '' && ld(dwc('paused', 'creep')) === '', 'G4SAG-R1: the creep line shows only while running');
 h = f({ state: 'done', weak_release: { zone: 2, mask: 4, reason: 'equal_miss', held_min: 10, e: 0.2, s: 0.5, deferred: true } });
 check(h.indexOf('check the thermocouples') >= 0 && h.indexOf('not a fault') >= 0 && h.indexOf('about 0.5 cones short') >= 0, 'LEADBACK: an equal-miss end that follows a deferral also tells the user to check the thermocouples');
 // the end of the firing: the firmware keeps `deferred` (run flag) and drops `deferred_wait`: the hint stays, the line about the longer firing is gone

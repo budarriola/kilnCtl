@@ -67,6 +67,94 @@ static plateau_hist_t hist_climbs(float c0, float c1, float c2, float c3)
     return h;
 }
 
+static void test_shape_stalled_kiln(void)
+{
+    TEST_SECTION("G4SAG: a kiln stalled as a whole (the stored-gains cone 6 plateau, seed 2)");
+    float pc[4] = {-0.3f, -0.3f, -1.21f, -1.02f};
+    plateau_hist_t h = hist_climbs(4.4f, -0.5f, -0.96f, -0.92f); /* a 4.4 C climb 30 minutes ago, then flat and a slow sag at the rail */
+    TEST_CHECK(!plateau_shape_ok(&h, 1099.7f) && !plateau_shape_ok_peers(&h, 1099.7f, NULL), "the abrupt stop from a 4.4 C climb with no peers: refused as before");
+    TEST_CHECK(plateau_shape_ok_peers(&h, 1099.7f, pc), "peers sagging as much: accepted (the kiln has stalled, the old climb is the kiln's)");
+    pc[2] = -0.3f; pc[3] = -0.3f;
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 1099.7f, pc), "peers flat while this zone sags 0.6 to 0.7 C more: refused (zone worse than the peers by over 0.25)");
+    pc[2] = -1.21f; pc[3] = 0.6f;
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 1099.7f, pc), "a peer that still climbs 0.6 C per 10 min: not a stalled kiln, refused");
+    pc[2] = -2.3f; pc[3] = -2.3f;
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 1099.7f, pc), "peers falling 1.3 C more than this zone: refused (the zone is not sagging with them)");
+    pc[2] = -1.21f; pc[3] = -1.02f;
+    h = hist_climbs(4.4f, -0.5f, 0.3f, 0.2f);
+    pc[2] = -1.5f; pc[3] = -1.5f;
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 1099.7f, pc), "a frozen-looking zone (flat) beside peers that sag 1.5: not a sag, better by more than 1.0, refused");
+    h = hist_climbs(4.4f, 1.5f, -0.96f, -0.92f);
+    pc[2] = -1.21f; pc[3] = -1.02f;
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 1099.7f, pc), "the zone climbed 1.5 C in the window before the sag (it stopped only 20 minutes ago): refused");
+    h = hist_climbs(6.97f, 1.01f, -0.94f, -1.27f); pc[0] = 6.81f; pc[1] = -1.61f; pc[2] = -1.39f; pc[3] = -1.54f; /* ok3_3z stored gains cone 6 seed 3 on the INTBAND tree, zone 2, 1104.6 C */
+    TEST_CHECK(plateau_shape_ok_peers(&h, 1104.6f, pc), "seed 3: a 1.01 C window 30 minutes before a shared sag: accepted (the kiln stalled)");
+    h = hist_climbs(6.97f, 1.3f, -0.94f, -1.27f);
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 1104.6f, pc), "the same with a 1.3 C window (still climbing 30 minutes ago): refused");
+    h = hist_climbs(4.4f, -0.5f, 0.4f, 0.4f);
+    pc[2] = 0.4f; pc[3] = 0.4f;
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 1099.7f, pc), "peers and zone flat at +0.4, no sag: refused (a stop the history shows, nothing the kiln shares)");
+    h = hist_climbs(4.4f, -0.5f, -3.4f, -3.4f);
+    pc[2] = -3.4f; pc[3] = -3.4f;
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 1099.7f, pc), "a shared fall steeper than 3 C per 10 min: refused (not a plateau)");
+    h = hist_climbs(4.4f, -0.5f, -0.96f, -0.92f);
+    pc[2] = -1.21f; pc[3] = NAN;
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 1099.7f, pc), "a non-finite peer climb: refused");
+    pc[2] = -1.21f; pc[3] = -1.02f;
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 599.0f, pc), "under 600 C: refused");
+    h = hist_climbs(4.4f, -0.5f, -0.96f, -0.92f); h.best_climb_c = 5.0f;
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 1099.7f, pc), "heating never proven (best climb under 10 C): refused");
+}
+
+static void test_sag_above_noise_and_stuck(void)
+{
+    TEST_SECTION("G4SAG-R1 L3: the sag of the stalled clause must exceed the zone's noise; M3: a flat reading beside moving peers is stuck");
+    float pc[4] = {-0.3f, -0.3f, -0.3f, -0.3f};
+    plateau_hist_t h = hist_climbs(4.4f, -0.5f, -0.03f, -0.05f); /* a reading that sits still with noise: both climbs negative by chance, within the peers' band */
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 1099.7f, pc), "climbs of -0.03 and -0.05 beside peers sagging 0.3: refused (a flat reading is no sag)");
+    h = hist_climbs(4.4f, -0.5f, -0.25f, -0.22f);
+    TEST_CHECK(plateau_shape_ok_peers(&h, 1099.7f, pc), "a real small sag (-0.25, -0.22) that the peers share: accepted");
+    h = hist_climbs(4.4f, -0.5f, -0.19f, -0.25f);
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 1099.7f, pc), "one of the two climbs only -0.19 (under the 0.2 noise bar): refused");
+    float pk[4] = {1.5f, -1.2f, -1.0f, -0.9f};
+    h = hist_climbs(0.1f, -0.1f, 0.05f, -0.2f);
+    TEST_CHECK(plateau_reading_stuck(&h, pk), "four climbs within 0.3 C while the peers moved 1.5 C: stuck");
+    TEST_CHECK(!plateau_reading_stuck(&h, NULL), "no peers: never stuck by this test (a kiln at its limit is flat too)");
+    pk[0] = 0.2f; pk[1] = -0.3f; pk[2] = 0.1f; pk[3] = -0.2f;
+    TEST_CHECK(!plateau_reading_stuck(&h, pk), "the peers are flat as well: not stuck (the whole kiln sits at its limit)");
+    pk[0] = 1.5f;
+    h = hist_climbs(0.1f, -0.1f, 0.05f, -0.4f);
+    TEST_CHECK(!plateau_reading_stuck(&h, pk), "one climb of -0.4: the reading moves, not stuck");
+    h = hist_climbs(0.1f, -0.1f, 0.05f, -0.2f); pk[3] = NAN;
+    TEST_CHECK(!plateau_reading_stuck(&h, pk), "a non-finite peer climb: not judged stuck");
+    h = hist_climbs(0.1f, -0.1f, 0.05f, -0.2f); h.n = 5; pk[3] = -0.9f;
+    TEST_CHECK(!plateau_reading_stuck(&h, pk), "history not full: not judged");
+}
+
+static void test_goes_on(void)
+{
+    TEST_SECTION("PLATEAU-KNIFE: a kiln that still climbs enough to reach the peak goes on (plateau_goes_on)");
+    const float need = PLATEAU_GOON_NEED_MAX_S;
+    plateau_hist_t h = hist_climbs(6.0f, 3.0f, 2.4f, 2.0f); /* own2_1z cone 6 near 1103 C: 0.2 to 0.25 C/min and falling slowly */
+    TEST_CHECK(plateau_goes_on(&h, 1103.0f, 1222.0f, need), "119 C to go at 2.0 C per 10 min (9.9 h, under the 12 h limit): goes on");
+    TEST_CHECK(!plateau_goes_on(&h, 1103.0f, 1222.0f, 5.0f * 3600.0f), "the same with a 5 h limit: does not");
+    h = hist_climbs(6.0f, 3.0f, 2.4f, 0.0f);
+    TEST_CHECK(!plateau_goes_on(&h, 1103.0f, 1222.0f, need), "the last climb is 0: the kiln has stopped, does not go on");
+    h = hist_climbs(6.0f, 3.0f, 0.0f, 2.0f);
+    TEST_CHECK(!plateau_goes_on(&h, 1103.0f, 1222.0f, need), "the second-last climb is 0 (a reading that only just moved): does not go on");
+    h = hist_climbs(6.0f, 3.0f, 2.4f, -0.3f);
+    TEST_CHECK(!plateau_goes_on(&h, 1103.0f, 1222.0f, need), "the last climb is negative: does not go on");
+    h = hist_climbs(6.0f, 3.0f, 2.4f, 2.0f);
+    TEST_CHECK(!plateau_goes_on(&h, 1222.0f, 1222.0f, need), "at the peak: nothing left to climb to, does not go on");
+    TEST_CHECK(!plateau_goes_on(&h, 1300.0f, 1222.0f, need), "above the peak: does not go on");
+    TEST_CHECK(!plateau_goes_on(&h, NAN, 1222.0f, need) && !plateau_goes_on(&h, 1103.0f, NAN, need) && !plateau_goes_on(NULL, 1103.0f, 1222.0f, need), "NaN figures and a missing history: does not go on");
+    h = hist_climbs(6.0f, 0.2f, 0.1f, 0.05f);
+    TEST_CHECK(!plateau_goes_on(&h, 1103.0f, 1222.0f, need), "0.05 C per 10 min with 119 C to go (about 400 h): does not go on");
+    h.n = PLATEAU_BUCKETS - 1u;
+    plateau_hist_t g = hist_climbs(6.0f, 3.0f, 2.4f, 2.0f); g.n = PLATEAU_BUCKETS - 1u;
+    TEST_CHECK(!plateau_goes_on(&g, 1103.0f, 1222.0f, need), "an unfull history: does not go on");
+}
+
 static void test_shape_peers(void)
 {
     TEST_SECTION("C10G4 plateau shape against the peers");
@@ -204,6 +292,9 @@ void run_test_plateau_shape(void)
 {
     test_shape();
     test_shape_peers();
+    test_shape_stalled_kiln();
+    test_sag_above_noise_and_stuck();
+    test_goes_on();
     test_hist_edges();
     test_shape_onezone_floor();
     test_current_rule();

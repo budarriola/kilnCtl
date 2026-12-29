@@ -348,10 +348,11 @@
   // "13 h 24 min left, done around 7:35 AM" (the caller marks it as an estimate). '' when the remaining time is unknown.
   // mayEndSooner (ATCANDLE-L5): the autotune's warm-up hold may end early, so the time can drop by up to that hold. It is still no upper bound for the whole run: the later phases
   // (settling, the hold at the test temperature) are counted at their expected, not their longest, length. "1 h 5 min left, done around 7:35 AM, maybe sooner (the warm-up hold can end early)".
-  window.kcLeftText = function (remainingS, nowMs, mayEndSooner) {
+  // about (G4SAG-R1 M6): the time is counted from the kiln's measured climb to its peak while the firing is put off ("about 13 h 24 min left, done around 7:35 AM").
+  window.kcLeftText = function (remainingS, nowMs, mayEndSooner, about) {
     var t = window.kcDur(remainingS);
     if (t === '') return '';
-    return t + ' left, done around ' + window.kcDoneAround(remainingS, nowMs) + (mayEndSooner ? ', maybe sooner (the warm-up hold can end early)' : '');
+    return (about === true ? 'about ' : '') + t + ' left, done around ' + window.kcDoneAround(remainingS, nowMs) + (mayEndSooner ? ', maybe sooner (the warm-up hold can end early)' : '');
   };
   // ATDWELL-A (owner 2026-12-26: "it keeps adding time"): the sentence for an all-zones autotune that is in its hold (the dwell). at = the /api/autotune document: est_remaining_s = the testing
   // time the engine predicts plus the wait to the next possible acceptance, az_dwell_max_left_s = the latest end of the hold (the 4 h limit, or the 16 h cap if that comes first),

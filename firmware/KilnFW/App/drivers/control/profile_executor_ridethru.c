@@ -68,6 +68,7 @@ void ridethru_zone_reset(zone_runtime_t *z)
     z->rt_ratio = 1.0f;
     z->rt_ratio_sp_c = NAN;
     z->rt_ratio_nb = -1;
+    z->ds_ema_c = NAN; z->ds_ref_c = NAN; z->ds_age_s = 0.0f; z->ds_slope_c_s = z->ds_rise_c_s = 0.0f; z->ds_pending = z->ds_marked = false; /* G4SAG M4: the mark is per firing */
     z->ts_n = 0; /* tcstep: the notice is per firing */
     z->ts_contig = false;
     z->ts_prev_c = NAN;
@@ -388,6 +389,44 @@ RT_NOINLINE void ridethru_tc_hold_tick(void)
     }
     tc_hold_bank_set_thresholds(thr, TC_HOLD_CH);
     tc_hold_bank_refresh_longest(now_ms);
+}
+
+/* G4SAG M4 (dropmark): a zone whose raw reading falls DS_DROP_C or more below its trailing level (an exponential mean of about DS_TAU_S seconds, so a step of one tick or of a few
+ * seconds shows at full size, while noise of 5 to 8 C, a heater-switch step and a slow fall do not) and has not come back to within DS_BACK_C of the old level after DS_BACK_S is marked for the rest of the run:
+ * a slipped or detached thermocouple. The mark only withholds the put-off endings (plateau_goes_on_now, defer_sag_verdict): the old ending stands. Never a fault, a stop or a duty change.
+ * Only a RUNNING firing; a pause, an invalid or held reading, or a ride-through zone takes the level again (the age counts only valid readings). */
+#define DS_DROP_C 10.0f
+#define DS_BACK_C 5.0f
+#define DS_BACK_S 300.0f
+#define DS_TAU_S 20.0f
+#define DS_SLOPE_TAU_S 120.0f
+#define DS_PAR_S 120.0f
+RT_NOINLINE void dropmark_tick(uint8_t zi, const float *raw_c, const bool *sensor_ok, float dt_s)
+{
+    zone_runtime_t *z = &s_exec.zones[zi];
+    const float v = raw_c[zi];
+    if (z->ds_marked) return;
+    if (s_exec.state != PROFILE_EXEC_RUNNING || s_exec.at_run || !z->active || z->rt_active || !isfinite(dt_s) || dt_s <= 0.0f) { z->ds_ema_c = NAN; z->ds_pending = false; return; } /* a pause (the kiln cools), an autotune or a ride-through: the level is taken again afterwards */
+    if (z->tc_held || !sensor_ok[zi] || !isfinite(v)) { z->ds_ema_c = NAN; z->ds_pending = false; return; } /* a dropout or a held reading: the level is taken again (a lost reading is no slip; it has its own rules) */
+    if (z->ds_pending) {
+        if (v >= z->ds_ref_c + z->ds_rise_c_s * z->ds_age_s - DS_BACK_C) { z->ds_pending = false; z->ds_ema_c = v; z->ds_slope_c_s = 0.0f; return; } /* the old level moves on at the climb it had: a ramp climbs 20 C in 5 minutes and passes the old level on its own */
+        const float age0 = z->ds_age_s;
+        z->ds_age_s += dt_s;
+        if (age0 < DS_PAR_S && z->ds_age_s >= DS_PAR_S) z->ds_mid_c = v; /* the reading two minutes after the fall (a momentary fall is over by then) */
+        if (z->ds_age_s >= DS_BACK_S) {
+            if (z->ds_rise_c_s > 0.0f && v - z->ds_mid_c < 0.75f * z->ds_rise_c_s * (z->ds_age_s - DS_PAR_S)) { z->ds_pending = false; z->ds_ema_c = NAN; return; } /* the climb of the old level stopped (the ramp ended during the fall): the old level it is compared with is no longer a prediction; not a slip that stays parallel to it */
+            z->ds_marked = true;
+            ESP_LOGW(PE_TAG, "zone %u: the reading fell %.0f C within seconds and has not come back in %.0f minutes: no put-off ending for this zone in this run (a slipped thermocouple?)", (unsigned)zi + 1u, (double)(z->ds_ref_c - v), (double)(DS_BACK_S / 60.0f));
+        }
+        return;
+    }
+    if (!isfinite(z->ds_ema_c)) { z->ds_ema_c = v; z->ds_slope_c_s = 0.0f; return; }
+    const float rise = z->ds_slope_c_s > 0.0f ? z->ds_slope_c_s : 0.0f;
+    const float lvl = z->ds_ema_c + rise * DS_TAU_S; /* the mean lags a climbing reading by climb x tau */
+    if (v <= lvl - DS_DROP_C) { z->ds_pending = true; z->ds_ref_c = lvl; z->ds_rise_c_s = rise; z->ds_age_s = 0.0f; return; }
+    const float e0 = z->ds_ema_c;
+    z->ds_ema_c += (dt_s >= DS_TAU_S ? 1.0f : dt_s / DS_TAU_S) * (v - z->ds_ema_c);
+    z->ds_slope_c_s += (dt_s >= DS_SLOPE_TAU_S ? 1.0f : dt_s / DS_SLOPE_TAU_S) * ((z->ds_ema_c - e0) / dt_s - z->ds_slope_c_s);
 }
 
 /* tcstep (owner 2026-12-22, docs/sim/STEPFAULT_STUDY.md): a reading that jumps by TS_JUMP_C or more between two samples TS_SAMPLE_S apart and STAYS there raises a

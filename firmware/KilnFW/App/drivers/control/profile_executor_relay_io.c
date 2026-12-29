@@ -1710,12 +1710,12 @@ void exec_enter_terminal_state(profile_exec_state_t st)
     s_exec.schedule_held = false;
     s_exec.wzr_cand = 0;
     s_exec.wzr_backoff_mask = 0;
-    s_exec.lb_seg = 0; s_exec.lb_verdict_mask = 0; s_exec.lb_defer_tick = false; s_exec.pause_end_waited = false; /* LEADBACK round 3: no latch outlives the run */
+    s_exec.lb_seg = 0; s_exec.lb_verdict_mask = 0; s_exec.lb_defer_tick = false; s_exec.pause_end_waited = false; s_exec.pk_defer = false; /* LEADBACK round 3: no latch outlives the run */
     s_exec.wzr_low_c = 0.0f;
     s_exec.wzr_nocand_s = 1.0e9f;
     s_exec.wzr_finish_req = false; /* weaktop: a pending heating end never outlives the run */
     s_exec.wzr_lowered = false;
-    for (uint8_t wzi = 0; wzi < MAX31856_CHANNEL_COUNT; wzi++) { thermal_guard_probe_clear(&s_exec.zones[wzi].guard_state); /* G1QUICK-M4: no below-rail probe outlives the run */ s_exec.zones[wzi].guard_state.g1_proof_s = 0.0f; /* round 4: nor the alive proof */ s_exec.zones[wzi].lead_backoff_c = 0.0f; s_exec.zones[wzi].wzr_defer_s = 0.0f; s_exec.zones[wzi].wzr_defer_dropped = false; } /* weaktop: no lead offset or rule deferral outlives the run */
+    for (uint8_t wzi = 0; wzi < MAX31856_CHANNEL_COUNT; wzi++) { thermal_guard_probe_clear(&s_exec.zones[wzi].guard_state); /* G1QUICK-M4: no below-rail probe outlives the run */ s_exec.zones[wzi].guard_state.g1_proof_s = 0.0f; /* round 4: nor the alive proof */ s_exec.zones[wzi].lead_backoff_c = 0.0f; s_exec.zones[wzi].wzr_defer_s = 0.0f; s_exec.zones[wzi].wzr_defer_dropped = false; s_exec.zones[wzi].ds_ema_c = NAN; s_exec.zones[wzi].ds_pending = s_exec.zones[wzi].ds_marked = false; } /* weaktop: no lead offset or rule deferral outlives the run */
     witness_rec_look_clear(&s_exec.witness); /* WP11: no look prompt outlives the run (stop, abort, fault, done) */
     /* Spare-relay WP-3, owner decision: a run end (complete, stop, abort,
      * fault) turns every aux OFF. This helper is the one funnel every such
@@ -2298,13 +2298,19 @@ J7W_NOINLINE static bool j7w_end_ok(uint8_t zi, const thermal_guard_state_t *gs,
     return true;
 }
 
+typedef enum { PLATEAU_GO_END = 0, PLATEAU_GO, PLATEAU_GO_HEATWORK, PLATEAU_GO_OVERFIRE } plateau_go_t;
+static plateau_go_t plateau_goes_on_now(uint8_t zi, float meas_c, thermal_guard_state_t *gs);
+
 bool finish_short_g1_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, float meas_c, float lead_c)
 {
     if (gs == NULL || gs->reason != THERMAL_GUARD_TRIP_HEATING_FAILED || zi >= (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0]))) return false;
     if (s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING || zones_config_get_continue_on_zone_trip()) return false;
     if (!j7w_end_ok(zi, gs, ct_ev, meas_c, lead_c)) return false;
     if (leadback_defer_end(zi, gs)) return false; /* LEADBACK round 3 */
-    s_exec.wzr.reason = WZR_J7_END;
+    const plateau_go_t goes_on = plateau_goes_on_now(zi, meas_c, gs); /* PLATEAU-KNIFE: the same rule where a separate safety thermocouple agrees that the kiln is short */
+    if (goes_on == PLATEAU_GO) return false;
+    s_exec.wzr.reason = goes_on == PLATEAU_GO_HEATWORK ? WZR_HEATWORK_END : WZR_J7_END;
+    s_exec.wzr.end_z1 = (uint8_t)(zi + 1u);
     s_exec.wzr.released = true;
     s_exec.wzr.last_mask = (uint8_t)(1u << zi);
     s_exec.wzr.rel_e = s_exec.zones[zi].actual_c; /* the dashboard notice's two temperatures (C): the zone and the safety thermocouple */
@@ -2525,6 +2531,87 @@ J7W_NOINLINE static uint8_t alone_end_ok(uint8_t zi, const thermal_guard_state_t
     return meas_c - gs->progress_window_start_c >= -ALONE_FALL_MAX_C * (gs->progress_window_elapsed_s / 600.0f) ? lost : 0u;
 }
 
+/* G4SAG-R1 L2: the peak is the highest ramp target from the CURRENT segment onward (a higher one already passed is not ahead); NAN when none. noinline: off the executor's deep path. */
+J7W_NOINLINE float exec_plateau_peak_c(void)
+{
+    float peak_c = NAN;
+    for (uint8_t i = s_exec.segment_index; i < s_exec.profile.segment_count; i++) {
+        if (s_exec.profile.segments[i].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP) continue;
+        if (!isfinite(peak_c) || s_exec.profile.segments[i].target_c > peak_c) peak_c = s_exec.profile.segments[i].target_c;
+    }
+    return peak_c;
+}
+
+/* PLATEAU-KNIFE: noinline, off the executor's deep path (its stack is at the ceiling). The peak is the highest ramp target from the current segment onward.
+ * PLATEAU_GO: the trip is cleared and the firing goes on; the zone's finish-short verdict is remembered (a later sag from the mains, a door or an ageing element ends it finished short; the evidence of a real fault
+ * is asked again). PLATEAU_GO_HEATWORK: the zone has the heat work of the cone; PLATEAU_GO_OVERFIRE: it has not, but another driving zone is LB_OVER_CONE over it (reason WZR_OVERFIRE_END: the kiln waited for zone zi): the firing ends with that reason. A kiln that creeps up under its peak collects heat
+ * work all the time, and the hold's own heat-work end is not reached in a ramp. A program that maps to no cone set has no figure: it ends as before. */
+J7W_NOINLINE static plateau_go_t plateau_goes_on_now(uint8_t zi, float meas_c, thermal_guard_state_t *gs)
+{
+    if (s_exec.zones[zi].ds_marked) return PLATEAU_GO_END; /* G4SAG M4: this zone's reading made a sudden fall that did not come back: no put-off, the old ending */
+    const float peak_c = exec_plateau_peak_c();
+    const float cal_c = zones_config_apply_cal(zi, meas_c); /* L1: meas_c is the raw guard reading, the peak is on the calibrated scale (the schedule's) */
+    if (!plateau_goes_on(&s_exec.plateau[zi], isfinite(cal_c) ? cal_c : meas_c, peak_c, PLATEAU_GOON_NEED_MAX_S)) return PLATEAU_GO_END;
+    { double f_now = 0.0, f_goal = 0.0;
+      if (!exec_stall_heat_work(&s_exec, zi, &f_now, &f_goal)) return PLATEAU_GO_END; /* no heat-work figure (a program that maps to no cone set): nothing would stop an over-fire while the kiln creeps for up to 12 h: the old end stands, as in leadback_defer_end (L2) */
+      if (f_now >= f_goal) return PLATEAU_GO_HEATWORK; }
+    for (uint8_t pi = 0; pi < MAX31856_CHANNEL_COUNT; pi++) {
+        double f_now = 0.0, f_goal = 0.0;
+        const zone_runtime_t *pz = &s_exec.zones[pi];
+        if (pi == zi || !pz->active || pz->faulted || pz->rt_active || !profile_executor_zone_drives_run(pi) || !exec_stall_heat_work(&s_exec, pi, &f_now, &f_goal) || !(f_now > 0.0)) continue;
+        if (s_exec.wzr_cones.ln_per_cone > 0.0 && log(f_now * HOLD_HEAT_FRAC / f_goal) >= LB_OVER_CONE * s_exec.wzr_cones.ln_per_cone) return PLATEAU_GO_OVERFIRE;
+    }
+    s_exec.lb_verdict_mask |= (uint8_t)(1u << zi);
+    thermal_guard_clear(gs);
+    s_exec.lb_defer_tick = true;
+    if (!s_exec.pk_defer) ESP_LOGW(PE_TAG, "zone %u: the firing would end finished short, but the zone still climbs enough to reach its peak (%.0f C, reading %.0f C): it goes on", (unsigned)zi + 1u, (double)peak_c, (double)cal_c);
+    s_exec.pk_defer = true; s_exec.pk_zone = zi;
+    if (!s_exec.lb_deferred_run) { s_exec.lb_deferred_run = true; s_exec.lb_zone = zi; s_exec.lb_why = 2u; } /* the status and the one event of the deferral (the telemetry task writes it) */
+    return PLATEAU_GO;
+}
+
+/* G4SAG-R1 M6: the measured climb of the zone that was deferred (the knife rule: the smaller of its last two 10 minute climbs; LEADBACK: its newest 10 minute climb, from 25 minutes after the deferral), the peak ahead and the
+ * zone's calibrated reading. False when nothing is deferred, the climb is not positive (or under 0.5 C/h), or the reading is at the peak: the plan alone then gives the finish time. Lock held. */
+bool exec_defer_estimate(float *rate_c_per_hr, float *peak_c, float *reading_c)
+{
+    if (rate_c_per_hr == NULL || peak_c == NULL || reading_c == NULL || s_exec.state != PROFILE_EXEC_RUNNING || (s_exec.lb_seg == 0u && !s_exec.pk_defer)) return false;
+    const uint8_t dz = s_exec.lb_seg != 0u ? s_exec.lb_zone : s_exec.pk_zone;
+    float climb[4];
+    if (dz >= MAX31856_CHANNEL_COUNT || !plateau_climbs(&s_exec.plateau[dz], climb)) return false;
+    const float c10 = climb[2] < climb[3] ? climb[2] : climb[3]; /* the same smaller of the last two climbs as plateau_goes_on */
+    const float rd = s_exec.zones[dz].actual_cal_c, pk = exec_plateau_peak_c();
+    if (!(c10 * 6.0f >= 0.5f) || !isfinite(rd) || !isfinite(pk) || !(rd < pk)) return false;
+    *rate_c_per_hr = c10 * 6.0f; *peak_c = pk; *reading_c = rd;
+    return true;
+}
+
+/* G4SAG-R2 (H2): a zone that had qualified for "finish short" (its verdict is remembered, the firing was put off) and then sags: a mains drop, an open door, an element that lost power. A healthy kiln shows these, so the
+ * sag ends the firing finished short; the evidence of a real fault still faults: a reading that fell at once (a slipped thermocouple), a frozen one, no element current where a sensor was seen (a dead element), or a fall
+ * as steep as with the heat off (the natural cooling rate at this temperature). Between the two (about half the cooling rate: a half-dead element and a strong mains drop look alike) the first 10 minutes are
+ * put off with the heat on; if the previous 10 minutes were falling too, it is a fault. Only a zone with no driving peer: with peers the peer-relative test judges. */
+#define SAG_HEALTHY_FRAC 0.42f
+#define SAG_STEEP_FRAC 0.50f
+typedef enum { DEFER_SAG_FAULT = 0, DEFER_SAG_END, DEFER_SAG_WAIT } defer_sag_t;
+J7W_NOINLINE static defer_sag_t defer_sag_verdict(uint8_t zi, const thermal_guard_state_t *gs, bool ct_ev, float meas_c)
+{
+    const plateau_hist_t *h = &s_exec.plateau[zi];
+    float own;
+    if (s_exec.zones[zi].ds_marked) return DEFER_SAG_FAULT; /* G4SAG M4: a slipped reading is no evidence of a healthy sag: the old ending */
+    if (!leadback_verdict_valid(zi) || !(meas_c >= PLATEAU_MIN_C) || h->n == 0u || !lb_climb10(zi, &own)) return DEFER_SAG_FAULT; /* a LEADBACK put-off empties the history once, so it may be short: three 5 minute means (10 to 15 minutes) are enough */
+    if (gs->frozen_elapsed_s >= 300.0f) return DEFER_SAG_FAULT;
+    if ((s_exec.g4_seen_mask & (uint8_t)(1u << zi)) != 0u && !plateau_current_ok(true, ct_ev, s_exec.g4_oncur_age_s[zi])) return DEFER_SAG_FAULT;
+    const float nat = exec_zone_natural_cool_rate(&s_exec.zones[zi], meas_c, s_exec.ambient_c); /* C per minute */
+    if (!isfinite(nat) || !(nat > 0.0f)) return DEFER_SAG_FAULT;
+    /* a fall faster than the history shows (the newest 5 minute mean is up to 7.5 minutes old): LB_DROP_C plus the measured fall rate times 7.5 minutes, but never less than the fall SAG_HEALTHY_FRAC itself calls healthy: a mains drop that began a few minutes before the trip is not in the means yet */
+    if (meas_c < h->mean_c[h->n - 1u] - fmaxf(LB_DROP_C + (own < 0.0f ? -0.75f * own : 0.0f), 7.5f * SAG_HEALTHY_FRAC * nat)) return DEFER_SAG_FAULT;
+    const float fall = -own / 10.0f; /* C per minute over the last 10 minutes */
+    ESP_LOGW(PE_TAG, "zone %u sagged during the put-off end: falls %.2f C/min over 10 min, natural cooling %.2f C/min", (unsigned)zi + 1u, (double)fall, (double)nat);
+    if (fall >= SAG_STEEP_FRAC * nat) return DEFER_SAG_FAULT;
+    if (fall <= SAG_HEALTHY_FRAC * nat) return DEFER_SAG_END; /* also a zone that no longer falls: the kiln is at its limit */
+    float before;
+    return (h->n >= 4u && (before = h->mean_c[h->n - 2u] - h->mean_c[h->n - 4u], -before / 10.0f > SAG_HEALTHY_FRAC * nat)) ? DEFER_SAG_FAULT : DEFER_SAG_WAIT;
+}
+
 bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, float meas_c)
 {
     if (gs == NULL || zi >= (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0]))) return false;
@@ -2538,19 +2625,27 @@ bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev,
     float decay_floor_c = PLATEAU_DECAY_FLOOR_C;
     if (!have_peers && !j7w_has_peer(zi) && j7w_kiln_is_one_zone()) decay_floor_c = PLATEAU_ONEZONE_DECAY_FLOOR_C;
     /* LEADBACK round 3: a zone whose verdict was already justified in this run (deferred while the back-off withheld heat) needs no plateau shape: the sag after the release is the kiln's own, the evidence of a real fault is unchanged */
-    if (!alone && (!plateau_trip_ok(zi, gs, ct_ev)
-        || !((leadback_verdict_valid(zi) && leadback_reading_ok(zi, meas_c))
-             || plateau_shape_ok_floor(&s_exec.plateau[zi], meas_c, have_peers ? peer_climb : NULL, decay_floor_c))
-        || !plateau_peers_ok(zi))) return false;
+    if (!alone) {
+        if (!plateau_trip_ok(zi, gs, ct_ev) || !plateau_peers_ok(zi)) return false;
+        if (!((leadback_verdict_valid(zi) && leadback_reading_ok(zi, meas_c))
+              || plateau_shape_ok_floor(&s_exec.plateau[zi], meas_c, have_peers ? peer_climb : NULL, decay_floor_c))) {
+            const defer_sag_t sag = have_peers ? DEFER_SAG_FAULT : defer_sag_verdict(zi, gs, ct_ev, meas_c); /* G4SAG-R2 H2: with peers the peer-relative test above is the evidence (a zone that falls alone while they climb is a sliding thermocouple) */
+            if (sag == DEFER_SAG_WAIT) { thermal_guard_clear(gs); s_exec.lb_defer_tick = true; return false; }
+            if (sag != DEFER_SAG_END) return false;
+        }
+    }
     if (j7w_kiln_is_one_zone() && !j7w_has_peer(zi) && j7w_testifies_against(zi, true)) return false; /* one-zone kiln only: a usable safety thermocouple at or over plan, or far from the zone, says the zone reading is false-low: a fault. Cost: a sliding zone thermocouple on a multi-zone kiln ends finished short */
+    if (!alone && have_peers && plateau_reading_stuck(&s_exec.plateau[zi], peer_climb)) return false; /* G4SAG-R1 M3: a reading flat over the whole history while the other zones move is a stuck thermocouple, never put off: a fault, as before */
     if (leadback_defer_end(zi, gs)) return false; /* LEADBACK round 3: the verdict is deferred, the guard chain clears the trip */
     if (leadback_pause_recovering(zi)) { s_exec.pause_end_waited = true; thermal_guard_clear(gs); s_exec.lb_defer_tick = true; return false; } /* PAUSELIM: the firing is still recovering from a pause (below its reading before it, and the 5 minute means still climb): no early end */
+    const plateau_go_t goes_on = alone ? PLATEAU_GO_END : plateau_goes_on_now(zi, meas_c, gs); /* PLATEAU-KNIFE: a zone that still climbs enough to reach the peak within PLATEAU_GOON_NEED_MAX_S and lacks heat work goes on (the guard trips again when that no longer holds) */
+    if (goes_on == PLATEAU_GO) return false;
     const int guard = gs->reason == THERMAL_GUARD_TRIP_DRIFT ? 4 : 1;
-    s_exec.wzr.reason = alone ? WZR_TCLOST_END : WZR_PLATEAU_END; /* TCTWO-ALONE: the notice names the lost thermocouples (last_mask), not the elements */
+    s_exec.wzr.reason = alone ? WZR_TCLOST_END : goes_on == PLATEAU_GO_HEATWORK ? WZR_HEATWORK_END : goes_on == PLATEAU_GO_OVERFIRE ? WZR_OVERFIRE_END : WZR_PLATEAU_END; /* TCTWO-ALONE: the notice names the lost thermocouples (last_mask), not the elements */
     s_exec.wzr.released = true;
     s_exec.wzr.last_mask = alone ? alone_lost : (uint8_t)(1u << zi);
     s_exec.wzr.end_z1 = (uint8_t)(zi + 1u); /* NOCTHOT M1: the zone that really tripped, whatever the mask below says */
-    if (!alone) plateau_end_widen_mask(zi);
+    if (!alone && goes_on == PLATEAU_GO_END) plateau_end_widen_mask(zi);
     s_exec.wzr.rel_e = s_exec.zones[zi].actual_c; /* the dashboard notice's temperature (C) */
     s_exec.finish_short_run = true; s_exec.finish_short_quiet = false; /* an early end is always told, also after a good peak */ /* status finish_short, excluded from adaptive tuning */
     exec_enter_terminal_state(PROFILE_EXEC_DONE);

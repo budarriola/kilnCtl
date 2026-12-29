@@ -1167,6 +1167,7 @@ static void reload_live_profile_if_changed(void)
         }
         if (profile_live_pickup_plan_changed(&s_exec.profile, candidate)) {
             s_exec.lb_verdict_mask = 0; /* LEADBACK round 3: a remembered verdict was about the old plan; the latch stays (one deferral per run) */
+            s_exec.pk_defer = false; /* G4SAG-R1: the knife deferral's peak belonged to the old plan; the rule judges again at the next trip */
             for (uint8_t lz = 0; lz < MAX31856_CHANNEL_COUNT; lz++) s_exec.lb_f_prev[lz] = -1.0; /* L4: the last hourly heat-work sample was about the old plan: the next hourly rate must not mix two plans */
             s_exec.lb_need_s = 0.0f;
             stallend_reset(&s_exec.stall_end); /* STALLEND: the stored heat work belongs to the old plan and firing cone; the 3 h window starts again on an edited plan */
@@ -2969,6 +2970,7 @@ void executor_task_entry(void *arg)
             (void)ridethru_window_apply(z, zones_config_zone_is_tc_less_onoff(zi), s_exec.state == PROFILE_EXEC_RUNNING, s_exec.state == PROFILE_EXEC_PAUSED, heat_blocked_for_guards, &gin, &want_relay_on[zi],
                                         relay_on_before_tick[zi], cycles_before_tick[zi]);
             tcstep_tick(zi, raw_c, sensor_ok, dt_s); /* tcstep: persisting reading-step notice, advice only */
+            dropmark_tick(zi, raw_c, sensor_ok, dt_s); /* G4SAG M4: a sudden fall that did not come back marks the zone: no put-off ending */
             if (ridethru_maxtemp_tick(zi, raw_c[zi], sensor_ok[zi])) {
                 run_faulted_this_tick = true; /* decision 71 MED-5 */
             }

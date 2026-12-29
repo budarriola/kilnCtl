@@ -129,9 +129,18 @@ class Routes(unittest.TestCase):
             if key == "live": self.assertEqual(w["reason"], "glaze_end")
             else: self.assertEqual(w["boot_fs"]["reason"], "glaze_end")
 
+    def test_deferred_creep_scenario_reports_the_plain_reason(self):
+        s = self.s
+        s.request("POST", "/preview/set", json.dumps({"scenario": "deferred_creep"}), {"Content-Type": "application/json"})
+        d = json.loads(s.request("GET", "/api/profile_exec")[2])
+        w = d["weak_release"]
+        self.assertTrue(w["deferred"] and w["deferred_wait"] and w["deferred_about"])
+        self.assertEqual(w["deferred_why"], "creep")
+        self.assertTrue(d["remaining_is_estimate"])
+
     def test_scenarios_load_and_have_the_documented_keys(self):
         names = [x["name"] for x in serve.list_scenarios()]
-        self.assertEqual(len(names), 23)
+        self.assertEqual(len(names), 24)
         for n in names:
             with open(os.path.join(PREVIEW, "scenarios", n + ".json"), encoding="utf-8") as fh:
                 d = json.load(fh)

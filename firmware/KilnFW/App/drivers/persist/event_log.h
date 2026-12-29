@@ -107,7 +107,7 @@ typedef enum {
     EVENT_CODE_FIRING_G4_FOLLOW = 10,
 
     /* LEADBACK round 3 (review): a finish-short verdict was deferred because the lead back-off was holding a zone back: all zones now get full heat and the firing takes longer. WARN, `zone` = the zone of the verdict, arg 0,
-     * note "lb off z2". Once per run. */
+     * note "lb off z2". Once per run. G4SAG-R1: the same event, note "creep z2", when the firing is put off because the zone still creeps toward its peak (PLATEAU-KNIFE). */
     EVENT_CODE_FIRING_LEADBACK_DEFER = 11,
 
     EVENT_CODE_TUNE_STARTED = 16,

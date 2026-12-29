@@ -107,7 +107,9 @@ static __attribute__((noinline)) void ui_home_progress_line(const profile_exec_s
         }
     }
     const bool upper = st->profile_id == PROFILE_EXEC_AT_PROFILE_ID && st->state == PROFILE_EXEC_RUNNING && autotune_engine_get_warmup_hold(); /* ATCANDLE-L5 */
-    (void)ui_page_home_progress_text_ex(elapsed_s, left_s, finish_clock, upper, out, cap);
+    profile_exec_weak_release_t wrd; /* G4SAG-R2: "about" while the finish time is counted from the measured climb (the page's deferred_about) */
+    profile_executor_get_weak_release(&wrd);
+    (void)ui_page_home_progress_text_about(elapsed_s, left_s, finish_clock, upper, wrd.defer_slow && st->state == PROFILE_EXEC_RUNNING, out, cap);
 }
 
 static __attribute__((noinline)) float ui_home_live_kiln_mean(const profile_exec_status_t *st)

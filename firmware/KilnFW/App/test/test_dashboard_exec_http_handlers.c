@@ -61,6 +61,8 @@ bool run_state_boot_finish_short(uint8_t *weak_reason, uint8_t *weak_mask) { if 
 static profile_exec_status_t f_exec_st;
 void profile_executor_get_status(profile_exec_status_t *out) { *out = f_exec_st; }
 void profile_executor_get_weak_release(profile_exec_weak_release_t *out) { memset(out, 0, sizeof(*out)); }
+static float f_defer_rate, f_defer_peak, f_defer_reading; /* G4SAG-R1 M6: the deferral's measured climb (0 rate = none) */
+bool profile_executor_get_defer_estimate(float *rate, float *peak, float *reading) { if (!(f_defer_rate > 0.0f)) return false; *rate = f_defer_rate; *peak = f_defer_peak; *reading = f_defer_reading; return true; }
 bool run_state_get_boot_record(run_state_record_t *out) { (void)out; return false; }
 /* WP7b: json_escape / json_append_clamped / append_trim_drop_json are the REAL ones from dashboard_json.c (included above). */
 static uint8_t f_td_mask, f_td_why, f_td_zone;
@@ -554,6 +556,11 @@ static void test_weak_release_json(void)
     o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
     buf[o] = '\0';
     TEST_CHECK(o > 0 && strstr(buf, ",\"deferred\":true,\"deferred_wait\":true") != NULL, "LEADBACK: climbing or waiting after the deferral adds \"deferred_wait\":true");
+    TEST_CHECK(strstr(buf, "deferred_why") == NULL && strstr(buf, "deferred_about") == NULL, "G4SAG-R1: a lead back-off deferral carries no creep reason and no \"about\"");
+    wr = (profile_exec_weak_release_t){.zone = -1, .lb_deferred = true, .lb_wait = true, .lb_zone = 0, .lb_why = 2, .defer_slow = true};
+    o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
+    buf[o] = '\0';
+    TEST_CHECK(o > 0 && strstr(buf, ",\"deferred\":true,\"deferred_why\":\"creep\",\"deferred_about\":true,\"deferred_wait\":true") != NULL, "G4SAG-R1: the knife deferral adds the plain reason \"creep\", \"about\" for the finish time, and the wait flag");
     wr = (profile_exec_weak_release_t){.zone = 1, .mask = 0x2, .reason = 1};
     o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
     buf[o] = '\0';
@@ -739,6 +746,34 @@ static void test_plan_exec_fields_autotune(void)
 
 static void test_plan_exec_fields_remaining(void)
 {
+    TEST_SECTION("G4SAG-R1 M6: while a deferral lasts the remaining time counts the measured climb from the reading to the peak, then the rest of the plan");
+    {
+        static profile_exec_status_t sd;
+        int64_t tt, rr; uint32_t ee; bool es;
+        memset(&sd, 0, sizeof(sd));
+        set_seg(&sd.segments[0], 1222.0f, 100.0f, 10); /* ramp to the peak at 100 C/h, 10 min hold */
+        set_seg(&sd.segments[1], 100.0f, 200.0f, 0);   /* then down */
+        sd.segment_count = 2; sd.state = PROFILE_EXEC_RUNNING; sd.profile_id = 3; sd.segment_index = 0; sd.dwelling = false; sd.target_c = 1112.8f; sd.total_elapsed_s = 36000;
+        f_defer_rate = 0.0f;
+        dashboard_plan_exec_fields(&sd, &tt, &ee, &rr, &es);
+        TEST_CHECK(rr == 24727 && es, "no deferral: the plan from the setpoint (109.2 C at 100 C/h, 10 min, 1122 C at 200 C/h = 20196 s) -- the setpoint runs ahead of the kiln");
+        f_defer_rate = 18.0f; f_defer_peak = 1222.0f; f_defer_reading = 1020.0f;
+        dashboard_plan_exec_fields(&sd, &tt, &ee, &rr, &es);
+        TEST_CHECK(rr == (int64_t)(202.0f / 18.0f * 3600.0f + 0.5f) + 600 + 20196 && tt == 36000 + rr, "deferral: 202 C at the measured 18 C per hour (40400 s), the 10 min hold, the rest of the plan; the total follows");
+        profile_plan_point_t pts[8];
+        float left = 0.0f; bool known = false;
+        size_t n = profile_plan_remaining_slow(sd.segments, 2, 0, false, 1112.8f, 0.0f, pts, 8, &left, &known, 0.0f, 18.0f, 1222.0f, 1020.0f);
+        TEST_CHECK(n == 4 && pts[0].t == 0.0f && pts[0].c == 1020.0f && pts[1].c == 1222.0f && fabsf(pts[1].t - 40400.0f) < 1.0f && pts[2].c == 1222.0f && fabsf(pts[2].t - 41000.0f) < 1.0f && pts[3].c == 100.0f && known && fabsf(left - 61196.0f) < 2.0f,
+                   "the points (the cost estimate's input): the reading, the peak at the measured pace, the hold, the fall; known");
+        n = profile_plan_remaining_slow(sd.segments, 2, 0, true, 1222.0f, 300.0f, pts, 8, &left, &known, 0.0f, 18.0f, 1222.0f, 1020.0f);
+        TEST_CHECK(fabsf(left - (40400.0f + 300.0f + 20196.0f)) < 2.0f, "dwelling at the arrival gate with the reading under the peak: the climb first, then the rest of the dwell and the fall");
+        n = profile_plan_remaining_slow(sd.segments, 2, 0, false, 1112.8f, 0.0f, pts, 8, &left, &known, 0.0f, 18.0f, 1222.0f, 1230.0f);
+        TEST_CHECK(fabsf(left - (3931.0f + 600.0f + 20196.0f)) < 2.0f, "a reading at or over the peak: the plan alone");
+        n = profile_plan_remaining_slow(sd.segments, 2, 0, false, 1112.8f, 0.0f, pts, 8, &left, &known, 0.0f, NAN, 1222.0f, 1020.0f);
+        TEST_CHECK(fabsf(left - (3931.0f + 600.0f + 20196.0f)) < 2.0f, "a non-finite rate: the plan alone");
+        (void)n;
+        f_defer_rate = 0.0f;
+    }
     TEST_SECTION("dashboard_plan_exec_fields: remaining time is the plan from the present setpoint (PLAN-LEFT)");
     static profile_exec_status_t st;
     int64_t total, rem;

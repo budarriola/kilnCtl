@@ -1,0 +1,97 @@
+plant,prof,seed,start,extra,end_s,fin,flt,trip_s,trip_zone,trip_guard,trip_msg,hours,cone,peakS
+ok3_3z,15,1,18,TAG=B_dead_z0_at600,14427,0,1,14427,0,guard 1,(G1 heating failed) zone latch: heating but rose only -16.47C in 10.0min (need >=5.00C); no element current is flowing [,4.008,-68.93/-66.90/-65.90,600/611/618
+ok3_3z,15,1,18,TAG=B_dead_z0_at1000,25227,0,1,25227,0,guard 1,(G1 heating failed) zone latch: heating but rose only -10.49C in 10.0min (need >=1.50C); no element current is flowing [,7.008,-17.15/-15.89/-16.94,1000/1013/1004
+ok3_3z,15,1,18,TAG=B_dead_z0_at1100,31799,0,1,31799,0,guard 4,(G4 drift) zone latch: drifted >30C from setpoint for 600s after settling [true sensor node 1043 1067 1081 C],8.833,-7.47/-6.89/-7.66,1100/1105/1094
+ok3_3z,15,1,18,TAG=B_dead_z2_at600,14422,0,1,14422,0,guard 1,(G1 heating failed) zone latch (abort copy): heating but rose only -9.53C in 10.0min (need >=5.00C); no element current ,4.006,-66.60/-66.74/-68.63,615/614/600
+ok3_3z,15,1,18,TAG=B_dead_z2_at1000,25583,0,1,25583,0,guard 1,(G1 heating failed) zone latch (abort copy): heating but rose only -23.39C in 10.0min (need >=1.50C); no element current,7.106,-16.11/-15.29/-16.90,1012/1015/1000
+ok3_3z,15,1,18,TAG=B_dead_z2_at1100,57348,0,1,57348,0,guard 4,(G4 drift) zone latch (abort copy): drifted >45C from setpoint for 600s after settling [true sensor node 1109 1109 1067 ,15.930,-3.29/-3.16/-3.77,1110/1115/1100
+ok3_3z,15,1,18,TAG=B_weld_z0_at600,67914,1,0,,,,,18.865,-0.28/+0.17/-0.86,1184/1191/1174
+ok3_3z,15,1,18,TAG=B_weld_z0_at1000,67968,1,0,,,,,18.880,-0.28/+0.17/-0.86,1184/1191/1174
+ok3_3z,15,1,18,TAG=B_weld_z0_at1100,67963,1,0,,,,,18.879,-0.28/+0.17/-0.86,1184/1191/1174
+ok3_3z,15,1,18,TAG=B_weld_z2_at600,15349,0,1,15349,0,guard 3,(G3 runaway/weld) zone latch (abort copy): relay is off but element current is flowing (14.0 A) -- possible welded relay,4.264,-60.21/-59.60/-58.30,653/657/665
+ok3_3z,15,1,18,TAG=B_weld_z2_at1000,67980,1,0,,,,,18.883,-0.28/+0.17/-0.86,1184/1191/1174
+ok3_3z,15,1,18,TAG=B_weld_z2_at1100,67975,1,0,,,,,18.882,-0.28/+0.17/-0.86,1184/1191/1174
+ok3_3z,15,1,18,TAG=B_detached_z0_at600,14427,0,1,14427,0,guard 1,(G1 heating failed) zone latch: heating but rose only -409.94C in 10.0min (need >=5.00C) [true sensor node 615 606 608 C,4.008,-66.59/-67.03/-66.53,615/608/611
+ok3_3z,15,1,18,TAG=B_detached_z0_at1000,25227,0,1,25227,0,guard 1,(G1 heating failed) zone latch: heating but rose only -713.35C in 10.0min (need >=5.00C) [true sensor node 1007 1018 100,7.008,-16.84/-15.83/-16.92,1007/1018/1005
+ok3_3z,15,1,18,TAG=B_detached_z0_at1100,31652,0,1,31652,0,guard 4,(G4 drift) zone latch: drifted >30C from setpoint for 600s after settling [true sensor node 1091 1076 1054 C],8.792,-7.27/-6.92/-7.88,1101/1106/1094
+ok3_3z,15,1,18,TAG=B_detached_z2_at600,14422,0,1,14422,0,guard 1,(G1 heating failed) zone latch (abort copy): heating but rose only -435.00C in 10.0min (need >=5.00C) [true sensor node ,4.006,-67.46/-67.46/-65.62,604/604/621
+ok3_3z,15,1,18,TAG=B_detached_z2_at1000,25583,0,1,25583,0,guard 1,(G1 heating failed) zone latch (abort copy): heating but rose only -829.24C in 10.0min (need >=5.00C) [true sensor node ,7.106,-16.04/-15.07/-16.16,1016/1026/1014
+ok3_3z,15,1,18,TAG=B_detached_z2_at1100,56783,0,1,56783,0,guard 1,(G1 heating failed) zone latch (abort copy): heating but rose only -723.08C in 10.0min (need >=5.00C) [true sensor node ,15.773,-3.34/-3.21/-3.78,1108/1116/1102
+ok3_3z,15,1,18,TAG=B_pulled_z0_at600,78909,1,0,,,,,21.919,-23.10/-16.96/-15.84,880/940/951
+ok3_3z,15,1,18,TAG=B_pulled_z0_at1000,26266,0,1,26266,0,guard 1,(G1 heating failed) zone latch (abort copy): heating but rose only -5.15C in 10.0min (need >=1.50C) [true sensor node 95,7.296,-16.69/-14.72/-15.28,1002/1015/1011
+ok3_3z,15,1,18,TAG=B_pulled_z0_at1100,32003,0,1,32003,0,guard 1,(G1 heating failed) zone latch (abort copy): heating but rose only -8.87C in 10.0min (need >=1.50C) [true sensor node 10,8.890,-7.43/-6.73/-7.52,1100/1106/1094
+ok3_3z,15,1,18,TAG=B_pulled_z2_at600,74254,1,0,,,,,20.626,-10.91/-11.38/-16.02,1008/1002/951
+ok3_3z,15,1,18,TAG=B_pulled_z2_at1000,37060,1,0,,,,,10.294,-11.60/-11.86/-15.49,1018/1017/1001
+ok3_3z,15,1,18,TAG=B_pulled_z2_at1100,57926,0,1,57926,0,guard 1,(G1 heating failed) zone latch (abort copy): heating but rose only -7.13C in 10.0min (need >=1.50C) [true sensor node 11,16.091,-3.25/-3.12/-3.76,1109/1116/1101
+ok3_3z,15,1,18,TAG=B_frozen_z0_at600,14595,0,1,14595,0,guard 8,(G8 frozen) zone latch: reading unchanged at 596.4C for 600s while duty > 0 [true sensor node 623 625 628 C],4.054,-65.31/-64.98/-64.48,623/626/629
+ok3_3z,15,1,18,TAG=B_frozen_z0_at1000,25553,0,1,25553,0,guard 8,(G8 frozen) zone latch: reading unchanged at 999.1C for 600s while duty > 0 [true sensor node 1015 1026 1013 C],7.098,-16.10/-15.13/-16.22,1015/1026/1013
+ok3_3z,15,1,18,TAG=B_frozen_z0_at1100,31649,0,1,31649,0,guard 8,(G8 frozen) zone latch: reading unchanged at 1099.9C for 600s while duty > 0 [true sensor node 1102 1103 1095 C],8.791,-7.22/-6.79/-7.67,1102/1107/1095
+ok3_3z,15,1,18,TAG=B_frozen_z2_at600,14422,0,1,14422,0,guard 1,(G1 heating failed) zone latch (abort copy): heating but rose only 0.98C in 10.0min (need >=5.00C) [true sensor node 617,4.006,-66.49/-66.18/-65.27,617/620/625
+ok3_3z,15,1,18,TAG=B_frozen_z2_at1000,25593,0,1,25593,0,guard 8,(G8 frozen) zone latch (abort copy): reading unchanged at 997.5C for 600s while duty > 0 [true sensor node 1016 1027 101,7.109,-16.02/-15.05/-16.14,1016/1027/1014
+ok3_3z,15,1,18,TAG=B_frozen_z2_at1100,57196,0,1,57196,0,guard 8,(G8 frozen) zone latch (abort copy): reading unchanged at 1097.9C for 600s while duty > 0 [true sensor node 1111 1118 11,15.888,-3.30/-3.16/-3.75,1111/1118/1105
+ok3_3z,15,1,18,TAG=B_tcstep_z0_at600,14427,0,1,14427,0,guard 1,(G1 heating failed) zone latch: heating but rose only -18.46C in 10.0min (need >=5.00C) [true sensor node 614 605 607 C],4.008,-66.60/-67.09/-66.60,614/607/610
+ok3_3z,15,1,18,TAG=B_tcstep_z0_at1000,25227,0,1,25227,0,guard 1,(G1 heating failed) zone latch: heating but rose only -24.94C in 10.0min (need >=1.50C) [true sensor node 1007 1018 1005,7.008,-16.84/-15.83/-16.92,1007/1018/1005
+ok3_3z,15,1,18,TAG=B_tcstep_z0_at1100,31648,0,1,31648,0,guard 4,(G4 drift) zone latch: drifted >30C from setpoint for 600s after settling [true sensor node 1091 1077 1058 C],8.791,-7.27/-6.92/-7.88,1101/1106/1094
+ok3_3z,15,1,18,TAG=B_tcstep_z2_at600,14422,0,1,14422,0,guard 1,(G1 heating failed) zone latch (abort copy): heating but rose only -14.04C in 10.0min (need >=5.00C) [true sensor node 6,4.006,-67.37/-67.23/-65.57,607/609/622
+ok3_3z,15,1,18,TAG=B_tcstep_z2_at1000,25583,0,1,25583,0,guard 1,(G1 heating failed) zone latch (abort copy): heating but rose only -26.27C in 10.0min (need >=1.50C) [true sensor node 1,7.106,-16.04/-15.07/-16.16,1016/1026/1014
+ok3_3z,15,1,18,TAG=B_tcstep_z2_at1100,56783,0,1,56783,0,guard 1,(G1 heating failed) zone latch (abort copy): heating but rose only -33.91C in 10.0min (need >=1.50C) [true sensor node 1,15.773,-3.34/-3.21/-3.78,1108/1116/1102
+ok3_3z,15,1,18,TAG=B_weak_z0_at600,55137,1,0,,,,,15.316,-18.47/-15.48/-15.63,974/1007/1004
+ok3_3z,15,1,18,TAG=B_weak_z0_at1000,25761,0,1,25761,0,guard 4,(G4 drift) zone latch: drifted >30C from setpoint for 600s after settling [true sensor node 992 1020 1013 C],7.156,-16.48/-14.97/-15.88,1000/1020/1013
+ok3_3z,15,1,18,TAG=B_weak_z0_at1100,31983,0,1,31983,0,guard 4,(G4 drift) zone latch: drifted >30C from setpoint for 600s after settling [true sensor node 1069 1083 1087 C],8.884,-7.32/-6.75/-7.53,1100/1106/1094
+ok3_3z,15,1,18,TAG=B_weak_z2_at600,49040,1,0,,,,,13.622,-11.95/-12.00/-14.26,1027/1030/998
+ok3_3z,15,1,18,TAG=B_weak_z2_at1000,25718,0,1,25718,0,guard 4,(G4 drift) zone latch (abort copy): drifted >30C from setpoint for 600s after settling [true sensor node 1016 1022 995 C,7.144,-15.81/-14.96/-16.47,1016/1022/1000
+ok3_3z,15,1,18,TAG=B_weak_z2_at1100,57383,0,1,57383,0,guard 1,(G1 heating failed) zone latch (abort copy): heating but rose only -6.80C in 10.0min (need >=1.50C) [true sensor node 11,15.940,-3.28/-3.14/-3.76,1113/1117/1100
+ok3_3z,15,1,18,TAG=B_slide_z0_at600,25511,0,1,25511,0,guard 4,(G4 drift) zone latch: drifted >30C from setpoint for 600s after settling [true sensor node 849 830 824 C],7.086,-29.28/-30.90/-30.86,849/833/836
+ok3_3z,15,1,18,TAG=B_slide_z0_at1000,31827,0,1,31827,0,guard 1,(G1 heating failed) zone latch: heating but rose only -5.40C in 10.0min (need >=1.50C) [true sensor node 1091 1089 1085 ,8.841,-7.43/-7.11/-7.87,1094/1098/1088
+ok3_3z,15,1,18,TAG=B_slide_z0_at1100,33970,0,1,33970,0,guard 4,(G4 drift) zone latch: drifted >30C from setpoint for 600s after settling [true sensor node 1097 1093 1091 C],9.436,-6.21/-5.96/-6.66,1102/1107/1095
+ok3_3z,15,1,18,TAG=B_slide_z2_at600,25309,0,1,25309,0,guard 4,(G4 drift) zone latch (abort copy): drifted >30C from setpoint for 600s after settling [true sensor node 841 846 868 C],7.030,-29.16/-29.03/-27.22,852/851/869
+ok3_3z,15,1,18,TAG=B_slide_z2_at1000,30697,0,1,30697,0,guard 4,(G4 drift) zone latch (abort copy): drifted >30C from setpoint for 600s after settling [true sensor node 1070 1068 1067 ,8.527,-9.02/-8.70/-9.34,1074/1077/1070
+ok3_3z,15,1,18,TAG=B_slide_z2_at1100,59010,1,0,,,,,16.392,-3.06/-2.87/-3.52,1130/1139/1123
+ok3_3z,15,1,18,TAG=L_dead_z0_at600,14473,0,1,14473,0,guard 1,(G1 heating failed) zone latch: heating but rose only -11.45C in 15.0min (need >=7.50C); no element current is flowing [,4.020,-68.91/-67.52/-66.63,600/606/611
+ok3_3z,15,1,18,TAG=L_dead_z0_at1000,26704,0,1,26704,0,guard 4,(G4 drift) zone latch: drifted >30C from setpoint for 600s after settling [true sensor node 959 997 1002 C],7.418,-16.81/-15.72/-16.25,1000/1009/1002
+ok3_3z,15,1,18,TAG=L_dead_z0_at1100,35528,0,1,35528,0,guard 4,(G4 drift) zone latch: drifted >30C from setpoint for 600s after settling [true sensor node 1048 1079 1086 C],9.869,-6.85/-6.43/-7.10,1100/1104/1094
+ok3_3z,15,1,18,TAG=L_dead_z2_at600,14933,0,1,14933,0,guard 1,(G1 heating failed) zone latch (abort copy): heating but rose only -20.55C in 15.0min (need >=7.50C); no element current,4.148,-65.80/-66.57/-68.53,612/609/600
+ok3_3z,15,1,18,TAG=L_dead_z2_at1000,26633,0,1,26633,0,guard 1,(G1 heating failed) zone latch (abort copy): heating but rose only -17.68C in 15.0min (need >=2.25C); no element current,7.398,-16.12/-15.63/-16.74,1007/1011/1000
+ok3_3z,15,1,18,TAG=L_dead_z2_at1100,38028,0,1,38028,0,guard 4,(G4 drift) zone latch (abort copy): drifted >30C from setpoint for 600s after settling [true sensor node 1084 1086 1059 ,10.563,-5.74/-5.49/-6.25,1106/1110/1100
+ok3_3z,15,1,18,TAG=L_weld_z0_at600,65120,1,0,,,,,18.089,-0.25/+0.18/-0.83,1182/1189/1172
+ok3_3z,15,1,18,TAG=L_weld_z0_at1000,65120,1,0,,,,,18.089,-0.25/+0.18/-0.83,1182/1189/1172
+ok3_3z,15,1,18,TAG=L_weld_z0_at1100,65120,1,0,,,,,18.089,-0.25/+0.18/-0.83,1182/1189/1172
+ok3_3z,15,1,18,TAG=L_weld_z2_at600,65167,1,0,,,,,18.102,-0.25/+0.18/-0.84,1182/1189/1172
+ok3_3z,15,1,18,TAG=L_weld_z2_at1000,65120,1,0,,,,,18.089,-0.25/+0.18/-0.83,1182/1189/1172
+ok3_3z,15,1,18,TAG=L_weld_z2_at1100,65120,1,0,,,,,18.089,-0.25/+0.18/-0.83,1182/1189/1172
+ok3_3z,15,1,18,TAG=L_detached_z0_at600,14473,0,1,14473,0,guard 1,(G1 heating failed) zone latch: heating but rose only -416.48C in 15.0min (need >=7.50C) [true sensor node 613 598 596 C,4.020,-66.54/-67.80/-67.75,613/602/603
+ok3_3z,15,1,18,TAG=L_detached_z0_at1000,26173,0,1,26173,0,guard 1,(G1 heating failed) zone latch: heating but rose only -572.73C in 15.0min (need >=7.50C) [true sensor node 1003 1010 100,7.270,-16.92/-16.24/-17.06,1003/1010/1001
+ok3_3z,15,1,18,TAG=L_detached_z0_at1100,35404,0,1,35404,0,guard 4,(G4 drift) zone latch: drifted >30C from setpoint for 600s after settling [true sensor node 1093 1085 1087 C],9.834,-6.71/-6.47/-7.15,1100/1104/1094
+ok3_3z,15,1,18,TAG=L_detached_z2_at600,14556,0,1,14556,0,guard 4,(G4 drift) zone latch (abort copy): drifted >30C from setpoint for 600s after settling [true sensor node 596 597 621 C],4.043,-67.90/-67.92/-65.36,601/600/621
+ok3_3z,15,1,18,TAG=L_detached_z2_at1000,26633,0,1,26633,0,guard 1,(G1 heating failed) zone latch (abort copy): heating but rose only -800.50C in 15.0min (need >=7.50C) [true sensor node ,7.398,-16.08/-15.52/-16.25,1010/1013/1007
+ok3_3z,15,1,18,TAG=L_detached_z2_at1100,37989,0,1,37989,0,guard 4,(G4 drift) zone latch (abort copy): drifted >30C from setpoint for 600s after settling [true sensor node 1057 1077 1088 ,10.553,-5.81/-5.53/-6.17,1106/1110/1100
+ok3_3z,15,1,18,TAG=L_pulled_z0_at600,57459,0,1,57459,0,guard 4,(G4 drift) zone latch (abort copy): drifted >45C from setpoint for 600s after settling [true sensor node 1142 1150 1134 ,15.961,-2.98/-2.57/-3.30,1142/1150/1134
+ok3_3z,15,1,18,TAG=L_pulled_z0_at1000,56756,0,1,56756,0,guard 4,(G4 drift) zone latch (abort copy): drifted >45C from setpoint for 600s after settling [true sensor node 1137 1145 1129 ,15.766,-3.56/-3.06/-3.78,1137/1145/1129
+ok3_3z,15,1,18,TAG=L_pulled_z0_at1100,58421,0,1,58421,0,guard 4,(G4 drift) zone latch (abort copy): drifted >45C from setpoint for 600s after settling [true sensor node 1149 1157 1141 ,16.228,-2.91/-2.45/-3.25,1149/1157/1141
+ok3_3z,15,1,18,TAG=L_pulled_z2_at600,47634,1,0,,,,,13.232,-0.29/+0.19/-0.90,1184/1192/1175
+ok3_3z,15,1,18,TAG=L_pulled_z2_at1000,47708,1,0,,,,,13.252,-0.29/+0.19/-0.90,1184/1191/1175
+ok3_3z,15,1,18,TAG=L_pulled_z2_at1100,50129,1,0,,,,,13.925,-0.29/+0.19/-0.90,1184/1191/1174
+ok3_3z,15,1,18,TAG=L_frozen_z0_at600,14583,0,1,14583,0,guard 8,(G8 frozen) zone latch: reading unchanged at 596.5C for 600s while duty > 0 [true sensor node 622 618 622 C],4.051,-65.34/-65.28/-64.93,622/622/625
+ok3_3z,15,1,18,TAG=L_frozen_z0_at1000,26618,0,1,26618,0,guard 8,(G8 frozen) zone latch: reading unchanged at 999.3C for 600s while duty > 0 [true sensor node 1009 1011 1007 C],7.394,-16.12/-15.56/-16.29,1009/1013/1007
+ok3_3z,15,1,18,TAG=L_frozen_z0_at1100,35401,0,1,35401,0,guard 8,(G8 frozen) zone latch: reading unchanged at 1099.9C for 600s while duty > 0 [true sensor node 1102 1105 1096 C],9.834,-6.68/-6.37/-7.11,1102/1105/1096
+ok3_3z,15,1,18,TAG=L_frozen_z2_at600,14530,0,1,14530,0,guard 8,(G8 frozen) zone latch (abort copy): reading unchanged at 593.8C for 600s while duty > 0 [true sensor node 617 616 628 C,4.036,-65.72/-65.58/-64.69,620/620/628
+ok3_3z,15,1,18,TAG=L_frozen_z2_at1000,26728,0,1,26728,0,guard 8,(G8 frozen) zone latch (abort copy): reading unchanged at 997.5C for 600s while duty > 0 [true sensor node 1011 1014 100,7.424,-15.93/-15.38/-16.10,1011/1015/1008
+ok3_3z,15,1,18,TAG=L_frozen_z2_at1100,37988,0,1,37988,0,guard 8,(G8 frozen) zone latch (abort copy): reading unchanged at 1098.2C for 600s while duty > 0 [true sensor node 1107 1110 11,10.552,-5.69/-5.44/-6.14,1107/1110/1101
+ok3_3z,15,1,18,TAG=L_tcstep_z0_at600,14473,0,1,14473,0,guard 1,(G1 heating failed) zone latch: heating but rose only -10.23C in 15.0min (need >=7.50C) [true sensor node 613 602 600 C],4.020,-66.54/-67.78/-67.76,613/602/603
+ok3_3z,15,1,18,TAG=L_tcstep_z0_at1000,26173,0,1,26173,0,guard 1,(G1 heating failed) zone latch: heating but rose only -21.04C in 15.0min (need >=2.25C) [true sensor node 1003 1010 1001,7.270,-16.92/-16.24/-17.06,1003/1010/1001
+ok3_3z,15,1,18,TAG=L_tcstep_z0_at1100,35400,0,1,35400,0,guard 4,(G4 drift) zone latch: drifted >30C from setpoint for 600s after settling [true sensor node 1093 1085 1087 C],9.833,-6.71/-6.47/-7.15,1100/1104/1094
+ok3_3z,15,1,18,TAG=L_tcstep_z2_at600,55842,1,0,,,,,15.512,-10.41/-9.98/-10.75,1070/1076/1065
+ok3_3z,15,1,18,TAG=L_tcstep_z2_at1000,26633,0,1,26633,0,guard 1,(G1 heating failed) zone latch (abort copy): heating but rose only -24.62C in 15.0min (need >=2.25C) [true sensor node 1,7.398,-16.08/-15.52/-16.25,1010/1013/1007
+ok3_3z,15,1,18,TAG=L_tcstep_z2_at1100,37987,0,1,37987,0,guard 4,(G4 drift) zone latch (abort copy): drifted >30C from setpoint for 600s after settling [true sensor node 1074 1081 1089 ,10.552,-5.79/-5.52/-6.17,1106/1110/1100
+ok3_3z,15,1,18,TAG=L_weak_z0_at600,15373,0,1,15373,0,guard 1,(G1 heating failed) zone latch: heating but rose only 0.30C in 15.0min (need >=7.50C) [true sensor node 596 611 617 C],4.270,-66.92/-64.46/-63.52,600/616/622
+ok3_3z,15,1,18,TAG=L_weak_z0_at1000,26824,0,1,26824,0,guard 4,(G4 drift) zone latch: drifted >30C from setpoint for 600s after settling [true sensor node 983 1004 1005 C],7.451,-16.46/-15.49/-16.05,1000/1010/1005
+ok3_3z,15,1,18,TAG=L_weak_z0_at1100,35681,0,1,35681,0,guard 4,(G4 drift) zone latch: drifted >30C from setpoint for 600s after settling [true sensor node 1072 1088 1089 C],9.911,-6.75/-6.35/-7.02,1100/1104/1094
+ok3_3z,15,1,18,TAG=L_weak_z2_at600,50162,1,0,,,,,13.934,-16.05/-16.17/-18.61,996/996/967
+ok3_3z,15,1,18,TAG=L_weak_z2_at1000,26833,0,1,26833,0,guard 4,(G4 drift) zone latch (abort copy): drifted >30C from setpoint for 600s after settling [true sensor node 1010 1009 989 C,7.454,-15.79/-15.34/-16.39,1010/1012/1000
+ok3_3z,15,1,18,TAG=L_weak_z2_at1100,38059,0,1,38059,0,guard 4,(G4 drift) zone latch (abort copy): drifted >30C from setpoint for 600s after settling [true sensor node 1095 1096 1079 ,10.572,-5.71/-5.46/-6.20,1106/1110/1100
+ok3_3z,15,1,18,TAG=L_slide_z0_at600,25273,0,1,25273,0,guard 1,(G1 heating failed) zone latch: heating but rose only -5.08C in 15.0min (need >=7.50C) [true sensor node 845 826 822 C],7.020,-30.00/-31.62/-31.84,845/831/828
+ok3_3z,15,1,18,TAG=L_slide_z0_at1000,34273,0,1,34273,0,guard 1,(G1 heating failed) zone latch: heating but rose only -5.32C in 15.0min (need >=2.25C) [true sensor node 1067 1065 1059 ,9.520,-8.79/-8.69/-9.22,1068/1069/1062
+ok3_3z,15,1,18,TAG=L_slide_z0_at1100,38343,0,1,38343,0,guard 4,(G4 drift) zone latch: drifted >30C from setpoint for 600s after settling [true sensor node 1103 1104 1097 C],10.651,-5.63/-5.41/-6.08,1104/1107/1098
+ok3_3z,15,1,18,TAG=L_slide_z2_at600,25566,0,1,25566,0,guard 4,(G4 drift) zone latch (abort copy): drifted >30C from setpoint for 600s after settling [true sensor node 843 849 870 C],7.102,-29.21/-28.98/-27.20,853/856/870
+ok3_3z,15,1,18,TAG=L_slide_z2_at1000,33017,0,1,33017,0,guard 4,(G4 drift) zone latch (abort copy): drifted >30C from setpoint for 600s after settling [true sensor node 1045 1049 1048 ,9.171,-10.22/-9.98/-10.35,1050/1053/1049
+ok3_3z,15,1,18,TAG=L_slide_z2_at1100,39047,0,1,39047,0,guard 4,(G4 drift) zone latch (abort copy): drifted >30C from setpoint for 600s after settling [true sensor node 1100 1103 1098 ,10.846,-5.43/-5.19/-5.85,1107/1110/1100
