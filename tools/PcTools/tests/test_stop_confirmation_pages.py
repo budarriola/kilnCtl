@@ -29,17 +29,56 @@ AT_DISCARD = "Discard this autotune result? It cannot be recovered."
 _JS_HEAD = r"""
 const fs = require('fs');
 const html = fs.readFileSync(process.argv[2], 'utf8');
+// Skips one string / template literal / comment / regex literal starting at html[i]; returns the index after it, or -1 if html[i] starts none.
+function skipTok(i, prev) {
+  const c = html[i], d = html[i + 1];
+  if (c === '"' || c === "'") { for (i++; i < html.length; i++) { if (html[i] === '\\') i++; else if (html[i] === c) return i + 1; } return i; }
+  if (c === '`') {
+    for (i++; i < html.length; i++) {
+      if (html[i] === '\\') i++;
+      else if (html[i] === '`') return i + 1;
+      else if (html[i] === '$' && html[i + 1] === '{') { i = skipBlock(i + 1) - 1; }
+    }
+    return i;
+  }
+  if (c === '/' && d === '/') { const e = html.indexOf('\n', i); return e < 0 ? html.length : e; }
+  if (c === '/' && d === '*') { const e = html.indexOf('*/', i + 2); return e < 0 ? html.length : e + 2; }
+  if (c === '/' && (prev === '' || '(,=:[!&|?{};+-*%<>~^'.indexOf(prev) >= 0 || prev === 'RET')) { // regex literal
+    let cls = false;
+    for (i++; i < html.length; i++) {
+      if (html[i] === '\\') i++;
+      else if (html[i] === '[') cls = true;
+      else if (html[i] === ']') cls = false;
+      else if (html[i] === '/' && !cls) { i++; while (/[a-z]/.test(html[i])) i++; return i; }
+      else if (html[i] === '\n') return i;
+    }
+    return i;
+  }
+  return -1;
+}
+// html[i] === '{': index just after the matching '}'.
+function skipBlock(i) {
+  let depth = 0, prev = '';
+  for (; i < html.length;) {
+    const t = skipTok(i, prev);
+    if (t >= 0) { i = t; prev = 'x'; continue; }
+    const c = html[i];
+    if (c === '{') depth++;
+    else if (c === '}') { depth--; if (depth === 0) return i + 1; }
+    if (/\s/.test(c)) { i++; continue; }
+    if (/[A-Za-z_$]/.test(c)) { let j = i; while (/[\w$]/.test(html[j])) j++; prev = html.slice(i, j) === 'return' || html.slice(i, j) === 'typeof' ? 'RET' : 'x'; i = j; continue; }
+    prev = (c === ')' || c === ']') ? 'x' : c; i++;
+  }
+  return i;
+}
 function fn(name) {
   const start = html.indexOf('function ' + name + '(');
   if (start < 0) throw new Error('no function ' + name);
-  let depth = 0, i = html.indexOf('{', start);
-  for (; i < html.length; i++) {
-    if (html[i] === '{') depth++;
-    else if (html[i] === '}') { depth--; if (depth === 0) { i++; break; } }
-  }
-  return html.slice(start, i);
+  let i = start, par = 0;
+  for (; i < html.length; i++) { const t = skipTok(i, '('); if (t >= 0 && html[i] !== '/') { i = t - 1; continue; } if (html[i] === '{') break; }
+  return html.slice(start, skipBlock(i));
 }
-function stmt(marker) { const s = html.indexOf(marker); if (s < 0) throw new Error('no ' + marker); return html.slice(s, html.indexOf(';', s) + 1); }
+function stmt(marker) { const s = html.indexOf(marker); if (s < 0) throw new Error('no ' + marker); let i = s; while (i < html.length && html[i] !== ';') { const t = skipTok(i, '='); i = t >= 0 && html[i] !== '/' ? t : i + 1; } return html.slice(s, i + 1); }
 const tick = () => new Promise(r => setImmediate(r));
 async function settle() { for (let i = 0; i < 8; i++) await tick(); }
 """
@@ -53,7 +92,7 @@ function runCardRender() {} function pollAutotune() {} function rcPollSweep() {}
 function rcPost(u, b, w) { calls.push(['post', u, b, w]); return Promise.resolve(); }
 function fetch(u) { calls.push(['fetch', u]); return Promise.resolve({ ok: true, json: () => Promise.resolve(u.indexOf('current_sweep') >= 0 ? { state: 'running' } : atStatus) }); }
 eval(stmt('var RC_AT_STOP_TEXT')); eval(stmt('var RC_AT_DISCARD_TEXT')); eval('var rcAsking = false;');
-eval(stmt('var RC_SWEEP_ENDED')); eval(fn('rcAtActive')); eval(fn('rcFetchTimeout')); eval(fn('rcAskConfirm')); eval(fn('runCardDiscard')); eval(fn('rcAbortPost')); eval(fn('runCardAbort')); eval(fn('rcSweepAbort'));
+eval(stmt('var RC_SWEEP_ENDED')); eval(stmt('var RC_GONE_TEXT')); eval('var rcLastAt = null;'); eval(stmt('var rcDiscardAsk')); eval(fn('rcResultKey')); eval('function rcCancelled() { return false; }'); eval(fn('rcAtActive')); eval(fn('rcFetchTimeout')); eval(fn('rcAskConfirm')); eval(fn('runCardDiscard')); eval(fn('rcAbortPost')); eval(fn('runCardAbort')); eval(fn('rcSweepAbort'));
 (async () => {
   const out = {};
   // 1: autotune abort asks first; nothing sent while the dialog is open; rcBusy stays free; a second click does not stack
@@ -80,7 +119,7 @@ eval(stmt('var RC_SWEEP_ENDED')); eval(fn('rcAtActive')); eval(fn('rcFetchTimeou
   runCardAbort(); await settle();
   out.sweepDialogs = confirms.length; out.sweepPosts = calls.filter(c => c[0] === 'post').map(c => c[1]);
   // 6: discard
-  confirms = []; answers = []; calls = [];
+  confirms = []; answers = []; calls = []; rcLastAt = atStatus = { state: 'done', method: 'allzones', sample_count: 5, elapsed_s: 9, az_saved_at_s: 0 };
   runCardDiscard(); await settle();
   out.discardOpts = confirms[0].o; out.discardText = confirms[0].m; out.discardCallsOpen = calls.length;
   answers[0](false); await settle(); out.discardCallsCancel = calls.length;

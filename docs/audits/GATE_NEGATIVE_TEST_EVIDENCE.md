@@ -27,11 +27,11 @@ Not exercisable via a plain local mutation, by design: `check_01_kilnfw_pushed_b
 
 ## Counts
 
-Gate rows: 226.
+Gate rows: 227.
 
 | Status | Rows |
 |---|---|
-| NEGATIVE-TESTED | 215 |
+| NEGATIVE-TESTED | 216 |
 | PARTIAL | 0 |
 | REVIEWED, NOT MUTATED | 11 |
 | NOT AUDITED | 0 |
@@ -192,6 +192,7 @@ Maintenance: when `tools/check_gate_negative_test_table.ps1` fails, a discovered
 | `tools/check_lvgl_no_float_format.ps1` | NEGATIVE-TESTED | 12-28 (`tools\negtest.ps1 -Preset check`) | ui_num_pad.c: the range label set with `lv_label_set_text_fmt(..., "%.1f", ...)` again | CAUGHT (`1 float conversion(s) given to an LVGL printf`); baseline PASS; real tree unchanged |
 | `tools/check_page_gate.ps1` | NEGATIVE-TESTED | 10-19 | 5 check-script mutations (KG-01, f39d5a9d5) via negtest.ps1 -Preset check | 5/5 CAUGHT |
 | `tools/check_page_js_tests.ps1` | NEGATIVE-TESTED | 10-02 | delete-count filter loosened in backup_page.html | RED naming test_backup_page.js (36/37); restored |
+| `tools/check_page_node_pytests.ps1` | NEGATIVE-TESTED | 12-29 | stop text changed in main_page.html | RED through test_stop_confirmation_pages.py (tools/negtest.ps1) |
 | `tools/check_psram_task_stacks.ps1` | NEGATIVE-TESTED | 10-14 | mutations to the PSRAM task-stack allowlist/registration rules (psramstk, commits a6c671e49 / 715ffc0ea) | 5/5 CAUGHT |
 | `tools/check_ui_preview.ps1` | NEGATIVE-TESTED | 12-28 | `tools\negtest.ps1` on `tools/ui_preview/lcd/test_lcd.py`, 7 mutations: a WS2_32 import linked in; frame copy writes 0; touch always released; unit suffix always C; `speed 0` becomes x600 and x20; `unit F` ignored | each RED with a named reason (imports only kernel32 / frame is not blank / keypad digit / unit F gives suffix F / speed 0 freezes the picture); the web tests are unmutated |
 | `tools/check_zone_omit_preserved_drift.ps1` | NEGATIVE-TESTED | benchfx13 2026-10-12 (tools\negtest.ps1 -Preset check) | zones_http_client.py: ZONE_OMIT_PRESERVED_FLOAT_KEYS: dropped "debounce" | RED (drift test names the missing key); real tree unchanged |

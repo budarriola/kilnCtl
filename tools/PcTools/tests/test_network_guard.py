@@ -53,7 +53,7 @@ def test_swallowed_refusal_still_fails_teardown():
         shutil.copy(os.path.join(here, "bench_fixture_session.py"), d)
         open(os.path.join(d, "test_x.py"), "w").write(code)
         r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
-                            "-p", "no:xdist", d], capture_output=True, text=True, cwd=d,
+                            "-p", "no:xdist", "--rootdir", d, "--confcutdir", d, d], capture_output=True, text=True, cwd=d,
                            env={**os.environ, "PYTHONPATH": os.path.join(here, "..", "src")})
     finally:
         shutil.rmtree(d, ignore_errors=True)
@@ -152,7 +152,7 @@ def test_proxy_env_removed_inside_guarded_test():
                "HTTP_PROXY": "http://127.0.0.1:1", "HTTPS_PROXY": "http://127.0.0.1:1",
                "ALL_PROXY": "http://127.0.0.1:1", "http_proxy": "http://127.0.0.1:1"}
         r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
-                            "-p", "no:xdist", d], capture_output=True, text=True, cwd=d, env=env)
+                            "-p", "no:xdist", "--rootdir", d, "--confcutdir", d, d], capture_output=True, text=True, cwd=d, env=env)
     finally:
         shutil.rmtree(d, ignore_errors=True)
     assert r.returncode == 0, r.stdout + r.stderr
@@ -182,7 +182,7 @@ def _run_child_pytest(code, extra_env, drop=()):
         env.update(extra_env)
         env["PYTHONPATH"] = os.path.join(here, "..", "src")
         return subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
-                               "-p", "no:xdist", d], capture_output=True, text=True, cwd=d, env=env)
+                               "-p", "no:xdist", "--rootdir", d, "--confcutdir", d, d], capture_output=True, text=True, cwd=d, env=env)
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
@@ -246,7 +246,7 @@ def test_conftest_forces_no_hub_over_inherited_zero():
         env["KILNCTL_TEST_NO_HUB"] = "0"
         env["PYTHONPATH"] = os.path.join(here, "..", "src")
         r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
-                            "-p", "no:xdist", d], capture_output=True, text=True, cwd=d, env=env)
+                            "-p", "no:xdist", "--rootdir", d, "--confcutdir", d, d], capture_output=True, text=True, cwd=d, env=env)
     finally:
         shutil.rmtree(d, ignore_errors=True)
     assert r.returncode == 0, r.stdout + r.stderr
@@ -403,9 +403,9 @@ def _env_write_problems(text, last_line=None):
 # testnetfx9 LOW-1: ALLOW-LIST, not deny-list. Everything that can execute before the probe must
 # be one of the shapes below; anything else fails, so an unlisted disarm form cannot pass.
 _SCAN_CMDS = {"write-error", "write-host", "join-path", "split-path", "resolve-path", "test-path",
-              "get-item", "get-command", "select-object", "fail", "gate", "resolve-pctoolspython",
+              "get-item", "get-command", "select-object", "fail", "gate", "resolve-pctoolspython", "resolve-realpython",
               "git"}
-_SCAN_CALLED_FUNCS = {"fail", "gate", "resolve-pctoolspython"}
+_SCAN_CALLED_FUNCS = {"fail", "gate", "resolve-pctoolspython", "resolve-realpython"}
 _SCAN_MEMBERS = {"supportsshouldprocess", "mandatory", "error", "writeline", "trim", "count", "length", "isnullorempty",
                  "isnullorwhitespace", "source"}
 _SCAN_TYPES = {"string", "console", "switch", "int", "bool"}

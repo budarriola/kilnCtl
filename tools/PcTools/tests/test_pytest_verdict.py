@@ -157,7 +157,7 @@ class SlowSkipTests(unittest.TestCase):
             "pytest_collection_modifyitems = m.pytest_collection_modifyitems", ""]))
         env = {k: v for k, v in os.environ.items() if k != "KILNCTL_SLOW_TESTS"}
         run = lambda *a: subprocess.run(
-            [sys.executable, "-m", "pytest", d, "-p", "no:cacheprovider", "-n", "0", "-rs", *a],
+            [sys.executable, "-m", "pytest", d, "-p", "no:cacheprovider", "-n", "0", "-rs", "--rootdir", d, "--confcutdir", d, *a],
             capture_output=True, text=True, env=env).stdout
         self.assertIn("KILNCTL_SLOW_TESTS", run())
         self.assertNotIn("KILNCTL_SLOW_TESTS", run("-m", "slow"))

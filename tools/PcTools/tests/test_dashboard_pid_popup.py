@@ -44,8 +44,8 @@ let lastExecStatus = null, lastAutotuneStatus = null, pidPopupZone = null, pidPo
 function zoneLagC() { return 0; }
 function zoneName(i) { return 'Zone ' + (i + 1); }
 function fmtDeltaC(c) { return (c >= 0 ? '+' : '') + c.toFixed(1); }
-eval(fn('isFiringActive')); eval(fn('isAutotuneActive')); eval(fn('rcAtActive'));
-eval(fn('pidPopupActualText')); eval(fn('pidPopupRunActive')); eval(fn('pidPopupZoneInRun'));
+eval(fn('isFiringActive')); eval(fn('rcAtActive'));
+eval(fn('zoneActualC')); eval(fn('pidPopupActualText')); eval(fn('pidPopupRunActive')); eval(fn('pidPopupZoneInRun'));
 eval(fn('refreshPidPopupLive')); eval(fn('updatePidPopupApplyState')); eval(fn('pidButtonHtml'));
 const out = {};
 function live(zi) { pidPopupZone = zi; els.pidPopupLive.innerHTML = ''; refreshPidPopupLive(); return els.pidPopupLive.innerHTML; }
