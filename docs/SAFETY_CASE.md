@@ -328,11 +328,10 @@ here; none is copied from an unverified summary.
       - `profile_executor_run()` — the single choke point all firing-start
         paths funnel through (POST `/api/profile_exec/start`, both LCD start
         buttons, and the benchproto RUN command).
-      - `autotune_begin_run_locked()` — the single choke point all
-        autotune-start paths funnel through (the step-test, target-step and
-        relay-feedback entry points all call it before doing anything else,
-        which in turn are reached from POST `/api/autotune/start` and the
-        benchproto AUTOTUNE command; there is no LCD autotune-start button).
+      - `autotune_engine_run_all()` — the single choke point of the all-zones
+        autotune start (reached from POST `/api/autotune/start`; there is no UART
+        start and no LCD autotune-start button; the one-zone step and relay starts
+        no longer exist).
       Autotune commands heat through the same relays a firing does, so a gate
       on firing alone left a second, equally capable path to heat completely
       unguarded — an unverified E-stop or an unacknowledged crash report
@@ -361,7 +360,7 @@ here; none is copied from an unverified summary.
       manual-relay surface is the three callers named above. `zones_current_sweep_engine.c`'s CT-calibration
       sweep (`zone_sweep_hw_energize()`) also drives relays directly, through
       `kiln_io_owner_command_set_relay_mask()`, outside both
-      `profile_executor_run()` and `autotune_begin_run_locked()`.
+      `profile_executor_run()` and `autotune_engine_run_all()`.
       **Neither path calls `readiness_gate_refuses_start()`.** Both are gated
       only by `relay_authority_on_blocked()` (a latched safety trip — one of
       the five items, enforced here independently of the readiness checklist)
@@ -831,7 +830,7 @@ First all-zones autotune on the large tubed-TC kiln: guard 3 faulted a healthy r
 
 The 1250 C weld is the one real slowdown, because the rate path is the only fast detector there. Because the rate-path settle falls to the configured 120 s at or above 900 C, a kiln with a model is caught by the rate path at 553 to 671 s (1285 to 1292 C, 8 to 15 C below the 1300 C guard-5 limit; old 473 s, 1281 C). A wizard-only kiln has no full-power rate, and with the neighbours driven the rate path is off, so its 1250 C weld is caught by the 20 C margin at 686 to 815 s (1292 to 1299 C, 1 to 8 C below guard 5). With a CT the weld is caught 22 to 23 C below the guard-5 limit. Stuck-on at peak with every zone welded is caught by guard 5 at 1301 to 1302 C in every configuration.
 
-**Single-zone relay autotune, CT evidence in the low half-cycles (szct, 2026-12-20).** The relay method's low branch is commanded 0.15 but the heater renders it fully OFF (0.15 of 60 s is 9 s, under the 10 s minimum on-time), so for 144 to 474 s per half-cycle the relay is physically off while `commanded_duty` stays positive and guard 3 (and its CT path) never opened. The engine now sets `thermal_guard_input_t.relay_written_off` on every tick where the relay was WRITTEN off (`!s_at.relay_written_on`, the previous tick's write, never the commanded duty; relay method only). In `thermal_guard_tick` that flag opens ONLY the CT path, through the same `guard3_ct_step` with the same constants (30 s wait, 60 s sustain, 1.5 A threshold): no baseline, margin or rate is armed, because a kiln coasts upward after its heat is cut (the reason the low branch is nonzero at all). Any written-on tick restarts the wait; a heat-off window or an on/off zone clears the stretch. A CT weld verdict is the existing RUNAWAY trip ("relay is off but element current is flowing (X A) -- possible welded relay") through `autotune_escalate_and_abort`, so the run ends ABORTED with that text and the global fault route, as in the executor. With no per-zone CT (`ct_evidence` false) nothing counts and nothing trips: behaviour is identical to before (guard 4 stays the catch). Measured in `sim_autotune_szct` (single-zone relay, setpoint 800 C, weld injected at the start of a low half-cycle, 10 A weld current, CT falling to the threshold in 10 s):
+**Single-zone relay autotune, CT evidence in the low half-cycles (szct, 2026-12-20).** The relay method's low branch is commanded 0.15 but the heater renders it fully OFF (0.15 of 60 s is 9 s, under the 10 s minimum on-time), so for 144 to 474 s per half-cycle the relay is physically off while `commanded_duty` stays positive and guard 3 (and its CT path) never opened. The engine now sets `thermal_guard_input_t.relay_written_off` on every tick where the relay was WRITTEN off (`!s_at.relay_written_on`, the previous tick's write, never the commanded duty; relay method only). In `thermal_guard_tick` that flag opens ONLY the CT path, through the same `guard3_ct_step` with the same constants (30 s wait, 60 s sustain, 1.5 A threshold): no baseline, margin or rate is armed, because a kiln coasts upward after its heat is cut (the reason the low branch is nonzero at all). Any written-on tick restarts the wait; a heat-off window or an on/off zone clears the stretch. A CT weld verdict is the existing RUNAWAY trip ("relay is off but element current is flowing (X A) -- possible welded relay") through `autotune_escalate_and_abort`, so the run ends ABORTED with that text and the global fault route, as in the executor. With no per-zone CT (`ct_evidence` false) nothing counts and nothing trips: behaviour is identical to before (guard 4 stays the catch). Measured in `sim_autotune_szct` (single-zone relay, setpoint 800 C, weld injected at the start of a low half-cycle, 10 A weld current, CT falling to the threshold in 10 s): The harnesses `sim_autotune_szct` and `sim_autotune_engine` and the one-zone relay run they drove were removed in OLDTUNE-C; this paragraph is the record of what they found.
 
 | preset | before (guard 4 drift, same with or without CT) | after, CT present (CT path) |
 |---|---|---|

@@ -150,7 +150,7 @@ def test_zones_page_autotune_abort_confirms_and_rechecks(tmp_path):
 
 def test_zones_page_buttons_go_through_the_confirm_helpers():
     h = _ZONES.read_text(encoding="utf-8")
-    for btn in ("azAbortBtn", "atAbortBtn"):
+    for btn in ("azAbortBtn",):
         m = re.search(r"getElementById\('%s'\)\.addEventListener\('click', function \(\) \{(.*?)\n\}\);" % btn, h, re.S)
         assert m and "atConfirmedAbort(" in m.group(1) and "fetch(" not in m.group(1), btn
     m = re.search(r"getElementById\('azDiscardBtn'\)\.addEventListener\('click', function \(\) \{(.*?)\n\}\);", h, re.S)

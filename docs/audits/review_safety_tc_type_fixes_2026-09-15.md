@@ -44,8 +44,8 @@ needs:
 
 Scenarios accepted while ARMED today, each in a relay-off instant:
 1. **Autotune.** The engine holds `heat_enable_acquire(HEAT_ENABLE_CLAIMANT_AUTOTUNE)`
-   (`autotune_engine.c:1348`). It drives relays directly through
-   `kiln_io_owner_command_set_relay_mask_authorized()` (`autotune_engine_guard.c:120`),
+   (`autotune_engine.c`). It drives relays directly through
+   `kiln_io_owner_command_set_relay_mask_authorized()` (`autotune_engine_guard.c`),
    not through the executor, so neither flag is ever set. Between relay pulses at
    temperature all three checks read "safe".
 2. **A PAUSED firing.** The state is `PROFILE_EXEC_PAUSED`, so PROFILE_RUNNING is clear and

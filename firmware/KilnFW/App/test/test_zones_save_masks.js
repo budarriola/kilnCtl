@@ -322,12 +322,6 @@ function stub(value) {
   sbx.zoneBlock = realBlock;
   ok(seen.length === 2 && seen[0] === 2 && seen[1] === 1, 'renderZones keeps visible zone 1 at TC1 and gives grown zone 2 the unused TC0 (' + seen.join(',') + ' ' + renderErr + ')');
   /* LOW-4: device JSON zone indices are 0-based; every displayed zone number adds 1. */
-  sbx.thermoCountForRga = () => 2;
-  sbx.renderRga({ available: true, n: 2, zones: [0, 1], lambda: [[1.0, 0.1], [0.1, 1.0]], det: 1 });
-  const rgaHtml = r.els.rgaMatrix.innerHTML;
-  ok(/<th>zone 1<\/th>/.test(rgaHtml) && /<th>zone 2<\/th>/.test(rgaHtml) && !/<th>zone 0<\/th>/.test(rgaHtml), 'RGA headers are 1-based');
-  ok(/Computed over zones 1, 2 only/.test(rgaHtml), 'RGA "Computed over" is 1-based (' + rgaHtml.replace(/<[^>]*>/g, ' ').slice(-120) + ')');
-  ok(/worst: zone [12] at/.test(rgaHtml) && !/worst: zone 0 /.test(rgaHtml), 'RGA ok verdict worst zone is 1-based');
   const statsHtml = String(sbx.renderFiringStatsTable([{ zone: 0, stats: { sample_count: 5, mean_error_c: 1 }, gains: null }], 'cap', true));
   ok(/<td>Zone 1<\/td>/.test(statsHtml), 'firing-stats row for device zone 0 reads Zone 1 (' + statsHtml.slice(0, 80) + ')');
   /* B1/B5: two zones ticking the same relay bit must not POST; the inline error names both zones. */

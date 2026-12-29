@@ -1137,7 +1137,7 @@ class RefusedImagePushLocalErrorTest(unittest.TestCase):
         from kilnctrl.ota_http_client import OtaSessionProbeError
         helper = Ote07Ote08Test()
         for fn, key, st in ((C._case_ote07, "_exec_state_fn", "running"),
-                            (C._case_ote08, "_autotune_state_fn", "stepping")):
+                            (C._case_ote08, "_autotune_state_fn", "allzones")):
             ctx = helper._ctx(st, key, ota_http_client=_RaisingPushClient(OtaSessionProbeError("probe", 401), interlock_ok=False, interlock_reason="not idle"))
             self.assertEqual(fn(ctx).verdict, Verdict.FAIL, fn.__name__)
 
@@ -1175,11 +1175,6 @@ class Ote07Ote08DefaultHeatTest(unittest.TestCase):
         class _At:
             def get_status(_self):
                 return type("S", (), {"state_name": st["at"]})()
-
-            def start(_self, zone, method, step_duty_or_setpoint_c):
-                st["starts"] += 1
-                st["at"] = "stepping"
-                return True, ""
 
         self.srv = type("Srv", (), {"_profiles": _Prof(), "_autotune": _At()})()
         clock = {"t": 0.0}
@@ -1236,11 +1231,12 @@ class Ote07Ote08DefaultHeatTest(unittest.TestCase):
         self.assertEqual((self.state["starts"], self.state["stops"]), (1, 1))
         self.assertNotIn("_tainted", ctx)
 
-    def test_ote08_default_starter_and_stopper_pass(self):
-        ctx = self._ctx("e08")
-        r = C._case_ote08(ctx)
-        self.assertEqual(r.verdict, Verdict.PASS, r.reason)
-        self.assertEqual((self.state["starts"], self.state["stops"]), (1, 1))
+    def test_ote08_has_no_default_heat_source_and_skips(self):
+        # OLDTUNE: the one-zone autotune start OT-E08 used is gone.
+        r = C._case_ote08(self._ctx("e08"))
+        self.assertEqual(r.verdict, Verdict.SKIP, r.reason)
+        self.assertIn("needs a heat source", r.reason)
+        self.assertEqual((self.state["starts"], self.state["stops"]), (0, 0))
 
     def test_stopper_runs_in_finally_when_push_raises(self):
         class Boom(BaseException):
@@ -1249,7 +1245,7 @@ class Ote07Ote08DefaultHeatTest(unittest.TestCase):
         def push():
             raise Boom()
 
-        for kind, fn in (("e07", C._case_ote07), ("e08", C._case_ote08)):
+        for kind, fn in (("e07", C._case_ote07),):
             self.state.update(stops=0, exec="idle", at="idle")
             with self.assertRaises(Boom):
                 fn(self._ctx(kind, _push_fn=push))
@@ -1290,26 +1286,6 @@ class Ote07Ote08DefaultHeatTest(unittest.TestCase):
         self.assertIn("could NOT be confirmed stopped", r.reason)
         self.assertTrue(ctx.get("_tainted"))
 
-    def test_autotune_start_raising_after_send_runs_teardown(self):
-        st = self.state
-
-        def start(zone, method, step_duty_or_setpoint_c):
-            st["at"] = "stepping"  # board accepted it, then the call raised
-            raise OSError("link dropped")
-
-        self.srv._autotune.start = start
-        ctx = self._ctx("e08")
-        r = C._case_ote08(ctx)
-        self.assertEqual(st["stops"], 1)
-        self.assertEqual(r.verdict, Verdict.SKIP, r.reason)
-        st["stop_works"] = False
-        st["stops"] = 0
-        st["at"] = "idle"
-        ctx = self._ctx("e08")
-        r = C._case_ote08(ctx)
-        self.assertEqual(r.verdict, Verdict.FAIL)
-        self.assertTrue(ctx.get("_tainted"))
-
     def test_base_exception_during_start_wait_runs_teardown_and_reraises(self):
         class Boom(BaseException):
             pass
@@ -1344,11 +1320,8 @@ class Ote07Ote08DefaultHeatTest(unittest.TestCase):
             r = C._case_ote07(self._ctx("e07", _exec_state_fn=lambda: "idle_not_expected"))
             self.assertEqual(r.verdict, Verdict.SKIP, busy)
             self.assertIn(repr(busy), r.reason)
-            r = C._case_ote08(self._ctx("e08"))
-            self.assertEqual(r.verdict, Verdict.SKIP, busy)
-            self.assertIn(repr(busy), r.reason)
             self.assertEqual((self.state["starts"], self.state["stops"]), (0, 0), busy)
-        self.state.update(exec="idle", at="stepping", starts=0, stops=0)
+        self.state.update(exec="idle", at="allzones", starts=0, stops=0)
         r = C._case_ote08(self._ctx("e08", _autotune_state_fn=lambda: "idle"))
         self.assertEqual(r.verdict, Verdict.SKIP)
         self.assertEqual(self.state["stops"], 0)
@@ -1364,7 +1337,7 @@ class Ote07Ote08DefaultHeatTest(unittest.TestCase):
         self.assertEqual((self.state["starts"], self.state["stops"]), (0, 0))
 
     def test_ote07_skips_when_autotune_active_without_teardown(self):
-        self.state.update(exec="idle", at="stepping", starts=0, stops=0)
+        self.state.update(exec="idle", at="allzones", starts=0, stops=0)
         r = C._case_ote07(self._ctx("e07"))
         self.assertEqual(r.verdict, Verdict.SKIP)
         self.assertIn("autotune", r.reason)
@@ -1376,21 +1349,8 @@ class Ote07Ote08DefaultHeatTest(unittest.TestCase):
         self.assertEqual(r.verdict, Verdict.SKIP)
         self.assertEqual(self.state["stops"], 0)
 
-    def test_ote08_refused_start_does_no_case_level_teardown(self):
-        with unittest.mock.patch.object(self.A, "_at_preflight", lambda ctx: (False, "preflight no")):
-            r = C._case_ote08(self._ctx("e08"))
-        self.assertEqual(r.verdict, Verdict.SKIP)
-        self.assertIn("preflight no", r.reason)
-        self.assertEqual((self.state["starts"], self.state["stops"]), (0, 0))
-        st = self.state
-        self.srv._autotune.start = lambda zone, method, step_duty_or_setpoint_c: (False, "nope")
-        r = C._case_ote08(self._ctx("e08"))
-        self.assertEqual(r.verdict, Verdict.SKIP)
-        self.assertIn("nope", r.reason)
-        self.assertEqual(st["stops"], 0)
-
     def test_failed_stop_fails_and_taints(self):
-        for kind, fn in (("e07", C._case_ote07), ("e08", C._case_ote08)):
+        for kind, fn in (("e07", C._case_ote07),):
             self.state.update(stop_works=False, exec="idle", at="idle")
             ctx = self._ctx(kind)
             r = fn(ctx)
@@ -1545,12 +1505,12 @@ class Ote07Ote08Test(unittest.TestCase):
         self.assertEqual(result.verdict, Verdict.SKIP)
 
     def test_ote08_refused_during_autotune_passes(self):
-        ctx = self._ctx("stepping", "_autotune_state_fn")
+        ctx = self._ctx("allzones", "_autotune_state_fn")
         result = C._case_ote08(ctx)
         self.assertEqual(result.verdict, Verdict.PASS, result.reason)
 
     def test_ote08_push_accepted_during_autotune_fails(self):
-        ctx = self._ctx("stepping", "_autotune_state_fn", ota_http_client=_FakeOtaClient(push_result=_OtaPushResult(True, 200)))
+        ctx = self._ctx("allzones", "_autotune_state_fn", ota_http_client=_FakeOtaClient(push_result=_OtaPushResult(True, 200)))
         result = C._case_ote08(ctx)
         self.assertEqual(result.verdict, Verdict.FAIL)
 
@@ -1572,7 +1532,7 @@ class Ote07Ote08Test(unittest.TestCase):
 
     def test_ote07_ote08_non_http_push_error_fails_early(self):
         for fn, key, st in ((C._case_ote07, "_exec_state_fn", "running"),
-                            (C._case_ote08, "_autotune_state_fn", "stepping")):
+                            (C._case_ote08, "_autotune_state_fn", "allzones")):
             for exc in (FileNotFoundError("x"), _reset_err()):
                 ctx = self._ctx(st, key, ota_http_client=_RaisingPushClient(exc))
                 r = fn(ctx)
@@ -1591,21 +1551,17 @@ class Ote07Ote08Test(unittest.TestCase):
         result = C._case_ote07(ctx)
         self.assertEqual(result.verdict, Verdict.FAIL)
 
-    def test_ote08_passes_across_a_settling_to_stepping_transition(self):
-        """Autotune legitimately moves settling -> stepping during the case.
-        Comparing the raw state_name before/after would FAIL that ordinary,
-        correct run; the "active" normalization is what makes the judge's
-        state_after check mean "still autotuning" rather than "still in the
-        exact same sub-state"."""
-        seq = iter(["settling", "stepping", "stepping"])
-        ctx = self._ctx("stepping", "_autotune_state_fn")
+    def test_ote08_passes_while_the_all_zones_run_stays_active(self):
+        """The all-zones run reports one state for its whole length; the case passes while it stays that way."""
+        seq = iter(["allzones", "allzones", "allzones"])
+        ctx = self._ctx("allzones", "_autotune_state_fn")
         ctx["_autotune_state_fn"] = lambda: next(seq)
         result = C._case_ote08(ctx)
         self.assertEqual(result.verdict, Verdict.PASS, result.reason)
 
     def test_ote08_fails_when_autotune_dies_across_the_refused_push(self):
-        seq = iter(["stepping", "aborted", "aborted"])
-        ctx = self._ctx("stepping", "_autotune_state_fn")
+        seq = iter(["allzones", "aborted", "aborted"])
+        ctx = self._ctx("allzones", "_autotune_state_fn")
         ctx["_autotune_state_fn"] = lambda: next(seq)
         result = C._case_ote08(ctx)
         self.assertEqual(result.verdict, Verdict.FAIL)

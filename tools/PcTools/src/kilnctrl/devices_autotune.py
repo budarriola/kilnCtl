@@ -73,10 +73,7 @@ class AutotuneStatus:
     relay: AutotuneRelayResult
     abort_reason: str
 
-    STATE_NAMES = {
-        0: "idle", 1: "settling", 2: "stepping", 3: "relay_approach",
-        4: "relay_cycling", 5: "done", 6: "aborted",
-    }
+    STATE_NAMES = {0: "idle", 5: "done", 6: "aborted", 7: "allzones"}
 
     @property
     def state_name(self) -> str:
@@ -88,55 +85,9 @@ def autotune_get_status() -> bytes:
     return struct.pack("<B", AUTOTUNE_CMD_GET_STATUS)
 
 
-def autotune_start(
-    zone: int,
-    method: int,
-    step_duty_or_setpoint_c: float,
-    relay_d: float = -1.0,
-    relay_h_c: float = -1.0,
-    rule: int = AUTOTUNE_RULE_TL,
-) -> bytes:
-    """0x02 START: zone, method(0=step,1=relay), setpoint/duty, relay_d,
-    relay_h_c, rule -- always sends all 16 argument bytes (fields the
-    selected method doesn't use are ignored, same as the HTTP form's
-    server-side defaulting). ``relay_d``/``relay_h_c`` <=0 means "engine
-    default". Replies ok/fail (+ error text on failure).
-    """
-    if method not in (AUTOTUNE_METHOD_STEP, AUTOTUNE_METHOD_RELAY):
-        raise ValueError(f"method must be 0 (step) or 1 (relay), got {method}")
-    if rule not in (AUTOTUNE_RULE_TL, AUTOTUNE_RULE_ZN):
-        raise ValueError(f"rule must be 0 (tyreus-luyben) or 1 (ziegler-nichols), got {rule}")
-    return struct.pack(
-        "<BBBfffB",
-        AUTOTUNE_CMD_START,
-        _check_u8(zone, "zone"),
-        method,
-        _check_finite(step_duty_or_setpoint_c, "step_duty_or_setpoint_c"),
-        _check_finite(relay_d, "relay_d"),
-        _check_finite(relay_h_c, "relay_h_c"),
-        rule,
-    )
-
-
 def autotune_abort() -> bytes:
     """0x03 ABORT: no args. Always replies ok."""
     return struct.pack("<B", AUTOTUNE_CMD_ABORT)
-
-
-def autotune_accept(ack_unsettled: bool = False) -> bytes:
-    """0x04 ACCEPT: optional ack_unsettled byte. Replies ok/fail.
-
-    A STEP-method result whose ``AutotuneStatus.model_settled`` is False
-    (the fit ended via the 4h max-duration backstop, not genuine settling --
-    see ``fopdt_model_t::settled``'s doc comment on the firmware side) is
-    refused by the firmware UNLESS this byte is nonzero -- see
-    ``autotune_engine_accept()``'s own comment (autotune_engine.h). Callers
-    should read ``model_settled`` off the last GET_STATUS response and only
-    pass True here after an explicit, deliberate operator choice to accept a
-    low-confidence fit -- see ``docs/MCP_SERVERS.md`` / the CLI's own
-    confirmation prompt for how that choice is surfaced.
-    """
-    return struct.pack("<BB", AUTOTUNE_CMD_ACCEPT, 1 if ack_unsettled else 0)
 
 
 def parse_autotune_response(payload: bytes) -> "tuple[int, object]":

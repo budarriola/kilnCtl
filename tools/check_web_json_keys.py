@@ -27,8 +27,6 @@ APP = os.path.join(ROOT, 'firmware', 'KilnFW', 'App')
 # name -> reason. A reason is mandatory; an entry with no reason, or one that no page/test uses any more, fails the check.
 ALLOW = {
     'step_id': 'setup_wizard_page.html builds its own gate-reason objects ({text, fix_url, step_id}); not a board answer',
-    'assumed_load': 'zones_page.html tuningRecLookup() result object built in the page',
-    'beyond_tested_range': 'zones_page.html tuningRecLookup() result object built in the page',
     'qr_totp_uri_reference': 'test_qrcode_encoder.js local fixture name',
     'qr_v10_reference': 'test_qrcode_encoder.js local fixture name',
     'safety_config': 'test_unsaved_guard_pages.js local test-case label',

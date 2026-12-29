@@ -117,12 +117,12 @@ static void test_firing_all_invalid(void)
 
 static void test_autotune_stepping(void)
 {
-    TEST_SECTION("telemetry_format_autotune() -- STEPPING, no model yet (in-progress line)");
+    TEST_SECTION("telemetry_format_autotune() -- in progress, no model yet (in-progress line)");
 
     autotune_engine_status_t st;
     memset(&st, 0, sizeof(st));
-    st.state = AUTOTUNE_ENGINE_STEPPING;
-    st.method = AUTOTUNE_METHOD_STEP;
+    st.state = AUTOTUNE_ENGINE_ALLZONES;
+    st.method = AUTOTUNE_METHOD_ALLZONES;
     st.zone_index = 1;
     st.elapsed_s = 620;
     st.sample_count = 62;
@@ -141,7 +141,7 @@ static void test_autotune_stepping(void)
     TEST_CHECK(strstr(out, "c=612.30") != NULL, "actual_c present");
     TEST_CHECK(strstr(out, "duty=0.500") != NULL, "commanded duty present");
     // No model fields on an in-progress line -- DONE-only content must be absent.
-    TEST_CHECK(strstr(out, "k=") == NULL, "no fitted-model fields while still STEPPING");
+    TEST_CHECK(strstr(out, "k=") == NULL, "no fitted-model fields while the run is in progress");
 }
 
 static void test_autotune_done_step_model(void)
@@ -536,7 +536,7 @@ static void test_autotune_event_edge_restored_done_is_silent(void)
     TEST_SECTION("autotune event edge: a restored DONE logs nothing; a real run still logs started / done / aborted");
     TEST_CHECK(autotune_event_code_for_transition(AUTOTUNE_ENGINE_IDLE, AUTOTUNE_ENGINE_DONE, true) == -1, "IDLE -> DONE restored from flash: no event");
     TEST_CHECK(autotune_event_code_for_transition(AUTOTUNE_ENGINE_DONE, AUTOTUNE_ENGINE_DONE, true) == -1, "DONE -> DONE: no event");
-    TEST_CHECK(autotune_event_code_for_transition(AUTOTUNE_ENGINE_IDLE, AUTOTUNE_ENGINE_SETTLING, false) == EVENT_CODE_TUNE_STARTED, "a start logs STARTED");
+    TEST_CHECK(autotune_event_code_for_transition(AUTOTUNE_ENGINE_IDLE, AUTOTUNE_ENGINE_ALLZONES, false) == EVENT_CODE_TUNE_STARTED, "a start logs STARTED");
     TEST_CHECK(autotune_event_severity(EVENT_CODE_TUNE_DONE, 0u) == EVENT_LOG_SEV_INFO && autotune_event_note(EVENT_CODE_TUNE_DONE, 0u) == NULL, "M1: a plain DONE is an INFO event with no note");
     TEST_CHECK(autotune_event_severity(EVENT_CODE_TUNE_DONE, AUTOTUNE_AZ_FLAG_TEST_STOP | AUTOTUNE_AZ_FLAG_HR_FIRED) == EVENT_LOG_SEV_WARN &&
                    strcmp(autotune_event_note(EVENT_CODE_TUNE_DONE, AUTOTUNE_AZ_FLAG_TEST_STOP), "test stop") == 0,

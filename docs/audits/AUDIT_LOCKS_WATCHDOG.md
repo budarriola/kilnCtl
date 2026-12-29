@@ -129,9 +129,9 @@ those tasks.
 - The chain is one step longer through autotune. Under `s_exec.lock` the
   tick calls `exec_mode_state_check()` (`profile_executor.c:2072`), which calls
   `autotune_engine_get_status()` (`profile_executor.c:137`). That takes
-  `s_at.lock` with `portMAX_DELAY` (`autotune_engine.c:1725`). The autotune tick
-  holds `s_at.lock` (`autotune_engine.c:892`) across its own owner relay write
-  (`autotune_engine_guard.c:122`, 200 ms) and, on abort, across
+  `s_at.lock` with `portMAX_DELAY` (`autotune_engine.c`). The autotune tick
+  holds `s_at.lock` (`autotune_engine.c`) across its own owner relay write
+  (`autotune_engine_guard.c`, 200 ms) and, on abort, across
   `force_relays_off()`. With the SX1509 wedged, the stall therefore runs
   autotune → executor → `safety_poll`. Each step is bounded, and nothing under
   `s_at.lock` takes `s_exec.lock`.

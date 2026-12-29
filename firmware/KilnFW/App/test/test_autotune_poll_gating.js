@@ -33,7 +33,7 @@ assert(/lastAutotuneStatus = null;\s*autotuneTrace = \[\];\s*rcClear\(\);\s*retu
 assert(/http_auth_request_touches_session/.test(AUTH), 'AF-02: server uses the pure predicate');
 // E6: an all-zones run (method 'allzones') must not reach the single-zone chart fetch/parse or the PID popup's model_valid branch.
 assert(/st\.method !== 'allzones' && st\.sample_count > 0/.test(PAGE), 'E6: allzones skips the single-zone trace.csv fetch');
-assert(/at\.method !== 'allzones' && \(at\.method === 'relay'/.test(PAGE), 'E6: allzones never counts as a usable single-zone autotune result');
+assert(/at\.method === 'allzones' && at\.state === 'done' && !at\.az_store_refusal/.test(PAGE), 'E6: the PID popup offers only a finished all-zones result');
 {
   const pm = PAGE.match(/function pollAutotune\(\) \{[\s\S]*?\r?\n\}\r?\n/);
   const body = pm ? pm[0] : '';
@@ -47,8 +47,8 @@ assert(/at\.method !== 'allzones' && \(at\.method === 'relay'/.test(PAGE), 'E6: 
     return new Promise(function () {});
   };
   // Behavioural: drive the real poll with an allzones status and confirm trace.csv is never requested.
-  const harness = 'var rcSeq=0;function runCardUpdate(){}function rcClear(){}var lastAutotuneStatus=null,autotuneTrace=[],autotuneLastFetchedCount=-1,wasAutotuneActive=false,autotuneZoneSeries={},autotuneDutySeries=[],autotuneSeriesZone=-1;' +
-    'function isAutotuneActive(s){return s==="allzones"||s==="stepping";}function pushCappedPoint(a,p){a.push(p);}function updateChartMode(){}' +
+  const harness = 'var rcSeq=0;function runCardUpdate(){}function rcClear(){}var lastAutotuneStatus=null,autotuneTrace=[],autotuneLastFetchedCount=-1,autotuneZoneSeries={},autotuneDutySeries=[],autotuneSeriesZone=-1;' +
+    'function pushCappedPoint(a,p){a.push(p);}function updateChartMode(){}' +
     'function parseAutotuneTraceCsv(t){return[];}function renderAutotune(){}function updateAutotuneUi(){}';
   try {
     new Function('fetch', 'window', harness + body + '; pollAutotune();')(fetchFn, { kcSessionRole: 'admin' });

@@ -60,10 +60,10 @@ log their values; report only `[bool]` presence.
 | A11 | `GET /api/zones`, `GET /api/zones_diag` | ADMIN | `control_get_zones` | |
 | A12 | `GET /api/zones/current_sweep/status` | ADMIN | `zone_current_sweep_status` | read only even before a sweep runs |
 | A13 | `GET /api/zones/ct_channel_map` | ADMIN | none direct — `curl` GET | |
-| A14 | `GET /api/autotune`, `GET /api/autotune/matrix` | ADMIN | `autotune_get_status` | |
+| A14 | `GET /api/autotune` (`/api/autotune/matrix` removed 2026-12-28) | ADMIN | `autotune_get_status` | |
 | A15 | `GET /api/autotune/trace.csv` | ADMIN | none direct — `curl` GET | |
 | A16 | `GET /api/adaptive_tune` | ADMIN | `adaptive_tune_get_status` | |
-| A17 | `GET /api/tuning_recommendations` | ADMIN | none direct — `curl` GET | numbers are meaningless on the 4 W bench fixture but the route itself is safe to read |
+| A17 | (removed 2026-12-28, OLDTUNE-D: `GET /api/tuning_recommendations`) | -- | -- | route no longer exists |
 | A18 | `GET /api/ramp_assist` | ADMIN | `ramp_assist_get_enabled` | |
 | A19 | `GET /api/safety/rate_guard/auto` | ADMIN | `safety_get_rate_guard` | |
 | A20 | `GET /api/status` safety fields | OPEN | `safety_get_status` | |
@@ -160,7 +160,7 @@ each one separately if/when appropriate.
 | # | Route | Tier | MCP tool | Why deferred |
 |---|---|---|---|---|
 | C1 | `POST /api/zones/current_sweep/start` | ADMIN | `zone_current_sweep_start` | Energizes each zone's relay in turn to measure real amp draw — meaningless with the bench's 4 W fixture, and it is a relay-driving operation |
-| C2 | `GET /api/tuning_recommendations` follow-through (using the sweep result) | ADMIN | none direct | Derived from C1's result; the read itself is Class A, but acting on the recommendation is not part of this phase |
+| C2 | (removed 2026-12-28, OLDTUNE-D: `GET /api/tuning_recommendations` follow-through) | -- | -- | route no longer exists |
 | C3 | `POST /api/diagnostics/danger/enable` | ADMIN | none direct | Explicit purpose is driving relays outside the normal safety-gated path |
 | C4 | `POST /api/diagnostics/danger/relay` (+ `.../start`, `dangerFiringBtn` equivalent) | ADMIN | none direct (`io_set_relay`/`io_set_relay_mask` are the lower-level equivalents) | Same reason as C3 |
 | C5 | `POST /api/estop/verify` | ADMIN | none direct | Bench E-stop jumper is fitted (NOT asserted, per `project_estop_jumper_is_fitted`) — verifying the real switch needs the jumper removed and a physical actuation |
@@ -168,7 +168,7 @@ each one separately if/when appropriate.
 | C7 | `POST /api/ota/esp` (Wi-Fi OTA flash) | OPEN(challenge) then ADMIN | `ota_get_challenge`, `ota_update_esp` | A real flash; CLAUDE.md's sanctioned path for a real flash is `flash_firmware()` (JTAG/OpenOCD) — this is a different mechanism worth exercising deliberately, not folded into a mechanical backend sweep, since it changes the running image. **Note (2026-09-21, carve-out run):** RUN — `ota_update_esp` with a KilnCtrl.bin built from a clean worktree at origin/main FAILED with `esp_ota_begin failed: ESP_ERR_OTA_PARTITION_CONFLICT` (HTTP 500). Root cause in `ota_http_esp.c`: this partition table has only one `ota_x` slot (`app`), the board is running it, and `esp_ota_get_next_update_partition(NULL)` returns that same running partition — ESP-IDF refuses `esp_ota_begin()` against the running partition unconditionally. This is a structural property of the single-slot OTA design, not a one-off failure: every Wi-Fi OTA attempt while running `app` will hit it. No board state changed (`fw_build` unchanged, no reboot) |
 | C8 | `POST /api/ota/pico` (Wi-Fi OTA to Pico) | ADMIN | `ota_update_pico` | Same reasoning as C7; also watch for the erase-watchdog-reset class fixed per `project_pico_ota_erase_watchdog_resets_safety_processor`. **Note (2026-09-21, carve-out run):** RUN — staged/relayed 119428 B ok, then refused exactly as this runbook's own prompt predicted: `ota_status` reports `SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP` (state 9) — the bench Pico is a flat image with no bootloader slot to switch to. No trip, no reboot |
 | C9 | Setup wizard CT verification sweep start (`s7VerifyStart`) | ADMIN | `zone_current_sweep_start` | Same underlying route as C1 |
-| C10 | `POST /api/autotune/start` → `POST /api/autotune/accept` (full accept path) | ADMIN | `autotune_start`, `autotune_accept` | Runs a real closed-loop step test on the bench fixture and can overwrite PID gains if accepted — a real config mutation, not a mechanical sweep item; only `autotune_abort` (B5) is in Class B |
+| C10 | `POST /api/autotune/start` → `POST /api/autotune/accept` (full accept path) | ADMIN | `autotune_start`, `autotune_accept` | Runs a real all-zones autotune on the bench fixture and can overwrite PID gains if accepted — a real config mutation, not a mechanical sweep item; only `autotune_abort` (B5) is in Class B |
 | C11 | `POST /api/profile_exec/start` | USER | `profiles_start` | Starts a firing on the bench 4 W fixture — heating rows are deferred per this runbook's own scope, not run as part of the backend phase |
 | C12 | `POST /api/profile_exec/pause` / `POST /api/profile_exec/resume` | USER | `profiles_pause` / `profiles_resume` | Only meaningful against a firing started under C11 |
 | C13 | `POST /api/profile/live/fork` | ADMIN | `profile_live_fork` | Reachable only while a firing runs (per C11); refuses without `confirm=True`; a 409 here means no firing is active, or the fork itself failed (e.g. no free working slot) (per `profiles_live_http.c:313`) |

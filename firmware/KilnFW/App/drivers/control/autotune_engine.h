@@ -18,7 +18,7 @@
 //     Design, measurements and as-built notes: docs/AUTOTUNE_ALL_ZONES.md;
 //     control behaviour: firmware/KilnFW/docs/PID_CONTROL.md.
 //
-// Validation is the host simulation (test/sim_autotune_engine.c and the e3q
+// Validation is the host simulation (test/sim_autotune_e3q.c and sim_autotune_m1.c: the e3q
 // sweep over the S4 presets); the 4 W bench fixture is gone, so no method has
 // a real-kiln fit on record. Single-zone runs remain guarded by A0.
 //
@@ -61,20 +61,13 @@
 extern "C" {
 #endif
 
+/* The numbers are on the wire (UART status) and in saved logs; 1 to 4 were the one-zone step and relay states, removed with the one-zone autotunes
+ * (OLDTUNE-D). They are never reused. */
 typedef enum {
     AUTOTUNE_ENGINE_IDLE = 0,
-    AUTOTUNE_ENGINE_SETTLING,  /* step method: holding baseline_duty, waiting for the pre-step baseline to be trustworthy */
-    AUTOTUNE_ENGINE_STEPPING,  /* step method: step applied, recording the trace */
-    /* Relay method. The two phases are separated because only the second one
-     * produces data: the approach is an ordinary heat-up under the same relay
-     * law, and folding it into the recorded trace would put a long monotonic
-     * ramp in front of the oscillation -- see the .c for why that breaks the
-     * fit rather than merely padding it. */
-    AUTOTUNE_ENGINE_RELAY_APPROACH, /* relay law running, driving to the setpoint, not yet recording */
-    AUTOTUNE_ENGINE_RELAY_CYCLING,  /* limit-cycling around the setpoint, recording the trace */
-    AUTOTUNE_ENGINE_DONE,      /* fit succeeded -- gains proposed, awaiting autotune_accept()/autotune_abort() */
-    AUTOTUNE_ENGINE_ABORTED,   /* guard trip, time budget exceeded without a usable fit, or manual abort */
-    AUTOTUNE_ENGINE_ALLZONES,  /* E3k: an all-zones (M1) run is in progress (the executor drives the heat; see autotune_engine_allzones.c) */
+    AUTOTUNE_ENGINE_DONE = 5,      /* the run finished with a result (all-zones: awaiting accept or discard) */
+    AUTOTUNE_ENGINE_ABORTED = 6,   /* guard trip, time budget exceeded without a usable result, or manual abort */
+    AUTOTUNE_ENGINE_ALLZONES = 7,  /* E3k: an all-zones (M1) run is in progress (the executor drives the heat; see autotune_engine_allzones.c) */
 } autotune_engine_state_t;
 
 /* Which identification method a run is using. STEP is 0 so a zeroed status
@@ -136,14 +129,6 @@ typedef struct {
     float    duty;
     char     abort_reason[96];  /* only meaningful when state == ABORTED */
 
-    /* Relay method only: the run's parameters, echoed back so the UI never
-     * has to remember what it asked for (and so a page loaded mid-run can
-     * still say what is being done to the kiln), plus live progress. */
-    float    relay_setpoint_c;
-    float    relay_amplitude_duty;  /* d, half-amplitude in duty units */
-    float    relay_hysteresis_c;    /* h, HALF-width of the switching band */
-    uint16_t relay_cycles_seen;     /* complete cycles recorded so far */
-    uint16_t relay_cycles_target;   /* how many are needed before a fit is attempted */
     /* C2 relay plant model, meaningful from DONE (and ABORTED for the note). relay_model_ok: a model was
      * derived; relay_model_needs_confirm: T0 was >= AUTOTUNE_RELAY_MODEL_MAX_START_C, so it is saved only
      * with save_warm_model; relay_model_note: why there is no model, or the warm-start reason. */
@@ -335,99 +320,6 @@ typedef int16_t autotune_trace_sample_t;
 esp_err_t autotune_engine_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo_bus_or_null,
                                 SafetyLinkClass *safety_or_null);
 
-/* Starts a step test on zone_index at the given step_duty (applied on top of
- * a 0.0 baseline -- TODO.md 6A.4's "from steady state, apply a fixed duty
- * step"; baseline_duty other than 0 is not exposed in this pass, matching
- * "one monotonic climb" being the interesting case for a kiln that starts
- * cold). Refuses (false, err_msg filled) if: zone_index has no relay mask
- * configured, step_duty is out of (0, 1], profile_executor has a run active
- * (RUNNING/PAUSED, any zone -- TODO.md 6A.4: "cannot run while a profile
- * runs"), or this engine is already SETTLING/STEPPING.
- *
- * rule selects the tuning rule finalize_fit() applies to the fitted FOPDT
- * model once the step completes: AUTOTUNE_RULE_SIMC (the default -- pass it
- * explicitly, there is no "0 means default" magic here) or
- * AUTOTUNE_RULE_COHEN_COON, opt-in only, see PID_EXPANSION_PLAN.md Phase 1 /
- * pid_autotune.h's header comment on why it must never become the default on
- * a kiln. AUTOTUNE_RULE_ZIEGLER_NICHOLS and AUTOTUNE_RULE_TYREUS_LUYBEN are
- * relay-only (they need Ku/Tu, not a FOPDT model) and are refused here with
- * err_msg filled, the mirror image of autotune_engine_run_relay() refusing
- * AUTOTUNE_RULE_SIMC. */
-bool autotune_engine_run(uint8_t zone_index, float step_duty, autotune_rule_t rule, char *err_msg, size_t err_cap);
-
-/* Starts a TARGET-TEMPERATURE step test on zone_index: instead of the
- * operator guessing a duty and discovering where the response asymptotes
- * (autotune_engine_run() above), this picks the duty itself so the response
- * asymptotes at (approximately) target_c.
- *
- * Two phases, both visible through autotune_engine_get_status()'s
- * target_mode/probe_phase/probe_k_rough fields:
- *   PHASE 1 (probe): a short, conservative-duty step (AUTOTUNE_ENGINE_
- *     PROBE_DUTY for AUTOTUNE_ENGINE_PROBE_DURATION_S -- see their comments
- *     in the .c for the tradeoff) to get a rough gain estimate, fit with the
- *     SAME pid_autotune_fit_fopdt() finalize_fit() uses -- no second
- *     estimator.
- *   PHASE 2 (identify): duty = (target_c - baseline_c) / K_rough, clamped to
- *     (0, 1]; refused, not silently clamped, if that ratio exceeds 1.0 (the
- *     zone cannot reach target_c at full duty) -- the abort names the
- *     target and the highest temperature the rough fit says the zone CAN
- *     reach. The real identification step then runs exactly as
- *     autotune_engine_run() would, through the same finalize_fit() guards
- *     (ceiling headroom, physical plausibility, minimum excursion).
- *
- * target_c <= 0 means "use the default": AUTOTUNE_ENGINE_TARGET_DEFAULT_
- * FRACTION (75%) of the zone's configured max_temp_c. ZERO-SEMANTICS TRAP:
- * max_temp_c == 0 means that zone's ceiling guard is DISABLED, not "the
- * ceiling is 0C" -- in that case there is no usable maximum to take 75% of,
- * and this refuses (err_msg filled) rather than computing 0.75 * 0 or
- * inventing a fallback ceiling of its own. An explicit target_c is still
- * accepted with no ceiling configured (nothing to validate it against).
- *
- * Whether given explicitly or defaulted, target_c is validated against the
- * zone's max_temp_c ceiling (when configured) WITH MARGIN
- * (AUTOTUNE_ENGINE_TARGET_CEILING_MARGIN_C) and refused up front if too
- * close -- BEFORE begin_run_locked() is even called, i.e. before any
- * heating starts, same as every other refusal in this function. This is in
- * addition to, not instead of, finalize_fit()'s own ceiling-headroom check
- * on the identification step's ACTUAL fitted rise once PHASE 2 completes.
- *
- * rule is restricted exactly as autotune_engine_run()'s is (SIMC or
- * Cohen-Coon -- see that function's doc comment); the same relay-only
- * refusal applies. Every other refusal condition (no relay mask, a profile
- * active on the zone, a test already running, heat blocked, OTA/current-
- * sweep interlocks) is identical too, since both funnel through the same
- * begin_run_locked(). */
-bool autotune_engine_run_to_target(uint8_t zone_index, float target_c, autotune_rule_t rule, char *err_msg,
-                                   size_t err_cap);
-
-/* Starts a relay-feedback (Astrom-Hagglund) test on zone_index, oscillating
- * the zone around setpoint_c.
- *
- * setpoint_c is NOT optional and has no default. TODO.md 6A.4's whole
- * argument for the method is that it identifies the plant *at the temperature
- * it will actually run at*; a relay test at an arbitrary temperature measures
- * a kiln nobody fires. It is validated against the zone's own guard limits
- * (AUTOTUNE_RELAY_SETPOINT_HEADROOM_C either side) and refused if the guards
- * would trip on it, rather than started and allowed to abort later.
- *
- * relay_d and hysteresis_c accept <= 0 meaning "use the documented default"
- * (AUTOTUNE_RELAY_DEFAULT_D / AUTOTUNE_RELAY_DEFAULT_H_C); otherwise they are
- * range-checked against the MIN/MAX constants above. Both follow
- * pid_autotune.h's HALF-amplitude convention -- d is half the duty swing, h is
- * half the switching band's width.
- *
- * rule must be one of the two rules defined in terms of (Ku, Tu):
- * AUTOTUNE_RULE_TYREUS_LUYBEN (recommended, roughly half ZN's gain) or
- * AUTOTUNE_RULE_ZIEGLER_NICHOLS. AUTOTUNE_RULE_SIMC is refused here -- it is a
- * model-based rule and a relay test produces no model, so accepting it would
- * silently propose kp=ki=kd=0 (see pid_autotune_tune_from_relay()).
- *
- * Refuses under the same conditions autotune_engine_run() does (no relay mask,
- * a profile active on the zone, a test already running), plus the parameter
- * and setpoint checks above. */
-bool autotune_engine_run_relay(uint8_t zone_index, float setpoint_c, float relay_d, float hysteresis_c,
-                               autotune_rule_t rule, char *err_msg, size_t err_cap);
-
 /* Abortable at any time (TODO.md 6A.4). Drops the relay, keeps the partial
  * trace's sample_count/state for diagnosis, does not write any tuning. A
  * no-op from IDLE/DONE/ABORTED. */
@@ -437,135 +329,7 @@ void autotune_engine_abort_operator(const char *reason);
 /* Bounded-wait variant for the guard-9 watchdog (SL3-R2 A2); false = lock busy, retry next tick. */
 bool autotune_engine_abort_bounded(const char *reason, uint32_t timeout_ms);
 
-/* Options for autotune_engine_accept() below. A zeroed struct (or opts ==
- * NULL) means the original default behavior: refuse an unsettled fit,
- * never touch the ramp ceiling. */
-typedef struct {
-    bool ack_unsettled;  /* see autotune_engine_accept()'s doc comment on the three fit-confidence signals */
-    bool adopt_ceiling;  /* see autotune_engine_accept()'s doc comment on ceiling adoption */
-    /* RELAY only (owner 2026-12-13): the kiln started at or above AUTOTUNE_RELAY_MODEL_MAX_START_C, so by
-     * default Accept writes gains only; true saves the relay-derived model too (K referenced to the
-     * cold-junction ambient). HTTP only -- the UART accept has no override. */
-    bool save_warm_model;
-} autotune_accept_opts_t;
-
-/* Outcome of the ceiling-adoption attempt inside autotune_engine_accept()
- * below, reported back to the caller instead of only to the log (review
- * finding: an HTTP/UART caller had no way to tell "adopted" from "silently
- * skipped" from "silently clamped"). Never a clamp: an out-of-range request
- * is REJECTED_OUT_OF_RANGE, not adopted at a clamped value. */
-typedef enum {
-    AUTOTUNE_CEILING_ADOPTED = 0,
-    AUTOTUNE_CEILING_SKIPPED_NOT_REQUESTED,   /* adopt_ceiling was false */
-    AUTOTUNE_CEILING_SKIPPED_RELAY_METHOD,    /* relay test has no FOPDT model to derive a ceiling from */
-    AUTOTUNE_CEILING_SKIPPED_MODEL_NOT_PERSISTED, /* zones_config_set_model() failed for this run */
-    AUTOTUNE_CEILING_SKIPPED_ZERO,            /* predicted_max_ramp_ambient_c_per_hr <= 0 -- nothing to adopt */
-    AUTOTUNE_CEILING_SKIPPED_WOULD_TIGHTEN,   /* stored ceiling is nonzero and looser than the new estimate --
-                                                * adoption never auto-tightens */
-    AUTOTUNE_CEILING_REJECTED_OUT_OF_RANGE,   /* new estimate > ZONE_MAX_RAMP_C_PER_HR_MAX -- refused, not clamped */
-    AUTOTUNE_CEILING_SKIPPED_READ_FAILED,     /* zones_config_get_max_ramp() failed -- never adopt over a value
-                                                * we could not read, even though that reads the same as "no old
-                                                * value" would */
-    AUTOTUNE_CEILING_FAILED_TO_PERSIST,       /* zones_config_set_max_ramp() itself failed -- but that function
-                                                * writes RAM and bumps s_config_generation BEFORE it calls
-                                                * nvs_save(), so the new ceiling IS live in RAM for this boot;
-                                                * it just was not persisted and will revert on reboot */
-    AUTOTUNE_CEILING_REFUSED_NOT_WRITTEN,     /* zones_config_set_max_ramp() refused (e.g. a run holds the heat
-                                                * claim) and the ceiling read back unchanged -- NOTHING was
-                                                * written, not even RAM; new_ceiling_c_per_hr reports the old
-                                                * value */
-} autotune_ceiling_adoption_t;
-
-/* Result of autotune_engine_accept() below: what happened to the
- * ceiling-adoption attempt (see autotune_ceiling_adoption_t above) and the
- * old/new ceiling values involved, so an HTTP or UART caller can show the
- * operator the actual outcome instead of inferring it from a log line.
- * Meaningful only when opts->adopt_ceiling was true; otherwise adoption
- * reads AUTOTUNE_CEILING_SKIPPED_NOT_REQUESTED and both ceilings are 0. */
-typedef struct {
-    autotune_ceiling_adoption_t adoption;
-    float old_ceiling_c_per_hr;
-    float new_ceiling_c_per_hr;
-    /* Owner decision 2026-10-08: accept writes zone PID gains/max_ramp, so
-     * it is refused while a firing or autotune run is active (system mode
-     * gate, SYS_ACTION_WRITE_ZONES_CONFIG). When that is why it returned
-     * false, refused_by_mode_gate is true and mode_reason holds the gate's
-     * text; HTTP maps it to 409. Nothing is written in that case. */
-    bool refused_by_mode_gate;
-    char mode_reason[SYSTEM_MODE_GATE_REASON_MAX];
-} autotune_accept_result_t;
-
-/* Writes proposed_gains into this zone's stored PID config via
- * zones_config_set_pid() (TODO.md 6A.4: "results are proposed, never
- * auto-applied... only then does it get written through zones_http's
- * config"). Only valid from DONE; returns false otherwise. Resets the
- * engine to IDLE on success.
- *
- * opts may be NULL, meaning {ack_unsettled=false, adopt_ceiling=false} --
- * the original, most conservative behavior. out may be NULL when the caller
- * does not need the ceiling-adoption outcome.
- *
- * opts->ack_unsettled: for a STEP-method result, acceptance is refused
- * unless this is true whenever ANY of THREE independent trustworthiness
- * signals reads false -- model.settled (the STEPPING-phase relative-slope
- * detector never genuinely fired; ended via the max-duration backstop
- * instead), model.extrapolation_converged (the asymptote-correction loop
- * hit its iteration cap or safety ceiling without converging), or
- * model.tau_consistent_with_gain (tau_s/dead_time_s could not be re-fitted
- * to match the corrected k_gain_c_per_duty) -- so an operator (or automated
- * caller) must make a deliberate, distinct choice to persist a
- * lower-confidence fit rather than it happening silently by default. ONE
- * acknowledgement covers all three; a refused call's ESP_LOGW names exactly
- * which one(s) tripped, and all three are surfaced distinctly (not
- * collapsed into one bit) through autotune_engine_get_status()/the
- * dashboard JSON/the wire status so a caller can show the operator WHY
- * before they tick the box. Has no effect on a RELAY-method result
- * (relay_model_t has none of these three concepts) or on a STEP result
- * where all three already read true/settled.
- *
- * A step-test acceptance also writes the fitted FOPDT model. A relay-test
- * acceptance writes gains ONLY, and deliberately leaves any stored model
- * alone -- see the .c for the reasoning, which is the difference between
- * "this run measured no model" and "this run measured that there is no
- * model".
- *
- * opts->adopt_ceiling additionally lets the caller adopt the run's
- * predicted_max_ramp_ambient_c_per_hr (TODO.md 6A.4: "the ceiling is shown
- * but not wired into max_ramp_c_per_hr") into the zone's stored ramp
- * ceiling (zones_config_set_max_ramp()) in the same accept action, rather
- * than requiring a separate manual edit on /settings/zones. Adopts
- * predicted_max_ramp_ambient_c_per_hr, never the end-of-step
- * predicted_max_ramp_c_per_hr -- see that field's own comment in
- * autotune_engine_status_t for why the end-of-step value is unsafe to use
- * as a hard block.
- *
- * Adoption is skipped (out->adoption names which condition, never a silent
- * no-op) when:
- *   - the method is RELAY (a relay test measures no FOPDT model, so there
- *     is no predicted ceiling to adopt),
- *   - the STEP result's predicted_max_ramp_ambient_c_per_hr is <= 0 (never
- *     computed, e.g. pid_autotune_estimate_max_ramp_c_per_hr() had no
- *     ambient headroom to extrapolate from),
- *   - zones_config_set_model() itself was rejected/failed for this run (the
- *     same model that produced the estimate did not persist, so adopting a
- *     ceiling derived from it would outlive the model it depends on),
- *   - zones_config_get_max_ramp() (the fresh read of the currently stored
- *     ceiling) fails -- never adopt over a value that could not be read,
- *     even though a failed read and "nothing configured yet" would
- *     otherwise look identical, or
- *   - the currently stored ceiling is nonzero and looser than the new
- *     estimate -- adoption never auto-tightens an existing,
- *     deliberately-set ceiling.
- * An out-of-range estimate (> ZONE_MAX_RAMP_C_PER_HR_MAX) is REJECTED, never
- * clamped. A persist failure on the ceiling write itself is reported as
- * AUTOTUNE_CEILING_FAILED_TO_PERSIST (value live in RAM), a refusal that
- * wrote nothing as AUTOTUNE_CEILING_REFUSED_NOT_WRITTEN.
- *
- * In every case the gains (and model, if any) are still accepted/persisted
- * regardless of adopt_ceiling's outcome -- adopt_ceiling only ever adds a
- * write, never blocks the ones this function already made. */
-bool autotune_engine_accept(const autotune_accept_opts_t *opts, autotune_accept_result_t *out);
-
+/* There is no one-zone accept (OLDTUNE-D): an all-zones result is saved by autotune_engine_accept_allzones() (autotune_engine_allzones_accept.c). */
 void autotune_engine_get_status(autotune_engine_status_t *out);
 
 /* ATWIN L2: the reason the last all-zones run ended ABORTED on its own (not the operator's Stop), for the LCD notice; false = none. Lock-free. */
@@ -596,51 +360,6 @@ uint32_t autotune_engine_az_run_gen(void); /* E6b: bumped by every accepted all-
 #define AUTOTUNE_AZ_TRACE_SEG_CHANGE     0x40u                /* a phase or segment change fell inside this sample (the first sample too) */
 #define AUTOTUNE_AZ_TRACE_SEG_HOLD_NOW   0x80u               /* the climb detector's hold-now was accepted inside this sample */
 size_t autotune_engine_get_az_trace(autotune_az_trace_row_t *out, size_t start_index, size_t max_entries);
-
-/* One coupling matrix cell: zone i's step response as seen at zone j
- * (i == j is the direct/diagonal gain, identical to the model in
- * autotune_engine_status_t for the run that produced it). valid=false means
- * this cell has never been filled (no completed run on row i yet) or that
- * run's fit for this j didn't converge (e.g. j's sensor was invalid/absent
- * for that run, or the response was too small to fit against the noise
- * floor -- a genuinely decoupled pair looks the same as an unmeasured one
- * from this struct alone; check row i's own model.valid to tell "zone i has
- * never been tested" apart from "zone i was tested but j didn't respond"). */
-typedef struct {
-    fopdt_model_t model;
-    bool valid;
-} autotune_coupling_cell_t;
-
-/* Row i, column j -- filled by row when zone i's autotune run finishes with
- * a valid fit. MAX31856_CHANNEL_COUNT x MAX31856_CHANNEL_COUNT, dense
- * (rows/columns for unconfigured zones are simply never written, valid
- * stays false). TODO.md 6A.5(c)'s RGA and (e)'s decoupler both consume this
- * directly once built. */
-typedef struct {
-    autotune_coupling_cell_t cell[MAX31856_CHANNEL_COUNT][MAX31856_CHANNEL_COUNT];
-} autotune_coupling_matrix_t;
-
-/* Copies the whole matrix out under lock. Cheap (<= 9 cells at
- * THERMO_CHANNEL_COUNT=3), no pagination needed unlike the sample traces. */
-void autotune_engine_get_coupling_matrix(autotune_coupling_matrix_t *out);
-
-/* TODO.md 6A.5(c): the Relative Gain Array of the coupling matrix -- "are
- * independent per-zone PID loops legitimate on this kiln?", as a number.
- *
- * Pure adapter: flattens `m`'s cells into the row-major arrays
- * pid_autotune_rga() takes and hands back its verdict unmodified. It takes
- * a caller-owned *copy* of the matrix rather than reading the engine's own
- * (and so takes no lock) because callers invariably already have one --
- * dashboard_http's handler serves both in the same response, and computing
- * the RGA from a second, later snapshot could describe a matrix the
- * operator was never shown.
- *
- * The result is only ever as real as its input, and no input cell has ever
- * been filled on hardware: every on-target autotune run to date aborts on
- * guard 6 (sensor invalid) because the bench unit has no thermocouples
- * attached, so this has never run on measured data. The math itself is
- * host-tested (App/test/test_sim_kiln.c). */
-void autotune_engine_compute_rga(const autotune_coupling_matrix_t *m, autotune_rga_t *out);
 
 /* True while a test is running -- any of SETTLING/STEPPING (step method) or
  * RELAY_APPROACH/RELAY_CYCLING (relay method). Both methods hold the zone's

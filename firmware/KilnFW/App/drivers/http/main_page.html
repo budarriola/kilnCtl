@@ -978,7 +978,7 @@ function pidPopupActualText(zi, st) {
 function pidPopupRunActive() {
   var st = lastExecStatus;
   var exec = !!(st && isFiringActive(st.state));
-  var at = rcAtActive(lastAutotuneStatus); // not isAutotuneActive(): the relay phase of an all-zones run reports state "allzones" with the executor idle
+  var at = rcAtActive(lastAutotuneStatus); // the relay phase of an all-zones run reports state "allzones" with the executor idle
   return exec || at;
 }
 function pidPopupZoneInRun(zi) {
@@ -1054,19 +1054,22 @@ function openPidPopup(zoneIndex) {
 
 function renderPidPopup(z) {
   var box = document.getElementById('pidPopupBox');
-  // Last autotune this SESSION proposed for this zone, if any --
-  // lastAutotuneStatus is the same global the autotune chart already uses
-  // (main_page.html has no history beyond the current/last-polled run,
-  // same session-only limitation the coupling matrix has, and for the
-  // same reason: nothing else on this page persists it either).
+  // The all-zones autotune result the board is holding (finished, not yet saved), for this zone: the same Kp and Ki = Kp / Ti the Accept button would store (Kd 0).
+  // After Accept, a dismissal or a restart without a held result the board has none, and the popup says so.
   var at = lastAutotuneStatus;
-  var atUsable = !!(at && at.zone === pidPopupZone && (at.state === 'done' || at.state === 'aborted') &&
-    at.method !== 'allzones' && (at.method === 'relay' ? at.relay_valid : at.model_valid));
+  var azr = null;
+  if (at && at.method === 'allzones' && at.state === 'done' && !at.az_store_refusal && Array.isArray(at.az_result)) {
+    at.az_result.forEach(function (r) {
+      if (r && Number(r.zone) === pidPopupZone && (r.kind === 'full' || r.kind === 'quick' || r.kind === 'skipped') && Number(r.kp) > 0 && Number(r.ti_s) > 0) azr = r;
+    });
+  }
+  var atUsable = !!azr;
+  var azKi = atUsable ? Number(azr.kp) / Number(azr.ti_s) : 0;
   var proposedHtml = atUsable
-    ? ('<div class="proposed">Last autotune this session proposed (' + window.kcEscapeHtml(at.state) + '): ' +
-       'Kp=' + at.proposed_kp.toFixed(4) + ' Ki=' + at.proposed_ki.toFixed(5) + ' Kd=' + at.proposed_kd.toFixed(4) +
+    ? ('<div class="proposed">The all-zones autotune result held on the kiln for this zone (not saved yet): ' +
+       'Kp=' + Number(azr.kp).toFixed(4) + ' Ki=' + azKi.toPrecision(3) + ' Kd=0' +
        '<button type="button" id="pidPopupUseProposed">Use these</button></div>')
-    : '<div class="proposed">No usable autotune result for this zone this session.</div>';
+    : '<div class="proposed">No all-zones autotune result is held on the kiln for this zone (none was run, or it was already saved or cleared).</div>';
 
   box.innerHTML =
     '<h3>' + zoneName(pidPopupZone) + ' -- PID parameters</h3>' +
@@ -1089,9 +1092,9 @@ function renderPidPopup(z) {
   var useBtn = document.getElementById('pidPopupUseProposed');
   if (useBtn && atUsable) {
     useBtn.addEventListener('click', function () {
-      document.getElementById('pidPopupKp').value = at.proposed_kp;
-      document.getElementById('pidPopupKi').value = at.proposed_ki;
-      document.getElementById('pidPopupKd').value = at.proposed_kd;
+      document.getElementById('pidPopupKp').value = Number(azr.kp);
+      document.getElementById('pidPopupKi').value = azKi;
+      document.getElementById('pidPopupKd').value = 0;
     });
   }
   refreshPidPopupLive();
@@ -1892,12 +1895,11 @@ function renderChartMeta(mode, opts) {
     items.push(chartLegendItem(SERIES_COLORS.duty, st.method === 'allzones' ? 'average duty (right axis, %)' : 'commanded duty (right axis, %, stepped)'));
     if (opts.planShown) items.push(chartLegendItem(SERIES_COLORS.plan, 'planned profile (preview)', true));
     if (opts.freezingShown) items.push(chartLegendItem(opts.faultColor || '#b00', 'freezing (' + window.kcUnit.fmt(0, 0).replace(' ', '') + ')', true));
-    var phase = (st.sub_phase && AUTOTUNE_SUB_PHASE_LABEL[st.sub_phase]) ||
-      AUTOTUNE_PHASE_LABEL[st.state] || st.state;
+    var phase = AUTOTUNE_PHASE_LABEL[st.state] || st.state;
     // atcard: an all-zones run names all zones (st.zone is only the zone the engine last looked at), and a finished run shows no duty (the value is the
     // last one the engine held, not a live number).
     note = 'Autotune: ' + phase + ' — ' + (st.method === 'allzones' ? 'all zones' : zoneName(st.zone)) +
-      ' — elapsed ' + fmtElapsed(st.elapsed_s) + (isAutotuneActive(st.state) ? ' — duty ' + st.duty.toFixed(2) : '');
+      ' — elapsed ' + fmtElapsed(st.elapsed_s);
     if (st.state === 'aborted' && st.abort_reason) {
       note += ' — ' + st.abort_reason;
     }
@@ -5916,17 +5918,9 @@ function pollHistory() {
 // buffer grew for this. States named per autotune_engine_state_t
 // (dashboard_json.c's autotune_state_name(), read from the enum rather than
 // assumed): idle/settling/stepping/relay_approach/relay_cycling/done/
-// aborted. "probe"/"identify" are target mode's two STEPPING sub-phases --
-// distinguishable via the separate "sub_phase" field dashboard_json.c now
-// reports (added rather than changing "state" itself, which PcTools and this
-// page's own isAutotuneActive() below still match literally).
+// aborted. The one-zone states (settling, stepping, relay_approach, relay_cycling) are gone with the one-zone autotunes.
 var AUTOTUNE_PHASE_LABEL = {
-  settling: 'settling (baseline hold)', stepping: 'stepping (recording trace)',
-  relay_approach: 'relay approach (driving to setpoint)', relay_cycling: 'relay cycling (recording trace)',
   done: 'done', aborted: 'ABORTED',
-};
-var AUTOTUNE_SUB_PHASE_LABEL = {
-  probe: 'probing (rough gain estimate)', identify: 'identifying (recording trace)',
 };
 
 // True for exactly the states an autotune run is actively driving relays
@@ -6429,11 +6423,6 @@ function rcBoot() {
   if (k && Date.now() - ka < 60000) { if (k === 'sweep') { rcSwSeen = true; rcSweepFastUntil = Date.now() + 60000; } else if (k === 'autotune') rcAtSeen = true; }
 }
 
-function isAutotuneActive(state) {
-  return state === 'settling' || state === 'stepping' ||
-    state === 'relay_approach' || state === 'relay_cycling';
-}
-
 // ---------------------------------------------------------------------------
 // Client-side multi-zone trace (2026-08-31 follow-up, owner: "if the
 // autotune trace is the zone 0 real temp then the other zones should also
@@ -6466,7 +6455,6 @@ var autotuneDutySeries = [];
 // cleared instead of splicing a new run's points onto the tail of the
 // previous one's.
 var autotuneSeriesZone = null;
-var wasAutotuneActive = false;
 
 // Bounded, per the "do not grow an array forever across a 4h run"
 // requirement. CLIENT_ZONE_SAMPLE_MIN_INTERVAL_S decimates the raw 2s
@@ -6500,29 +6488,6 @@ function estimateAutotuneElapsedS() {
   if (!lastAutotuneStatus) return null;
   var sinceFetchS = Math.max(0, (Date.now() - lastAutotuneStatusFetchedAtMs) / 1000);
   return (lastAutotuneStatus.elapsed_s || 0) + sinceFetchS;
-}
-
-// Called from poll()'s /api/status handler (2s cadence) with the just-
-// fetched channel data. A no-op whenever no autotune is actively running --
-// deliberately checked against isAutotuneActive(), not just "state exists",
-// so this never accumulates points for an idle board or a long-finished
-// run sitting in DONE/ABORTED.
-function sampleAutotuneZoneTemps(data) {
-  if (!lastAutotuneStatus || !isAutotuneActive(lastAutotuneStatus.state)) return;
-  if (!data || !data.thermo_ready || !data.channels) return;
-  var t = estimateAutotuneElapsedS();
-  if (t === null) return;
-  var testedZone = lastAutotuneStatus.zone;
-  for (var zi = 0; zi < HISTORY_ZONE_COUNT; zi++) { // by zone through its thermo_mask (zoneActualC), never channel N as zone N
-    if (zi === testedZone) continue;
-    var v = zoneActualC(zi, null, data);
-    if (isNaN(v)) continue;
-    var arr = autotuneZoneSeries[zi];
-    if (!arr) { arr = autotuneZoneSeries[zi] = []; }
-    var last = arr[arr.length - 1];
-    if (last && (t - last.t) < CLIENT_ZONE_SAMPLE_MIN_INTERVAL_S) continue;
-    pushCappedPoint(arr, { t: t, c: v });
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -6699,13 +6664,9 @@ function drawAutotuneChart(st, trace) {
     tMax = Math.max(tMax, autotuneDutySeries[autotuneDutySeries.length - 1].t);
   }
 
-  // atcard: the preview of whatever profile is selected is not part of an autotune: shown only while a single-zone run is live, never for an all-zones
-  // run or a finished one (it was drawn on the autotune's own 14 hour axis and read as the result).
-  var planPts = (st.method === 'allzones' || !isAutotuneActive(st.state)) ? [] : ((activePlan && activePlan.points) || []).filter(function (p) { return p.t <= tMax; });
-
+  // atcard: the preview of whatever profile is selected is not part of an autotune (it was drawn on the autotune's own 14 hour axis and read as the result).
   var tempVals = trace.map(function (p) { return p.c; });
   if (st.actual_valid) tempVals.push(st.actual_c);
-  planPts.forEach(function (p) { tempVals.push(p.c); });
   var partialZoneSeries = false;
   Object.keys(autotuneZoneSeries).forEach(function (zi) {
     var arr = autotuneZoneSeries[zi];
@@ -6740,19 +6701,6 @@ function drawAutotuneChart(st, trace) {
   drawYAxis(g, yTemp, minV, maxV);
   drawDutyTicks(g);
   drawDutyAxisLabel(g);
-
-  if (planPts.length) {
-    ctx.save();
-    ctx.setLineDash([6, 4]);
-    ctx.strokeStyle = SERIES_COLORS.plan; ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    planPts.forEach(function (p, i) {
-      var px = x(p.t), py = yTemp(p.c);
-      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-    });
-    ctx.stroke();
-    ctx.restore();
-  }
 
   // Commanded duty FIRST (drawn under the temperature traces): piecewise
   // CONSTANT, not interpolated -- the engine holds one duty value between
@@ -6805,7 +6753,7 @@ function drawAutotuneChart(st, trace) {
   if (belowFreezing) drawFreezingRef(g, yTemp, minV, maxV);
 
   renderChartMeta('autotune', {
-    st: st, planShown: planPts.length >= 2, zoneItems: zoneItems,
+    st: st, planShown: false, zoneItems: zoneItems,
     partialZoneSeries: partialZoneSeries,
     freezingShown: belowFreezing, faultColor: g.fault,
   });
@@ -6866,9 +6814,9 @@ function currentChartView(execSt, atSt) {
   var atState = atSt && atSt.state;
   // WEBGRAPH: with a whole-firing log (newer firmware) the graph is the whole firing, its cooling after it and an autotune's end, until the
   // next firing starts; only a RUNNING autotune keeps its own live view. Without the log (older firmware) the views below are unchanged.
-  if (wgActive() && !isAutotuneActive(atState)) return 'whole';
+  if (wgActive()) return 'whole';
   // M5: a result restored after a restart has no trace (sample_count 0): there is nothing to draw, so the idle view stays
-  if (isAutotuneActive(atState) || ((atState === 'done' || atState === 'aborted') && idleNow && atSt.sample_count > 0)) {
+  if ((atState === 'done' || atState === 'aborted') && idleNow && atSt.sample_count > 0) {
     return 'autotune';
   }
   return idleNow ? 'idle' : 'history';
@@ -7147,22 +7095,13 @@ function pollAutotune() {
     // the same-poll-tick case where sample_count hasn't visibly dropped
     // yet), and the pre-existing sample_count-dropped signal (a same-zone
     // re-run that overwrote the device's own trace ring).
-    var active = isAutotuneActive(st.state);
-    var newRun = (active && !wasAutotuneActive) || (st.zone !== autotuneSeriesZone) ||
+    var newRun = (st.zone !== autotuneSeriesZone) ||
       (st.sample_count < autotuneLastFetchedCount);
     if (newRun) {
       autotuneZoneSeries = {};
       autotuneDutySeries = [];
       autotuneSeriesZone = st.zone;
     }
-    // Duty is recorded whenever a run is active, plus the ONE tick where it
-    // just finished (so the stepped line closes out at its final value
-    // instead of trailing off before the run's actual end).
-    var justFinished = (st.state === 'done' || st.state === 'aborted') && wasAutotuneActive;
-    if (active || justFinished) {
-      pushCappedPoint(autotuneDutySeries, { t: st.elapsed_s || 0, duty: st.duty || 0 });
-    }
-    wasAutotuneActive = active;
     if (st.sample_count < autotuneLastFetchedCount) {
       autotuneTrace = [];
       autotuneLastFetchedCount = -1; autotuneLastFetchedElapsed = -1;
@@ -7450,10 +7389,6 @@ function poll() {
       renderSafetyTrip(data);
       renderCoolBanner(data, st);
       renderCtLeakAlarm(data);
-      // Client-side multi-zone autotune trace sampling (see
-      // sampleAutotuneZoneTemps's own header comment) -- a no-op whenever no
-      // autotune is actively running.
-      sampleAutotuneZoneTemps(data);
       // Same, generalised to a running/paused PROFILE FIRING (see
       // sampleFiringZoneTemps's own header comment) -- a no-op whenever no
       // firing is actively running. Needs `st` (zone_mask, elapsed_s,

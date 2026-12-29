@@ -91,7 +91,7 @@ _Static_assert(TC_LAG_COMP_TAU_MAX_S == (unsigned)ZONE_TC_SHEATH_TAU_MAX_S &&
  * big table comment for the full rule list and rationale; this is just the
  * mechanical check against it. Called once per control tick (below, near
  * the end of the locked section) and by host tests directly. Pure: reads
- * s_exec and autotune_engine_get_status(), writes nothing, does no I/O of
+ * s_exec, writes nothing, does no I/O of
  * its own beyond the ESP_LOGE/assert() on a violation. */
 uint32_t exec_mode_state_check(char *out_first_violation, size_t out_cap)
 {
@@ -123,33 +123,8 @@ uint32_t exec_mode_state_check(char *out_first_violation, size_t out_cap)
         EXEC_MODE_VIOLATION("rule 5: dwelling==true while state=%d (not RUNNING/PAUSED)", (int)s_exec.state);
     }
 
-    /* Rule 1: a zone this run has active cannot also be the zone an
-     * in-progress (heat-driving) autotune run owns. */
-    autotune_engine_status_t at;
-    autotune_engine_get_status(&at);
-    bool autotune_driving = (at.state == AUTOTUNE_ENGINE_SETTLING || at.state == AUTOTUNE_ENGINE_STEPPING ||
-                             at.state == AUTOTUNE_ENGINE_RELAY_APPROACH ||
-                             at.state == AUTOTUNE_ENGINE_RELAY_CYCLING);
-    if (autotune_driving && (s_exec.state == PROFILE_EXEC_RUNNING || s_exec.state == PROFILE_EXEC_PAUSED) &&
-        at.zone_index < MAX31856_CHANNEL_COUNT && s_exec.zones[at.zone_index].active) {
-        EXEC_MODE_VIOLATION("rule 1: zone %u active in a %s profile run AND autotune state=%d driving it",
-                            (unsigned)at.zone_index + 1u,
-                            s_exec.state == PROFILE_EXEC_RUNNING ? "RUNNING" : "PAUSED", (int)at.state);
-    }
-
-    /* Rule 6: no_setpoint must agree with method -- checked structurally
-     * here since s_exec has no window into autotune's own s_at.method, but
-     * no_setpoint is documented as `method != AUTOTUNE_METHOD_RELAY`
-     * (autotune_engine.c): a RELAY run always has a genuine relay_setpoint_c
-     * to check drift against, so relay_setpoint_c == 0.0f while method
-     * implies RELAY (relay_cycles_target/relay_amplitude_duty configured)
-     * would itself be the tell -- kept as a light structural check rather
-     * than reaching into autotune's private state. */
-    if (at.method == AUTOTUNE_METHOD_RELAY && !(at.relay_setpoint_c > 0.0f) &&
-        (at.state == AUTOTUNE_ENGINE_RELAY_APPROACH || at.state == AUTOTUNE_ENGINE_RELAY_CYCLING)) {
-        EXEC_MODE_VIOLATION("rule 6: method=RELAY driving (state=%d) but relay_setpoint_c<=0 (no_setpoint "
-                            "should be false)", (int)at.state);
-    }
+    /* Rules 1 and 6 (autotune driving a zone a profile run also has; the one-zone relay's setpoint) are gone with the one-zone autotunes: the
+     * all-zones autotune is an executor run itself, so a second owner of a zone cannot arise. */
 
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
         zone_runtime_t *z = &s_exec.zones[zi];
@@ -212,11 +187,6 @@ bool exec_handle_mode_state_violation(uint32_t mode_violations, const char *firs
      * fault_reason/fault_guard -- that is the cause the operator needs; the
      * violation itself is still logged above and counted. */
     bool was_faulted = (s_exec.state == PROFILE_EXEC_FAULTED);
-    /* Sampled BEFORE the FAULTED transition below, for the rule-1 autotune
-     * re-derivation at the end of this function -- rule 1 only fires for a
-     * RUNNING/PAUSED run, and exec_enter_terminal_state() is about to
-     * overwrite that. */
-    bool was_running_or_paused = (s_exec.state == PROFILE_EXEC_RUNNING || s_exec.state == PROFILE_EXEC_PAUSED);
     exec_enter_terminal_state(PROFILE_EXEC_FAULTED);
     if (!was_faulted) {
         strncpy(s_exec.fault_reason, first_violation != NULL ? first_violation : "exec_mode_state_check violation",
@@ -238,42 +208,6 @@ bool exec_handle_mode_state_violation(uint32_t mode_violations, const char *firs
     io_segs_force_all_off(false);
     release_profile_relay_claim();
 
-    /* docs/audits/profile_executor_panic_2026-09-24.md's advisory: rule 1
-     * (this run and an in-progress, heat-driving autotune session both
-     * claiming the same zone) forces THIS run FAULTED above, but autotune
-     * holds its own, entirely separate claims on that zone's relay
-     * (RELAY_OWNER_AUTOTUNE via relay_authority_claim_mask()) and heat
-     * (HEAT_ENABLE_CLAIMANT_AUTOTUNE, autotune_engine.c) -- release_profile_
-     * relay_claim() above only releases THIS run's own claim, so a violated
-     * autotune session would otherwise keep driving that zone's heater right
-     * through this run's fault. Stop it too.
-     *
-     * The condition is rule 1's own (exec_mode_state_check() above),
-     * including its RUNNING/PAUSED clause evaluated on the PRE-transition
-     * state: `active` survives the FAULTED transition (exec_enter_terminal_
-     * state() clears it only on IDLE), so without that clause any other
-     * violation on an already-FAULTED run would also abort an autotune an
-     * operator legitimately started on a zone that stale run still lists as
-     * active (autotune's own start check, profile_executor_zone_is_active(),
-     * only refuses RUNNING/PAUSED).
-     *
-     * Lock order: autotune_engine_abort() takes s_at.lock, then (via
-     * abort_locked() -> force_relays_off()) only leaf locks -- the
-     * kiln_io_owner slot lock/queue wait (bounded, KILN_IO_OWNER_WAIT_MS),
-     * relay_authority's portMUX, s_he.lock, and the sim lock on a sim build
-     * -- none of which ever takes s_exec.lock or calls back into this
-     * module, so calling it here, under s_exec.lock, keeps the required
-     * s_exec.lock -> s_at.lock order. */
-    autotune_engine_status_t at;
-    autotune_engine_get_status(&at);
-    bool autotune_driving = (at.state == AUTOTUNE_ENGINE_SETTLING || at.state == AUTOTUNE_ENGINE_STEPPING ||
-                             at.state == AUTOTUNE_ENGINE_RELAY_APPROACH ||
-                             at.state == AUTOTUNE_ENGINE_RELAY_CYCLING);
-    if (autotune_driving && was_running_or_paused && at.zone_index < MAX31856_CHANNEL_COUNT &&
-        s_exec.zones[at.zone_index].active) {
-        autotune_engine_abort("profile_executor: rule-1 mode-state violation -- zone double-owned by a "
-                              "profile run and an active autotune session");
-    }
     return true;
 }
 

@@ -164,16 +164,15 @@ time zone (`/api/settings/tz`), units (`/api/unit_pref`), display power
 | 6 | Zone commissioning limits ▲ | 2, 4 | `POST /api/zones` (`max_temp_c`, `min_temp_c`, `max_ramp_c_per_hr`, `sanity_rate_c_per_min`, `cross_zone_max_delta_c`) | **0 = uncommissioned, refuse to start.** Must render as NOT SET, never 0 |
 | 7 | Safety processor commissioning ▲◆ | 3, 6 | existing `/api/safety/commissioning` guided flow — **embed/link, do not reimplement** | Pico `abs_max_temp_c` ≥ ESP `max(max_temp_c)`; requires the ~60 s post-boot GRACE window and a power-cycle. Asks whether the Pico TC is bare (tau 0) or in a protection tube (`tc_sheath_tau_s` id 267, default 60 s, 1..600) |
 | 8 | Current sensing: `ct_installed`, `ct_topology`, guided CT setup (clamp meter), then Verify CT mapping ▲🔥◆ | 5, 7 | `/api/safety/commissioning`, `/api/safety/commissioning/ct_guided_cal` | CT setup heats one relay at a time with all others off (Â§7a). Answering "not installed" is a legitimate finish (S3/S4/S9/S14 report off) **Verify CT mapping** (2026-12-13: the former separate step 9, merged into this screen): `/api/zones/current_sweep/start` + `/status` energises one relay group at a time and watches the CT; needs load; explicit heat warning, presence checkbox and abort button; Start is disabled while the CT setup run is active. Step 8 is done only when the safety processor is commissioned and `ct_attribution` is ok (or CTs are not fitted). |
-| 9 | PID gains — autotune or by hand 🔥◆ | 2,3,5,6,7 | `/api/autotune/start`, `/matrix`, `/accept`; `POST /api/zones/pid` | **Multi-hour, one zone at a time.** Needs a *rested* kiln (all zones at ambient, not just the one under test). Refusals to surface verbatim from `autotune_engine.c`: no relay mask, no thermo mask, on/off zone, zone active in a firing, sweep active, OTA in progress, relay authority blocked, invalid zones cfg |
+| 9 | PID gains — autotune or by hand 🔥◆ | 2,3,5,6,7 | `/api/autotune/start`, `/accept`; `POST /api/zones/pid` | **Multi-hour, all zones in one run** (from one zone up). Needs a *rested* kiln (all zones at ambient). Refusals to surface verbatim from `autotune_engine.c`: no relay mask, no thermo mask, on/off zone, zone active in a firing, sweep active, OTA in progress, relay authority blocked, invalid zones cfg |
 | 10 | First profile saved + final readiness gate | all | read-only + `/api/readiness` | Refuses "complete" while any item is `not_done` (§5) |
 
 Step "Coupling matrix (optional)" (formerly numbered 11 here) was removed
 2026-09-19: nothing on that screen could be triggered from the wizard itself
-(owner report), and the matrix is only ever populated as a by-product of a
-zone's PID autotune (step 9). Its summary — "N of M pairs measured" — now
-lives as one line inside step 9's own screen, linking out to
-`/settings/zones` where the full matrix already displays
-(`GET /api/autotune/matrix`, unchanged). Steps after it were renumbered down
+(owner report), and the matrix was only ever populated as a by-product of a
+one-zone PID autotune. **Removed 2026-12-28 (OLDTUNE):** the one-zone runs, the
+matrix route `GET /api/autotune/matrix`, the summary line in step 9 and the zones-page
+matrix section are gone; step 9 now links to the all-zones autotune. Steps after it were renumbered down
 by one; `setup_wizard_progress.c`'s versioned NVS migration keeps an old
 board's real per-step state intact across the shift (see that file's schema
 history comment). 2026-12-13: "CT mapping verification" (formerly step 9) was merged into step 8 and
@@ -273,7 +272,7 @@ Setup spans days. Requirements:
 | 7 | the whole guided flow in `safety_commissioning_page.html`; `safety_cfg_http.c` commit + `confirm_commit_landed()`; PcTools `safety_set_commissioning_fields()` |
 | 8 | `/api/safety/commissioning/ct_guided_cal` (`ct_commission_*.c`, `kcCtCommission`), read-only `/api/zones/ct_channel_map` |
 | 9 | `/api/zones/current_sweep/{start,status,abort}` (`zones_current_sweep_task.c`) |
-| 10 | `/api/autotune{,/start,/abort,/accept,/matrix}`, `/api/zones/pid`, `/api/tuning_recommendations`, `autotune_engine.c`'s refusal strings (`/matrix` also backs step 10's own coupling summary line since the former standalone coupling step was removed 2026-09-19) |
+| 10 | `/api/autotune{,/start,/abort,/accept,/matrix}`, `/api/zones/pid` (`/api/tuning_recommendations` was removed 2026-12-28), `autotune_engine.c`'s refusal strings (`/matrix` also backs step 10's own coupling summary line since the former standalone coupling step was removed 2026-09-19) |
 | 11 | `/api/profiles`, `/api/kiln_configs` (save the finished setup as a named preset) |
 
 ## 7a. Step 8: CT setup (clamp-meter flow)

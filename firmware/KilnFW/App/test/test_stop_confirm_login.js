@@ -22,7 +22,7 @@ function range(a, b) {
 const WRAPPER = range('  var nativeFetch = window.fetch.bind(window);', '  var loginModalEl = null, loginTitleEl = null, loginUserEl = null, loginPassEl = null,') + '\n' +
   range('  var pendingLogin = null;', '  // ---- kcFetchWithSafetyAck ------------------------------------------');
 const EXECPOST = APP.slice(APP.indexOf('var KC_EXEC_POST_MS'), APP.indexOf('var stopBarEl = null;'));
-const RC = MAIN.slice(MAIN.indexOf('// Run card: an autotune'), MAIN.indexOf('function isAutotuneActive(state) {'));
+const RC = MAIN.slice(MAIN.indexOf('// Run card: an autotune'), MAIN.indexOf('// Client-side multi-zone trace (2026-08-31'));
 
 // ---- virtual clock
 function makeWorld(boardImpl) {

@@ -29,7 +29,7 @@ const DONE = (o) => Object.assign({ state: 'done', method: 'allzones', zone: 0, 
     const ctx = {
       window: { kcSessionRole: 'admin' }, JSON, Number, Math, Date, Object, Array, String, isNaN, Promise, console,
       rcSeq: 0, runCardUpdate() {}, rcClear() {}, updateChartMode() { c.updates++; },
-      pushCappedPoint(a, p) { a.push(p); }, isAutotuneActive: (s) => s === 'stepping' || s === 'settling',
+      pushCappedPoint(a, p) { a.push(p); },
       lastExecStatus: { state: 'idle' }, wgActive: () => false, /* WEBGRAPH: no whole-firing log here */
       fetch: (url) => { c.calls.push(url); const a = c.answers.shift() || { ok: true, text: '' };
         if (a.hang) return new Promise(() => {});
@@ -38,7 +38,7 @@ const DONE = (o) => Object.assign({ state: 'done', method: 'allzones', zone: 0, 
     };
     vm.createContext(ctx);
     const s = MAIN.indexOf('var lastAutotuneStatus = null;'); const e = MAIN.indexOf('function pollAutotune()');
-    vm.runInContext('var autotuneZoneSeries = {}, autotuneDutySeries = [], autotuneSeriesZone = null, wasAutotuneActive = false, lastAutotuneStatusFetchedAtMs = 0, autotuneTrace = [];\n' + MAIN.slice(s, e) + '\n' + fn(MAIN, 'pollAutotune') + '\n' + fn(MAIN, 'currentChartView') + '\n' + fn(MAIN, 'parseAzTraceCsv') + '\n' + fn(MAIN, 'parseAutotuneTraceCsv') + '\n' + MAIN.match(/function rcResultKey\(a\) \{[^\n]*\}/)[0], ctx);
+    vm.runInContext('var autotuneZoneSeries = {}, autotuneDutySeries = [], autotuneSeriesZone = null, lastAutotuneStatusFetchedAtMs = 0, autotuneTrace = [];\n' + MAIN.slice(s, e) + '\n' + fn(MAIN, 'pollAutotune') + '\n' + fn(MAIN, 'currentChartView') + '\n' + fn(MAIN, 'parseAzTraceCsv') + '\n' + fn(MAIN, 'parseAutotuneTraceCsv') + '\n' + MAIN.match(/function rcResultKey\(a\) \{[^\n]*\}/)[0], ctx);
     c.ctx = ctx; c.run = (x) => vm.runInContext(x, ctx);
     c.poll = async (st, exec) => { c.ctx.lastExecStatus = exec || { state: 'idle' }; c.answers.unshift({ ok: true, text: J(st) }); c.run('pollAutotune()'); await settle(); };
     return c;
@@ -112,7 +112,7 @@ const DONE = (o) => Object.assign({ state: 'done', method: 'allzones', zone: 0, 
   // ---- the chart view decision and redraw
   {
     const calls = [];
-    const ctx = { lastExecStatus: { state: 'idle' }, lastAutotuneStatus: null, lastChannelsData: {}, autotuneTrace: [], isAutotuneActive: (s) => s === 'stepping',
+    const ctx = { lastExecStatus: { state: 'idle' }, lastAutotuneStatus: null, lastChannelsData: {}, autotuneTrace: [],
       drawAutotuneChart() { calls.push('autotune'); }, drawIdleDots() { calls.push('idle'); }, pollHistory() { calls.push('history'); }, wgActive: () => false, drawWholeChart() { calls.push('whole'); } };
     vm.createContext(ctx);
     vm.runInContext(fn(MAIN, 'currentChartView') + '\n' + fn(MAIN, 'redrawChartView'), ctx);
@@ -121,7 +121,6 @@ const DONE = (o) => Object.assign({ state: 'done', method: 'allzones', zone: 0, 
     assert(r(DONE({ sample_count: 0 }), { state: 'idle' }) === 'idle', 'view M5: a result restored after a restart (no trace) keeps the idle view');
     assert(r(DONE({ state: 'aborted', sample_count: 0 }), { state: 'idle' }) === 'idle', 'view M5: the same for an aborted run');
     assert(r(DONE(), { state: 'running' }) === 'history', 'view: a firing shows the firing graph');
-    assert(r({ state: 'stepping', sample_count: 0 }, { state: 'idle' }) === 'autotune', 'view: a live autotune always draws the autotune view');
     assert(r(null, { state: 'idle' }) === 'idle', 'view: nothing to show draws the idle dots');
   }
 
@@ -131,7 +130,7 @@ const DONE = (o) => Object.assign({ state: 'done', method: 'allzones', zone: 0, 
     const moves = [], lines = [];
     const g = { ctx: new Proxy({ moveTo: (x, y) => moves.push([x, y]), lineTo: (x, y) => lines.push([x, y]) }, { get: (t, k) => (k in t ? t[k] : () => {}), set: () => true }), padL: 0, padT: 0, plotW: 1000, plotH: 100, fault: '#b00' };
     const ctx = { setupChart: () => g, drawYAxis: (gg, f, mn, mx) => { axis = [mn, mx]; }, drawDutyTicks() {}, drawDutyAxisLabel() {}, drawChartAxis() {}, drawFreezingRef() {},
-      renderChartMeta: (m, o) => { meta = o; }, dutyY: () => 0, isAutotuneActive: (s) => s === 'stepping', zoneTileColor: () => '#000', zoneName: (z) => 'Z' + z,
+      renderChartMeta: (m, o) => { meta = o; }, dutyY: () => 0, zoneTileColor: () => '#000', zoneName: (z) => 'Z' + z,
       widenRangeToMinSpan: (a, b) => [a, b], graphMinSpanC: () => 5, SERIES_COLORS: { duty: 'd', plan: 'p' }, CHART_FREEZING_C: 0, CLIENT_ZONE_SAMPLE_MIN_INTERVAL_S: 5,
       activePlan: null, autotuneZoneSeries: {}, autotuneDutySeries: [], Math, Object, Number, Array };
     vm.createContext(ctx);

@@ -41,7 +41,7 @@ Code:
 - In `adaptive_tune.c`, `ki_clear_gen` (`:629`, bumped at `:1064`) guards only the Ki-baseline re-latch.
 - `write_in_flight` (`:669`, `:732`, `:758`) blocks only an adaptive revert (`:1233-1276`). It does not block `autotune_engine_accept()`.
 - The apply pass runs `zones_config_set_model()` then `zones_config_set_pid()` (`adaptive_tune_model.c:249-260`). It does this outside `adaptive_tune_lock`, then commits (`:265-330`).
-- Accept re-checks the mode gate at `autotune_engine_guard.c:450`, then writes at `:466`.
+- Accept re-checks the mode gate at `autotune_engine_guard.c`, then writes at `:466`.
 
 Scenario: an autotune result is pending when a profile run reaches DONE, and the operator presses Accept during the run-end apply.
 
@@ -54,17 +54,17 @@ Fix: while any zone's `write_in_flight` is set, refuse Accept with busy/409. Or 
 
 **L2 (5c638423, residual). Only POST /api/zones re-checks the heat claim inside the commit lock.**
 
-Code: `zones_http_post.c:718-727` re-reads the heat claim under `zones_cfg_lock`, and that closes the race with a starter's `zones_config_changed_since()` check (`profile_executor_run.c:1412`, `autotune_engine.c:1335`). The other gated writers check the gate on entry only, then call a setter that bumps the generation later:
+Code: `zones_http_post.c:718-727` re-reads the heat claim under `zones_cfg_lock`, and that closes the race with a starter's `zones_config_changed_since()` check (`profile_executor_run.c:1412`, `autotune_engine.c`). The other gated writers check the gate on entry only, then call a setter that bumps the generation later:
 
 - `zones_http_pid.c` gates at `:110-115` and calls `zones_config_set_pid()` at `:174`.
 - The UART SET_ZONE_PID and SET_ZONE_MODEL handlers.
 - The adaptive revert.
 - kiln_cfg apply.
-- autotune Accept, after its re-check at `autotune_engine_guard.c:450`.
+- autotune Accept, after its re-check at `autotune_engine_guard.c`.
 
 Scenario: a starter takes its generation snapshot, publishes its claim and passes `zones_config_changed_since()`. Only after that does the writer's setter bump the generation. The writer has then changed gains or model mid-run, against the owner's blanket mode gate (refuse zone writes while running, 409).
 
-The comment at `autotune_engine_guard.c:436-446` already names this residual as deliberately unchanged. It is listed here so it stays tracked.
+The comment at `autotune_engine_guard.c` already names this residual as deliberately unchanged. It is listed here so it stays tracked.
 
 Fix: move the heat-claim re-check into `zones_config_set_pid_no_save()` and its siblings (`zones_config_accessors.c:561-616`), under the same `zones_cfg_lock` section that bumps the generation. Or record it as an accepted risk in the mode-gate plan.
 
@@ -115,7 +115,7 @@ Read-only review of the L1/L2 fixes at origin/dev `8a8cb663`. Paths are relative
 - **FIXED in ffd50690. F3 (LOW) A BUSY refusal between the paired model/PID writes leaves a half-applied zone, with misleading results.** Each pair is two checked calls, and the heat claim can be published between them. The three pairs are:
   - The adaptive apply (`adaptive_tune_model.c:268/270`).
   - The adaptive revert (`adaptive_tune.c:1277-1278`).
-  - Accept (set_pid ~:483, then `set_model` `autotune_engine_guard.c:569`). Accept's window is widened by the `clear_ki_baseline` NVS save in between.
+  - Accept (set_pid ~:483, then `set_model` `autotune_engine_guard.c`). Accept's window is widened by the `clear_ki_baseline` NVS save in between.
   - Scenario: a profile starts between the two writes. The first write lands, the second returns BUSY, and the firing runs on new gains with the old model (or the reverse).
   - How each call site misreports this:
     - The revert returns HTTP 200 `ok:false` with a "rejected/write failed" reason, not the 409 refusal (`http/adaptive_tune_http.c:266-273`). `revert_available` stays true, but the snapshot now no longer matches the half-applied live state.

@@ -160,7 +160,7 @@ negtest table).
     on error (pre-existing). It sets `zone_off_pending` only for OFF.
   - The aux path marks `write_ok = false` and logs once.
   - `io_seg_start()` logs "state is unknown".
-  - `autotune_engine_guard.c:120` logs only.
+  - `autotune_engine_guard.c` logs only.
   - None of them takes the code as permission to retry within the same tick,
     and the next tick re-commands with a fresh epoch, as designed.
 - **Non-AUTHORIZED paths.** `CMD_SET_RELAY_MASK` (manual) and `CMD_SET_IO` do

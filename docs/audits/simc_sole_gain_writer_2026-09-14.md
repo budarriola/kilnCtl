@@ -380,7 +380,7 @@ Three qualifications, all minor, none blocking:
 [executed, grep over all of `firmware/KilnFW/App` excluding tests] every
 caller of `zones_config_set_pid()` is: `adaptive_tune_model.c:229` (SIMC),
 `adaptive_tune.c:1055` (the operator's one-click revert, restoring a
-snapshot), `autotune_engine_guard.c:376` (operator accept of an autotune
+snapshot), `autotune_engine_guard.c` (operator accept of an autotune
 result), `zones_http_pid.c:137` (`POST /api/zones/pid`),
 `backup_import.c:985` (backup import), and
 `uart_bridge_ext_control.c:109` (the bench UART control task). [read]

@@ -42,7 +42,6 @@ const CODE =
   extractRange('function gateMeasureNormalCurrentSection(installed) {', '}') + '\n' +
   extractRange('function gatePidAutotuneSection(zones) {', '}') + '\n' +
   extractRange('function gateTuningQualitySection(zones) {', '}') + '\n' +
-  extractRange('function gateCouplingSection(measuredRows) {', '}') + '\n' +
   extractRange('function gateContinuousTuningSection(zones) {', '}');
 
 assert(/\.hidden\s*=/.test(CODE), 'the gates set the `hidden` property');
@@ -103,15 +102,6 @@ els = run('gateTuningQualitySection', ['tuningQualitySection', 'tuningQualityHin
 assert(els.tuningQualitySection.hidden === true, 'no zone tuning_valid: section hidden (negative case)');
 assert(els.tuningQualityHint.hidden === false, 'no zone tuning_valid: hint shown (negative case)');
 
-// --- Coupling matrix + RGA: gated on measuredRows > 0 ----------------------
-els = run('gateCouplingSection', ['couplingSection', 'couplingSectionHint'], 2);
-assert(els.couplingSection.hidden === false, 'measuredRows=2: section shown');
-assert(els.couplingSectionHint.hidden === true, 'measuredRows=2: hint hidden');
-
-els = run('gateCouplingSection', ['couplingSection', 'couplingSectionHint'], 0);
-assert(els.couplingSection.hidden === true, 'measuredRows=0: section hidden (negative case)');
-assert(els.couplingSectionHint.hidden === false, 'measuredRows=0: hint shown (negative case)');
-
 // --- Continuous Tuning: gated on any zone .enabled -------------------------
 els = run('gateContinuousTuningSection', ['continuousTuningSection', 'continuousTuningHint'],
   [{ enabled: false }, { enabled: true }]);
@@ -131,7 +121,6 @@ const PAIRS = [
   ['measureNormalCurrentSection', 'measureNormalCurrentHint'],
   ['pidAutotuneSection', 'pidAutotuneHint'],
   ['tuningQualitySection', 'tuningQualityHint'],
-  ['couplingSection', 'couplingSectionHint'],
   ['continuousTuningSection', 'continuousTuningHint'],
 ];
 PAIRS.forEach(([sectionId, hintId]) => {
@@ -157,12 +146,13 @@ PAIRS.forEach(([sectionId, hintId]) => {
   assert(openIdx !== -1 && hintIdx !== -1 && openIdx < hintIdx,
     'markup: #pidAutotuneSection appears before #pidAutotuneHint');
   const sectionSlice = SRC.slice(openIdx, hintIdx);
-  assert(/<h3>Run status<\/h3>/.test(sectionSlice),
-    'markup: Run status heading is inside #pidAutotuneSection (negative case: was orphaned outside it)');
-  assert(/id="atAcceptBtn"/.test(sectionSlice),
-    'markup: #atAcceptBtn is inside #pidAutotuneSection, not orphaned after its close (negative case)');
-  assert(/id="atAbortBtn"/.test(sectionSlice),
-    'markup: #atAbortBtn is inside #pidAutotuneSection');
+  assert(/id="azStartBtn"/.test(sectionSlice),
+    'markup: the all-zones start button is inside #pidAutotuneSection (negative case: was orphaned outside it)');
+  assert(/id="azAcceptBtn"/.test(sectionSlice),
+    'markup: #azAcceptBtn is inside #pidAutotuneSection, not orphaned after its close (negative case)');
+  assert(/id="azAbortBtn"/.test(sectionSlice),
+    'markup: #azAbortBtn is inside #pidAutotuneSection');
+  assert(!/id="atStartBtn"|id="atZone"/.test(SRC), 'markup: no one-zone autotune controls remain');
 
   // The checks above only prove ORDERING (the heading/buttons' text offsets
   // fall before pidAutotuneHint's) -- that is satisfied just as well by a
@@ -174,12 +164,12 @@ PAIRS.forEach(([sectionId, hintId]) => {
   // and track the open/close balance. The wrapper must still be open (balance
   // never drops to 0) until the very last </div> in that range, which is the
   // wrapper's own closing tag immediately preceding the hint paragraph.
-  const refusalIdx = SRC.indexOf('id="atRefusal"');
-  assert(refusalIdx !== -1 && refusalIdx < hintIdx, 'markup: #atRefusal appears before #pidAutotuneHint');
+  const refusalIdx = SRC.indexOf('id="azAutotuneCard"');
+  assert(refusalIdx !== -1 && refusalIdx < hintIdx, 'markup: #azAutotuneCard appears before #pidAutotuneHint');
   const tailSlice = SRC.slice(refusalIdx, hintIdx);
   const divTags = tailSlice.match(/<\/?div\b[^>]*>/g) || [];
   assert(divTags.length > 0, 'sanity: at least one div tag between #atRefusal and #pidAutotuneHint');
-  let balance = 1; // the wrapper div (opened back at #pidAutotuneSection) is already open here
+  let balance = 2; // the wrapper div and the card div (opened at the sliced tag) are already open here
   let closedEarly = false;
   divTags.forEach((tag, i) => {
     if (/^<div\b/.test(tag)) {

@@ -49,9 +49,6 @@ static bool s_az_relay_test_on = false;
 #define AZ_RELAY_ENABLED() (s_az_relay_test_on)
 #include "../drivers/control/autotune_engine.c"
 #include "../drivers/control/autotune_engine_guard.c"
-#include "../drivers/control/autotune_engine_step_identify.c"
-#include "../drivers/control/autotune_engine_relay.c"
-#include "../drivers/control/autotune_engine_coupling.c"
 #include "../drivers/control/autotune_engine_allzones.c"
 #include "../drivers/control/autotune_engine_allzones_fit.c"
 #include "../drivers/control/autotune_engine_allzones_trace.c"
@@ -664,8 +661,8 @@ static void m1_common(const m1_out_t *o, const char *what)
     TEST_CHECK(fx_lock_violations() == 0, m);
     snprintf(m, sizeof(m), "%s: every tuned zone was started as a bootstrap zone", what);
     TEST_CHECK(o->bootstrap_ok, m);
-    snprintf(m, sizeof(m), "%s: a finished run offers no model to accept (E3p builds it)", what);
-    TEST_CHECK(!autotune_engine_accept(NULL, NULL), m);
+    snprintf(m, sizeof(m), "%s: an all-zones run builds no one-zone model (its result is the per-zone az_res)", what);
+    TEST_CHECK(!s_at.model.valid, m);
 }
 
 /* The dwell result of a run that reached the dwell: flags, the 90 min minimum, K_i <= 5 % and w_i <= 3 % against the plant's truth at T_test. */
@@ -796,22 +793,6 @@ static void case_big_uncoupled(void)
     TEST_CHECK(o.seg_cp_done > 0 && o.tau_climb_s > 0.0f, "the checkpoint was decided and tau_climb_s reported");
     m1_dwell_checks(&o, "big_uncoupled", true);
     m1_trace_checks(&o, "big_uncoupled");
-    {
-        /* E3n review: a single-zone run after an all-zones run must not offer the previous run's duty and marker columns */
-        char e2[160] = {0};
-        bool had = false;
-        for (unsigned i = 0; i < AUTOTUNE_ENGINE_MAX_SAMPLES; i++) had = had || s_at.az_trace_seg[i] != 0u;
-        TEST_CHECK(had, "the all-zones run left marker bytes (so the reset below is a real change)");
-        const bool ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, e2, sizeof(e2));
-        bool zero = true;
-        for (unsigned i = 0; i < AUTOTUNE_ENGINE_MAX_SAMPLES; i++) zero = zero && s_at.az_trace_seg[i] == 0u && s_at.az_trace_duty[0][i] == 0u && s_at.az_trace_duty[1][i] == 0u && s_at.az_trace_duty[2][i] == 0u;
-        autotune_engine_status_t st2;
-        autotune_engine_get_status(&st2);
-        static autotune_az_trace_row_t r2[4];
-        TEST_CHECK(ok && zero && st2.trace_period_s == 10u && autotune_engine_get_az_trace(r2, 0, 4) == 0u,
-                   e2[0] ? e2 : "a single-zone run after an all-zones run: the columns are zero, the period 10 s, no rows offered");
-        autotune_engine_abort("m1 trace test");
-    }
     TEST_CHECK(fabsf(o.t_test_c - M1_T_TEST_C) < 0.5f, "no zone ran out of headroom: T_test is the nominal");
 }
 
@@ -1230,8 +1211,8 @@ static void case_dead_and_weak(void)
         snprintf(m, sizeof(m), "dead zone 1 (x%.2f): ABORTED early with the weak-or-dead message naming zone 1", (double)k_dead[i]);
         TEST_CHECK(o.ended && o.state == AUTOTUNE_ENGINE_ABORTED && o.ticks < 3600 &&
                        strstr(o.reason, "zone 2 or a neighbour: element weak or dead, or TC out of place") != NULL, m);
-        snprintf(m, sizeof(m), "dead zone 1 (x%.2f): relays off, board lock cleared, workspace freed, no model offered", (double)k_dead[i]);
-        TEST_CHECK(o.relays_off && o.board_free && s_at.az_ws == NULL && !autotune_engine_accept(NULL, NULL), m);
+        snprintf(m, sizeof(m), "dead zone 1 (x%.2f): relays off, board lock cleared, workspace freed, no one-zone model", (double)k_dead[i]);
+        TEST_CHECK(o.relays_off && o.board_free && s_at.az_ws == NULL && !s_at.model.valid, m);
     }
     m1_out_t o;
     s_pwr_top = 0.62f; /* strongly coupled kiln with a weak top: flagged DONE, never an abort (the neighbours' heat hides the weak element) */

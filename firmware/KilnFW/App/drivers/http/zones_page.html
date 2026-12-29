@@ -176,8 +176,8 @@
   .empty { color: var(--muted); font-style: italic; }
   h3 { font-size: 0.95em; margin-top: 1.2em; }
   /* UI_PLAN.md section 3, Web item 4 (table density pass): checked whether
-     the .table-scroll wrapper alone (Web item 1, applied around #couplingMatrix
-     /#rgaMatrix in the body below) is enough, or whether a responsive
+     the .table-scroll wrapper alone (Web item 1, applied around the quality tables
+     in the body below) is enough, or whether a responsive
      per-zone-card collapse is also warranted for many-zone configs.
      MAX31856_CHANNEL_COUNT (MAX31856.h) is 3 -- this board physically has at
      most 3 thermocouple zones, so this table is never larger than 4x4
@@ -199,17 +199,6 @@
   table.firingstats td.num, table.firingstats th.num { text-align: right; }
   table.firingstats caption { text-align: left; font-weight: bold; margin-bottom: 0.3em; }
   table.coupling td.empty { color: var(--muted); }
-  /* Verdict colouring is applied to the DIAGONAL only -- the off-diagonal
-     elements of an RGA are fully determined by the diagonal for a 2x2 and
-     are not independently actionable, so colouring them would just add
-     alarm without adding information. */
-  table.coupling td.rga-ok { color: var(--ok); }
-  table.coupling td.rga-warn { color: var(--warn); }
-  table.coupling td.rga-bad { color: var(--bad); }
-  /* sec 11: glyph rides in the same diagonal cell as the number rather than
-     a new column, so the grid stays 4x4 max and the .table-scroll wrapper
-     already sized for that keeps handling any overflow -- no reflow. */
-  table.coupling .rga-glyph { font-size: 0.9em; }
   p.verdict-ok { color: var(--ok); }
   p.verdict-warn, div.verdict-warn { color: var(--warn); }
   p.verdict-bad { color: var(--bad); }
@@ -450,90 +439,7 @@ firing or autotune runs).</p>
 
 <div id="pidAutotuneSection">
 <h2>PID Autotune</h2>
-<p class="hint">Runs a real heat test on one zone with the guard suite fully armed -- only run it with the kiln empty and attended. Owns that zone's relay(s) while running.</p>
-<details class="info">
-  <summary>Which tuning method should I use?</summary>
-  <p class="hint">Enter your intended peak temperature and load below for a recommendation
-  based on held-out test data where available.</p>
-  <div class="card" id="tuningRecPanel">
-    <label>Intended peak temp (<span class="kgu">&deg;C</span>):
-      <input type="number" id="tuningRecPeak" data-tkind="abs" data-tunit="c" data-cmin="0" data-cmax="1400" data-cstep="1" data-phc="1000" min="0" max="1400" step="1" placeholder="e.g. 1000"></label>
-    <label style="margin-left:1em;">Load:
-      <select id="tuningRecLoad">
-        <option value="any">Unknown / not sure</option>
-        <option value="empty">Empty (test fire)</option>
-        <option value="light">Light load</option>
-        <option value="full">Full load</option>
-      </select></label>
-    <button id="tuningRecGoBtn" type="button" style="margin-left:1em;">Recommend</button>
-    <div id="tuningRecResult"><p class="empty">Enter a peak temperature above and click Recommend.</p></div>
-  </div>
-</details>
-<label for="atZone">Zone</label>
-<select id="atZone"></select>
-<label for="atDuty">Step duty (0-1, e.g. 0.5)</label>
-<input type="number" id="atDuty" min="0.05" max="1" step="0.05" value="0.5">
-<label for="atStepRule">Tuning rule</label>
-<select id="atStepRule">
-  <option value="simc" selected>SIMC (conservative -- recommended)</option>
-  <option value="cohen-coon">Cohen-Coon (aggressive -- faster disturbance rejection, less tolerant of model error)</option>
-</select>
-<p id="atStepRuleDesc" class="hint"></p>
-<button id="atStartBtn" type="button">Start step test</button>
-
-<h3>Run status</h3>
-<button id="atAbortBtn" type="button">Abort</button>
-<!-- Shown only when a DONE step-test result never genuinely settled (it
-     ended via the 4h max-duration backstop, not a real steady-state read --
-     see fopdt_model_t::settled's own comment on the firmware side). Accept
-     refuses such a fit unless this box is checked, which is sent as the
-     POST body's ack_unsettled=1 -- a deliberate operator choice, not the
-     default, same reasoning as the firmware-side gate this mirrors. -->
-<label id="atUnsettledLabel" class="verdict-bad" style="display:none;">
-  <input type="checkbox" id="atAckUnsettled"/>
-  <!-- span, not the label's own textContent: pollAutotune() rewrites this
-       span's text every poll to say WHICH condition(s) are unmet (settled/
-       extrapolation_converged/tau_consistent -- see that function's own
-       comment), and textContent on the LABEL itself would silently delete
-       the checkbox above (a child node), disabling the accept flow with no
-       visible error. -->
-  <span id="atUnsettledReason">This fit is not fully trustworthy -- accept it anyway?</span>
-</label>
-<!-- Owner 2026-12-13: a RELAY run that started warm (relay_model_needs_confirm) derives a plant model
-     but Accept saves it only with this box ticked (POST save_warm_model=1). Unlike the unsettled box
-     above it does NOT gate Accept: unticked, Accept still writes the gains. Unchecked by default. -->
-<label id="atWarmLabel" class="verdict-bad" style="display:none;">
-  <input type="checkbox" id="atSaveWarmModel"/>
-  <span id="atWarmReason"></span>
-  <span>Save the model anyway (kiln was warm at start)</span>
-</label>
-<!-- TODO.md 6A.4: the predicted ramp ceiling (shown above as "Predicted max
-     ramp") is opt-in to adopt, same as ack_unsettled above -- unchecked by
-     default so an operator who just wants the gains sees today's behavior.
-     Sent as the accept POST body's adopt_ceiling=1. No separate disabled
-     state of its own: harmless to check on a relay-test result or a result
-     with no predicted ceiling, since autotune_engine_accept() ignores it
-     in both cases (see that function's own comment). -->
-<label id="atAdoptCeilingLabel">
-  <input type="checkbox" id="atAdoptCeiling"/>
-  <span>Also adopt predicted ramp ceiling into max_ramp_c_per_hr</span>
-</label>
-<button id="atAcceptBtn" type="button" disabled>Accept proposed gains</button>
-<!-- kc-live-value on the whole paragraph rather than per-field spans: while
-     a test is running this line IS the live status (elapsed time, sample
-     count, current temperature, cycle progress) and should dim the instant
-     the connection heartbeat fails, same as any other live reading. Once a
-     run is 'done' the line becomes a settled measured result rather than a
-     live figure, but leaving the class on is harmless there -- a finished
-     result still came from the board and a disconnect still means it can't
-     be refreshed/re-verified right now. -->
-<p id="atStatus" class="hint kc-live-value">Idle.</p>
-<!-- Refusal is a separate element, not folded into #atStatus's line, so it
-     can use textContent (no escaping to get wrong) and a distinct
-     verdict-bad style regardless of which branch below built the status
-     line. Hidden/empty whenever refusal is absent or "ok" -- a tune that
-     never refused should show nothing extra here. -->
-<p id="atRefusal" class="verdict-bad" style="display:none;"></p>
+<p class="hint">The all-zones autotune below measures your kiln and proposes gains for every zone. With one zone it tunes that zone. Pick the highest cone you fire to.</p>
 <div id="azAutotuneCard" class="card">
 <h3>Autotune all zones</h3>
 <p class="hint">Every element heats together like a firing; furniture only, no ware, kiln empty and attended. Tunes every heater zone in one run and reports per-zone results. A FULL, QUICK or SKIPPED zone result can be accepted. A run whose relay step was skipped or ran out of time (flags SKIPPED or TIME) with the hold done and the kiln soaked shows its gains with a note, and you choose whether to save them. A run that blocked or cut short the relay (flags BLOCKED, SHORT, LIMIT or WINDOW) shows its gains for information only, with the reason. Stopping during the relay phase discards the result. Refused while a firing or autotune runs.</p>
@@ -597,28 +503,6 @@ firing or autotune runs).</p>
 <div id="firingStatsHistory"></div>
 <div id="firingTraces"></div>
 </div>
-
-<div id="couplingSection">
-<h3>Cross-zone coupling matrix (measured this session)</h3>
-<p class="hint">One row per zone that has completed a single-zone autotune step test this session: K[i][j] is zone j's response to zone i's step. Shown for information only -- copy a number into a zone's own feedforward field to use it. An all-zones autotune (card above) measures the coupling itself.</p>
-<div class="table-scroll">
-<div id="couplingMatrix"><p class="empty">No autotune runs completed yet this session.</p></div>
-</div>
-
-<h3>Do the zones interfere? (Relative Gain Array)</h3>
-<p class="hint">Computed from the matrix above. The bold diagonal answers "can this zone be controlled on its own?" -- 1.00 means yes.</p>
-<details class="info">
-  <summary>What do other values mean?</summary>
-  <p class="hint">Numbers above 1 mean the zones prop each other up and each loop works
-  harder than it thinks; negative means the neighbours' loops reverse this zone's
-  response. Refused outright, never estimated, when the matrix has a hole or is
-  degenerate.</p>
-</details>
-<div class="table-scroll">
-<div id="rgaMatrix"><p class="empty">Not computable yet.</p></div>
-</div>
-</div>
-<p id="couplingSectionHint" class="hint" hidden>Run a PID Autotune step test on a zone to see the coupling matrix here.</p>
 
 <div id="continuousTuningSection">
 <h2>Continuous Tuning (learn from firings)</h2>
@@ -1338,17 +1222,6 @@ var MODE_DESC = [
     'or a zone whose elements have aged since it was last tuned. Still needs an initial Autotune ' +
     'first — this mode adjusts around that starting point, it does not replace it.'
 ];
-
-// PID_EXPANSION_PLAN.md line 660 -- tuning-rule choice for the STEP test
-// path (separate from #atRule, which picks the RELAY test's TL/ZN rule and
-// is refused by the step path). Keyed by <option value>, same pattern as
-// MODE_DESC above.
-var STEP_RULE_DESC = {
-  simc: 'The conservative default. Robust on high-dead-time plants like a kiln -- prefer it ' +
-    'unless you have a specific reason not to.',
-  'cohen-coon': 'More aggressive than SIMC: faster disturbance rejection, but less tolerant of ' +
-    'model error. Not the right default for a kiln -- pick it deliberately, not by habit.'
-};
 
 // PID_EXPANSION_PLAN.md 3.3's "read-only 3x3 rule-strength summary" -- source
 // of truth is pid_fuzzy.h's own header-comment table; this mirrors it, not
@@ -2933,12 +2806,6 @@ function gateTuningQualitySection(zones) {
   document.getElementById('tuningQualityHint').hidden = show;
 }
 
-function gateCouplingSection(measuredRows) {
-  var show = !!measuredRows;
-  document.getElementById('couplingSection').hidden = !show;
-  document.getElementById('couplingSectionHint').hidden = show;
-}
-
 function gateContinuousTuningSection(zones) {
   var show = Array.isArray(zones) && zones.some(function (z) { return z && z.enabled; });
   document.getElementById('continuousTuningSection').hidden = !show;
@@ -3135,7 +3002,6 @@ function loadCurrent() {
       }
       renderSafetyTcType(data.safety_tc_type, data.safety_tc_type_known);
       renderZones();
-      populateAutotuneZones();
       renderSafetyWiring(data.safety_wiring);
       renderSafetyCeiling(data.safety_ceiling);
       renderCtWarnings(data.ct_warn_mask, data.zones);
@@ -3844,68 +3710,6 @@ function initialLoad() { loadAuxOutputs(); loadCurrent(); }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initialLoad);
 else initialLoad();
 
-function populateAutotuneZones() {
-  var sel = document.getElementById('atZone');
-  var thermoCount = parseInt(document.getElementById('thermoCount').value, 10) || 0;
-  var prev = sel.value;
-  sel.innerHTML = '';
-  for (var i = 0; i < thermoCount; i++) {
-    /* docs/ON_OFF_ZONE.md sec 1: "an on/off zone must never be excited
-     * as the perturbing zone nor fitted as the responding zone" -- excluded
-     * from the offer entirely rather than relying on the firmware's own
-     * prestart refusal to be the only thing stopping an operator from
-     * picking one. */
-    if (current.zones[i] && current.zones[i].zone_type === 1) continue;
-    var opt = document.createElement('option');
-    opt.value = i;
-    opt.textContent = 'Zone ' + (i + 1) + ((current.zones[i] && current.zones[i].name) ? ' (' + current.zones[i].name + ')' : '');
-    sel.appendChild(opt);
-  }
-  if (prev !== '' && thermoCount > 0) sel.value = prev;
-}
-document.getElementById('thermoCount').addEventListener('change', populateAutotuneZones);
-
-var AT_STATE_NAMES = { idle: 'Idle.', settling: 'Settling at zero duty before stepping…',
-  stepping: 'Step applied, recording response…',
-  relay_approach: 'Relay test: heating to the setpoint, not recording yet…',
-  relay_cycling: 'Relay test: oscillating around the setpoint and recording…',
-  done: 'Done -- gains proposed below.', aborted: 'Aborted.' };
-
-/* Single source of truth for whether Accept may be clicked -- read by BOTH
-   pollAutotune() (after every 3s status refresh) and the ack-checkbox's own
-   change handler (so ticking/unticking the box takes effect immediately,
-   not on the next poll). Before this, the checkbox handler set
-   acceptBtn.disabled = !this.checked directly, which ignored state/
-   model_valid/refused entirely -- ticking the box on ANY finished run
-   (including a DONE-but-refused-by-the-tuning-rule fit, e.g. "dead time
-   below what Cohen-Coon needs") enabled Accept regardless of whether the
-   underlying fit was usable at all. These three booleans are the same
-   condition acceptBtn.disabled is set to below; a settled fit is never
-   blocked here (atLastUnsettled stays false), so this can never make
-   Accept MORE restrictive than before, only prevent it from being
-   incorrectly unblocked. */
-var atLastDoneModelValid = false;
-var atLastRefused = false;
-var atLastUnsettled = false;
-function updateAcceptButtonEnabled() {
-  var acceptBtn = document.getElementById('atAcceptBtn');
-  var ackBox = document.getElementById('atAckUnsettled');
-  acceptBtn.disabled = !atLastDoneModelValid || atLastRefused ||
-                        (atLastUnsettled && !ackBox.checked);
-}
-
-// What a relay Accept will do about the plant model (owner 2026-12-13), from the status fields.
-function atRelayModelSentence(s) {
-  if (s.relay_model_ok === true && s.relay_model_needs_confirm === true) {
-    return 'A plant model was derived, but accepting writes gains only unless you confirm below.';
-  }
-  if (s.relay_model_ok === true) {
-    return 'Accepting also saves the plant model derived from the cycles.';
-  }
-  var note = s.relay_model_note ? ' (' + window.kcEscapeHtml(String(s.relay_model_note)) + ')' : '';
-  return 'No plant model derived' + note + ' -- accepting writes gains only.';
-}
-
 /* E7: autotune all zones. The AZ_PURE block is DOM-free so test_autotune_all_zones_ui.js can run it. */
 // AZ_PURE_BEGIN
 /* Flag names are the server's own lowercase strings (dashboard_autotune_http.c k_az_flag_names; the test checks this list against it). */
@@ -4278,7 +4082,7 @@ function azRender() {
   azDiscardAsk = !(oc && oc.noResult); /* nothing to lose when no zone has a result: the button only clears the message, with no confirmation */
   document.getElementById('azDiscardBtn').textContent = azDiscardAsk ? 'Discard result' : 'Clear message';
 }
-/* Returns true when s is an all-zones status (the single-zone UI then stands down). */
+/* Returns true when s is an all-zones status. */
 function azUpdate(s) {
   var p = azParseStatus(s);
   if (!p) { if (azShown) azReset(); return false; }
@@ -4288,12 +4092,6 @@ function azUpdate(s) {
   azShown = true; azLastS = s;
   azRender();
   return true;
-}
-/* Clears what the single-zone poll leaves behind, so an all-zones status never shows a stale single-zone verdict. */
-function azClearSingleZone() {
-  ['atRefusal', 'atUnsettledLabel', 'atWarmLabel'].forEach(function (id) { var e = document.getElementById(id); if (e) { if (id === 'atRefusal') e.textContent = ''; e.style.display = 'none'; } });
-  atLastDoneModelValid = false; atLastRefused = false; atLastUnsettled = false;
-  updateAcceptButtonEnabled();
 }
 window.addEventListener('kcunitchange', function () { if (azLastS) azRender(); });
 document.getElementById('azStartBtn').addEventListener('click', function () {
@@ -4454,389 +4252,11 @@ window.addEventListener('kcunitchange', azHintRender);
 function pollAutotune() {
   fetch('/api/autotune').then(function (r) { return r.json(); }).then(function (s) {
     azHintS = s; azHintRender();
-    if (azUpdate(s)) { azClearSingleZone(); document.getElementById('atStatus').textContent = 'All-zones autotune: see the card below.'; return; }
-    var el = document.getElementById('atStatus');
-    var refusalEl = document.getElementById('atRefusal');
-    /* refusal is "ok" on a healthy tune; absent entirely on older firmware
-       that predates this field. Either case means nothing to show. A present
-       non-"ok" refusal means the fit ran but produced nothing usable --
-       refusal_reason is the human-readable text, but it can itself be an
-       empty string, so fall back to the enum name rather than print nothing
-       (or the literal word "undefined"). */
-    var refused = !!(s.refusal && s.refusal !== 'ok');
-    if (refused) {
-      var reasonTxt = (s.refusal_reason && s.refusal_reason.length > 0) ? s.refusal_reason : s.refusal;
-      refusalEl.textContent = 'Tune refused (' + reasonTxt + ') -- the proposed gains below are not usable.';
-      refusalEl.style.display = '';
-    } else {
-      refusalEl.textContent = '';
-      refusalEl.style.display = 'none';
-    }
-    var line = (AT_STATE_NAMES[s.state] || s.state) + ' zone ' + ((Number(s.zone) || 0) + 1) + ', ' + (Number(s.elapsed_s) || 0) + 's elapsed, ' +
-               (Number(s.sample_count) || 0) + ' samples' + (s.actual_valid ? ', ' + window.kcUnit.fmt(s.actual_c) + ' now' : '') + '.';
-    /* Cycle progress is the only honest progress bar a relay run has: the
-       elapsed time says nothing about how far along it is, because how long a
-       cycle takes is the quantity being measured. */
-    if (s.method === 'relay' && (s.state === 'relay_approach' || s.state === 'relay_cycling')) {
-      line += ' Target ' + window.kcUnit.toDisplay(s.relay_setpoint_c).toFixed(0) + window.kcUnit.label() + ', d=' + s.relay_d.toFixed(2) +
-              ', h=±' + window.kcUnit.toDisplay(s.relay_h_c, 'delta').toFixed(1) + window.kcUnit.label() + ', ' + s.relay_cycles_seen + ' of ' +
-              s.relay_cycles_target + ' cycles complete.';
-    }
-    /* PID_EXPANSION_PLAN.md dashboard follow-up, 2026-08-31: model_valid is
-     * now populated on ABORTED as well as DONE (autotune_engine.c's
-     * autotune_engine_get_status(), same date -- "exposing them on ABORTED,
-     * not clearing them again on the way out"), specifically because a
-     * rejected fit's own numbers are what explain WHY it was rejected.
-     * Computed here (before the plain-text Reason append just below) so
-     * that append can skip the plain-text form when the model-valid-aborted
-     * branch further down is about to render a bolded version of the same
-     * reason instead -- never both, which would show the reason twice. */
-    var modelFieldsVisible = s.model_valid && s.method !== 'relay';
-    if (s.state === 'aborted' && s.abort_reason && !modelFieldsVisible) {
-      line += ' Reason: ' + s.abort_reason;
-    }
-    var unsettledLabel = document.getElementById('atUnsettledLabel');
-    var ackBox = document.getElementById('atAckUnsettled');
-    // model_settled/model_extrapolation_converged/model_tau_consistent are
-    // only meaningful for a DONE step-test model_valid result -- absent
-    // entirely on older firmware (predates these fields, same "field
-    // missing means nothing to show" convention as `refusal` above), and
-    // False by default in every other state, which must NOT be read as a
-    // real failure (there is no fit yet to judge). Evaluated (and the
-    // label hidden/shown) BEFORE the relay-DONE early return below -- a
-    // relay result is never `unsettled` (method !== 'relay' already
-    // excludes it), but the label/checkbox still need resetting on the
-    // FIRST poll that reports a relay run, or a checkbox left visible+
-    // checked from a PRIOR step run would stay stuck on screen (and its
-    // change handler would still be live) through the early return.
-    //
-    // Three independent conditions, same ack_unsettled acknowledgement
-    // (autotune_engine_accept()'s own comment -- ONE gate, not three) --
-    // named individually here so the operator can tell WHICH one is unmet,
-    // not just that something is, matching what the wire status/JSON now
-    // surface distinctly rather than collapsing into one bit.
-    /* Deliberately still gated to state === 'done', NOT merged with the
-     * model-fields-visible display logic further down (2026-08-31 follow-up:
-     * "if 'done' and 'aborted' need different treatment here, give them
-     * different treatment rather than merging the conditions"). This flag
-     * controls whether the settled/converged/tau-consistent UNMET-reasons
-     * checkbox appears -- that checkbox exists to gate the Accept button on
-     * acknowledging a shaky-but-successful fit, and Accept is already,
-     * separately, hard-disabled for every aborted run (atLastDoneModelValid
-     * below checks state === 'done' explicitly) -- so there is nothing for
-     * an aborted run's checkbox to gate. Widening this to include 'aborted'
-     * would not change Accept's disabled state, but it would show a
-     * misleading "Accept it anyway?" checkbox next to a run that was
-     * already rejected by the firmware, with no accept path behind it. */
-    var isStepDone = (s.state === 'done' && modelFieldsVisible);
-    var unmetReasons = [];
-    if (isStepDone && s.model_settled === false) {
-      unmetReasons.push('never reached steady state (ended by the 4-hour time limit)');
-    }
-    if (isStepDone && s.model_extrapolation_converged === false) {
-      unmetReasons.push('the gain correction did not fully converge');
-    }
-    if (isStepDone && s.model_tau_consistent === false) {
-      unmetReasons.push('tau/dead-time could not be matched to the corrected gain');
-    }
-    var unsettled = unmetReasons.length > 0;
-    if (unsettled) {
-      document.getElementById('atUnsettledReason').textContent =
-        'This fit is not fully trustworthy: ' + unmetReasons.join('; ') + '. Accept it anyway?';
-      unsettledLabel.style.display = '';
-    } else {
-      unsettledLabel.style.display = 'none';
-      ackBox.checked = false;
-    }
-    // finalize_relay_fit() (autotune_engine.c) never sets s_at.model.valid
-    // -- a relay run measures no plant model at all (see that function's
-    // own comment: "no K, no tau, no L"), so model_valid stays false for
-    // EVERY relay result, forever. The firmware's own accept() gate already
-    // exempts relay entirely (autotune_engine_accept() only applies its
-    // three-flag check `if (s_at.method == AUTOTUNE_METHOD_STEP)`), so this
-    // condition must check relay_valid for a relay run and model_valid for
-    // a step run, not model_valid unconditionally -- the latter made
-    // Accept permanently unclickable for every relay autotune (final review
-    // finding). unsettled is unaffected: it is already gated to
-    // `s.method !== 'relay'` above, so a relay result is never held back by
-    // the ack_unsettled checkbox either.
-    // Warm-start relay model override (owner 2026-12-13). Shown only for a DONE relay result whose model
-    // exists but needs confirming; the reason is built here (not taken from the firmware note) so its
-    // temperatures follow the selected unit at display time. It never gates Accept.
-    var warmLabel = document.getElementById('atWarmLabel');
-    var warmBox = document.getElementById('atSaveWarmModel');
-    if (s.state === 'done' && s.method === 'relay' && s.relay_model_needs_confirm === true) {
-      document.getElementById('atWarmReason').textContent =
-        'Kiln started at ' + window.kcUnit.fmt(s.relay_t0_c, 0) + ' (above ' +
-        window.kcUnit.fmt(s.relay_model_max_start_c, 0) + '); the plant model is not saved unless confirmed.';
-      warmLabel.style.display = '';
-    } else {
-      warmLabel.style.display = 'none';
-      warmBox.checked = false;
-    }
-    atLastDoneModelValid = (s.state === 'done') &&
-                           (s.method === 'relay' ? s.relay_valid : s.model_valid);
-    atLastRefused = refused;
-    atLastUnsettled = unsettled;
-
-    if (s.state === 'done' && s.method === 'relay' && s.relay_valid) {
-      // Owner decision 2026-12-05: deltas are shown in the selected unit too, with the
-      // delta rule (x9/5, no +32) -- kcUnit's 'delta' kind -- never the absolute rule.
-      line += ' Measured Ku=' + s.relay_ku.toFixed(4) + ' duty/' + window.kcUnit.label() + ', Tu=' + s.relay_tu_s.toFixed(0) +
-              's (' + window.kcDur(s.relay_tu_s) + '), amplitude ±' + window.kcUnit.toDisplay(s.relay_amplitude_c, 'delta').toFixed(1) +
-              window.kcUnit.label() + ' over ' + (Number(s.relay_cycles_used) || 0) + ' cycles. Proposed (' + window.kcEscapeHtml(String(s.rule)) + ') Kp=' +
-              s.proposed_kp.toFixed(4) + ' Ki=' + s.proposed_ki.toFixed(5) + ' Kd=' + s.proposed_kd.toFixed(4) +
-              '. ' + atRelayModelSentence(s) + ' ' +
-              '<a href="/api/autotune/trace.csv">Download trace CSV</a>';
-      el.innerHTML = line;
-      updateAcceptButtonEnabled();
-      return;
-    }
-    // model_settled/model_extrapolation_converged/model_tau_consistent are
-    // what distinguish a trustworthy fit from a shaky one -- surfaced here as
-    // a compact yes/no line whenever modelFieldsVisible, in BOTH the done and
-    // aborted branches below, not just folded into the done-only unsettled-
-    // checkbox text above (a model_valid fit with settled=false is a weaker
-    // result even on a run that otherwise finished/was rejected for an
-    // unrelated reason, and the operator should see that either way).
-    var confidenceLine = modelFieldsVisible
-      ? (' Confidence: settled ' + (s.model_settled ? 'yes' : 'no') +
-         ', extrapolation converged ' + (s.model_extrapolation_converged ? 'yes' : 'no') +
-         ', tau consistent ' + (s.model_tau_consistent ? 'yes' : 'no') + '.')
-      : '';
-    if (s.state === 'done' && modelFieldsVisible) {
-      line += ' Fitted K=' + window.kcUnit.toDisplay(s.k_gain_c_per_duty, 'delta').toFixed(1) + window.kcUnit.label() + '/duty, tau=' + s.tau_s.toFixed(0) +
-              's, L=' + s.dead_time_s.toFixed(0) + 's (baseline ' + window.kcUnit.fmt(s.baseline_c, 1) + ' -> final ' +
-              window.kcUnit.fmt(s.final_c, 1) + ').' + confidenceLine + ' Proposed Kp=' + s.proposed_kp.toFixed(4) +
-              ' Ki=' + s.proposed_ki.toFixed(5) + ' Kd=' + s.proposed_kd.toFixed(4) +
-              '. Predicted max ramp ≈ ' + window.kcUnit.toDisplay(s.predicted_max_ramp_c_per_hr, 'rate').toFixed(0) + window.kcUnit.label() + '/hr. ' +
-              '<a href="/api/autotune/trace.csv">Download trace CSV</a>';
-      el.innerHTML = line;
-    } else if (s.state === 'aborted' && modelFieldsVisible) {
-      /* The gap this branch closes (2026-08-31 follow-up): a rejected fit
-       * used to fall straight to the plain-text else below, which showed
-       * only the state name + abort reason and threw away the very numbers
-       * (k_gain_c_per_duty/tau_s/dead_time_s/baseline_c/final_c/raw_rise_c/
-       * rise_inf_c) that explain WHY it was rejected -- autotune_engine.c's
-       * finalize_fit() computes them BEFORE most of its own physical-
-       * plausibility aborts, so they are real, not stale.
-       *
-       * Deliberately NOT the same line shape as the done branch above:
-       * proposed_kp/ki/kd/predicted_max_ramp_c_per_hr are only assigned
-       * once finalize_fit() reaches pid_autotune_tune_from_fopdt() (that
-       * function's own call site, autotune_engine.c), which several of the
-       * physical-plausibility aborts -- including the "gain implies ...
-       * below zone limit" ceiling-reachability check -- run BEFORE, leaving
-       * them zeroed from the run's own reset. Printing "Proposed Kp=0.0000"
-       * next to a REJECTED fit would read as a second, competing
-       * recommendation, not the diagnostic-only information this is meant
-       * to be -- so this branch never prints them. The abort reason is
-       * rendered bold and first (via <strong>, escaped through the same
-       * plain-text path json_escape() already guarantees server-side) so a
-       * rejected run can never be mistaken for an accepted one at a glance;
-       * updateAcceptButtonEnabled() below is the actual, functional guard
-       * (atLastDoneModelValid stays false for every non-'done' state), this
-       * is the visual one. */
-      var reasonHtml = s.abort_reason
-        ? ('<strong>REJECTED: ' + window.kcEscapeHtml(s.abort_reason) + '</strong> ')
-        : '<strong>REJECTED.</strong> ';
-      line += ' Fitted K=' + window.kcUnit.toDisplay(s.k_gain_c_per_duty, 'delta').toFixed(1) + window.kcUnit.label() + '/duty, tau=' + s.tau_s.toFixed(0) +
-              's, L=' + s.dead_time_s.toFixed(0) + 's (baseline ' + window.kcUnit.fmt(s.baseline_c, 1) + ' -> final ' +
-              window.kcUnit.fmt(s.final_c, 1) + ', raw rise ' + window.kcUnit.fmt(s.raw_rise_c, 1, 'delta') + ', extrapolated rise ' +
-              window.kcUnit.fmt(s.rise_inf_c, 1, 'delta') + ').' + confidenceLine +
-              ' Gains NOT written. <a href="/api/autotune/trace.csv">Download trace CSV</a>';
-      el.innerHTML = reasonHtml + line;
-    } else {
-      el.textContent = line;
-    }
-    updateAcceptButtonEnabled();
+    azUpdate(s);
   }).catch(function () {});
 }
 setInterval(pollAutotune, 3000);
 
-// -----------------------------------------------------------------------
-// Tuning method recommendation panel (OWNER REQUEST 2026-09-02 part 2/2).
-// Reads /api/tuning_recommendations, a small JSON artifact produced by the
-// simulation campaign (schema in tools/PcTools/config_presets/
-// tuning_recommendations.json) and embedded into flash at build time --
-// see zones_http.c's tuning_rec_get_handler. The three functions between
-// the TUNING_REC markers below are pure (no DOM) so
-// test/test_tuning_recommendation.js can exercise them directly without a
-// browser; do not fold DOM access into them.
-// -----------------------------------------------------------------------
-// TUNING_REC_LOOKUP_START
-// Only schema_version 1 is understood. Any other value (including a future
-// bump this page predates) must degrade to "no data" rather than guess at
-// a shape it has never seen -- see the file's own header comment on why an
-// unrecognised schema must never render as if it were empty-but-fine.
-function tuningRecArtifactUsable(artifact) {
-  return !!(artifact && artifact.schema_version === 1 && Array.isArray(artifact.recommendations));
-}
-
-// Picks the recommendation row for the requested peak temperature and load.
-// Rows are matched load-exact first (an exact 'full'/'light'/'empty' row
-// beats an 'any' row at the same peak), then by the lowest peak_temp_c_max
-// that still covers the requested peak; if the requested peak exceeds every
-// row's ceiling, the highest-ceiling row is used (it is already the
-// artifact's own top boundary, which is where the extrapolated/measured
-// distinction below carries the caveat instead of this function inventing
-// one). Returns {ok:false, reason} when the artifact is unusable or the
-// input is not a valid non-negative number.
-function pickTuningRecommendation(artifact, peakTempC, load) {
-  if (!tuningRecArtifactUsable(artifact)) return { ok: false, reason: 'unavailable' };
-  if (typeof peakTempC !== 'number' || !isFinite(peakTempC) || peakTempC < 0) {
-    return { ok: false, reason: 'invalid_input' };
-  }
-  var wantLoad = load || 'any';
-  // REVIEW 2026-09-02 (Opus round 4, finding 4): with wantLoad === 'any'
-  // ("not sure" operator), a genuine artifact.load === 'any' row must be
-  // preferred over a load-specific one -- a load-specific row can be
-  // right for its load and wrong for a different one, and the renderer
-  // never used to print row.load, so an "any" request could silently come
-  // back as (say) a full-load-only recommendation with no indication.
-  // Priority: exact/any-load match for the request first, then by
-  // ceiling. When wantLoad === 'any' that means genuine 'any' rows sort
-  // before load-specific rows of the same ceiling.
-  var rows = artifact.recommendations.slice().sort(function (a, b) {
-    var ap = (a.load === wantLoad || (wantLoad === 'any' && a.load === 'any')) ? 0 : 1;
-    var bp = (b.load === wantLoad || (wantLoad === 'any' && b.load === 'any')) ? 0 : 1;
-    if (ap !== bp) return ap - bp;
-    return a.peak_temp_c_max - b.peak_temp_c_max;
-  }).filter(function (r) { return wantLoad === 'any' || r.load === 'any' || r.load === wantLoad; });
-  if (!rows.length) return { ok: false, reason: 'no_data' };
-  var match = null;
-  for (var i = 0; i < rows.length; i++) {
-    if (peakTempC <= rows[i].peak_temp_c_max) { match = rows[i]; break; }
-  }
-  // No row's ceiling covers this peak (it exceeds even the campaign's
-  // highest-tested range): use the highest-ceiling row overall, NOT
-  // rows[rows.length-1] -- `rows` is sorted exact-load-first then by
-  // ceiling within each group, so its last element is only the highest
-  // ceiling within whichever priority group sorted last, not the true max.
-  var beyondTestedRange = false;
-  if (!match) {
-    match = rows.reduce(function (best, r) {
-      return (!best || r.peak_temp_c_max > best.peak_temp_c_max) ? r : best;
-    }, null);
-    // REVIEW 2026-09-02 (Opus round 4): reaching here means the requested
-    // peak is past EVERY row's ceiling, i.e. outside the range the campaign
-    // simulated at all. The row is still the right one to answer with, but
-    // its own `confidence` describes the range it covers, not this request.
-    // Returning it verbatim rendered "[MEASURED] Use ziegler_nichols" in
-    // var(--ok) green, with no caveat, for a peak the campaign never ran --
-    // exactly what this panel's header comment forbids ("must never look as
-    // certain as one that was"). So the CALLER is handed an EFFECTIVE
-    // confidence, downgraded here, rather than the raw field.
-    beyondTestedRange = true;
-  }
-  var boundary = (artifact.sim_confidence && typeof artifact.sim_confidence.extrapolation_boundary_c === 'number')
-    ? artifact.sim_confidence.extrapolation_boundary_c : null;
-  // Effective confidence: the row's own value, except that (a) a non-string
-  // / absent field becomes the literal 'unknown' so the renderer's
-  // .toUpperCase() has something to call and tuningRecStatusClass() maps it
-  // to 'bad', and (b) a 'measured' claim is downgraded to 'extrapolated'
-  // when the request is past every tested ceiling. The downgrade only ever
-  // moves toward LESS confidence -- 'indistinguishable' and 'extrapolated'
-  // are left alone, never rewritten into each other or into 'measured'.
-  var confidence = (typeof match.confidence === 'string' && match.confidence) ? match.confidence : 'unknown';
-  if (beyondTestedRange && confidence === 'measured') confidence = 'extrapolated';
-  // Finding 4 (Opus review round 4): when the operator asked for 'any'
-  // (not sure) and the row that ended up covering the peak is a
-  // load-specific one (no genuine 'any' row reached that far), the
-  // recommendation is really "for <that load>", not a load-agnostic
-  // answer -- the caller must say so rather than silently showing a
-  // load-specific result under an unqualified banner.
-  var assumedLoad = (wantLoad === 'any' && match.load && match.load !== 'any') ? match.load : null;
-  return {
-    ok: true, row: match, confidence: confidence,
-    beyond_tested_range: beyondTestedRange,
-    extrapolation_boundary_c: boundary,
-    assumed_load: assumedLoad,
-  };
-}
-
-// Maps the artifact's own confidence field to this page's shared status
-// tokens. 'measured' is the only green (--ok); everything else that still
-// carries a usable recommendation is amber (--warn) -- extrapolated and
-// indistinguishable are both "do not treat this as settled", just for
-// different reasons, and are told apart in the rendered text, not the
-// color. Anything unrecognised (including a typo'd future value from the
-// campaign side) is treated as the least-trusted case, never green.
-function tuningRecStatusClass(confidence) {
-  if (confidence === 'measured') return 'ok';
-  if (confidence === 'extrapolated' || confidence === 'indistinguishable') return 'warn';
-  return 'bad';
-}
-// TUNING_REC_LOOKUP_END
-
-// Noise-floor section removed, ROADMAP.md decision (d); noise_floor.json
-// generation and the tuning_recommendations.json field are untouched.
-
-var tuningRecArtifact = null;
-fetch('/api/tuning_recommendations').then(function (r) {
-  if (!r.ok) throw new Error('http ' + r.status);
-  return r.json();
-}).then(function (data) {
-  tuningRecArtifact = data;
-}).catch(function () {
-  tuningRecArtifact = null;
-});
-
-function renderTuningRecommendation() {
-  var el = document.getElementById('tuningRecResult');
-  var load = document.getElementById('tuningRecLoad').value;
-  var peak = window.kcUnit.readInput(document.getElementById('tuningRecPeak'), 'abs');
-  if (!isFinite(peak)) {
-    el.innerHTML = '<p class="empty">Enter a peak temperature above and click Recommend.</p>';
-    return;
-  }
-  var result = pickTuningRecommendation(tuningRecArtifact, peak, load);
-  if (!result.ok) {
-    var why = result.reason === 'unavailable'
-      ? 'No tuning recommendation data on this board yet (evidence artifact not built in, or its schema is newer than this page understands).'
-      : (result.reason === 'no_data' ? 'No recommendation covers that load.' : 'Enter a valid peak temperature.');
-    el.innerHTML = '<p class="empty">' + why + '</p>';
-    return;
-  }
-  var row = result.row;
-  // result.confidence, NOT row.confidence -- the effective value, which
-  // downgrades a 'measured' row when the requested peak is past every tested
-  // ceiling and substitutes 'unknown' for a missing/non-string field (whose
-  // .toUpperCase() used to throw straight out of this handler). See
-  // pickTuningRecommendation().
-  var cls = tuningRecStatusClass(result.confidence);
-  var basisLabel = { measured: 'MEASURED', extrapolated: 'EXTRAPOLATED', indistinguishable: 'INDISTINGUISHABLE' }[result.confidence] || window.kcEscapeHtml(String(result.confidence).toUpperCase());
-  var html = '<p><span style="color:var(--' + cls + ');font-weight:bold;">[' + basisLabel + ']</span> ';
-  if (result.confidence === 'indistinguishable') {
-    html += 'The campaign could not tell <b>' + window.kcEscapeHtml(row.method) + '</b> and ' +
-      '<b>' + window.kcEscapeHtml(row.runner_up || 'the runner-up method') + '</b> apart here' +
-      (typeof row.margin_c === 'number' ? (' (margin ' + window.kcUnit.fmt(row.margin_c, 2, 'delta') + ', within noise)') : '') +
-      ' -- either is a reasonable starting point; this is not a coin the panel will flip for you.</p>';
-  } else {
-    html += 'Use <b>' + window.kcEscapeHtml(row.method) + '</b>' +
-      (row.rule ? (' (' + window.kcEscapeHtml(row.rule) + ' rule)') : '') + '.</p>';
-    if (result.confidence === 'extrapolated') {
-      html += '<p class="hint">Past the simulator’s checked range' +
-        (typeof result.extrapolation_boundary_c === 'number' ? (' (' + window.kcUnit.fmt(result.extrapolation_boundary_c, 0) + ')') : '') +
-        ' -- this rests on assumed physics (emissivity, element power, insulation), not a held-out run. ' +
-        'Treat it as a starting point, verify with a real firing.</p>';
-    }
-  }
-  if (result.beyond_tested_range) {
-    html += '<p class="hint" style="color:var(--warn);">That peak is above every temperature the ' +
-      'campaign simulated (highest tested here: ' + window.kcUnit.fmt(row.peak_temp_c_max, 0) + '). Showing the ' +
-      'highest-range recommendation there is; it was not checked at your peak.</p>';
-  }
-  if (result.assumed_load) {
-    html += '<p class="hint" style="color:var(--warn);">You selected "Unknown / not sure" for load, ' +
-      'but no load-agnostic recommendation covers that peak -- this is the ' +
-      '<b>' + window.kcEscapeHtml(result.assumed_load) + '</b>-load recommendation. If your firing will ' +
-      'not be ' + window.kcEscapeHtml(result.assumed_load) + '-loaded, pick the matching load above.</p>';
-  }
-  if (row.why) html += '<p class="hint">' + window.kcEscapeHtml(row.why) + '</p>';
-  el.innerHTML = html;
-}
-document.getElementById('tuningRecGoBtn').addEventListener('click', renderTuningRecommendation);
 
 // Live current-sense readout next to each zone's CT checkboxes -- purely
 // display, same "show the safety processor's own number, don't recompute
@@ -4884,141 +4304,6 @@ function pollCtMapping() {
 }
 setInterval(pollCtMapping, 5000);
 
-/* Bands the diagonal RGA elements are judged against. These are the numbers
- * the prose above promises, kept here as one definition so the wording, the
- * cell colouring and the verdict line can never drift apart:
- *   |L-1| <= 0.20            -> independent; per-zone PID is correct as-is
- *   L in [0.5, 2.0]          -> real but tolerable interaction
- *   L outside that, or L < 0 -> decentralized control is fighting itself
- * The 0.8-1.2 band is the conventional "essentially decoupled" rule of
- * thumb; 0.5-2.0 is the equally conventional point past which pairing is
- * usually reconsidered. Neither is a law of physics -- they are stated on
- * the page so the reader can see what the verdict was keyed to. */
-var RGA_INDEPENDENT_TOL = 0.20;
-var RGA_STRONG_LO = 0.5;
-var RGA_STRONG_HI = 2.0;
-
-function rgaClass(v) {
-  if (v < 0 || v < RGA_STRONG_LO || v > RGA_STRONG_HI) return 'rga-bad';
-  if (Math.abs(v - 1) > RGA_INDEPENDENT_TOL) return 'rga-warn';
-  return 'rga-ok';
-}
-
-/* WEB_UI_RESPONSIVE.md sec 11: the rga-ok/warn/bad classes above were
- * colour-only (measured as low as 1.03:1 pairwise -- not distinguishable by
- * a colour-blind viewer or a washed-out display). This maps each class to a
- * real character appended after the number, so the status reads without
- * colour and a screen reader speaks it ("check mark" / "exclamation mark" /
- * "cross mark") instead of skipping a decorative icon. Colour stays as the
- * secondary cue via the unchanged rga-* classes -- nothing removed. */
-function rgaGlyph(cls) {
-  if (cls === 'rga-ok') return '✓';   /* check mark */
-  if (cls === 'rga-warn') return '!';      /* exclamation mark */
-  return '✗';                         /* cross mark, rga-bad */
-}
-
-function renderRga(rga) {
-  var el = document.getElementById('rgaMatrix');
-  if (!rga) { el.innerHTML = '<p class="empty">Not computable yet.</p>'; return; }
-  if (!rga.available) {
-    /* The firmware's own reason string, verbatim -- it distinguishes "no two
-     * zones fully measured yet" (expected, just keep autotuning) from
-     * "singular" (a real finding about the kiln), and paraphrasing it here
-     * would give a second place for that distinction to be got wrong. */
-    el.innerHTML = '<p class="empty">Not computable: ' + kgEsc(rga.reason) + '</p>';
-    return;
-  }
-
-  var z = rga.zones;
-  var html = '<table class="coupling"><tr><th>&Lambda;</th>';
-  for (var c = 0; c < rga.n; c++) html += '<th>zone ' + (z[c] + 1) + '</th>';
-  html += '</tr>';
-  var worst = null;          /* diagonal element furthest from 1, in either direction */
-  for (var i = 0; i < rga.n; i++) {
-    html += '<tr><th>zone ' + (z[i] + 1) + '</th>';
-    for (var j = 0; j < rga.n; j++) {
-      var v = rga.lambda[i][j];
-      if (i === j) {
-        if (worst === null || Math.abs(v - 1) > Math.abs(worst.v - 1)) worst = { zone: z[i], v: v };
-        var dcls = rgaClass(v);
-        html += '<td class="diag ' + dcls + '">' + v.toFixed(2) + ' <span class="rga-glyph">' + rgaGlyph(dcls) + '</span></td>';
-      } else {
-        html += '<td>' + v.toFixed(2) + '</td>';
-      }
-    }
-    html += '</tr>';
-  }
-  html += '</table>';
-
-  /* Verdict keyed to the worst diagonal element actually computed -- one
-   * bad zone is enough to make per-zone loops the wrong architecture, so
-   * the summary follows the worst, not an average. */
-  var cls, msg;
-  if (worst.v < 0) {
-    cls = 'verdict-bad';
-    msg = 'Zone ' + (worst.zone + 1) + ' reads &Lambda; = ' + worst.v.toFixed(2) + ', which is <b>negative</b>. ' +
-          'With the other zones also regulating, turning this zone’s heat up ends up pushing it the ' +
-          'wrong way. Independent per-zone PID is the wrong arrangement for this kiln -- expect the zones ' +
-          'to hunt against each other rather than settle.';
-  } else if (worst.v < RGA_STRONG_LO || worst.v > RGA_STRONG_HI) {
-    cls = 'verdict-bad';
-    msg = 'Zone ' + (worst.zone + 1) + ' reads &Lambda; = ' + worst.v.toFixed(2) + ', well outside ' +
-          RGA_STRONG_LO.toFixed(1) + '–' + RGA_STRONG_HI.toFixed(1) + '. These zones are strongly ' +
-          'coupled: each loop is largely correcting for what its neighbours just did. Per-zone PID will ' +
-          'still fire the kiln, but expect sluggish settling and zones that overshoot when a neighbour ' +
-          'changes. Tune conservatively and don’t chase the last few degrees of zone-to-zone spread.';
-  } else if (Math.abs(worst.v - 1) > RGA_INDEPENDENT_TOL) {
-    cls = 'verdict-warn';
-    msg = 'Zone ' + (worst.zone + 1) + ' reads &Lambda; = ' + worst.v.toFixed(2) + ', outside the ' +
-          (1 - RGA_INDEPENDENT_TOL).toFixed(2) + '–' + (1 + RGA_INDEPENDENT_TOL).toFixed(2) +
-          ' band. The zones do influence each other noticeably, but each one is still mostly its own ' +
-          'heater’s business. Per-zone PID is fine; just tune it a little gently.';
-  } else {
-    cls = 'verdict-ok';
-    msg = 'Every diagonal element is within ' + RGA_INDEPENDENT_TOL.toFixed(2) + ' of 1.00 (worst: zone ' +
-          (worst.zone + 1) + ' at ' + worst.v.toFixed(2) + '). These zones are effectively independent -- one ' +
-          'PID per zone is exactly right, and nothing here needs cross-zone compensation.';
-  }
-  html += '<p class="' + cls + '">' + msg + '</p>';
-
-  var covered = 'Computed over zones ' + z.map(function (n) { return n + 1; }).join(', ') + ' only';
-  if (rga.n < thermoCountForRga()) covered += ' -- the remaining zone(s) have not been autotuned yet';
-  html += '<p class="hint">' + covered + '. Determinant ' + rga.det + '.</p>';
-  el.innerHTML = html;
-}
-
-/* The RGA's own zone count is the size of the measured sub-block; the full
- * configured count comes from the form, so "we only used 2 of your 3 zones"
- * can be said out loud instead of being silently implied by the labels. */
-function thermoCountForRga() {
-  return parseInt(document.getElementById('thermoCount').value, 10) || 0;
-}
-
-/* 2026-08-31 follow-up (owner: "show empty table items if it will be filled
- * in"): this used to replace the ENTIRE table with a one-sentence "no runs
- * yet" paragraph whenever no cell was valid, which meant a fresh session
- * (or the very common mid-campaign case -- one or two zones accepted,
- * others not) showed a sentence instead of the grid the operator needs to
- * know what's still outstanding and how many cells they're waiting on.
- * Always renders the full n x n grid now; the explanatory sentence, when
- * there's anything to explain, goes ABOVE it instead of replacing it.
- *
- * Orientation (unchanged, load-bearing -- getting this backwards has
- * already happened once in this project): m.cells is indexed [i][j] =
- * "step zone i, response measured at zone j", the TRANSPOSE of how
- * zones_http.h stores the same coupling ([affected][stepped]). The row
- * header ("zone i") is therefore the STEPPED zone, matching the table's own
- * "step zone \ response at" corner label -- do not swap i/j here.
- *
- * A ROW fills in as a unit: autotune_engine.c's finalize_fit() measures a
- * stepped zone's own gain (the diagonal, cell i,i) and its cross-gain into
- * every other zone (the rest of row i) from the SAME step test, and
- * autotune_engine_accept() writes the whole row at once -- so "zone i's row
- * is measured" and "zone i's tune has been ACCEPTED" are the same event,
- * which is exactly the thing an operator who ran-but-didn't-accept a tune
- * needs spelled out (a completed-but-unaccepted run leaves the row exactly
- * as empty as one that was never run at all -- nothing here can tell those
- * two apart, and the progress note says so). */
 // 2026-09-01 follow-up: firing-quality table, moved here from
 // main_page.html's dense per-zone sentence (owner: "far too messy... make
 // it readable"). elapsed seconds -> "NmNNs", local to this page since
@@ -5029,8 +4314,7 @@ function thermoCountForRga() {
 // small formatting helpers for the two quality tables. Numeric raw values
 // (tuning_method/tuning_rule) match autotune_method_t/autotune_rule_t's own
 // enum order (autotune_engine.h/pid_autotune.h) -- this is a DIFFERENT wire
-// convention from #atRule above, which posts the STEP path's rule as a
-// string ("simc"/"cohen-coon"); this table reads back the raw stored enum
+// convention of the old one-zone start form (a string); this table reads back the raw stored enum
 // value zones_config_set_tuning_quality() persisted, so it is indexed here
 // rather than reusing that string table.
 var TUNING_METHOD_NAMES = ['Step', 'Relay'];
@@ -5222,64 +4506,8 @@ function pollFiringStatsHistory() {
     }).catch(function () { el.innerHTML = ''; });
 }
 
-function pollCouplingMatrix() {
-  fetch('/api/autotune/matrix').then(function (r) { return r.json(); }).then(function (m) {
-    renderRga(m.rga);
-    var el = document.getElementById('couplingMatrix');
-    var n = m.zone_count;
-    var byIJ = {};
-    m.cells.forEach(function (c) { byIJ[c.i + ',' + c.j] = c; });
-
-    var measuredRows = 0;
-    for (var ri = 0; ri < n; ri++) {
-      var rowHasValid = false;
-      for (var rj = 0; rj < n; rj++) {
-        var rc = byIJ[ri + ',' + rj];
-        if (rc && rc.valid) { rowHasValid = true; break; }
-      }
-      if (rowHasValid) measuredRows++;
-    }
-    gateCouplingSection(measuredRows);
-
-    var html = '';
-    if (measuredRows === 0) {
-      html += '<p class="empty">No autotune runs accepted yet this session -- the grid below will ' +
-              'fill in one row per zone as each zone\'s tune is run AND accepted (running a tune alone ' +
-              'does not fill in its row; accepting it does).</p>';
-    } else if (measuredRows < n) {
-      html += '<p class="hint">' + measuredRows + ' of ' + n + ' zones\' rows measured so far -- a row ' +
-              'fills in once that zone\'s own autotune has been ACCEPTED (not just run/completed).</p>';
-    }
-
-    html += '<table class="coupling"><tr><th>step zone \\ response at</th>';
-    for (var j = 0; j < n; j++) html += '<th>zone ' + (j + 1) + '</th>';
-    html += '</tr>';
-    for (var i = 0; i < n; i++) {
-      html += '<tr><th>zone ' + (i + 1) + '</th>';
-      for (var jj = 0; jj < n; jj++) {
-        var c = byIJ[i + ',' + jj];
-        if (c && c.valid) {
-          html += '<td' + (i === jj ? ' class="diag"' : '') + '>' + window.kcUnit.toDisplay(c.k, 'delta').toFixed(1) + window.kcUnit.label() + '/duty<br>' +
-                  '<span class="hint">&tau;=' + c.tau_s.toFixed(0) + 's L=' + c.dead_time_s.toFixed(0) + 's</span></td>';
-        } else {
-          // Not a value -- and must not read as one (a bare em-dash alone
-          // is ambiguous between "measured as zero/negligible" and "never
-          // measured"/"broken"). title gives the same explanation as a
-          // hover tooltip for an operator who lands on one cell and wants
-          // to know why, without repeating the whole paragraph n^2 times.
-          html += '<td class="empty" title="Zone ' + (i + 1) + ' has not been autotuned and accepted yet -- ' +
-                  'this cell fills in once it is.">not measured</td>';
-        }
-      }
-      html += '</tr>';
-    }
-    html += '</table>';
-    el.innerHTML = html;
-  }).catch(function () {});
-}
-setInterval(pollCouplingMatrix, 5000);
 setInterval(pollFiringStatsCurrent, 5000);
-function bootPollsB() { pollCouplingMatrix(); pollFiringStatsCurrent(); }
+function bootPollsB() { pollFiringStatsCurrent(); }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bootPollsB);
 else bootPollsB();
 
@@ -5443,114 +4671,6 @@ function pollAdaptiveTune() {
 setInterval(pollAdaptiveTune, 5000);
 pollAdaptiveTune();
 document.getElementById('thermoCount').addEventListener('change', pollAdaptiveTune);
-
-function updateStepRuleDesc() {
-  var rule = document.getElementById('atStepRule').value;
-  document.getElementById('atStepRuleDesc').textContent = STEP_RULE_DESC[rule] || '';
-}
-document.getElementById('atStepRule').addEventListener('change', updateStepRuleDesc);
-updateStepRuleDesc();
-
-document.getElementById('atStartBtn').addEventListener('click', function () {
-  var zone = document.getElementById('atZone').value;
-  var duty = document.getElementById('atDuty').value;
-  var rule = document.getElementById('atStepRule').value;
-  if (zone === '') { document.getElementById('atStatus').textContent = 'No zone configured/selected.'; return; }
-  var atBtn = document.getElementById('atStartBtn');
-  atBtn.disabled = true; /* L3: no second start while the POST is in flight */
-  fetch('/api/autotune/start', {
-    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: 'zone=' + zone + (duty === '' ? '' : '&step_duty=' + duty) + '&rule=' + encodeURIComponent(rule),
-  }).then(function (r) {
-    return r.text().then(function (t) {
-      var j = null;
-      try { j = JSON.parse(t); } catch (e) { j = null; }
-      if (j && j.ok) { window.kcRunStarted(typeof j.warning === 'string' ? j.warning : '', window.kcRunNav, 'autotune'); return; }
-      /* L-4: non-JSON 400s/403s must not look like a dead click */
-      atBtn.disabled = false;
-      document.getElementById('atStatus').textContent = 'Start failed: ' +
-        ((j && j.error) || ('HTTP ' + r.status + (t ? ' ' + t.slice(0, 120) : '')));
-    });
-  }).catch(function (err) {
-    atBtn.disabled = false;
-    if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)) return;
-    document.getElementById('atStatus').textContent = 'Start failed: could not reach the board.';
-  });
-});
-
-// Relay-feedback (Åström–Hägglund) UI removed, ROADMAP.md decision (b).
-// The firmware engine (autotune_engine_relay.c) and /api/autotune/start's
-// shared method=relay branch are left in place: test_autotune_engine_prestart.c
-// host-tests the relay engine directly, and the route is shared with the
-// step test (no separate route existed to remove).
-document.getElementById('atAbortBtn').addEventListener('click', function () {
-  var st = document.getElementById('atStatus');
-  atConfirmedAbort(function (code, t) { st.textContent = atAbortFailText(code, t, 'Abort'); }, function () { st.textContent = AT_ENDED_TEXT; });
-});
-document.getElementById('atAckUnsettled').addEventListener('change', function () {
-  // Re-evaluate the FULL enable condition immediately on a checkbox toggle
-  // instead of waiting for the next 3s poll -- the operator just made the
-  // decision this checkbox exists to require, and the button should
-  // reflect it now. Reuses updateAcceptButtonEnabled() (the SAME
-  // state/model_valid/refused/unsettled condition pollAutotune() sets
-  // after every status refresh) rather than setting `disabled` from
-  // `this.checked` alone -- doing that unconditionally ENABLED Accept on
-  // tick regardless of state, model_valid or a tuning-rule refusal, which
-  // let a click within the next poll window persist gains the firmware
-  // itself had already flagged unusable (round-three review finding 2).
-  updateAcceptButtonEnabled();
-});
-document.getElementById('atAcceptBtn').addEventListener('click', function () {
-  var ackUnsettled = document.getElementById('atAckUnsettled').checked;
-  var adoptCeiling = document.getElementById('atAdoptCeiling').checked;
-  var saveWarmModel = document.getElementById('atSaveWarmModel').checked;
-  fetch('/api/autotune/accept', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: 'ack_unsettled=' + (ackUnsettled ? '1' : '0') + '&adopt_ceiling=' + (adoptCeiling ? '1' : '0') + '&save_warm_model=' + (saveWarmModel ? '1' : '0'),
-  }).then(function (r) {
-    if (!r.ok) { document.getElementById('atStatus').textContent = 'Accept failed.'; return; }
-    reloadUnlessDirty('The tuned gains were accepted');
-    pollAutotune();
-    // Review fix: surface the ceiling_adoption outcome the accept response
-    // now carries (ADOPTED / SKIPPED_* / REJECTED_OUT_OF_RANGE) rather than
-    // only "ok" -- an operator who ticked "adopt ceiling" had no way to
-    // tell adoption from a silent skip or refusal before this.
-    r.json().then(function (data) {
-      if (!data || !data.ceiling_adoption) return;
-      document.getElementById('atStatus').textContent = atCeilingMessage(data);
-    }).catch(function () {});
-  }).catch(function () {});
-});
-
-// Operator text for the accept response's ceiling_adoption. An unknown value must never read as
-// plain success (review 2026-10-10 L2: REFUSED_NOT_WRITTEN used to fall through to 'Accepted.').
-function atCeilingMessage(data) {
-  function rt(c) { return window.kcUnit.toDisplay(c, 'rate').toFixed(0) + ' ' + window.kcUnit.label() + '/hr'; }
-  var msgs = {
-    ADOPTED: 'Accepted. Ramp ceiling adopted: ' + rt(data.ceiling_old_c_per_hr) + ' -> ' +
-             rt(data.ceiling_new_c_per_hr) + '.',
-    SKIPPED_NOT_REQUESTED: 'Accepted.',
-    SKIPPED_RELAY_METHOD: 'Accepted. Ceiling not adopted -- a relay test measures no plant model.',
-    SKIPPED_MODEL_NOT_PERSISTED: 'Accepted. Ceiling not adopted -- the plant model failed to persist.',
-    SKIPPED_ZERO: 'Accepted. Ceiling not adopted -- no ramp rate could be predicted.',
-    SKIPPED_WOULD_TIGHTEN: 'Accepted. Ceiling NOT adopted -- the new estimate is tighter than the ' +
-                            'stored ceiling (' + rt(data.ceiling_old_c_per_hr) + '); adopting it ' +
-                            'would silently restrict this zone further, so it was left unchanged.',
-    REFUSED_NOT_WRITTEN: 'Accepted. Ceiling NOT adopted -- the store refused the write, so nothing was ' +
-                        'written and the stored ceiling is unchanged.',
-    REJECTED_OUT_OF_RANGE: 'Accepted. Ceiling REJECTED -- the predicted rate is out of range and ' +
-                            'was not adopted or clamped.',
-    SKIPPED_READ_FAILED: 'Accepted. Ceiling NOT adopted -- the currently stored ceiling could not be ' +
-                          'read, so a new one was not written over an unknown value.',
-    FAILED_TO_PERSIST: 'Accepted. Ceiling adoption FAILED to save -- new ceiling (' +
-                        rt(data.ceiling_new_c_per_hr) + ') is live in RAM for this boot but was ' +
-                        'not persisted; will revert to ' + rt(data.ceiling_old_c_per_hr) +
-                        ' on reboot.',
-  };
-  return msgs[data.ceiling_adoption] || ('Accepted, but the ceiling result is unknown (' +
-    data.ceiling_adoption + ') -- check the stored ceiling before relying on it.');
-}
 
 (function () {
   var btn = document.getElementById('themeBtn');

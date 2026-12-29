@@ -335,20 +335,6 @@ extern const uint8_t zones_page_html_gz_end[] asm("_binary_zones_page_html_gz_en
 extern const uint8_t safety_config_page_html_gz_start[] asm("_binary_safety_config_page_html_gz_start");
 extern const uint8_t safety_config_page_html_gz_end[] asm("_binary_safety_config_page_html_gz_end");
 
-/* Tuning-method recommendation evidence artifact (OWNER REQUEST 2026-09-02
- * part 2/2). Embedded PLAIN, not gzipped -- see App/drivers/CMakeLists.txt's
- * KILNCTL_TUNING_REC_SRC comment: it is a few hundred bytes to a few KB, and
- * a JSON-only endpoint this small does not carry its own weight as a second
- * gzip content-negotiation path. Staged at configure time from
- * tools/PcTools/config_presets/tuning_recommendations.json when the
- * simulation campaign has produced one, or from this component's own
- * tuning_recommendations_fallback.json (schema_version 1, empty
- * recommendations list) when it has not -- either way this symbol always
- * exists and is always valid JSON zones_page.html's tuningRecArtifactUsable()
- * can parse. */
-extern const uint8_t tuning_recommendations_json_start[] asm("_binary_tuning_recommendations_json_start");
-extern const uint8_t tuning_recommendations_json_end[] asm("_binary_tuning_recommendations_json_end");
-
 /* One zone per configured thermocouple channel -- see zones_http.h. Bounded
  * by the hardware, not by anything a client can grow. */
 /* Field order below is deliberately NOT declaration order/POST-form order:
@@ -688,52 +674,6 @@ static esp_err_t ct_channel_map_get_handler(httpd_req_t *req)
     return httpd_resp_send(req, json, (o > 0 && (size_t)o < sizeof(json)) ? (size_t)o : 0);
 }
 
-/* GET /api/tuning_recommendations -- serves the embedded evidence artifact
- * (real or fallback, see the extern symbols' comment above) as-is. Not
- * gzip-negotiated (see that comment); web_set_asset_cache_headers() is
- * deliberately NOT applied here, unlike the *_page.html handlers -- this
- * body changes across firmware builds as the campaign's artifact is
- * updated, and a stale cached copy would silently show old recommendations
- * after a flash that carries new evidence. */
-/* REVIEW 2026-09-02 (Opus round 4): -1 for the NUL. EMBED_TXTFILES appends a
- * null byte and places the _end symbol AFTER it (see the generated
- * build/tuning_recommendations.json.S: the byte run ends
- * "... 0x7d, 0x0d, 0x0a, 0x00" and the file's own
- * tuning_recommendations_json_length symbol is 4152 while _end - _start is
- * 4153). The sibling *_page_html_gz handlers use the bare difference and get
- * away with it because a gzip decoder stops at the end of the deflate
- * stream and ignores the trailing byte -- but JSON.parse() does not: a body
- * with a trailing NUL throws SyntaxError, zones_page.html's
- * fetch().then(r => r.json()) catch sets tuningRecArtifact = null, and the
- * panel reports "no tuning recommendation data on this board yet" for every
- * request, even with the real campaign artifact embedded. Send the file's
- * own length, not the file plus the terminator IDF added for C-string use.
- *
- * Pulled out of tuning_rec_get_handler() as its own pure function (2026-09-02,
- * host-link fix for commit 333dd4e) so the host test suite can prove this
- * arithmetic directly: tuning_recommendations_json_start/_end are ESP-IDF
- * EMBED_FILES symbols with no host-toolchain equivalent, so
- * test_zones_http.c can only supply 1-byte placeholder stand-ins for THOSE
- * two names (same convention as every other *_page_html_gz pair in this
- * file) -- not a real adjacent start/end pair whose difference means
- * anything. This helper takes start/end as plain arguments instead, so the
- * test can hand it a real, deliberately-adjacent synthetic buffer and
- * verify the "-1 for the trailing NUL, floor at 0" logic itself, independent
- * of how the real symbols are laid out in flash. */
-static size_t tuning_rec_body_len(const uint8_t *start, const uint8_t *end)
-{
-    const size_t raw = (size_t)(end - start);
-    return raw > 0 ? raw - 1 : 0;
-}
-
-static esp_err_t tuning_rec_get_handler(httpd_req_t *req)
-{
-    httpd_resp_set_type(req, "application/json");
-    const size_t tuning_rec_len =
-        tuning_rec_body_len(tuning_recommendations_json_start, tuning_recommendations_json_end);
-    return httpd_resp_send(req, (const char *)tuning_recommendations_json_start, tuning_rec_len);
-}
-
 /* Last tc_type successfully programmed per channel, +1 (0 = unknown / never programmed this boot).
  * PSRAM: the internal DRAM bss budget has no room for new statics. */
 EXT_RAM_BSS_ATTR static uint8_t s_prog_tc_plus1[MAX31856_CHANNEL_COUNT];
@@ -1019,9 +959,6 @@ esp_err_t zones_http_start(void)
     static const httpd_uri_t ct_map_uri = {
         .uri = "/api/zones/ct_channel_map", .method = HTTP_GET, .handler = ct_channel_map_get_handler,
     };
-    static const httpd_uri_t tuning_rec_uri = {
-        .uri = "/api/tuning_recommendations", .method = HTTP_GET, .handler = tuning_rec_get_handler,
-    };
     err = kiln_http_register(server, &page_uri);
     if (err != ESP_OK) {
         ESP_LOGE(ZONES_HTTP_TAG, "httpd_register_uri_handler(/settings/zones) failed: %s", esp_err_to_name(err));
@@ -1070,11 +1007,6 @@ esp_err_t zones_http_start(void)
     err = kiln_http_register(server, &ct_map_uri);
     if (err != ESP_OK) {
         ESP_LOGE(ZONES_HTTP_TAG, "httpd_register_uri_handler(GET ct_channel_map) failed: %s", esp_err_to_name(err));
-        return err;
-    }
-    err = kiln_http_register(server, &tuning_rec_uri);
-    if (err != ESP_OK) {
-        ESP_LOGE(ZONES_HTTP_TAG, "httpd_register_uri_handler(GET tuning_recommendations) failed: %s", esp_err_to_name(err));
         return err;
     }
 

@@ -14,7 +14,7 @@ Owner input (2026-12-13):
 - "Think more on how to make this autotune PID work with kilns of different sizes." This became
   section 1.3 and the S4 size-sweep gate.
 
-Answer: add an all-zones mode (M1, section 2) beside the single-zone autotune, which stays and is made
+Answer: add an all-zones mode (M1, section 2) beside the single-zone autotune (the one-zone runs were removed 2026-12-28, OLDTUNE; the all-zones autotune is the only one), which stayed and was made
 safe by A0. The host simulation (section 7) decides between M1, the older open-loop method M2, and an
 oracle before any engine work. The coupling-matrix add-on (Phase B) was dropped by owner decision 12 (section 11a).
 The owner's answers are in section 11; open questions are in section 12.
@@ -38,7 +38,7 @@ the 4 W bench fixture is gone (section 8).
   `autotune_engine_internal.h:254-285`) compares a 6-sample (50 s) two-point slope with 4% of the peak
   slope found in the first 300 s after onset, which is the fast path's slope. Under 0.3 C noise it
   fires at 0.5-0.7 h on the big presets. Result: K 0.35-0.41 of true, tau 490-710 s against 10800 s,
-  and every confidence flag true, so Accept needs no ack (`autotune_engine_guard.c:410-413`). Hold
+  and every confidence flag true, so Accept needs no ack (`autotune_engine_guard.c`). Hold
   feedforward ends about 2.5x high and the suggested max_ramp about 7x high.
 - **A2, SIMC is discontinuous at L = 0.** With L clamped to 0, lambda falls back to tau
   (`pid_autotune.c:493-496`): Kp = 1/K and Ti = tau, which is sluggish and not at setpoint after 6 h.

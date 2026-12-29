@@ -27,7 +27,7 @@
  *                                 resume,ack_last_run}, POST
  *                                 /api/safety/clear_trip,
  *                                 /api/safety/test_trip
- *   dashboard_autotune_http.c -- GET /api/autotune, /api/autotune/matrix,
+ *   dashboard_autotune_http.c -- GET /api/autotune,
  *                                 /api/autotune/trace.csv; POST
  *                                 /api/autotune/{start,abort,accept}
  *
@@ -100,7 +100,6 @@ esp_err_t safety_test_trip_post_handler(httpd_req_t *req);
 
 /* ---- dashboard_autotune_http.c -------------------------------------------- */
 esp_err_t autotune_status_get_handler(httpd_req_t *req);
-esp_err_t autotune_matrix_get_handler(httpd_req_t *req);
 esp_err_t autotune_start_post_handler(httpd_req_t *req);
 esp_err_t autotune_abort_post_handler(httpd_req_t *req);
 esp_err_t autotune_accept_post_handler(httpd_req_t *req);

@@ -207,7 +207,6 @@ PAGE(backup_page_html_gz)
 PAGE(profiles_page_html_gz)
 PAGE(zones_page_html_gz)
 PAGE(safety_config_page_html_gz)
-PAGE(tuning_recommendations_json)
 
 /* ---- boot, the order main.c uses ------------------------------------------------------------------------------- */
 static void boot(const char *dir)

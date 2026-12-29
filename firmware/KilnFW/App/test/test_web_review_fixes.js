@@ -117,8 +117,8 @@ function makeCtx(responses) {
   assert(/unsaved edits/.test(dMsg.textContent) && /overwrite/.test(dMsg.textContent) && dKids.length === 1,
     'dirty form: warns, names the stale-overwrite risk, offers a Reload button');
   dClick(); assert(dReloads === 2, 'warning Reload button reloads on request');
-  assert(/reloadUnlessDirty\('The current sweep finished'\)/.test(ZONES) && /reloadUnlessDirty\('The tuned gains were accepted'\)/.test(ZONES),
-    'sweep completion and autotune Accept both go through reloadUnlessDirty');
+  assert(/reloadUnlessDirty\('The current sweep finished'\)/.test(ZONES) && !/atAcceptBtn/.test(ZONES),
+    'sweep completion goes through reloadUnlessDirty; no one-zone Accept remains');
   assert(/current = data;\s*zonesFormDirty = false;/.test(ZONES), 'a successful board render clears the dirty flag');
 
   // ---- F5: relay names/types (#relayNames) live outside #zones and must mark the form dirty ----

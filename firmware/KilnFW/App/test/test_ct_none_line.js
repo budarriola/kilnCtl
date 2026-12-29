@@ -14,7 +14,7 @@ function assert(cond, label) {
 }
 
 const start = SRC.indexOf('// Run card: an autotune');
-const end = SRC.indexOf('function isAutotuneActive(state) {');
+const end = SRC.indexOf('// Client-side multi-zone trace (2026-08-31');
 if (start < 0 || end < 0) throw new Error('run card section not found in main_page.html');
 const els = {};
 ['runCard', 'runCardNotice', 'runCardCtDrift', 'runCardCtNone', 'runCardText', 'runCardMsg', 'runAbortBtn', 'runAcceptBtn', 'runDiscardBtn', 'runDismissBtn', 'runZonesLink'].forEach((id) => {

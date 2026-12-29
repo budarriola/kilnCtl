@@ -17,8 +17,7 @@ ok(i > 0 && /fetch\('\/api\/auth\/config'\)/.test(blk), 'wizard reads /api/auth/
 ok(/lcd_enabled=/.test(blk) && /web_timeout_min=/.test(blk) && /lcd_timeout_min=/.test(blk), 'wizard sends all four policy fields');
 
 const zp = rd('zones_page.html');
-ok(/\(duty === '' \? '' : '&step_duty=' \+ duty\)/.test(zp), 'autotune omits step_duty when blank');
-ok(!/'&step_duty=' \+ duty \+/.test(zp), 'autotune has no unconditional step_duty');
+ok(!/step_duty/.test(zp), 'the zones page has no one-zone autotune start (no step_duty)');
 
 const pp = rd('profiles_page.html');
 ok(/var tempC = tempCmp === 0 \? 0 :/.test(pp), 'profile rule sends temp_c=0 when comparison is none');

@@ -96,9 +96,5 @@ vm.runInContext(LINES.slice(i0, i1 + 1).join('\n'), ctx);
 const msg = ctx.auxValidate({ relay: 1, enabled: 1, tc_zone: 0, hyst_c: 99, min_on_s: 30, min_off_s: 30 }, 1);
 ok(/hysteresis must be 0\.9 to 45\s\u00b0F/.test(msg), 'aux hysteresis refusal names the F range (got "' + msg + '")');
 
-const peakHtml = /<input[^>]*id="tuningRecPeak"[^>]*>/.exec(SRC)[0];
-ok(/data-tkind="abs"/.test(peakHtml) && !/&deg;C\)/.test(SRC.slice(SRC.indexOf('Intended peak temp'), SRC.indexOf('Intended peak temp') + 80).replace('<span class="kgu">&deg;C</span>', '')),
-  'peak-temp input is an abs bound input with a unit span label');
-
 console.log(failed ? failed + ' FAILED' : 'all passed');
 process.exit(failed ? 1 : 0);

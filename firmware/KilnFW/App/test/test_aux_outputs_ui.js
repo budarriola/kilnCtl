@@ -87,7 +87,6 @@ function mkDash(opts) {
   const sb = {
     window: { kcEscapeHtml: (s) => String(s) },
     isFiringActive: (s) => s === 'running' || s === 'paused',
-    isAutotuneActive: (s) => s === 'settling' || s === 'stepping' || s === 'relay_approach' || s === 'relay_cycling',
     rcAtActive: (a) => !!a && !!a.state && a.state !== 'idle' && a.state !== 'done' && a.state !== 'aborted',
     lastExecStData: opts.exec || null,
     lastAutotuneStatus: opts.autotune || null,

@@ -25,8 +25,8 @@ function lineSrc(prefix) {
   return l;
 }
 const HELPERS = ['setupChart', 'drawYAxis', 'drawDutyTicks', 'drawDutyAxisLabel', 'dutyAxisTicks', 'fmtDutyPct', 'dutyY', 'niceAxisTickStep', 'widenRangeToMinSpan', 'graphMinSpanC',
-  'drawFreezingRef', 'chartLegendItem', 'renderChartMeta', 'fmtElapsed', 'fmtTick', 'popcount8', 'avgMaskedDuty', 'isFiringActive', 'isAutotuneActive',
-  'currentChartView', 'redrawChartView', 'chColor', 'zoneTileColor', 'zoneName', 'zoneActualC', 'updateChartMode', 'poll', 'pollDelayMs', 'sampleFiringZoneTemps', 'sampleAutotuneZoneTemps',
+  'drawFreezingRef', 'chartLegendItem', 'renderChartMeta', 'fmtElapsed', 'fmtTick', 'popcount8', 'avgMaskedDuty', 'isFiringActive',
+  'currentChartView', 'redrawChartView', 'chColor', 'zoneTileColor', 'zoneName', 'zoneActualC', 'updateChartMode', 'poll', 'pollDelayMs', 'sampleFiringZoneTemps',
   'pushCappedPoint', 'estimateAutotuneElapsedS', 'pidPopupActualText', 'zoneMaskLowestBit', 'pollBarRows', 'barRowsWanted'].map(fnSrc).join('\n') + '\n' + [lineSrc('function zoneLagC'), lineSrc('function rcAtActive'), lineSrc('var CLIENT_ZONE_SAMPLE_MIN_INTERVAL_S'),
   lineSrc('var CLIENT_SERIES_MAX_POINTS'), lineSrc('var POLL_FAST_MS')].join('\n');
 // the page's own kcunitchange listener (it is outside the WHOLEGRAPH block), run with the sandbox's window
@@ -94,7 +94,7 @@ function load(unit) {
   sb._respond = () => Promise.resolve({ ok: true, headers: { get: () => null }, text: () => Promise.resolve('') });
   vm.createContext(sb);
   vm.runInContext(CONSTS + '\n' + HELPERS + '\n' + blk[1] + '\nthis.api = { wg, wgParse, wgApply, wgNoteLive, wgPhaseMarks, wgTicks, wgTickLabel, wgPlanAhead, wgCaptionNote, wgActive, drawWholeChart, currentChartView, wgNow, wgAllRows, wgMaybeFetch,\n' +
-    ' wgTailPoint, wgAtActive, zoneActualC, wgInstallVisibility, updateChartMode, redrawChartView, poll, pollBarRows, sampleFiringZoneTemps, sampleAutotuneZoneTemps, pidPopupActualText };', sb);
+    ' wgTailPoint, wgAtActive, zoneActualC, wgInstallVisibility, updateChartMode, redrawChartView, poll, pollBarRows, sampleFiringZoneTemps, pidPopupActualText };', sb);
   sb.ops = ops; sb.els = els; sb.fetches = fetches; sb.unitName = unit; sb.listeners = listeners; sb.calls = calls;
   sb.runKcUnitChange = () => { vm.runInContext(KCU[0], sb); listeners['win:kcunitchange'](); };
   return sb;
@@ -146,7 +146,6 @@ const RUN = (o) => Object.assign({ state: 'running', zone_mask: 7, target_c: 600
   eq(a.wgActive(), true, 'load: a firing log makes the whole view');
   eq(a.currentChartView(RUN(), null), 'whole', 'view: running firing with the log is the whole view');
   eq(a.currentChartView({ state: 'idle' }, null), 'whole', 'view: and it stays after the end (cooling) until the next firing');
-  eq(a.currentChartView(RUN(), { state: 'relay_cycling' }), 'autotune', 'view: a running autotune keeps its own live view');
   // the live tail: polled values, on the log's clock, starting after the log's last row (no step, no duplicate)
   const lastRowT = 39 * 30;
   for (let k = 1; k <= 60; k++) N(sb, CH(150 + k, 140, 130), RUN({ elapsed_s: 1200 + 2 * k }), T0 + 2000 * k);
@@ -453,10 +452,6 @@ async function next3() {
     eq(JSON.stringify(Object.keys(sb.firingZoneSeries)), '["1","2"]', 'H1: the firing series are keyed by ZONE (the representative zone 0 is skipped)');
     eq(sb.firingZoneSeries[1][0].c, 600, 'H1: the J7 zone has a series with its own value');
     eq(sb.firingZoneSeries[2][0].c, 700, 'H1: Top has channel 2');
-    sb.lastAutotuneStatus = { state: 'relay_cycling', zone: 0, elapsed_s: 50 }; sb.autotuneZoneSeries = {};
-    sb.clock = 5e6; sb.lastAutotuneStatusFetchedAtMs = 5e6;
-    a.sampleAutotuneZoneTemps(d);
-    eq(JSON.stringify(Object.keys(sb.autotuneZoneSeries)) + sb.autotuneZoneSeries[1][0].c + '/' + sb.autotuneZoneSeries[2][0].c, '["1","2"]600/700', 'H1: the autotune series likewise (tested zone skipped, J7 from safety_temp_c)');
   }
   // ---- M3 an autotune replaces a closed old log, L1 the end is read; M1 the relay check is not "ended"
   {

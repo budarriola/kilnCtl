@@ -120,7 +120,6 @@ bool autotune_engine_accept_allzones(autotune_az_accept_result_t *out)
                 }
                 xSemaphoreTake(s_at.lock, portMAX_DELAY);
                 if (s_at.state == AUTOTUNE_ENGINE_DONE && s_at.scope == AUTOTUNE_SCOPE_ALL) {
-                    clear_block_if_any();
                     s_at.state = AUTOTUNE_ENGINE_IDLE;
                     s_at.az_restored = false;
                 }

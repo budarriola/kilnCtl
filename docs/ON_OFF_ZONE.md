@@ -170,7 +170,7 @@ means" conventions collide here.**
   `max_temp_c == 0` semantics and it must be spelled out in
   `docs/SAFETY_CASE.md`.
 - **Autotune prestart refusal:** the just-added `thermo_mask == 0` refusal
-  (`autotune_engine.c:978`) already covers the TC-less case. Add the
+  (`autotune_engine.c`) already covers the TC-less case. Add the
   `zone_type` refusal *before* it so a TC-equipped on/off zone gets the
   accurate message rather than passing the TC check and failing later on a
   flat trace.

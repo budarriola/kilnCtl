@@ -34,11 +34,10 @@ Object.keys(store).forEach((k) => delete store[k]);
 win.kcRunStarted('', () => { navs++; });
 assert(navs === 2 && !('kcRunNotice' in store) && !('kcRunKind' in store), 'no warning and no kind stores nothing');
 // ---- zones page wiring: navigation only on success, button re-enabled on refusal
-assert((ZONES.match(/kcRunStarted\(/g) || []).length === 3 && (ZONES.match(/kcRunNav, '(autotune|sweep)'\)/g) || []).length === 3, 'zones page: three start sites call kcRunStarted, each with a run kind');
+assert((ZONES.match(/kcRunStarted\(/g) || []).length === 2 && (ZONES.match(/kcRunNav, '(autotune|sweep)'\)/g) || []).length === 2, 'zones page: two start sites call kcRunStarted, each with a run kind');
 assert(/if \(data\.ok\) \{ pollSweepStatus\(\); window\.kcRunStarted\([^)]*'sweep'\); \} else \{ sweepBtn\.disabled = false; \}/.test(ZONES), 'sweep start: polls then navigates only when ok; refusal stays and re-enables');
 assert(/if \(r\.ok\) \{ azStartWarn = azStartWarning\(t\); window\.kcRunStarted[^}]*\} azBtn\.disabled = false;/.test(ZONES), 'all-zones start navigates only on HTTP ok; a non-OK reply re-enables the button');
-assert(/if \(j && j\.ok\) \{ window\.kcRunStarted\(/.test(ZONES) && /atBtn\.disabled = false;\s*document\.getElementById\('atStatus'\)/.test(ZONES), 'single-zone start navigates only when ok; refusal re-enables');
-assert(/azBtn\.disabled = true;/.test(ZONES) && /atBtn\.disabled = true;/.test(ZONES) && /sweepBtn\.disabled = true;/.test(ZONES), 'start buttons are disabled while the POST is in flight');
+assert(/azBtn\.disabled = true;/.test(ZONES) && !/atBtn/.test(ZONES) && /sweepBtn\.disabled = true;/.test(ZONES), 'start buttons are disabled while the POST is in flight');
 assert(WIZ.indexOf('kcRunStarted') < 0, 'setup wizard keeps its in-page sweep flow');
 // ---- dashboard run card
 const els = {};
@@ -59,7 +58,7 @@ const ctx = { window: wdw, JSON, Number, Math, Promise, Date, String, isNaN, Arr
     if (a.hang) return new Promise(() => {}); // a request that never answers
     return Promise.resolve({ ok: a.ok, status: a.ok ? 200 : (a.status || 409), text: () => Promise.resolve(a.text), json: () => Promise.resolve(JSON.parse(a.text)) }); } };
 vm.createContext(ctx);
-const start = MAIN.indexOf('// Run card: an autotune'); const end = MAIN.indexOf('function isAutotuneActive(state) {');
+const start = MAIN.indexOf('// Run card: an autotune'); const end = MAIN.indexOf('// Client-side multi-zone trace (2026-08-31');
 vm.runInContext(MAIN.slice(start, end), ctx);
 const run = (c) => vm.runInContext(c, ctx);
 const AZ_OK = { method: 'allzones', state: 'done', az_phase_name: 'relay', az_tuned_zones: [0], az_flag_names: [], az_result: [{ zone: 0, kind: 'full', kp: 5, ti_s: 100 }] };
@@ -552,7 +551,7 @@ process.on('exit', () => { if (!finished) { console.log('FAIL: the test did not 
       chartLegendItem: (c, l) => l, zoneName: (z) => ['Top', 'Middle', 'Bottom'][z] || 'Zone', fmtElapsed: (s) => s + ' s', chartAxisNote: meta,
     };
     vm.createContext(cctx);
-    vm.runInContext(extractFunction(MAIN, 'isAutotuneActive') + '\n' + extractFunction(MAIN, 'renderChartMeta') + '\n' + extractFunction(MAIN, 'parseAzTraceCsv'), cctx);
+    vm.runInContext(extractFunction(MAIN, 'renderChartMeta') + '\n' + extractFunction(MAIN, 'parseAzTraceCsv'), cctx);
     Object.defineProperty(meta, 'textContent', { set(v) { this.text = v; }, get() { return this.text; } });
     require('./_kcazref_loader.js').loadKcAzRef(cctx.window);
     const cap = (st, o) => { meta.text = ''; vm.runInContext('renderChartMeta("autotune", ' + J(Object.assign({ st: st, zoneItems: [], planShown: false }, o || {})) + ')', cctx); return meta.text; };
@@ -560,7 +559,6 @@ process.on('exit', () => { if (!finished) { console.log('FAIL: the test did not 
     assert(/^Autotune: done \u2014 all zones \u2014 elapsed 14400 s \u2014 accept or discard the result above to see the profile preview$/.test(fin) && !/Top|duty/.test(fin), 'atcard: the caption of a finished all-zones run says all zones and shows no duty');
     assert(/clear the message above/.test(cap({ state: 'done', method: 'allzones', zone: 0, elapsed_s: 100, az_tuned_zones: [0], az_result: [{ zone: 0, kind: 'refused' }], az_flag_names: ['not_soaked'] })) && !/above/.test(cap({ state: 'aborted', method: 'allzones', zone: 0, elapsed_s: 100 })) && !/above/.test(cap({ state: 'stepping', method: 'allzones', zone: 0, elapsed_s: 100, duty: 0.1 })), 'atcard L4: the caption says how to get the profile preview back, by the card that is showing');
     assert(!/above/.test(cap({ state: 'done', method: 'single', zone: 1, elapsed_s: 100 })), 'atcard L2: a finished single-zone run does not point at a card that may not be there');
-    assert(/Autotune: stepping[^\u2014]*\u2014 Top \u2014 elapsed 40 s \u2014 duty 0\.50/.test(cap({ state: 'stepping', method: 'single', zone: 0, elapsed_s: 40, duty: 0.5 })), 'atcard: a live single-zone run keeps its zone and duty');
     assert(!/duty/.test(cap({ state: 'done', method: 'single', zone: 1, elapsed_s: 100, duty: 0.5 })) && /Middle/.test(cap({ state: 'done', method: 'single', zone: 1, elapsed_s: 100, duty: 0.5 })), 'atcard: a finished single-zone run shows no frozen duty');
     const csv = 'elapsed_s,temp_z0_F,temp_z1_F,duty_z0,duty_z1,phase,segment,events\r\n0,68.0,50.0,0.000,0.500,ramp,0,\r\n40,,59.0,0.500,0.500,ramp,0,change\r\nerror,run restarted during download: this file is incomplete\r\n';
     const az = vm.runInContext('parseAzTraceCsv(' + J(csv) + ')', cctx);
@@ -569,7 +567,7 @@ process.on('exit', () => { if (!finished) { console.log('FAIL: the test did not 
     const csvC = 'elapsed_s,temp_z0_C,duty_z0,phase,segment,events\n0,21.5,1.000,ramp,0,\n';
     assert(vm.runInContext('parseAzTraceCsv(' + J(csvC) + ')', cctx).zones[0][0].c === 21.5 && vm.runInContext('parseAzTraceCsv("")', cctx).duty.length === 0, 'atcard: a file in C is taken as is, an empty file gives nothing');
     assert(/window\.addEventListener\('resize', redrawChartView\)/.test(MAIN) && /function redrawChartView\(\) \{\s*var view = currentChartView\(lastExecStatus, lastAutotuneStatus\);/.test(MAIN) && !/if \(wasIdle\) \{ drawIdleDots\(lastChannelsData\); \} else \{ pollHistory\(\); \}/.test(MAIN), 'atcard: a resize or a late profile plan redraws the view the single decision picks, never the idle dots over a finished autotune');
-    assert(/var planPts = \(st\.method === 'allzones' \|\| !isAutotuneActive\(st\.state\)\) \? \[\]/.test(MAIN), 'atcard: the selected profile preview is never drawn for an all-zones or a finished autotune');
+    assert(!/planPts/.test(extractFunction(MAIN, 'drawAutotuneChart')), 'atcard: the selected profile preview is never drawn in an autotune chart');
   }
   finished = true;
   console.log(`${passed} passed, ${failed} failed`);

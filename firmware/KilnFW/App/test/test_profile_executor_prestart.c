@@ -14513,7 +14513,7 @@ static void test_ct_norm_drift_never_gates(void)
         "control/profile_executor_ridethru.c", "control/profile_executor_live_pickup.c", "control/profile_executor_weak_release.c",
         "control/profile_executor_at_boot_pi.c", "control/profile_executor_firing_stats.c", "control/thermal_guard.c",
         "control/autotune_engine.c", "control/relay_authority.c", "control/autotune_engine_allzones.c", "control/autotune_engine_allzones_relay.c",
-        "control/autotune_engine_guard.c", "control/autotune_engine_allzones_guard.c", "control/autotune_engine_step_identify.c", "control/autotune_engine_relay.c", "http/dashboard_json.c", "http/dashboard_exec_http.c",
+        "control/autotune_engine_guard.c", "control/autotune_engine_allzones_guard.c", "http/dashboard_json.c", "http/dashboard_exec_http.c",
         "http/dashboard_status_http.c", "http/profiles_http.c", "http/profiles_live_witness_http.c",
     };
     for (size_t f = 0; f < sizeof files / sizeof files[0]; f++) {
@@ -14963,7 +14963,7 @@ static void test_nocur_never_gates(void)
         "control/profile_executor_ridethru.c", "control/profile_executor_live_pickup.c", "control/profile_executor_weak_release.c",
         "control/profile_executor_at_boot_pi.c", "control/profile_executor_firing_stats.c", "control/thermal_guard.c",
         "control/autotune_engine.c", "control/relay_authority.c", "control/autotune_engine_allzones.c", "control/autotune_engine_allzones_relay.c",
-        "control/autotune_engine_guard.c", "control/autotune_engine_allzones_guard.c", "control/autotune_engine_step_identify.c", "control/autotune_engine_relay.c", "http/dashboard_json.c", "http/dashboard_exec_http.c",
+        "control/autotune_engine_guard.c", "control/autotune_engine_allzones_guard.c", "http/dashboard_json.c", "http/dashboard_exec_http.c",
         "http/dashboard_status_http.c", "http/profiles_http.c", "http/profiles_live_witness_http.c", "control/heat_enable.c", "control/profile_executor_witness.c",
     };
     for (size_t f = 0; f < sizeof files / sizeof files[0]; f++) {
@@ -22158,24 +22158,6 @@ static void test_mode_state_check_rule5_dwelling_while_done(void)
     TEST_CHECK(strstr(msg, "rule 5") != NULL, "violation message names rule 5");
 }
 
-static void test_mode_state_check_rule1_autotune_and_profile_same_zone(void)
-{
-    TEST_SECTION("exec_mode_state_check -- rule 1: autotune actively driving a zone the profile "
-                 "run also has active is illegal");
-    reset_mode_state_check_test_state();
-
-    s_exec.state = PROFILE_EXEC_RUNNING;
-    s_exec.zones[2].active = true;
-    g_stub_autotune_status.state = AUTOTUNE_ENGINE_STEPPING;
-    g_stub_autotune_status.zone_index = 2;
-    g_stub_autotune_status.method = AUTOTUNE_METHOD_STEP; // STEP: no_setpoint true, doesn't matter to rule 1
-
-    char msg[160];
-    uint32_t v = exec_mode_state_check(msg, sizeof(msg));
-    TEST_CHECK(v == 1, "exactly one violation: zone 2 double-owned by autotune and the profile run");
-    TEST_CHECK(strstr(msg, "rule 1") != NULL, "violation message names rule 1");
-}
-
 static void test_mode_state_check_rule2_cooling_limited_outside_pid(void)
 {
     TEST_SECTION("exec_mode_state_check -- rule 2: cooling_limited==true outside PID/PID_FUZZY is "
@@ -22280,24 +22262,6 @@ static void test_mode_state_check_legal_ramp_lock_stall_without_dwelling(void)
     char msg[160];
     uint32_t v = exec_mode_state_check(msg, sizeof(msg));
     TEST_CHECK(v == 0, "a ramp-lock stall with no dwelling is a normal, documented LEGAL state");
-}
-
-static void test_mode_state_check_legal_autotune_settling_no_setpoint(void)
-{
-    TEST_SECTION("exec_mode_state_check -- legal: autotune SETTLING with no_setpoint (STEP method) "
-                 "stays quiet");
-    reset_mode_state_check_test_state();
-
-    s_exec.state = PROFILE_EXEC_IDLE; // no profile run active -- SETTLING zone is autotune's alone
-    g_stub_autotune_status.state = AUTOTUNE_ENGINE_SETTLING;
-    g_stub_autotune_status.zone_index = 0;
-    g_stub_autotune_status.method = AUTOTUNE_METHOD_STEP; // no_setpoint == true for the whole STEP lifetime
-    g_stub_autotune_status.relay_setpoint_c = 0.0f;        // STEP never sets this -- expected, not a violation
-
-    char msg[160];
-    uint32_t v = exec_mode_state_check(msg, sizeof(msg));
-    TEST_CHECK(v == 0, "STEP method's SETTLING/no_setpoint pairing is the documented LEGAL state, "
-                       "not a bug");
 }
 
 static void test_mode_state_check_legal_paused_mid_dwell(void)
@@ -22476,135 +22440,11 @@ static void test_exec_handle_mode_state_violation_keeps_existing_fault_reason(vo
     TEST_CHECK(s_exec.fault_guard == THERMAL_GUARD_TRIP_MAX_TEMP, "the guard trip's fault_guard must survive");
 }
 
-// docs/audits/profile_executor_panic_2026-09-24.md's advisory: a rule-1
-// violation (this run and an in-progress, heat-driving autotune session both
-// claiming the same zone) must also stop autotune, not just this run --
-// otherwise autotune keeps driving that zone's heater through its own,
-// separate relay/heat claims even after this run is forced FAULTED.
-static void test_exec_handle_mode_state_violation_rule1_aborts_autotune(void)
-{
-    TEST_SECTION("exec_handle_mode_state_violation() -- a rule-1 violation (zone double-owned by "
-                 "this run and a driving autotune session) also calls autotune_engine_abort()");
-    reset_mode_state_violation_test_state();
-
-    s_exec.state = PROFILE_EXEC_RUNNING;
-    s_exec.zones[2].active = true;
-    s_exec.claimed_relay_mask = 0x04;
-    g_stub_autotune_status.state = AUTOTUNE_ENGINE_STEPPING; // "actively driving", same set exec_mode_state_check() uses
-    g_stub_autotune_status.zone_index = 2;
-
-    bool forced = exec_handle_mode_state_violation(1u, "rule 1: zone 2 active in a RUNNING profile run "
-                                                        "AND autotune state=2 driving it");
-
-    TEST_CHECK(forced, "a rule-1 violation still forces FAULTED like any other");
-    TEST_CHECK(s_exec.state == PROFILE_EXEC_FAULTED, "state must be FAULTED");
-    TEST_CHECK(g_autotune_abort_calls == 1, "autotune_engine_abort() must be called exactly once for a rule-1 violation");
-    TEST_CHECK(strstr(g_last_autotune_abort_reason, "rule-1") != NULL,
-              "the abort reason must identify the cause, not a generic message");
-}
-
-// The mirror image: a non-rule-1 violation (rule 5, dwelling stale) with no
-// autotune session driving anything must never touch autotune.
-static void test_exec_handle_mode_state_violation_non_rule1_does_not_touch_autotune(void)
-{
-    TEST_SECTION("exec_handle_mode_state_violation() -- a non-rule-1 violation must NOT call "
-                 "autotune_engine_abort()");
-    reset_mode_state_violation_test_state();
-
-    s_exec.state = PROFILE_EXEC_RUNNING;
-    s_exec.dwelling = true;
-    s_exec.zones[0].active = true;
-    s_exec.claimed_relay_mask = 0x01;
-    // No autotune session active at all (all-zero g_stub_autotune_status,
-    // state == AUTOTUNE_ENGINE_IDLE == 0 -- not "driving").
-
-    bool forced = exec_handle_mode_state_violation(1u, "rule 5: dwelling==true while state=4 (not RUNNING/PAUSED)");
-
-    TEST_CHECK(forced, "the violation still forces FAULTED");
-    TEST_CHECK(g_autotune_abort_calls == 0, "no autotune session was driving this zone -- abort must not be called");
-}
-
-// Rule-1 violation, but the driving autotune session owns a DIFFERENT zone
-// than the one active in this run -- must not call abort either, since
-// rule 1 itself would not have fired for that pairing.
-static void test_exec_handle_mode_state_violation_autotune_driving_other_zone_untouched(void)
-{
-    TEST_SECTION("exec_handle_mode_state_violation() -- an autotune session driving a DIFFERENT zone "
-                 "than this run's must not be aborted");
-    reset_mode_state_violation_test_state();
-
-    s_exec.state = PROFILE_EXEC_RUNNING;
-    s_exec.dwelling = true;
-    s_exec.zones[0].active = true;
-    s_exec.claimed_relay_mask = 0x01;
-    g_stub_autotune_status.state = AUTOTUNE_ENGINE_STEPPING;
-    g_stub_autotune_status.zone_index = 3; // not zone 0 -- no double ownership
-
-    bool forced = exec_handle_mode_state_violation(1u, "rule 5: dwelling==true while state=4 (not RUNNING/PAUSED)");
-
-    TEST_CHECK(forced, "the violation still forces FAULTED");
-    TEST_CHECK(g_autotune_abort_calls == 0,
-              "autotune driving an unrelated zone must be left alone");
-}
-
-// Rule 1 fires for a PAUSED run too (exec_mode_state_check()'s rule-1
-// clause is RUNNING || PAUSED), so a paused run double-owning a zone with a
-// driving autotune session must abort autotune exactly like a running one.
-static void test_exec_handle_mode_state_violation_rule1_paused_aborts_autotune(void)
-{
-    TEST_SECTION("exec_handle_mode_state_violation() -- a rule-1 violation on a PAUSED run also calls "
-                 "autotune_engine_abort()");
-    reset_mode_state_violation_test_state();
-
-    s_exec.state = PROFILE_EXEC_PAUSED;
-    s_exec.zones[1].active = true;
-    s_exec.claimed_relay_mask = 0x02;
-    g_stub_autotune_status.state = AUTOTUNE_ENGINE_RELAY_CYCLING;
-    g_stub_autotune_status.zone_index = 1;
-
-    bool forced = exec_handle_mode_state_violation(1u, "rule 1: zone 1 active in a PAUSED profile run "
-                                                        "AND autotune state=4 driving it");
-
-    TEST_CHECK(forced, "a rule-1 violation on a PAUSED run still forces FAULTED");
-    TEST_CHECK(g_autotune_abort_calls == 1, "a PAUSED run's rule-1 violation must abort autotune exactly once");
-}
-
-// An already-FAULTED run (guard trip earlier, not yet dismissed) keeps its
-// zones' `active` flags, and autotune's own start check only refuses a
-// RUNNING/PAUSED run -- so an operator can legitimately autotune a zone
-// that stale run still lists as active. Rule 1 does not fire for a FAULTED
-// run; a different violation reaching the handler must not abort that
-// legitimate autotune session.
-static void test_exec_handle_mode_state_violation_already_faulted_leaves_autotune(void)
-{
-    TEST_SECTION("exec_handle_mode_state_violation() -- a violation on an already-FAULTED run must NOT "
-                 "abort an autotune session on a zone that run still lists as active");
-    reset_mode_state_violation_test_state();
-
-    s_exec.state = PROFILE_EXEC_FAULTED;
-    s_exec.zones[0].active = true;
-    s_exec.zones[0].faulted = true;
-    s_exec.zones[0].relay_commanded_on = true;
-    g_stub_autotune_status.state = AUTOTUNE_ENGINE_STEPPING;
-    g_stub_autotune_status.zone_index = 0;
-
-    (void)exec_handle_mode_state_violation(1u, "rule 3: zone 0 faulted==true but relay_commanded_on==true");
-
-    TEST_CHECK(s_exec.state == PROFILE_EXEC_FAULTED, "state stays FAULTED");
-    TEST_CHECK(g_autotune_abort_calls == 0,
-              "rule 1 cannot fire for a FAULTED run -- its autotune session must be left alone");
-}
-
 static void run_test_exec_handle_mode_state_violation(void)
 {
     test_exec_handle_mode_state_violation_forces_faulted_and_latches();
     test_exec_handle_mode_state_violation_noop_when_clean();
     test_exec_handle_mode_state_violation_keeps_existing_fault_reason();
-    test_exec_handle_mode_state_violation_rule1_aborts_autotune();
-    test_exec_handle_mode_state_violation_non_rule1_does_not_touch_autotune();
-    test_exec_handle_mode_state_violation_autotune_driving_other_zone_untouched();
-    test_exec_handle_mode_state_violation_rule1_paused_aborts_autotune();
-    test_exec_handle_mode_state_violation_already_faulted_leaves_autotune();
     reset_mode_state_violation_test_state();
 }
 
@@ -22719,12 +22559,10 @@ static void run_test_exec_mode_state_check(void)
 {
     test_mode_state_check_rule4_idle_with_active_zone();
     test_mode_state_check_rule5_dwelling_while_done();
-    test_mode_state_check_rule1_autotune_and_profile_same_zone();
     test_mode_state_check_rule2_cooling_limited_outside_pid();
     test_mode_state_check_rule2_no_false_positive_on_faulted_zone_mode_switch();
     test_mode_state_check_rule3_faulted_zone_relay_commanded();
     test_mode_state_check_legal_ramp_lock_stall_without_dwelling();
-    test_mode_state_check_legal_autotune_settling_no_setpoint();
     test_mode_state_check_legal_paused_mid_dwell();
     test_mode_state_check_legal_autotune_done_does_not_conflict();
     test_mode_state_check_no_violation_after_global_guard_trip_mid_dwell();
@@ -29237,6 +29075,85 @@ static void test_at_start_tc_suspect_latch(void)
     s_test_tc_block_mask = 0;
 }
 
+static void test_at_start_refused_by_the_executor_state(void)
+{
+    TEST_SECTION("OLDTUNE-D: the autotune start is refused by the executor itself while a firing runs, a guard is latched, the last firing is still being saved, or a block was just noted");
+    profile_t p;
+    profile_exec_at_cfg_t cfg;
+    char err[160] = {0};
+    e3g_profile(&p);
+    e3g_cfg(&cfg);
+    const uint8_t saved_cnt = g_stub_thermo_count;
+    g_stub_thermo_count = 3;
+    /* a firing (or a paused one) in the executor */
+    for (int paused = 0; paused < 2; paused++) {
+        warm_start_test_setup(&p, 50.0f);
+        s_exec.state = paused ? PROFILE_EXEC_PAUSED : PROFILE_EXEC_RUNNING;
+        err[0] = '\0';
+        TEST_CHECK(!profile_executor_run_autotune(&p, &cfg, err, sizeof(err)) && strstr(err, "already running") != NULL,
+                   paused ? "a PAUSED firing refuses the autotune start" : "a RUNNING firing refuses the autotune start");
+        TEST_CHECK(s_exec.state == (paused ? PROFILE_EXEC_PAUSED : PROFILE_EXEC_RUNNING) && !s_exec.at_board_lock && s_exec.at_req_prof == NULL, "nothing was taken over, no request left behind");
+    }
+    /* a latched guard */
+    warm_start_test_setup(&p, 50.0f);
+    s_exec.state = PROFILE_EXEC_FAULTED;
+    err[0] = '\0';
+    TEST_CHECK(!profile_executor_run_autotune(&p, &cfg, err, sizeof(err)) && strstr(err, "latched") != NULL, "a latched guard (FAULTED) refuses the autotune start");
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_FAULTED && !s_exec.at_board_lock, "the latch is left alone");
+    /* the last firing is still being saved */
+    warm_start_test_setup(&p, 50.0f);
+    s_exec.run_end_busy = true;
+    err[0] = '\0';
+    TEST_CHECK(!profile_executor_run_autotune(&p, &cfg, err, sizeof(err)) && strstr(err, "still being saved") != NULL, "the last firing still being saved refuses the autotune start");
+    s_exec.run_end_busy = false;
+    warm_start_test_setup(&p, 50.0f);
+    s_exec.state = PROFILE_EXEC_DONE;
+    s_exec.fs_persisted = false;
+    err[0] = '\0';
+    TEST_CHECK(!profile_executor_run_autotune(&p, &cfg, err, sizeof(err)) && strstr(err, "still being saved") != NULL, "a DONE firing whose record is not written yet refuses the autotune start");
+    s_exec.state = PROFILE_EXEC_IDLE;
+    /* a block noted between the unlocked check and the lock */
+    warm_start_test_setup(&p, 50.0f);
+    s_test_tc_block_mask = 0;
+    s_test_tc_pending_mask = 0x01;
+    err[0] = '\0';
+    TEST_CHECK(!profile_executor_run_autotune(&p, &cfg, err, sizeof(err)) && strstr(err, "zone 1 thermocouple") != NULL && strcmp(profile_executor_start_refusal_item(), "tc_suspect") == 0,
+               "a suspect-thermocouple block noted just now (the re-check under the lock) refuses the autotune start");
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_IDLE && !s_exec.at_board_lock, "nothing started");
+    s_test_tc_pending_mask = 0;
+    warm_start_test_setup(&p, 50.0f);
+    TEST_CHECK(profile_executor_run_autotune(&p, &cfg, err, sizeof(err)), "with none of them the same start succeeds");
+    profile_executor_halt();
+    g_stub_thermo_count = saved_cnt;
+}
+
+static void test_at_start_refused_at_every_late_site(void)
+{
+    TEST_SECTION("OLDTUNE-D: the all-zones start (profile_executor_run_autotune) is refused at every late race site a firing is, rolls its claims back, and starts when none is armed");
+    profile_t p;
+    profile_exec_at_cfg_t cfg;
+    e3g_profile(&p);
+    e3g_cfg(&cfg);
+    for (size_t i = 0; i < sizeof(k_refuse_sites) / sizeof(k_refuse_sites[0]); i++) {
+        char m[160];
+        char err[160] = {0};
+        warm_start_test_setup(&p, 50.0f);
+        k_refuse_sites[i].arm(true);
+        const bool ok = profile_executor_run_autotune(&p, &cfg, err, sizeof(err));
+        k_refuse_sites[i].arm(false);
+        snprintf(m, sizeof(m), "autotune start at the site \"%s\": refused", k_refuse_sites[i].name);
+        TEST_CHECK(!ok, m);
+        snprintf(m, sizeof(m), "autotune start at the site \"%s\": nothing running, no board lock, no request left, every claim rolled back", k_refuse_sites[i].name);
+        TEST_CHECK(s_exec.state == PROFILE_EXEC_IDLE && !s_exec.at_board_lock && s_exec.at_req_prof == NULL && s_exec.at_req_task == NULL &&
+                       g_zone_claim_begin_calls - g_zone_claim_end_calls == (strcmp(k_refuse_sites[i].name, "zone claim") == 0 ? 1 : 0) && /* a claim that was itself refused has nothing to end */
+                       g_heat_zone_claim_begin_calls - g_heat_zone_claim_end_calls == (strcmp(k_refuse_sites[i].name, "heat claim") == 0 ? 1 : 0), m);
+        warm_start_test_setup(&p, 50.0f);
+        snprintf(m, sizeof(m), "autotune start, site \"%s\" not armed: starts", k_refuse_sites[i].name);
+        TEST_CHECK(profile_executor_run_autotune(&p, &cfg, err, sizeof(err)), m);
+        profile_executor_halt();
+    }
+}
+
 static void test_e3g_ram_profile_checks(void)
 {
     TEST_SECTION("E3g (L2): an autotune run keeps the on/off-zone rule refusal and the segment cap");
@@ -30763,6 +30680,8 @@ static void run_test_e3g(void)
     test_e3g_request_binding();
     test_e3g_ram_profile_checks();
     test_at_start_tc_suspect_latch();
+    test_at_start_refused_by_the_executor_state();
+    test_at_start_refused_at_every_late_site();
     test_e3g_invalid_gains_refused();
     test_e3g_board_wide_refusal();
     test_e3g_pause_resume_refused_normal_unchanged();

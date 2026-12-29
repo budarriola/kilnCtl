@@ -1,5 +1,5 @@
 /* Autotune family -- moved out of dashboard_http.c 2026-09-04 (ROADMAP.md
- * M15, the 1500-line rule): GET /api/autotune, /api/autotune/matrix,
+ * M15, the 1500-line rule): GET /api/autotune,
  * /api/autotune/trace.csv; POST /api/autotune/{start,abort,accept}. See
  * dashboard_http_internal.h for the shared s_dash/DASH_TAG seam. */
 
@@ -13,7 +13,7 @@
 #include <stddef.h>
 #include <string.h>
 
-#include "esp_heap_caps.h" /* heap_caps_malloc() -- autotune_matrix_get_handler()/autotune_status_get_handler() below */
+#include "esp_heap_caps.h" /* heap_caps_malloc() -- autotune_status_get_handler() below */
 #include "esp_log.h"
 
 #include "autotune_engine.h"
@@ -354,134 +354,6 @@ esp_err_t autotune_status_get_handler(httpd_req_t *req)
     return ret;
 }
 
-/* TODO.md 6A.5(b): cross-zone coupling matrix built up across completed
- * autotune runs (one row per zone that's been tested). Cheap enough
- * (MAX31856_CHANNEL_COUNT^2 cells) to send as one JSON object, no pagination
- * needed unlike the trace/history endpoints. */
-esp_err_t autotune_matrix_get_handler(httpd_req_t *req)
-{
-    autotune_coupling_matrix_t m;
-    autotune_engine_get_coupling_matrix(&m);
-
-    /* Second term is the cells array, third is the RGA block appended below
-     * (n^2 Lambda values plus the zone map, or a refusal reason). HEAP, not
-     * stack: this runs on the same httpd_worker task as every handler above
-     * (measured at 64 bytes free of 8192 live) -- ~1.2KB of locals here adds
-     * to the same high-water mark those handlers do. Freed on every return
-     * path. */
-    const size_t json_cap = 64 + MAX31856_CHANNEL_COUNT * MAX31856_CHANNEL_COUNT * 96
-                           + 128 + MAX31856_CHANNEL_COUNT * MAX31856_CHANNEL_COUNT * 16;
-    char *json = heap_caps_malloc(json_cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (json == NULL) {
-        ESP_LOGE(DASH_TAG, "GET /api/autotune_matrix: malloc(%u) failed for the response buffer",
-                 (unsigned)json_cap);
-        httpd_resp_set_status(req, "500 Internal Server Error");
-        httpd_resp_set_type(req, "application/json");
-        return httpd_resp_sendstr(req,
-                                  "{\"ok\":false,\"error\":\"out of memory building the response\"}");
-    }
-    /* Report the zones this board actually HAS, not the number of MAX31856
-     * channels the hardware could carry. These differ whenever an operator
-     * has declared fewer thermocouples than are wired (thermo_count=1 on a
-     * 3-channel board is the bench's normal state), and every zones_config_*
-     * getter already refuses an index >= thermo_count -- so the extra rows
-     * and columns were cells that could never become valid, rendered as a
-     * 3x3 grid of "not measured yet" on a kiln with one zone. */
-    const uint8_t zone_count = zones_config_get_thermo_count();
-    size_t o = 0;
-
-    /* Self-clamping append via dashboard_json.c's shared json_append_clamped()
-     * -- snprintf returns the WOULD-BE length even when truncated, so an
-     * unguarded `o += snprintf(json+o, json_cap-o, ...)` lets `o` walk past
-     * `json_cap`; the next call's `json_cap - o` then wraps a size_t and
-     * writes out of bounds. This was a stack smash before this handler's
-     * buffer moved to the heap (coordinator review, 2026-08-31); it is a
-     * HEAP smash now, corrupting some other allocation instead of tripping a
-     * stack canary -- worse, not better, if it were ever reachable.
-     * Unreachable at MAX31856_CHANNEL_COUNT == 3 (this json_cap comfortably
-     * covers the ~400B the RGA block can produce), but json_append_clamped()
-     * clamps `o` back to `json_cap - 1` after EVERY call, not just once
-     * after the cells loop, so nothing downstream can ever see
-     * `o > json_cap - 1` again regardless of channel count -- and the same
-     * function is host-tested directly (test_dashboard_json.c) against a
-     * long chain of appends into a deliberately undersized buffer, which
-     * this handler itself cannot be (dashboard_json.h's own note on why
-     * dashboard_http.c doesn't compile on the host). */
-#define RGA_APPEND(...) (o = json_append_clamped(json, json_cap, o, __VA_ARGS__))
-
-    RGA_APPEND("{\"zone_count\":%u,\"cells\":[", (unsigned)zone_count);
-    bool first = true;
-    for (uint8_t i = 0; i < zone_count; i++) {
-        for (uint8_t j = 0; j < zone_count; j++) {
-            const autotune_coupling_cell_t *c = &m.cell[i][j];
-            if (!first) RGA_APPEND(",");
-            first = false;
-            if (c->valid) {
-                RGA_APPEND("{\"i\":%u,\"j\":%u,\"valid\":true,\"k\":%.3f,\"tau_s\":%.1f,\"dead_time_s\":%.1f}", i, j,
-                    (double)c->model.k_gain_c_per_duty, (double)c->model.tau_s, (double)c->model.dead_time_s);
-            } else {
-                RGA_APPEND("{\"i\":%u,\"j\":%u,\"valid\":false}", i, j);
-            }
-            if (o >= json_cap - 1) break;
-        }
-    }
-
-    RGA_APPEND("]");
-
-    /* TODO.md 6A.5(c): the RGA rides along on the same response as the
-     * matrix it is derived from, rather than getting its own endpoint --
-     * one fetch, and the page can never render a Lambda computed from a
-     * different snapshot of K than the table above it is showing.
-     *
-     * When it can't be computed the response says so *and why* (empty
-     * matrix, hole in it, singular K), because "no RGA" has several
-     * distinct causes and only one of them ("nothing tuned yet") is
-     * expected: the others are telling the operator something about their
-     * kiln. `zones` maps Lambda's rows back to real zone numbers -- the
-     * sub-block used is not necessarily zones 0..n-1. */
-    autotune_rga_t rga;
-    autotune_engine_compute_rga(&m, &rga);
-    if (rga.valid) {
-        RGA_APPEND(",\"rga\":{\"available\":true,\"n\":%d,\"det\":%.4g,\"zones\":[",
-                   rga.n, (double)rga.determinant);
-        for (int a = 0; a < rga.n; a++) {
-            RGA_APPEND("%s%u", a ? "," : "", (unsigned)rga.zone_index[a]);
-        }
-        RGA_APPEND("],\"lambda\":[");
-        for (int a = 0; a < rga.n; a++) {
-            RGA_APPEND("%s[", a ? "," : "");
-            for (int b = 0; b < rga.n; b++) {
-                RGA_APPEND("%s%.4f", b ? "," : "", (double)rga.lambda[a][b]);
-            }
-            RGA_APPEND("]");
-        }
-        RGA_APPEND("]}");
-    } else {
-        /* An RGA describes how n>=2 control loops interact. On a board with
-         * fewer than two declared zones there is nothing to interact, so
-         * autotune_engine_compute_rga()'s generic "no 2 zones yet have every
-         * cross-gain between them measured" reads as "keep tuning and it
-         * will appear" -- it never will. Say which of the two it is. */
-        char rga_reason[sizeof(rga.invalid_reason) * 2 + 1];
-        if (zone_count < 2) {
-            json_escape("this kiln has fewer than 2 zones -- an RGA needs at least 2 interacting zones",
-                        rga_reason, sizeof(rga_reason));
-        } else {
-            json_escape(rga.invalid_reason, rga_reason, sizeof(rga_reason));
-        }
-        RGA_APPEND(",\"rga\":{\"available\":false,\"code\":%d,\"reason\":\"%s\"}",
-                   (int)rga.status, rga_reason);
-    }
-
-    RGA_APPEND("}");
-#undef RGA_APPEND
-
-    httpd_resp_set_type(req, "application/json");
-    esp_err_t ret = httpd_resp_send(req, json, o < json_cap ? o : json_cap - 1);
-    free(json);
-    return ret;
-}
-
 /* JSON refusal bodies of autotune_start_post_handler() live in noinline
  * helpers so their snprintf buffers are not part of the handler's own frame
  * on the shared 8 KB httpd stack (check_httpd_task_stack_budget). They run only
@@ -605,129 +477,19 @@ static __attribute__((noinline)) bool autotune_start_gate_refused(httpd_req_t *r
     return false;
 }
 
-/* The legacy single-zone/relay start body, split out of the handler (E6) so the handler's own frame stays small on the shared
- * httpd stack: the all-zones start reaches the executor start path, which is deep (check_httpd_task_stack_budget). `body` is the
- * NUL-terminated form body, owned (and freed) by the caller. */
+/* A one-zone start (scope=zone, or a body without scope) is no longer offered: only the all-zones autotune exists. The answer is a plain
+ * 400 that says what to do. `body` is the NUL-terminated form body, owned (and freed) by the caller. */
 static __attribute__((noinline)) esp_err_t autotune_start_single(httpd_req_t *req, const char *body)
 {
     char scope_val[8];
     int scope_len = http_form_find_field(body, "scope", scope_val, sizeof(scope_val));
     if (scope_len == -2 || (scope_len > 0 && strcmp(scope_val, "zone") != 0)) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "scope must be \"zone\" or \"all\"");
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "scope must be \"all\"");
         return ESP_OK;
     }
-
-    char zone_val[8], duty_val[16], method_val[12], sp_val[16], d_val[16], h_val[16], rule_val[20];
-    int zone_len = http_form_find_field(body, "zone", zone_val, sizeof(zone_val));
-    int duty_len = http_form_find_field(body, "step_duty", duty_val, sizeof(duty_val));
-    int method_len = http_form_find_field(body, "method", method_val, sizeof(method_val));
-    long zone = -1;
-    float step_duty = 0.5f;
-    if (zone_len <= 0 || !http_form_parse_long(zone_val, zone_len, 0, 255, &zone)) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "zone missing or invalid");
-        return ESP_OK;
-    }
-    if (duty_len == -2 || duty_len == 0 || (duty_len > 0 && !http_form_parse_float(duty_val, duty_len, &step_duty))) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "step_duty invalid");
-        return ESP_OK;
-    }
-    if (method_len == -2) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "method invalid");
-        return ESP_OK;
-    }
-
-    /* method is optional and defaults to the step test -- TODO.md 6A.4's
-     * recommendation is step-test-first, and the relay method oscillates the
-     * chamber on purpose. A caller that omits the field, or an older client
-     * that has never heard of it, must get the gentler test. Only the exact
-     * string "relay" opts in; anything else is refused rather than quietly
-     * falling back, so a typo cannot silently change which test runs. */
-    /* Parameter rejections take the same {"ok":false,"error":...} route the
-     * engine's own refusals do, rather than httpd_resp_send_err()'s HTML: the
-     * page parses this response as JSON and shows `error` verbatim, so an
-     * error sent the other way would reach the operator as a silent failure. */
-    char err_msg[READINESS_GATE_MSG_CAP] = "";
-    bool params_ok = true;
-    bool started = false;
-    bool want_relay = false;
-    if (method_len > 0 && strcmp(method_val, "step") != 0) {
-        if (strcmp(method_val, "relay") == 0) {
-            want_relay = true;
-        } else {
-            params_ok = false;
-            snprintf(err_msg, sizeof(err_msg), "method must be \"step\" or \"relay\"");
-        }
-    }
-
-    if (params_ok && want_relay) {
-        int sp_len = http_form_find_field(body, "setpoint_c", sp_val, sizeof(sp_val));
-        int d_len = http_form_find_field(body, "relay_d", d_val, sizeof(d_val));
-        int h_len = http_form_find_field(body, "relay_h", h_val, sizeof(h_val));
-        int rule_len = http_form_find_field(body, "rule", rule_val, sizeof(rule_val));
-        /* 0 for d/h means "engine default" -- see autotune_engine.h. */
-        float setpoint_c = 0.0f, relay_d = 0.0f, relay_h = 0.0f;
-        if (sp_len == -2 || sp_len == 0 || (sp_len > 0 && !http_form_parse_float(sp_val, sp_len, &setpoint_c)) ||
-            d_len == -2 || d_len == 0 || (d_len > 0 && !http_form_parse_float(d_val, d_len, &relay_d)) ||
-            h_len == -2 || h_len == 0 || (h_len > 0 && !http_form_parse_float(h_val, h_len, &relay_h)) ||
-            rule_len == -2) {
-            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "setpoint_c/relay_d/relay_h/rule invalid");
-            return ESP_OK;
-        }
-        /* Tyreus-Luyben is the default rule, not Ziegler-Nichols: ZN targets
-         * quarter-amplitude decay, i.e. it is designed to leave the loop
-         * oscillating (pid_autotune.h). TL is roughly half the gain with a far
-         * longer integral time, which is the only one of the two worth having
-         * as a default on something that fires ware. */
-        autotune_rule_t rule = AUTOTUNE_RULE_TYREUS_LUYBEN;
-        if (rule_len > 0 && strcmp(rule_val, "zn") == 0) {
-            rule = AUTOTUNE_RULE_ZIEGLER_NICHOLS;
-        } else if (rule_len > 0 && strcmp(rule_val, "tl") != 0) {
-            params_ok = false;
-            snprintf(err_msg, sizeof(err_msg), "rule must be \"tl\" or \"zn\"");
-        }
-        if (sp_len <= 0) {
-            /* No default is possible here and inventing one would be the wrong
-             * kind of convenience: the operator is choosing the temperature the
-             * kiln will be held oscillating at. */
-            params_ok = false;
-            snprintf(err_msg, sizeof(err_msg), "relay method requires setpoint_c");
-        }
-        if (params_ok) {
-            started = autotune_engine_run_relay((uint8_t)zone, setpoint_c, relay_d, relay_h, rule, err_msg,
-                                                sizeof(err_msg));
-        }
-    } else if (params_ok) {
-        /* rule is optional on the step path too, and SIMC is the default --
-         * an omitted field, or an older client (PC tools, MCP autotune_start,
-         * test harnesses) that has never heard of this parameter, must get
-         * exactly today's behavior. Only "simc" and "cohen-coon" are valid
-         * here: ZN and Tyreus-Luyben are relay-only and are refused at this
-         * door rather than let through to autotune_engine_run(), which would
-         * refuse them anyway but only after the caller thinks the request was
-         * accepted -- see PID_EXPANSION_PLAN.md Phase 1 and §2a for why
-         * Cohen-Coon must stay opt-in, never the default, on a kiln. */
-        int step_rule_len = http_form_find_field(body, "rule", rule_val, sizeof(rule_val));
-        if (step_rule_len == -2) {
-            params_ok = false;
-            snprintf(err_msg, sizeof(err_msg), "rule invalid");
-        }
-        autotune_rule_t step_rule = AUTOTUNE_RULE_SIMC;
-        if (step_rule_len > 0 && strcmp(rule_val, "cohen-coon") == 0) {
-            step_rule = AUTOTUNE_RULE_COHEN_COON;
-        } else if (step_rule_len > 0 && strcmp(rule_val, "simc") != 0) {
-            params_ok = false;
-            snprintf(err_msg, sizeof(err_msg), "rule must be \"simc\" or \"cohen-coon\" on the step-test path "
-                                                "(zn/tl are relay-only)");
-        }
-        if (params_ok) {
-            started = autotune_engine_run((uint8_t)zone, step_duty, step_rule, err_msg, sizeof(err_msg));
-        }
-    }
-
-    if (!started) {
-        return autotune_send_run_failure(req, err_msg);
-    }
-    return httpd_resp_sendstr(req, "{\"ok\":true}");
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                        "Autotuning one zone is no longer offered. Start the all-zones autotune instead (scope=all, with a test cone).");
+    return ESP_OK;
 }
 
 /* The all-zones start's scratch block: request body, the engine's text slot (a started run: model warning + run-time warning + first-heat note, see
@@ -912,135 +674,21 @@ static __attribute__((noinline)) esp_err_t autotune_az_accept_respond(httpd_req_
 
 esp_err_t autotune_accept_post_handler(httpd_req_t *req)
 {
-    /* ack_unsettled is optional and defaults false -- an omitted body, or an
-     * older client that has never heard of this field, gets exactly the
-     * refuse-a-low-confidence-fit behavior autotune_engine_accept()'s own
-     * comment documents; only an explicit "1" opts in to persisting a fit
-     * that never genuinely settled. Same http_form_find_field() body-parse
-     * pattern autotune_start_post_handler() above already uses, not a new
-     * one. A body is optional here (the common case, accepting a genuinely
-     * settled fit, needs none), so a missing/empty body is not an error. */
-    /* adopt_ceiling (TODO.md 6A.4) is the same opt-in shape as ack_unsettled
-     * just below: an omitted body, or an older client that has never heard
-     * of this field, gets exactly today's behavior (gains/model only,
-     * max_ramp_c_per_hr untouched) -- only an explicit "1"/"true" opts in
-     * to also adopting the run's predicted ramp ceiling. See autotune_
-     * engine_accept()'s own comment (autotune_engine.h) for what
-     * "adopt" does and does not overwrite. */
-    bool ack_unsettled = false;
-    bool adopt_ceiling = false;
-    /* Owner 2026-12-13: a relay run that started warm saves its model only on an explicit "1"/"true". */
-    bool save_warm_model = false;
-    if (req->content_len >= 96) {
-        /* HR-04: an oversized body is a broken request; it must not change state with defaults. */
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "request body too large");
-        return ESP_OK;
-    }
-    if (req->content_len > 0) {
-        char body[96];
-        size_t received = 0;
-        while (received < (size_t)req->content_len) {
-            int ret = httpd_req_recv(req, body + received, req->content_len - received);
-            if (ret <= 0) {
-                /* HR-04: a failed read answers 400 and never reaches autotune_engine_accept(). */
-                httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "request body read failed");
-                return ESP_OK;
-            }
-            received += (size_t)ret;
+    /* OLDTUNE-D: the all-zones result is the only result; it is accepted atomically for the whole tuned set. The one-zone accept (and its
+     * ack_unsettled / adopt_ceiling / save_warm_model body fields) is gone; a body, if any, is ignored. */
+    unsigned acc_period = 0;
+    uint8_t acc_mask = 0;
+    bool acc_running = false;
+    if (autotune_az_scope(&acc_period, &acc_mask, &acc_running, NULL)) {
+        if (acc_running) { /* E6b: a run in progress has nothing to save yet */
+            httpd_resp_set_status(req, "409 Conflict");
+            httpd_resp_set_type(req, "application/json");
+            return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"all-zones run in progress\"}");
         }
-        {
-            body[received] = '\0';
-            /* Sized [8], not [4]: http_form_url_decode() (http_form.h)
-             * requires o+1 < out_cap for every decoded byte it writes, so a
-             * 4-byte cap can NEVER hold "true" (4 chars + NUL = 5 bytes,
-             * and the o+1 < out_cap guard actually needs 6). A [4] buffer
-             * silently truncated "true" to "tru" (or refused to decode it
-             * at all, depending on where url_decode's write loop gave up),
-             * so a client sending the literal string "true" (rather than
-             * "1") could never opt in to either flag -- found in review. */
-            char ack_val[8];
-            int ack_len = http_form_find_field(body, "ack_unsettled", ack_val, sizeof(ack_val));
-            ack_unsettled = (ack_len > 0) && (strcmp(ack_val, "1") == 0 || strcmp(ack_val, "true") == 0);
-            char ceiling_val[8];
-            int ceiling_len = http_form_find_field(body, "adopt_ceiling", ceiling_val, sizeof(ceiling_val));
-            adopt_ceiling = (ceiling_len > 0) && (strcmp(ceiling_val, "1") == 0 || strcmp(ceiling_val, "true") == 0);
-            char warm_val[8];
-            int warm_len = http_form_find_field(body, "save_warm_model", warm_val, sizeof(warm_val));
-            save_warm_model = (warm_len > 0) && (strcmp(warm_val, "1") == 0 || strcmp(warm_val, "true") == 0);
-        }
+        return autotune_az_accept_respond(req);
     }
-
-    {
-        /* E5: an all-zones result is accepted atomically for the whole tuned set; it never falls into the single-zone accept. */
-        unsigned acc_period = 0;
-        uint8_t acc_mask = 0;
-        bool acc_running = false;
-        if (autotune_az_scope(&acc_period, &acc_mask, &acc_running, NULL)) {
-            if (acc_running) { /* E6b: never fall into the single-zone accept with its misleading 400 */
-                httpd_resp_set_status(req, "409 Conflict");
-                httpd_resp_set_type(req, "application/json");
-                return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"all-zones run in progress\"}");
-            }
-            return autotune_az_accept_respond(req);
-        }
-    }
-    autotune_accept_opts_t accept_opts = {.ack_unsettled = ack_unsettled, .adopt_ceiling = adopt_ceiling,
-                                         .save_warm_model = save_warm_model};
-    autotune_accept_result_t accept_result = {0};
-    if (!autotune_engine_accept(&accept_opts, &accept_result)) {
-        if (accept_result.refused_by_mode_gate) {
-            return system_mode_gate_http_send_refusal(req, accept_result.mode_reason);
-        }
-        /* The specific reason (never settled / extrapolation didn't
-         * converge / tau inconsistent with the corrected gain) is in the
-         * ESP_LOGW autotune_engine_accept() itself already emitted -- see
-         * that function's own comment. This HTTP error stays generic
-         * because the page's own /api/autotune poll already shows the
-         * operator all three flags distinctly (model_settled/
-         * model_extrapolation_converged/model_tau_consistent) BEFORE they
-         * click Accept, which is the more useful place for that detail. */
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
-                            "no completed autotune result to accept, or it is not fully trustworthy "
-                            "yet (see the page for which condition) and needs ack_unsettled=1 to "
-                            "accept anyway");
-        return ESP_OK;
-    }
-    /* Review fix: report the ceiling-adoption outcome to the caller instead
-     * of only the ESP_LOGx lines inside autotune_engine_accept() --
-     * "adopted" vs "silently skipped" vs "rejected as out of range" were
-     * previously indistinguishable from this response alone. */
-    const char *outcome_name = "SKIPPED_NOT_REQUESTED";
-    switch (accept_result.adoption) {
-    case AUTOTUNE_CEILING_ADOPTED: outcome_name = "ADOPTED"; break;
-    case AUTOTUNE_CEILING_SKIPPED_NOT_REQUESTED: outcome_name = "SKIPPED_NOT_REQUESTED"; break;
-    case AUTOTUNE_CEILING_SKIPPED_RELAY_METHOD: outcome_name = "SKIPPED_RELAY_METHOD"; break;
-    case AUTOTUNE_CEILING_SKIPPED_MODEL_NOT_PERSISTED: outcome_name = "SKIPPED_MODEL_NOT_PERSISTED"; break;
-    case AUTOTUNE_CEILING_SKIPPED_ZERO: outcome_name = "SKIPPED_ZERO"; break;
-    case AUTOTUNE_CEILING_SKIPPED_WOULD_TIGHTEN: outcome_name = "SKIPPED_WOULD_TIGHTEN"; break;
-    case AUTOTUNE_CEILING_REJECTED_OUT_OF_RANGE: outcome_name = "REJECTED_OUT_OF_RANGE"; break;
-    case AUTOTUNE_CEILING_SKIPPED_READ_FAILED: outcome_name = "SKIPPED_READ_FAILED"; break;
-    case AUTOTUNE_CEILING_FAILED_TO_PERSIST: outcome_name = "FAILED_TO_PERSIST"; break;
-    case AUTOTUNE_CEILING_REFUSED_NOT_WRITTEN: outcome_name = "REFUSED_NOT_WRITTEN"; break;
-    }
-    /* Sized to the longest actual response rather than a round number (this
-     * task stack has been within 64 B of overflow before -- see
-     * check_stack_margin_baseline.ps1). Longest pieces: the format's fixed
-     * text is 81 bytes EXCLUDING the NUL terminator; the longest outcome
-     * name is "SKIPPED_MODEL_NOT_PERSISTED" (27 bytes); both ceiling values
-     * are validated to [0, ZONE_MAX_RAMP_C_PER_HR_MAX] = [0, 1000.0] before
-     * ever reaching here (zones_config_set_max_ramp()'s own range check,
-     * and the READ_FAILED/out-of-range paths above never populate a
-     * nonzero value), so "%.1f" of either is at most 6 bytes ("1000.0").
-     * Worst case both ceilings print at 6 bytes: 81 + 27 + 6 + 6 + 1 (NUL)
-     * = 121; rounded up to a clean 128. */
-    char json[128];
-    int n = snprintf(json, sizeof(json),
-                      "{\"ok\":true,\"ceiling_adoption\":\"%s\",\"ceiling_old_c_per_hr\":%.1f,"
-                      "\"ceiling_new_c_per_hr\":%.1f}",
-                      outcome_name, (double)accept_result.old_ceiling_c_per_hr,
-                      (double)accept_result.new_ceiling_c_per_hr);
-    httpd_resp_set_type(req, "application/json");
-    return httpd_resp_send(req, json, n < 0 ? 0 : (size_t)n);
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "no completed autotune result to accept");
+    return ESP_OK;
 }
 
 /* Streamed the same way history_csv_get_handler() is, for the same reason

@@ -1,4 +1,4 @@
-// Host-test coverage (c78b): GET /api/autotune, /api/autotune/matrix, /api/autotune/trace.csv
+// Host-test coverage (c78b): GET /api/autotune, /api/autotune/trace.csv
 // from the REAL dashboard_autotune_http.c, with the REAL dashboard_json.c formatter. The engine
 // (status/matrix/RGA/trace), zone count and the httpd transport are fakes. The route tier
 // (auth) is enforced by the route table, not in this module, so it is not asserted here;
@@ -28,10 +28,6 @@ const char *profile_executor_start_refusal_item(void) { return NULL; }
 void profile_executor_start_refusal_clear(void) { }
 bool autotune_engine_is_active(void) { return false; }
 az_dismiss_op_t autotune_engine_az_dismiss_op(bool nr) { (void)nr; return AZ_DISMISS_OK; }
-static autotune_coupling_matrix_t f_matrix;
-void autotune_engine_get_coupling_matrix(autotune_coupling_matrix_t *out) { *out = f_matrix; }
-static autotune_rga_t f_rga;
-void autotune_engine_compute_rga(const autotune_coupling_matrix_t *m, autotune_rga_t *out) { (void)m; *out = f_rga; }
 static bool f_bounds_ok = true;
 static float f_bounds_def = 910.0f, f_bounds_lim = 1280.0f;
 bool autotune_az_t_test_bounds(float *d, float *l) { if (!f_bounds_ok) return false; *d = f_bounds_def; *l = f_bounds_lim; return true; }
@@ -130,8 +126,6 @@ static void reset(void)
     memset(&f_status, 0, sizeof(f_status));
     f_status.az_tuned_mask = 0x03u; /* the run's own set (the engine status carries it) */
     f_live_set_calls = 0;
-    memset(&f_matrix, 0, sizeof(f_matrix));
-    memset(&f_rga, 0, sizeof(f_rga));
     f_zone_count = 3; f_trace_total = 0; f_trace_calls = 0; s_fail_chunk_at = 0;
     f_az_total = 0; f_az_calls = 0; f_az_mask = 0x03u; f_gen_now = 7u; f_gen_bump_on_call = 0; f_az_event_only_from = -1;
     f_status.az_run_gen = 7u;
@@ -151,11 +145,11 @@ static void test_status(void)
                "idle: no stale refusal");
     TEST_CHECK(s_reply[0] == '{' && s_reply[s_reply_len - 1] == '}', "reply is one JSON object, not truncated");
     reset();
-    f_status.state = AUTOTUNE_ENGINE_STEPPING;
+    f_status.state = AUTOTUNE_ENGINE_ALLZONES;
     f_status.zone_index = 2;
     get(autotune_status_get_handler);
-    TEST_CHECK(strstr(s_reply, "\"state\":\"stepping\"") != NULL && strstr(s_reply, "\"zone\":2") != NULL,
-               "stepping on zone 2 reported");
+    TEST_CHECK(strstr(s_reply, "\"state\":\"allzones\"") != NULL && strstr(s_reply, "\"zone\":2") != NULL,
+               "an all-zones run is reported by its state name");
     reset();
     f_status.state = AUTOTUNE_ENGINE_ABORTED;
     snprintf(f_status.abort_reason, sizeof(f_status.abort_reason), "sensor \"lost\"");
@@ -174,47 +168,6 @@ static void test_status(void)
     heap_caps_malloc_test_set_fail(true);
     get(autotune_status_get_handler);
     TEST_CHECK(s_status == 500 && strstr(s_reply, "\"ok\":false") != NULL, "response-buffer OOM -> 500 JSON, no crash");
-}
-
-static void test_matrix(void)
-{
-    TEST_SECTION("GET /api/autotune/matrix");
-    reset();
-    f_zone_count = 3;
-    f_matrix.cell[0][0].valid = true;
-    f_matrix.cell[0][0].model.k_gain_c_per_duty = 12.5f;
-    f_matrix.cell[0][0].model.tau_s = 300.0f;
-    f_matrix.cell[0][0].model.dead_time_s = 20.0f;
-    f_rga.valid = false;
-    f_rga.status = (autotune_rga_status_t)1;
-    snprintf(f_rga.invalid_reason, sizeof(f_rga.invalid_reason), "no 2 zones measured");
-    get(autotune_matrix_get_handler);
-    TEST_CHECK(s_status == 200 && strstr(s_reply, "\"zone_count\":3") != NULL, "200, zone_count 3");
-    TEST_CHECK(strstr(s_reply, "{\"i\":0,\"j\":0,\"valid\":true,\"k\":12.500,\"tau_s\":300.0,\"dead_time_s\":20.0}") != NULL,
-               "valid cell printed with model");
-    TEST_CHECK(strstr(s_reply, "{\"i\":2,\"j\":2,\"valid\":false}") != NULL, "unmeasured cell valid:false");
-    TEST_CHECK(strstr(s_reply, "\"available\":false") != NULL && strstr(s_reply, "no 2 zones measured") != NULL,
-               "RGA unavailable with the engine's reason");
-    reset();
-    f_zone_count = 1;
-    get(autotune_matrix_get_handler);
-    TEST_CHECK(strstr(s_reply, "\"zone_count\":1") != NULL && strstr(s_reply, "{\"i\":0,\"j\":1") == NULL,
-               "one declared zone: only a 1x1 grid, not the hardware channel count");
-    TEST_CHECK(strstr(s_reply, "fewer than 2 zones") != NULL, "one zone: RGA reason says fewer than 2 zones");
-    reset();
-    f_zone_count = 2;
-    f_rga.valid = true; f_rga.n = 2; f_rga.determinant = 4.0f;
-    f_rga.zone_index[0] = 0; f_rga.zone_index[1] = 1;
-    f_rga.lambda[0][0] = 1.25f; f_rga.lambda[0][1] = -0.25f; f_rga.lambda[1][0] = -0.25f; f_rga.lambda[1][1] = 1.25f;
-    get(autotune_matrix_get_handler);
-    TEST_CHECK(strstr(s_reply, "\"available\":true,\"n\":2") != NULL && strstr(s_reply, "\"zones\":[0,1]") != NULL &&
-                   strstr(s_reply, "[1.2500,-0.2500]") != NULL,
-               "available RGA: n, zone map and lambda rows");
-    TEST_CHECK(s_reply[s_reply_len - 1] == '}', "matrix reply closed");
-    reset();
-    heap_caps_malloc_test_set_fail(true);
-    get(autotune_matrix_get_handler);
-    TEST_CHECK(s_status == 500 && strstr(s_reply, "\"ok\":false") != NULL, "matrix OOM -> 500 JSON");
 }
 
 static int count_lines(void)
@@ -617,7 +570,6 @@ int main(void)
     test_az_trace();
     test_az_cones_no_room();
     test_status();
-    test_matrix();
     test_trace();
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     if (g_test_failures > 0) {

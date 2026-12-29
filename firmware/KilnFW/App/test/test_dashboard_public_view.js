@@ -63,7 +63,7 @@ function mk(opts) {
     window: { kcEscapeHtml: (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'), kcSessionRole: opts.role },
     document: { getElementById: el },
     lastChannelsData: { relays: [{ relay: 4, on: true }, { relay: 1, on: true }] },
-    isFiringActive: () => false, isAutotuneActive: () => false, lastExecStData: null, lastAutotuneStatus: null,
+    isFiringActive: () => false, lastExecStData: null, lastAutotuneStatus: null,
     setActivePlanFor: (id) => planCalls.push(['plan', id]),
     setPersistedLastProfileId: (id) => planCalls.push(['persist', id]),
     selectProfileInPicker: (id) => planCalls.push(['select', id]),
@@ -279,7 +279,7 @@ const flush = async () => { for (let i = 0; i < 20; i++) await new Promise((r) =
     assert(ep.endPromptLine(59, null).indexOf('peak hold +59 min') >= 0 && ep.endPromptLine(-60, null).indexOf('peak hold -1 h') >= 0 && ep.endPromptLine(90, null).indexOf('peak hold +1 h 30 min') >= 0 && ep.endPromptLine(804, null).indexOf('+13 h 24 min') >= 0, 'WEBAT L5: end-of-firing peak hold: +59 min, -1 h, +1 h 30 min, +13 h 24 min');
     const PRO = fs.readFileSync(resolveDriverFile(DIR, 'profiles_page.html'), 'utf8'), ZON = fs.readFileSync(resolveDriverFile(DIR, 'zones_page.html'), 'utf8');
     assert(/ctx\.fillText\(window\.kcDurMin\(Math\.round\(tMax\)\), cssW - padR - 30/.test(PRO) && !/tMax\.toFixed\(0\) \+ ' min'/.test(PRO), 'WEBAT L5: the profile preview axis end label is hours and minutes from an hour');
-    assert(/kgEsc\(window\.kcDurMin\(f\.samples\)\)/.test(ZON) && !/String\(f\.samples\)\) \+ ' min'/.test(ZON) && /window\.kcDur\(s\.relay_tu_s\)/.test(ZON), 'WEBAT L5: firing-stats sample counts (1 per minute) and the relay period use the duration formatter');
+    assert(/kgEsc\(window\.kcDurMin\(f\.samples\)\)/.test(ZON) && !/String\(f\.samples\)\) \+ ' min'/.test(ZON), 'WEBAT L5: firing-stats sample counts (1 per minute) use the duration formatter');
     const km = vm.runInContext('window', t.sb);
     assert(km.kcDurMin(59) === '59 min' && km.kcDurMin(60) === '1 h' && km.kcDurMin(90) === '1 h 30 min' && km.kcDurMin(804) === '13 h 24 min' && km.kcDurMin(null) === '' && km.kcDurMin('') === '', 'WEBAT L5: kcDurMin gives minutes below an hour and hours and minutes from it');
   }

@@ -321,7 +321,6 @@ KEYWORDS = {
     "profile_live_fork": ("live edit", "working copy", "in-flight", "mid-firing"),
     "profile_live_edit": ("live edit", "working copy", "in-flight", "mid-firing", "edit segments"),
     "profile_live_decide": ("live edit", "discard", "save as", "overwrite", "working copy"),
-    "autotune_start": ("pid", "tuning", "relay", "ziegler"),
     "adaptive_tune_get_status": ("k_dc", "gain", "learned", "dwell", "coupled",
                                  "coupling", "ki", "integral", "refusal", "observations"),
     "adaptive_tune_set_enabled": ("opt", "opt-in", "toggle", "enable", "disable",

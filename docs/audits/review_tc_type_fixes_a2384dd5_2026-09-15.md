@@ -26,7 +26,7 @@ flag. The gate is now a pure decision (`SaftyFW/src/tasks/link_task_tc_type_gate
 inputs, all ANDed, all fail-closed. Each of the four scenarios the prior review named is now
 covered, and I checked each producer rather than the commit message:
 
-1. **Autotune** — `autotune_engine.c:1348` holds `HEAT_ENABLE_CLAIMANT_AUTOTUNE`; the producer
+1. **Autotune** — `autotune_engine.c` holds `HEAT_ENABLE_CLAIMANT_AUTOTUNE`; the producer
    ORs `heat_enable_is_held(HEAT_ENABLE_CLAIMANT_AUTOTUNE)` into `HEAT_OWNER_ACTIVE`
    (`safety_link_frames.c:508-511`). The claimant enum has exactly two members
    (`heat_enable.h:58-60`), and both are tested, so there is no third claimant left uncovered.

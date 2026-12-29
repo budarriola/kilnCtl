@@ -28,7 +28,7 @@ One decision function, `readiness_gate_refuses_start()`
 choke points:
 
 - `firmware/KilnFW/App/drivers/control/profile_executor_run.c:86`
-- `firmware/KilnFW/App/drivers/control/autotune_engine.c:967`
+- `firmware/KilnFW/App/drivers/control/autotune_engine.c`
 
 plus HTTP legibility duplicates (same call, for a 409 naming the item) at
 `firmware/KilnFW/App/drivers/http/dashboard_exec_http.c:669` and

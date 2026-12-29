@@ -312,7 +312,7 @@ bool az_relay_begin(az_ws_t *w)
 
 /* ---- claims -------------------------------------------------------------------------------------------------- */
 
-/* One zone's claim, the same checks a single-zone run makes at its commit (autotune_begin_run_locked) apart from the rested check. */
+/* One zone's claim, the start checks the old single-zone runs made at their commit apart from the rested check. */
 /* 0 = claimed, 1 = refused (retried until the hand-over limit), 2 = the zone is latched (a guard trip survived the stop: the run is ABORTED). */
 static AZ_NOINLINE int az_rl_claim_one(az_ws_t *w, uint8_t k, const char **why)
 {
@@ -366,7 +366,7 @@ static AZ_NOINLINE bool az_rl_claim_board(az_ws_t *w, const char **why)
     return true; /* K4 was taken before the stop (az_rl_stop): a down link is relay_authority_on_blocked's refusal, per tick */
 }
 
-/* The zone's guard configuration and heater window, built like a single-zone relay run builds them (autotune_begin_run_locked), the window
+/* The zone's guard configuration and heater window, built like the old single-zone relay run built them, the window
  * seeded at the CUMULATIVE duty offset: zone k's on-interval starts where the previous zones' high-level on-times end (Q14). */
 static AZ_NOINLINE void az_rl_zone_setup(az_ws_t *w, uint8_t k, double cum_before)
 {

@@ -89,7 +89,6 @@ esp_err_t safety_link_get_status(SafetyLinkClass *link, safety_link_status_t *ou
 // because the whole file is one translation unit. ----
 esp_err_t autotune_abort_post_handler(httpd_req_t *req) { (void)req; return ESP_OK; }
 esp_err_t autotune_accept_post_handler(httpd_req_t *req) { (void)req; return ESP_OK; }
-esp_err_t autotune_matrix_get_handler(httpd_req_t *req) { (void)req; return ESP_OK; }
 esp_err_t autotune_start_post_handler(httpd_req_t *req) { (void)req; return ESP_OK; }
 esp_err_t autotune_status_get_handler(httpd_req_t *req) { (void)req; return ESP_OK; }
 esp_err_t autotune_trace_csv_get_handler(httpd_req_t *req) { (void)req; return ESP_OK; }

@@ -829,25 +829,6 @@ uint32_t autotune_az_zone_hash(uint8_t z)
     return h;
 }
 
-/* HOTSAVE: the single-zone counterpart of az_sig + az_hash: the zone's wiring signature (relay mask, thermocouple mask, control
- * class) plus its thermocouple type and calibration offset. NOT the gains or the model: a single-zone result is the new gains
- * and model, so only a change of the plant it describes (rewire, another thermocouple, another type or offset, a disabled zone)
- * makes it wrong for the zone now. Taken at the run's start, compared at Accept. */
-uint32_t autotune_sz_zone_sig(uint8_t z)
-{
-    uint32_t h = autotune_az_zone_sig(z);
-    uint8_t tc = 0xFFu;
-    float off = 0.0f;
-    if (!zones_config_get_tc_type(z, &tc)) tc = 0xFFu;
-    if (!zones_config_get_cal_offset(z, &off)) off = 0.0f;
-    uint32_t f = 2166136261u;
-    az_fnv(&f, &tc, sizeof(tc));
-    az_fnv(&f, &off, sizeof(off));
-    const uint8_t enabled = (z < zones_config_get_thermo_count()) ? 1u : 0u; /* a disabled zone's stored settings stay: only this tells it was removed */
-    az_fnv(&f, &enabled, sizeof(enabled));
-    return h ^ (f & 0x7FFFFFFFu); /* bit 31 stays set (autotune_az_zone_sig): a recorded signature is never 0 */
-}
-
 /* True when every tuned zone still hashes as it did at DONE. The active kiln_cfg id is not compared (M1): save-as-new changes the id without changing zones. */
 bool az_cfg_matches(uint8_t tuned_mask, const uint32_t zhash[3])
 {
@@ -1009,19 +990,6 @@ AZ_NOINLINE void az_persist_restore_tick(void)
 AZ_NOINLINE void az_persist_erase(void)
 {
     if (!autotune_az_persist_erase()) ESP_LOGW(AT_TAG, "persisted all-zones result could not be erased");
-}
-
-/* B-L2: a single-zone start replaced the stored result under s_at.lock; the start path erases the file right after giving the lock (the tick
- * is the backstop). */
-AZ_NOINLINE void az_erase_flush(void)
-{
-    bool do_it = false;
-    if (s_at.lock == NULL) return;
-    xSemaphoreTake(s_at.lock, portMAX_DELAY);
-    do_it = s_at.az_erase_pending;
-    s_at.az_erase_pending = false;
-    xSemaphoreGive(s_at.lock);
-    if (do_it) az_persist_erase();
 }
 
 /* Operator dismiss, and a kiln-config swap / backup import (the old result describes another kiln): the RAM result goes IDLE and the file is

@@ -95,8 +95,8 @@ assert(/duty 50%/.test(dz[0].innerHTML) && /R1: off/.test(dz[0].innerHTML), 'J7 
   const ds = extractFunction(SRC, 'drawIdleDots');
   assert(/!c\.unassigned/.test(ds), 'drawIdleDots filters out unassigned channels');
   // WEBGRAPH review 2: the series go by zone through its thermo_mask (zoneActualC), so a channel no zone uses is never drawn as a zone
-  const n = ['sampleAutotuneZoneTemps', 'sampleFiringZoneTemps'].filter((f) => /zoneActualC\(zi,/.test(extractFunction(SRC, f))).length;
-  assert(n === 2, 'autotune and firing per-zone series go by zone (thermo_mask), unassigned channels are skipped (found ' + n + ')');
+  const n = ['sampleFiringZoneTemps'].filter((f) => /zoneActualC\(zi,/.test(extractFunction(SRC, f))).length;
+  assert(n === 1, 'the firing per-zone series go by zone (thermo_mask), unassigned channels are skipped (found ' + n + ')');
 }
 console.log(passed + ' passed, ' + failed + ' failed');
 if (failed) { console.log('Failures: ' + failures.join(', ')); process.exit(1); }

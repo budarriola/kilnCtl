@@ -2295,8 +2295,8 @@ static bool rate_guard_auto_compute(float *out_candidate, float *out_current, bo
     *out_reason = reason;
     if (reason != S8_RATE_GUARD_ESTIMATE_OK && reason != S8_RATE_GUARD_ESTIMATE_OK_CLAMPED_FLOOR &&
         reason != S8_RATE_GUARD_ESTIMATE_OK_CLAMPED_CEILING) {
-        snprintf(err_out, err_cap, "no zone has a usable identification yet (run autotune on at "
-                                    "least one zone first)");
+        snprintf(err_out, err_cap, "no zone has a usable identification yet (run the "
+                                    "all-zones autotune first)");
         return false;
     }
     if (!rate_guard_current_value(out_current, out_current_is_set)) {

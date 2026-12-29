@@ -277,7 +277,7 @@ class ZoneTests(unittest.TestCase):
         self.assertEqual(run("WEB-ZONE-11", ctx({"tuning_valid": True, "tuning_method": 1})).verdict, Verdict.FAIL)
 
     def test_zone06_relay_states_are_active(self):
-        html = "atStartBtn atAbortBtn atAcceptBtn atAckUnsettled /api/autotune/start /api/autotune/abort /api/autotune/accept"
+        html = "azStartBtn azAbortBtn azAcceptBtn /api/autotune/start /api/autotune/abort /api/autotune/accept"
 
         def ctx(state):
             return {"http_get_json": lambda p: (200, {"state": state}), "web_client": Web(html),
@@ -288,7 +288,7 @@ class ZoneTests(unittest.TestCase):
             self.assertEqual(run("WEB-ZONE-06", ctx(active)).verdict, Verdict.FAIL)
 
     def test_zone06_at01_relay_states_are_active(self):
-        html = "atStartBtn atAbortBtn atAcceptBtn atAckUnsettled /api/autotune/start /api/autotune/abort /api/autotune/accept"
+        html = "azStartBtn azAbortBtn azAcceptBtn /api/autotune/start /api/autotune/abort /api/autotune/accept"
 
         def ctx(state):
             return {"http_get_json": lambda p: (200, {"state": state}), "web_client": Web(html),
@@ -367,7 +367,7 @@ class ZoneTests(unittest.TestCase):
     def test_observers_not_run_without_host(self):
         c = self.ctx(zones_body())
         c["_results"] = {}
-        self.assertEqual(run("WEB-ZONE-08", c).verdict, Verdict.NOT_RUN)
+        self.assertEqual(run("WEB-ZONE-08", c).verdict, Verdict.SKIP)
         self.assertEqual(run("WEB-ZONE-11", c).verdict, Verdict.NOT_RUN)
 
     def test_zone12_missing_key_fails(self):

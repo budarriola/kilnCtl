@@ -2390,44 +2390,6 @@ try {
 
     Invoke-HostTestExe -Name "sim_autotune_ab" -ExePath $exeAb -BuildCmd $cmdAb
 
-    # ---- sim_autotune_engine.c: its own separate executable ---------------
-    # AUTOTUNE_ALL_ZONES.md E2 (sec 7.5): the engine-in-the-loop harness. #includes the five
-    # autotune_engine*.c files plus autotune_engine_host_stubs.h (shared with test_autotune_engine_prestart.c)
-    # and drives them against the S1 sim_kiln plant at 1 s ticks. Same link set as the prestart executable
-    # (real thermal_guard/heater_output/pid_autotune/...) minus unit_pref_fake.c plus nothing else.
-    $exeAe2 = Join-Path $outDir "kilnctl_host_tests_sim_autotune_engine.exe"
-    $ae2ObjDir = Join-Path $outDir "ae2"
-    New-Item -ItemType Directory -Force -Path $ae2ObjDir | Out-Null
-    $cmdAe2 = "cl @`"$hostTestsRsp`" /std:c11 /O2 " +
-            "/Fo:`"$ae2ObjDir\\`" /Fe:`"$exeAe2`" `"$(Join-Path $testDir 'sim_autotune_engine.c')`" `"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
-            "`"$(Join-Path $testDir 'unit_pref_fake.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
-            "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
-            "`"$(Join-Path $driversDir 'control/thermo_combine.c')`" `"$(Join-Path $driversDir 'control/pid_autotune.c')`" " +
-            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" `"$(Join-Path $driversDir 'control/tc_reading_hold.c')`" " +
-            "`"$(Join-Path $driversDir 'control/autotune_allzones_ident.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`" " +
-            "`"$(Join-Path $driversDir 'control/heat_enable.c')`" `"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
-            "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`""
-    Invoke-HostTestExe -Name "sim_autotune_engine" -ExePath $exeAe2 -BuildCmd $cmdAe2
-
-    # ---- sim_autotune_szct.c: phase-1 study harness (single-zone relay weld/CT), own executable ----
-    # AUTOTUNE_ALL_ZONES.md E2 (sec 7.5): the engine-in-the-loop harness. #includes the five
-    # autotune_engine*.c files plus autotune_engine_host_stubs.h (shared with test_autotune_engine_prestart.c)
-    # and drives them against the S1 sim_kiln plant at 1 s ticks. Same link set as the prestart executable
-    # (real thermal_guard/heater_output/pid_autotune/...) plus unit_pref_fake.c and sim_plant.c / sim_kiln_presets.c (linked below).
-    $exeSz = Join-Path $outDir "kilnctl_host_tests_sim_autotune_szct.exe"
-    $szObjDir = Join-Path $outDir "szct"
-    New-Item -ItemType Directory -Force -Path $szObjDir | Out-Null
-    $cmdSz = "cl @`"$hostTestsRsp`" /std:c11 /O2 " +
-            "/Fo:`"$szObjDir\\`" /Fe:`"$exeSz`" `"$(Join-Path $testDir 'sim_autotune_szct.c')`" `"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
-            "`"$(Join-Path $testDir 'unit_pref_fake.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
-            "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
-            "`"$(Join-Path $driversDir 'control/thermo_combine.c')`" `"$(Join-Path $driversDir 'control/pid_autotune.c')`" " +
-            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" `"$(Join-Path $driversDir 'control/tc_reading_hold.c')`" " +
-            "`"$(Join-Path $driversDir 'control/autotune_allzones_ident.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`" " +
-            "`"$(Join-Path $driversDir 'control/heat_enable.c')`" `"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
-            "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`""
-    Invoke-HostTestExe -Name "sim_autotune_szct" -ExePath $exeSz -BuildCmd $cmdSz
-
     # ---- test_sim_autotune_fake_exec.c: its own separate executable (E3j) -------
     # AUTOTUNE_ALL_ZONES.md E3j: the fake executor (sim_autotune_fake_exec.c) implementing the E3g/E3h
     # profile_executor_at_* API over the E3c stepwise session; self-test only. Same link set as sim_firing_eval.
@@ -2445,8 +2407,8 @@ try {
 
     # ---- sim_autotune_m1.c: its own separate executable (E3k) ----------------------
     # AUTOTUNE_ALL_ZONES.md E3k: the REAL all-zones engine (autotune_engine*.c incl. _allzones.c / _allzones_fit.c, #included
-    # like sim_autotune_engine.c) driving the FAKE executor (sim_autotune_fake_exec.c over the E3c stepwise session) on the S1 plants:
-    # bring-up, checkpoint, abort paths. The link set is the union of sim_autotune_engine and sim_at_fake_exec.
+    # like the old sim_autotune_engine.c did) driving the FAKE executor (sim_autotune_fake_exec.c over the E3c stepwise session) on the S1 plants:
+    # bring-up, checkpoint, abort paths. The link set is the engine files plus sim_at_fake_exec.
     $exeM1 = Join-Path $outDir "kilnctl_host_tests_sim_at_m1.exe"
     $m1ObjDir = Join-Path $outDir "m1"
     New-Item -ItemType Directory -Force -Path $m1ObjDir | Out-Null
@@ -2484,7 +2446,6 @@ try {
             "`"$(Join-Path $driversDir 'control/heat_enable.c')`" `"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
             "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`""
     Invoke-HostTestExe -Name "sim_at_e3q" -ExePath $exeE3q -BuildCmd $cmdE3q
-
     # ---- sim_tube_study.c: its own separate executable (docs/sim/TUBE_LAG_STUDY.md) -------------------------------
     # Measurement harness, not a gate: the protection-tube study on the owner-kiln preset. #includes sim_autotune_m1.c (main renamed)
     # like sim_at_e3q and links SaftyFW's safety_guards.c (the Pico guards) on top of the sim_at_m1 link set. The default run (this
@@ -4343,7 +4304,9 @@ try {
     # 133 -> 134: cooling_service (the cooling estimate behind the banner, scenario table and randomized test)
     # 134 -> 135: backup_real_stores (the backup round trip against the real stores, BACKUP-GAPS)
     # 135 -> 132: TUNERDEAD removed iter_tune_http, firing_compare_alloc and sim_strength_pct_adapt (the trial-and-error tuner)
-    $totalExpected = 132 - $script:tierSkipped.Count
+    # 132 -> 133: sim_oldtune_study (OLDTUNE phase 1 comparison, measurement only)
+    # 133 -> 130: OLDTUNE-C removed sim_autotune_engine, sim_autotune_szct and sim_oldtune_study (the one-zone runs they drove are gone)
+    $totalExpected = 130 - $script:tierSkipped.Count
     if ($Only) {
         if ($script:onlySelected.Count -eq 0) {
             Write-Host "-Only '$Only' matched no host-test executable"

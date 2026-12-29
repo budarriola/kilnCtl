@@ -41,6 +41,14 @@ class Routes(unittest.TestCase):
                 missing.append((method, path))
         self.assertEqual(missing, [])
 
+    def test_one_zone_autotune_start_is_refused(self):
+        self.s.request("POST", "/preview/set", json.dumps({"logged_in": True}), {"Content-Type": "application/json"})
+        for body in ({"scope": "zone", "zone": 0}, {"zone": 0}, {}):
+            st, h, data = self.s.request("POST", "/api/autotune/start", json.dumps(body), {"Content-Type": "application/json"})
+            self.assertEqual(st, 400, body)
+            self.assertIn("all-zones autotune", data.decode() if isinstance(data, bytes) else data)
+        self.assertNotIn(("GET", "/api/autotune/matrix"), serve.mock_api.ROUTES)
+
     def test_every_route_used_by_the_pages_is_answered(self):
         used = used_routes()
         self.assertGreater(len(used), 100)
@@ -57,6 +65,8 @@ class Routes(unittest.TestCase):
                     url = path + "?id=0"  # the firmware answers 400 "id missing" without it
                 if (m, path) == ("POST", "/api/unit_pref"):
                     body = "unit=C"  # 400 for any other value, as in the firmware
+                if (m, path) == ("POST", "/api/autotune/start"):
+                    body = json.dumps({"scope": "all"})  # a one-zone start is a 400 (see test_one_zone_autotune_start_is_refused)
                 self.s.request("POST", "/preview/set", json.dumps({"logged_in": True}), {"Content-Type": "application/json"})  # logout is one of the routes
                 st, h, data = self.s.request(m, url, body, {"Content-Type": "application/json"} if body else None)
                 if st != 200:

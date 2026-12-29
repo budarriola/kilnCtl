@@ -10,7 +10,7 @@
 // NULL mutex asserts inside FreeRTOS and panics the board (the same failure
 // class profile_executor.c hit on the bench -- see that file's tests for the
 // captured backtrace). autotune_begin_run_locked() (the shared entry both
-// autotune_engine_run() and autotune_engine_run_relay() funnel through) and
+// the start and autotune_engine_run_relay() funnel through) and
 // every other public function now test s_at.lock == NULL as their first
 // statement and return a clean "not running" answer instead.
 //
@@ -71,9 +71,6 @@ static bool s_e3p_pred_off;
 #define AZ_RL_WINDOW_MAX_CAP_S (s_e3p_pred_off ? 1e9 : AZ_RL_WINDOW_MAX_CAP_DEFAULT_S)
 #include "../drivers/control/autotune_engine.c"
 #include "../drivers/control/autotune_engine_guard.c"
-#include "../drivers/control/autotune_engine_step_identify.c"
-#include "../drivers/control/autotune_engine_relay.c"
-#include "../drivers/control/autotune_engine_coupling.c"
 /* host-only: the run exit does not free the workspace; it zeroes it (a stale read then sees nz = 0, NaN means) and records the phase it ended in */
 static az_p_t s_rel_ph;
 static int s_rel_n;
@@ -87,6 +84,7 @@ static int s_rel_n;
 #include "../drivers/control/autotune_az_result_ok.h"
 /* E5: the atomic commit itself is tested in test_autotune_az_accept.c; here it is a recorder. */
 static int s_e5_commit_calls;
+static bool s_od_start_run_in_commit_hook;
 static az_accept_plan_t s_e5_plan;
 static az_accept_status_t s_e5_commit_status = AZ_ACC_OK;
 static bool s_e5_res_at_commit;
@@ -94,6 +92,7 @@ static uint8_t s_e5_res_zone_at_commit;
 az_accept_status_t autotune_az_accept_commit(const az_accept_plan_t *p, uint8_t *zones_written, az_accept_info_t *info)
 {
     s_e5_commit_calls++;
+    if (s_od_start_run_in_commit_hook) s_at.state = AUTOTUNE_ENGINE_ALLZONES; /* OLDTUNE-D x08 */
     s_e5_plan = *p;
     s_e5_res_at_commit = s_at.external_write_reserved; /* LOW4: the reservation is held while the commit runs */
     s_e5_res_zone_at_commit = s_at.external_write_reserved_zone;
@@ -102,53 +101,20 @@ az_accept_status_t autotune_az_accept_commit(const az_accept_plan_t *p, uint8_t 
     return s_e5_commit_status;
 }
 
-// Test-only tick driver, defined HERE rather than in autotune_engine.c so the
-// target build never contains it (2026-09-24 review of the pre-lock read fix):
-// it reads the bus the way production's task_entry() does before taking
-// s_at.lock, then runs the real tick body. It keeps the pre-fix
-// autotune_engine_tick_locked() name so this file's many direct call sites
-// stay unchanged.
-static void autotune_engine_tick_locked(void)
-{
-    ThermoChannelSnapshot snap;
-    thermo_channels_read(s_at.thermo_bus, &snap);
-    autotune_engine_tick_locked_impl(&snap);
-}
+static void az_reset(void);
+static void k_start(void);
+static bool k_run_default(char *err, size_t cap);
 
-// F2 (flash-worker lock-inversion audit 2026-10-09): autotune_finalize_fit()
-// only parks its coupling persist in s_at.pending_coupling; production's
-// task_entry() (autotune_engine_tick_under_lock()) takes it and dispatches
-// it after giving s_at.lock. Tests that call autotune_finalize_fit() directly
-// finish the same way here, with no lock held.
-static void finalize_fit_then_flush_coupling(void)
+// The start refusals every autotune start funnels through (autotune_engine_run_all() calls exactly these two per tuned zone): the
+// global ones (readiness, mode gate, heat blocked, own thermocouple, sweep, config) and then the zone's own.
+static bool prestart_both(uint8_t zone, char *err, size_t cap)
 {
-    if (s_at.sz_sig == 0u) {
-        s_at.sz_sig = autotune_sz_zone_sig(s_at.zone_index); /* what autotune_begin_run_locked() records; Accept refuses a run without one */
-    }
-    autotune_finalize_fit();
-    coupling_persist_job_t job;
-    if (autotune_take_pending_coupling_locked(&job)) {
-        autotune_dispatch_coupling_persist(&job);
-    }
+    return autotune_prestart_global_checks(zone, err, cap) && autotune_prestart_zone_checks(zone, err, cap);
 }
 
 #include "autotune_engine_host_stubs.h"
 
-/* HOTSAVE: Accept refuses a single-zone result whose run recorded no zone signature (autotune_begin_run_locked() always
- * records one). Most tests below hand-build a DONE state without running a start, so their Accept calls go through this
- * wrapper, which stamps the signature a real run would have recorded. The tests that pin the signature rule itself call
- * the real function as (autotune_engine_accept)(...) and set s_at.sz_sig themselves. */
-static bool stamped_autotune_engine_accept(const autotune_accept_opts_t *opts, autotune_accept_result_t *out)
-{
-    if (s_at.sz_sig == 0u) {
-        s_at.sz_sig = autotune_sz_zone_sig(s_at.zone_index);
-    }
-    return (autotune_engine_accept)(opts, out);
-}
-#define autotune_engine_accept(...) stamped_autotune_engine_accept(__VA_ARGS__)
 
-static void test_tick_locked_wrapper_reads_outside_any_lock(void);
-static void test_task_entry_reads_before_taking_s_at_lock(void);
 
 
 // ---------------------------------------------------------------------------
@@ -166,21 +132,13 @@ static void test_task_entry_reads_before_taking_s_at_lock(void);
 
 static void test_run_refuses_before_start(void)
 {
-    TEST_SECTION("autotune_engine_run() before start() -- refused, no crash");
+    TEST_SECTION("a start before start() -- refused, no crash");
     char err[96] = {0};
-    bool ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, err, sizeof(err));
+    bool ok = prestart_both(0, err, sizeof(err));
     TEST_CHECK(!ok, "must refuse, not crash, when s_at.lock is NULL");
     TEST_CHECK(err[0] != '\0', "an error message is filled in for the caller");
 }
 
-static void test_run_relay_refuses_before_start(void)
-{
-    TEST_SECTION("autotune_engine_run_relay() before start() -- refused, no crash");
-    char err[96] = {0};
-    bool ok = autotune_engine_run_relay(0, 900.0f, 0.0f, 0.0f, AUTOTUNE_RULE_TYREUS_LUYBEN, err, sizeof(err));
-    TEST_CHECK(!ok, "must refuse, not crash, when s_at.lock is NULL");
-    TEST_CHECK(err[0] != '\0', "an error message is filled in for the caller");
-}
 
 // The distinguishing observation is the same one
 // test_profile_executor_prestart.c's equivalent tests use: the gate runs
@@ -200,10 +158,10 @@ static void test_run_relay_refuses_before_start(void)
 static void begin_run_and_expect_gate_refusal(const char *what, const char *needle)
 {
     char err[192] = {0};
-    bool ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, err, sizeof(err));
+    bool ok = autotune_prestart_global_checks(0, err, sizeof(err));
     TEST_CHECK(!ok, what);
     TEST_CHECK(strstr(err, needle) != NULL,
-               "autotune_engine_run() reports the readiness interlock's message, naming the item");
+               "the start refusal reports the readiness interlock's message, naming the item");
     TEST_CHECK(strcmp(err, "autotune engine not started") != 0,
                "the gate ran BEFORE the generic prestart guard, so the operator sees the real reason");
     reset_readiness_facts_to_ready();
@@ -274,7 +232,7 @@ static void test_begin_run_passes_the_readiness_gate_when_ready(void)
     TEST_SECTION("autotune_begin_run_locked() passes the readiness interlock on a fully-ready board");
     reset_readiness_facts_to_ready();
     char err[192] = {0};
-    bool ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, err, sizeof(err));
+    bool ok = prestart_both(0, err, sizeof(err));
     TEST_CHECK(!ok, "still refused overall -- s_at.lock is NULL in this prestart section");
     TEST_CHECK(strcmp(err, "autotune engine not started") == 0,
                "a ready board reaches the ORIGINAL prestart refusal, not the readiness interlock's");
@@ -285,12 +243,6 @@ static void test_abort_is_a_silent_noop_before_start(void)
     TEST_SECTION("autotune_engine_abort() before start() -- returns, no crash");
     autotune_engine_abort("test"); // must simply return
     TEST_CHECK(true, "reached this line without crashing");
-}
-
-static void test_accept_refuses_before_start(void)
-{
-    TEST_SECTION("autotune_engine_accept() before start() -- refused, no crash");
-    TEST_CHECK(!autotune_engine_accept(NULL, NULL), "accept must return false, not crash");
 }
 
 static void test_is_active_false_before_start(void)
@@ -308,37 +260,7 @@ static void test_get_trace_empty_before_start(void)
     TEST_CHECK(n == 0, "get_trace must copy nothing before the engine has ever started");
 }
 
-static void test_get_coupling_matrix_empty_before_start(void)
-{
-    TEST_SECTION("autotune_engine_get_coupling_matrix() before start() -- all-invalid, no crash");
-    autotune_coupling_matrix_t m;
-    memset(&m, 0xAA, sizeof(m));
-    autotune_engine_get_coupling_matrix(&m);
-    bool any_valid = false;
-    for (int i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
-        for (int j = 0; j < MAX31856_CHANNEL_COUNT; j++) {
-            if (m.cell[i][j].valid) any_valid = true;
-        }
-    }
-    TEST_CHECK(!any_valid, "no coupling cell may read valid before the engine has ever started");
-}
 
-static void test_get_status_reports_well_formed_idle_before_start(void)
-{
-    TEST_SECTION("autotune_engine_get_status() before start() -- well-formed IDLE snapshot, no crash");
-    // Poisoned first, same reasoning as profile_executor's equivalent test:
-    // a pass here proves the function zeroed/filled the struct itself.
-    autotune_engine_status_t out;
-    memset(&out, 0xAA, sizeof(out));
-
-    autotune_engine_get_status(&out);
-
-    TEST_CHECK(out.state == AUTOTUNE_ENGINE_IDLE, "state must read IDLE, the module's existing idle sentinel");
-    TEST_CHECK(out.zone_index == 0, "zone_index must not carry poisoned stack bytes");
-    TEST_CHECK(out.elapsed_s == 0, "elapsed_s must not carry poisoned stack bytes");
-    TEST_CHECK(out.sample_count == 0, "sample_count must not carry poisoned stack bytes");
-    TEST_CHECK(out.abort_reason[0] == '\0', "abort_reason must not carry poisoned stack bytes");
-}
 
 // ---------------------------------------------------------------------------
 // STEPPING-loop guard-coverage tests.
@@ -385,7 +307,7 @@ static void test_get_status_reports_well_formed_idle_before_start(void)
 // returns pdFAIL (see its own header comment), so autotune_engine_start()
 // always takes the "task create failed" branch, deletes the lock it just
 // made, and returns ESP_ERR_NO_MEM -- s_at.lock is NULL again on return.
-// Calling autotune_engine_run() after that would hit autotune_begin_run_locked()'s
+// Calling the start after that would hit autotune_begin_run_locked()'s
 // s_at.lock == NULL guard and, before this comment's fix, crashed this test
 // file's process outright (xSemaphoreTake() on a NULL handle asserts --
 // stubs/freertos/semphr.h's OWN header comment says this is deliberate, for
@@ -393,48 +315,11 @@ static void test_get_status_reports_well_formed_idle_before_start(void)
 //
 // Task creation is orthogonal to what this section tests (the STEPPING
 // loop's tick logic, not task scheduling), so the lock is created directly
-// here instead -- autotune_engine_run() itself, including
+// here instead -- the start itself, including
 // autotune_begin_run_locked()'s real guard_cfg setup from the zones_config_*()
 // stubs, still runs for real; only the never-succeeding task spawn is
 // bypassed.
-static void start_stepping_run_rule(float max_temp_c, float step_duty, autotune_rule_t rule)
-{
-    static MAX31856BusClass bus;
-    // A real (if never-dereferenced-for-real, thanks to the
-    // safety_link_set_fault_source() stub above) SafetyLinkClass instance --
-    // without it s_at.safety reads NULL and autotune_escalate_and_abort()'s `if
-    // (s_at.safety)` guard skips the call entirely, which would make the
-    // global-fault-source tests below pass for the wrong reason (nothing
-    // called) rather than the right one (the call happened and was recorded).
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    bus.initialized = true;
-    s_at.thermo_bus = &bus;
-    s_at.safety = &safety;
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
 
-    s_stub_max_temp_c = max_temp_c;
-    s_stub_min_temp_c = 0.0f;
-    s_stub_ch0_ok = true;
-
-    char errbuf[96] = {0};
-    bool ok = autotune_engine_run_unfloored(0, step_duty, rule, errbuf, sizeof(errbuf));
-    TEST_CHECK(ok, "autotune_engine_run() must accept a step test on zone 0");
-
-    xSemaphoreTake(s_at.lock, portMAX_DELAY);
-    s_at.state = AUTOTUNE_ENGINE_STEPPING;
-    s_at.phase_start_tick = 0;
-    s_at.last_sample_tick = 0;
-    xSemaphoreGive(s_at.lock);
-}
-
-static void start_stepping_run(float max_temp_c, float step_duty)
-{
-    start_stepping_run_rule(max_temp_c, step_duty, AUTOTUNE_RULE_SIMC);
-}
 
 // Phase 7c pre-start thermal readiness -- see check_thermal_readiness_
 // locked()'s own comment in autotune_engine.c. Unlike start_stepping_run()
@@ -443,30 +328,6 @@ static void start_stepping_run(float max_temp_c, float step_duty)
 // force_settling_transition_tick() below can drive the REAL SETTLING->
 // STEPPING transition code (including the check) through the real tick
 // loop, not a white-box call.
-static void start_settling_run(float max_temp_c, float step_duty)
-{
-    s_stub_thermo_count = 3; /* the LOW peer rule: only configured zones read as peers */
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    bus.initialized = true;
-    s_at.thermo_bus = &bus;
-    s_at.safety = &safety;
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-
-    s_stub_max_temp_c = max_temp_c;
-    s_stub_min_temp_c = 0.0f;
-    s_stub_ch0_ok = true;
-    reset_extra_channel_stubs();
-
-    char errbuf[96] = {0};
-    bool ok = autotune_engine_run_unfloored(0, step_duty, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
-    TEST_CHECK(ok, "autotune_engine_run() must accept a step test on zone 0");
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_SETTLING, "test setup: a fresh run starts in SETTLING");
-}
 
 // Forces the SETTLING->STEPPING elapsed-time transition to fire on the
 // NEXT tick, through this harness's frozen xTaskGetTickCount() stub (always
@@ -477,62 +338,15 @@ static void start_settling_run(float max_temp_c, float step_duty)
 // one real tick and returns -- the caller has already set
 // s_stub_ch0_temp_c/s_stub_extra_ch_*[] to whatever this tick's readings
 // should be.
-static void force_settling_transition_tick(void)
-{
-    xSemaphoreTake(s_at.lock, portMAX_DELAY);
-    s_at.phase_start_tick = 1;
-    s_at.prev_tick = 1;
-    autotune_engine_tick_locked();
-    xSemaphoreGive(s_at.lock);
-}
 
 // Runs up to n_ticks ticks, stopping early if the run leaves the "running"
 // states (e.g. a guard trip). Each tick's channel-0 reading is
 // start_temp_c + i * per_tick_delta_c -- per_tick_delta_c == 0 reproduces a
 // flat/stalled reading; a small positive value reproduces healthy heating.
-static void run_ticks(float start_temp_c, float per_tick_delta_c, int n_ticks)
-{
-    for (int i = 0; i < n_ticks; i++) {
-        // Mirrors task_entry()'s own pre-lock computation (review blocker 1
-        // lock-order fix): the hint is computed BEFORE the lock is taken,
-        // same order production code uses, even though this test binary is
-        // single-threaded and the exact placement has no functional
-        // consequence here -- kept for fidelity with the real call site.
-        bool other_zone_active_hint = any_other_zone_profile_active(s_at.zone_index);
-        xSemaphoreTake(s_at.lock, portMAX_DELAY);
-        if (!state_is_running(s_at.state)) {
-            xSemaphoreGive(s_at.lock);
-            break;
-        }
-        s_stub_ch0_temp_c = start_temp_c + (float)i * per_tick_delta_c;
-        s_at.other_zone_profile_active_hint = other_zone_active_hint;
-        autotune_engine_tick_locked();
-        xSemaphoreGive(s_at.lock);
-    }
-}
 
-static void test_step_no_ceiling_flat_reading_trips_guard1(void)
-{
-    TEST_SECTION("step test, no max_temp_c configured, flat reading -- guard 1 must trip");
-    // step_duty=1.0: heater_output_duty() special-cases duty==1 to on for the
-    // whole window (window_ms - on_ms < min_off_ms), so commanded_duty never
-    // dips below thermal_guard.c's PROGRESS_DUTY_MIN and the progress window
-    // never resets mid-run -- isolates this test from heater PWM timing,
-    // which is not what's under test here.
-    start_stepping_run(/*max_temp_c=*/0.0f, /*step_duty=*/1.0f);
-    // Guard 1's window is thermal_guard.c's PROGRESS_WINDOW_S (300s, fixed,
-    // not a cfg override) at 1s/tick (AUTOTUNE_ENGINE_TICK_MS) -- 320 ticks
-    // covers the window with margin.
-    run_ticks(/*start_temp_c=*/25.0f, /*per_tick_delta_c=*/0.0f, /*n_ticks=*/320);
-
-    TEST_CHECK(AT_ZR().guard_state.is_tripped, "a flat reading under commanded heat must trip a guard");
-    TEST_CHECK(AT_ZR().guard_state.reason == THERMAL_GUARD_TRIP_HEATING_FAILED,
-               "specifically guard 1 (HEATING_FAILED) -- the guard whose job this is");
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "the run must abort, not silently continue");
-}
 
 // Sets up a real (non-NULL) s_at.lock, exactly like start_stepping_run_rule()
-// does, but does NOT call autotune_engine_run() -- the caller does that, so
+// does, but does NOT call the start -- the caller does that, so
 // it can inspect the return value/err_msg of a call that is expected to be
 // REFUSED. This matters: a NULL s_at.lock refuses every call unconditionally
 // (autotune_begin_run_locked()'s very first check), so a rule-rejection test run
@@ -558,43 +372,7 @@ static void prep_live_lock_no_run(void)
     TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
 }
 
-static void test_run_rejects_relay_only_rules_on_step_path(void)
-{
-    TEST_SECTION("autotune_engine_run() refuses ZN/Tyreus-Luyben -- relay-only rules on the FOPDT step path");
-    prep_live_lock_no_run();
-    char err[96] = {0};
-    bool ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_ZIEGLER_NICHOLS, err, sizeof(err));
-    TEST_CHECK(!ok, "ZN must be refused on the step-test path -- it needs a relay (Ku/Tu) test");
-    TEST_CHECK(err[0] != '\0', "an error message is filled in for the caller");
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE, "a refused rule must not have started anything");
 
-    prep_live_lock_no_run();
-    err[0] = '\0';
-    ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_TYREUS_LUYBEN, err, sizeof(err));
-    TEST_CHECK(!ok, "Tyreus-Luyben must be refused on the step-test path for the same reason");
-    TEST_CHECK(err[0] != '\0', "an error message is filled in for the caller");
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE, "a refused rule must not have started anything");
-
-    // Positive control, same live-lock setup: SIMC must still be accepted --
-    // proves the two refusals above are the rule check firing, not some
-    // unrelated reason autotune_begin_run_locked() would refuse everything here.
-    prep_live_lock_no_run();
-    err[0] = '\0';
-    ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, err, sizeof(err));
-    TEST_CHECK(ok, "positive control: SIMC must be accepted with the same live-lock setup ZN/TL were refused under");
-}
-
-static void test_step_run_accepts_simc_and_cohen_coon_and_stores_the_rule(void)
-{
-    TEST_SECTION("autotune_engine_run() accepts SIMC and Cohen-Coon, and records which one for autotune_finalize_fit()");
-    start_stepping_run_rule(/*max_temp_c=*/0.0f, /*step_duty=*/1.0f, AUTOTUNE_RULE_SIMC);
-    TEST_CHECK(s_at.step_rule == AUTOTUNE_RULE_SIMC, "SIMC accepted and stored");
-
-    start_stepping_run_rule(/*max_temp_c=*/0.0f, /*step_duty=*/1.0f, AUTOTUNE_RULE_COHEN_COON);
-    TEST_CHECK(s_at.step_rule == AUTOTUNE_RULE_COHEN_COON,
-               "Cohen-Coon accepted and stored -- this is what autotune_finalize_fit() passes to "
-               "pid_autotune_tune_from_fopdt() instead of the old hardcoded AUTOTUNE_RULE_SIMC");
-}
 
 // Writes a synthetic FOPDT step-response trace directly into s_at.zone_trace,
 // bypassing the STEPPING tick loop entirely: this host build's
@@ -702,7 +480,7 @@ static void write_defeat_case_trace_for_zone(uint8_t zone, float baseline_c, flo
  * synthetic trace (int16 tenths-of-a-degree, exactly what record_trace_
  * sample()/autotune_unpack_zone_trace() produce on real hardware) through
  * autotune_finalize_fit() (which calls the real pid_autotune_fit_fopdt()) and then
- * through the real autotune_engine_accept(NULL, NULL) -- no field is hand-set.
+ * through the real accept -- no field is hand-set.
  * The trace is a clean K=100/tau=200/L=20 response run for 8*tau (1600s,
  * matching the reviewer's own repro), quantized-flat at the end, with the
  * FINAL sample dithered by -0.1, 0.0 and +0.1 degC in turn (the exact
@@ -716,340 +494,20 @@ static void write_defeat_case_trace_for_zone(uint8_t zone, float baseline_c, flo
  * default): see this file's own build log for the exact failing output.
  * Restoring the fix (extrapolation_converged = true on that break) makes
  * all three dithers pass. */
-static void run_one_dither_case_end_to_end(float dither_c, const char *label)
-{
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-    s_at.zone_index = 0;
-    s_at.step_rule = AUTOTUNE_RULE_SIMC;
-    s_at.step_settled = true; /* the STEPPING-phase detector genuinely fired -- isolates the
-                               * extrapolation-flag defect from the settled gate entirely */
 
-    const float baseline_c = 25.0f;
-    const float k_gain_c_per_duty = 100.0f;
-    const float tau_s = 200.0f;
-    const float dead_time_s = 20.0f;
-    const float duty_step = 1.0f;
-    const uint16_t n_samples = (uint16_t)((8.0f * tau_s) / (float)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S); /* 8*tau */
-
-    write_synthetic_fopdt_trace_for_zone(0, baseline_c, k_gain_c_per_duty, tau_s, dead_time_s, duty_step,
-                                         n_samples);
-    /* Flatten the trailing ASYMPTOTE_SLOPE_WINDOW_SAMPLES (10, generous
-     * margin over pid_autotune.c's own 6) samples to a SINGLE quantized
-     * value before dithering -- the reviewer's own repro ("settled 8tau,
-     * flat end") and the exact case a real settled kiln's near-zero
-     * residual slope quantizes down to. Without this, the natural
-     * synthetic exponential's own tiny (sub-quantum at 8*tau, but not
-     * exactly zero) residual slope can itself already be positive, which
-     * masks the sign-check branch entirely -- a first version of this test
-     * made exactly that mistake: it dithered the last sample of the RAW
-     * exponential tail, which still had enough natural upward drift in the
-     * window that slope_end never actually went negative, so the test
-     * passed identically with and without blocker 1's fix (a worthless
-     * negative test -- see this function's own investigation in the
-     * session transcript that led to this fix). Flattening first, then
-     * dithering ONLY the last sample, is what actually isolates the sign
-     * flip the reviewer measured. */
-    int16_t flat_value = s_at.zone_trace[0][n_samples - 11];
-    for (uint16_t k = n_samples - 10; k < n_samples; k++) {
-        s_at.zone_trace[0][k] = flat_value;
-    }
-    /* Dither ONLY the final (already-flattened) sample by the requested
-     * amount, in the same 0.1 degC integer units record_trace_sample()
-     * itself packs -- this is exactly the quantization-noise tick the
-     * reviewer's repro isolates, not a synthetic rewrite of the whole
-     * trace. */
-    s_at.zone_trace[0][n_samples - 1] = flat_value + (int16_t)lroundf(dither_c * 10.0f);
-
-    finalize_fit_then_flush_coupling();
-
-    char msg[128];
-    snprintf(msg, sizeof(msg), "%s: the direct fit must succeed (a clean 8*tau trace)", label);
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, msg);
-    if (s_at.state != AUTOTUNE_ENGINE_DONE) {
-        return;
-    }
-    snprintf(msg, sizeof(msg), "%s: sanity -- this run is genuinely settled (isolating the "
-                              "extrapolation flags)", label);
-    TEST_CHECK(s_at.model.settled, msg);
-
-    s_stub_set_pid_result = true;
-    int clear_ki_baseline_calls_before = g_clear_ki_baseline_calls;
-    bool accepted = autotune_engine_accept(NULL, NULL);
-    snprintf(msg, sizeof(msg),
-            "%s: a well-converged 8*tau fit must ACCEPT WITHOUT ack_unsettled (converged=%d "
-            "tau_ok=%d) -- quantization noise on the last sample must not gate acceptance",
-            label, (int)s_at.model.extrapolation_converged, (int)s_at.model.tau_consistent_with_gain);
-    TEST_CHECK(accepted, msg);
-    // S6 (2026-09-01 audit of ae5905f): the old fake was a bare no-op with
-    // no call counter, so deleting autotune_engine.c's adaptive_tune_clear_
-    // ki_baseline() call entirely left the whole suite green. Assert the
-    // wiring itself, not just that this file links against the symbol.
-    snprintf(msg, sizeof(msg),
-            "%s: a successful accept() must call adaptive_tune_clear_ki_baseline() exactly once "
-            "(Q3: the just-committed result's remedy for the Ki-diagnosis cumulative bound)", label);
-    TEST_CHECK(g_clear_ki_baseline_calls == clear_ki_baseline_calls_before + 1, msg);
-    snprintf(msg, sizeof(msg), "%s: adaptive_tune_clear_ki_baseline() must be called for the zone "
-                              "autotune_engine_accept() just committed", label);
-    TEST_CHECK(g_clear_ki_baseline_last_zone == s_at.zone_index, msg);
-    s_stub_set_pid_result = false;
-}
-
-static void test_accept_succeeds_end_to_end_regardless_of_last_sample_quantization_dither(void)
-{
-    TEST_SECTION("FINAL REVIEW: autotune_engine_accept(NULL, NULL) must succeed end-to-end on a clean "
-                 "8*tau fit whether the last (quantized) sample dithers -0.1, 0.0, or +0.1 degC");
-    run_one_dither_case_end_to_end(-0.1f, "dither -0.1C");
-    run_one_dither_case_end_to_end(0.0f, "dither 0.0C");
-    run_one_dither_case_end_to_end(+0.1f, "dither +0.1C");
-}
 
 // Owner 2026-12-26 (HOTSAVE): zone settings are no longer locked by temperature, so a zone can be rewired between a
 // single-zone run and its Accept. Accept must then refuse (nothing written), exactly as the all-zones Accept does.
-static void test_single_zone_accept_refused_when_zone_changed_since_run(void)
-{
-    TEST_SECTION("single-zone autotune_engine_accept() -- refused when the zone's relay or thermocouple changed since the run (HOTSAVE)");
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    for (int variant = 0; variant < 7; variant++) {
-        memset(&s_at, 0, sizeof(s_at));
-        memset(&bus, 0, sizeof(bus));
-        memset(&safety, 0, sizeof(safety));
-        s_at.lock = xSemaphoreCreateMutex();
-        s_at.zone_index = 0;
-        s_at.step_rule = AUTOTUNE_RULE_SIMC;
-        s_at.step_settled = true;
-        const uint16_t n_samples = (uint16_t)((8.0f * 200.0f) / (float)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S);
-        write_synthetic_fopdt_trace_for_zone(0, 25.0f, 100.0f, 200.0f, 20.0f, 1.0f, n_samples);
-        int16_t flat_value = s_at.zone_trace[0][n_samples - 11];
-        for (uint16_t k = n_samples - 10; k < n_samples; k++) {
-            s_at.zone_trace[0][k] = flat_value;
-        }
-        finalize_fit_then_flush_coupling();
-        TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "setup: a clean fit reached DONE");
-        s_stub_thermo_count = 1;
-        s_at.sz_sig = autotune_sz_zone_sig(0); /* what autotune_begin_run_locked() records at the run's start */
-        TEST_CHECK(s_at.sz_sig != 0u, "a recorded signature is never 0");
 
-        const uint8_t saved_mask = s_stub_relay_mask_z[0];
-        const bool changed = (variant != 0 && variant != 5);
-        if (variant == 1) s_stub_relay_mask_z[0] = 0x02;           /* the relay was reassigned */
-        if (variant == 2) s_stub_tc_type_z[0] = (uint8_t)(s_stub_tc_type_z[0] + 1u); /* another thermocouple type */
-        if (variant == 3) s_stub_cal_offset_z[0] = s_stub_cal_offset_z[0] + 3.0f;     /* another calibration offset */
-        if (variant == 4) s_stub_thermo_count = 0;                                    /* the zone was disabled (zone count lowered) */
-        if (variant == 5) { s_stub_pid_z[0][0] += 1.0f; s_stub_max_temp_z[0] = 1200.0f; } /* unrelated edits: gains and maximum temperature stay out of the signature */
-        if (variant == 6) s_at.sz_sig = 0u;                                          /* no signature recorded (never a real one) */
-        s_stub_set_pid_result = true;
-        autotune_accept_result_t res;
-        memset(&res, 0, sizeof(res));
-        const int pid_calls_before = s_zones_write_total;
-        const bool accepted = (autotune_engine_accept)(NULL, &res);
-        char msg[160];
-        snprintf(msg, sizeof(msg), "variant %d (%s): accept %s", variant,
-                 variant == 0 ? "control, zone unchanged" : variant == 1 ? "relay reassigned" : variant == 2 ? "tc type changed" : variant == 3 ? "cal offset changed" : variant == 4 ? "zone disabled" : variant == 5 ? "gains and max temp edited" : "no signature recorded",
-                 changed ? "is refused" : "succeeds");
-        TEST_CHECK(accepted == !changed, msg);
-        if (changed) {
-            TEST_CHECK(res.refused_by_mode_gate && strstr(res.mode_reason, "changed since the run") != NULL,
-                       "the refusal says the zone changed since the run");
-            TEST_CHECK(s_zones_write_total == pid_calls_before, "no gains were written");
-            TEST_CHECK(!s_at.external_write_reserved, "the zone reservation was released");
-        }
-        s_stub_relay_mask_z[0] = saved_mask;
-        if (variant == 2) s_stub_tc_type_z[0] = (uint8_t)(s_stub_tc_type_z[0] - 1u);
-        if (variant == 3) s_stub_cal_offset_z[0] = s_stub_cal_offset_z[0] - 3.0f;
-        if (variant == 5) { s_stub_pid_z[0][0] -= 1.0f; s_stub_max_temp_z[0] = -1.0f; }
-        s_stub_set_pid_result = false;
-        s_stub_thermo_count = 0;
-    }
-}
 
-static void test_begin_run_on_zone_b_after_aborted_zone_a_run_starts_clean(void)
-{
-    TEST_SECTION("E1: a run on zone B after an aborted run on zone A starts with zone B's runtime reset");
-    start_stepping_run(1300.0f, 0.5f); /* zone 0 */
-    s_stub_extra_ch_mask |= 2u;
-    s_stub_extra_ch_ok[1] = true;
-    s_stub_extra_ch_temp_c[1] = 25.0f;
-    AT_ZR().step_element_proven = true;
-    AT_ZR().step_rise_running_max_c = 42.0f;
-    AT_ZR().step_below_death_floor_ticks = 9u;
-    s_at.zr[1].step_element_proven = true; /* stale zone-B state a previous run could have left */
-    s_at.zr[1].step_rise_running_max_c = 17.0f;
-    s_at.zr[1].step_below_death_floor_ticks = 5u;
-    autotune_engine_abort("zone A abort");
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "zone A run is aborted");
-    char err[96] = {0};
-    bool ok = autotune_engine_run_unfloored(1, 0.5f, AUTOTUNE_RULE_SIMC, err, sizeof(err));
-    TEST_CHECK(ok, "a run on zone B is accepted after the zone A abort");
-    TEST_CHECK(s_at.zone_index == 1, "zone B is the tested zone");
-    TEST_CHECK(s_at.sz_sig != 0u && s_at.sz_sig == autotune_sz_zone_sig(1), "the run start records the tested zone's signature (HOTSAVE)");
-    TEST_CHECK(!s_at.zr[1].step_element_proven && s_at.zr[1].step_rise_running_max_c == 0.0f &&
-                   s_at.zr[1].step_below_death_floor_ticks == 0u,
-               "zone B's runtime starts clean");
-    s_stub_extra_ch_mask &= ~2u;
-}
 
-static void test_per_zone_runtime_is_indexed_by_the_tested_zone(void)
-{
-    TEST_SECTION("E1: s_at.zr[] is indexed by the tested zone; other zones' runtime is untouched");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 2;
-    s_at.step_rule = AUTOTUNE_RULE_SIMC;
-    s_at.state = AUTOTUNE_ENGINE_STEPPING;
-    g_at_fake_zone_blocked = true;
-    autotune_apply_relay(true);
-    g_at_fake_zone_blocked = false;
-    TEST_CHECK(s_at.zr[2].blocked_during_measure, "the block latches in zr[zone_index]");
-    TEST_CHECK(!s_at.zr[0].blocked_during_measure && !s_at.zr[1].blocked_during_measure,
-               "no other zone's runtime is touched");
-    AT_ZR().step_below_death_floor_ticks = 7u;
-    TEST_CHECK(s_at.zr[2].step_below_death_floor_ticks == 7u, "AT_ZR() is zr[zone_index]");
-    s_at.zone_index = 1;
-    TEST_CHECK(!AT_ZR().blocked_during_measure && AT_ZR().step_below_death_floor_ticks == 0u,
-               "a different zone_index sees its own, clean runtime");
-}
 
-static void test_blocked_during_measure_aborts_instead_of_done(void)
-{
-    TEST_SECTION("AUDIT_CONTROL_EXECUTOR LOW-2: heat blocked mid-measurement -> ABORTED, not DONE");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    s_at.step_rule = AUTOTUNE_RULE_SIMC;
-    s_at.state = AUTOTUNE_ENGINE_STEPPING;
-    g_at_fake_zone_blocked = true;
-    autotune_apply_relay(true);
-    g_at_fake_zone_blocked = false;
-    TEST_CHECK(AT_ZR().blocked_during_measure, "a blocked write while STEPPING latches the flag");
-    write_synthetic_fopdt_trace(25.0f, 50.0f, 200.0f, 20.0f, 1.0f, 60);
-    finalize_fit_then_flush_coupling();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "a trace with a blocked gap must ABORT, not reach DONE");
-    TEST_CHECK(strstr(s_at.abort_reason, "heat was blocked") != NULL, "abort reason names the block");
-
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    s_at.step_rule = AUTOTUNE_RULE_SIMC;
-    s_at.state = AUTOTUNE_ENGINE_STEPPING;
-    autotune_apply_relay(true);
-    TEST_CHECK(!AT_ZR().blocked_during_measure, "an unblocked write leaves the flag clear");
-    write_synthetic_fopdt_trace(25.0f, 50.0f, 200.0f, 20.0f, 1.0f, 60);
-    finalize_fit_then_flush_coupling();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "no block -> still reaches DONE");
-}
-
-static void test_finalize_fit_uses_the_requested_rule(void)
-{
-    TEST_SECTION("autotune_finalize_fit() uses s_at.step_rule, not a hardcoded SIMC -- PID_EXPANSION_PLAN.md Phase 1");
-    // K=50 degC/duty, tau=200s, L=20s (well above
-    // AUTOTUNE_COHEN_COON_MIN_DEAD_TIME_S so Cohen-Coon does not refuse on
-    // dead time), 60 samples * 10s/sample = 600s -- comfortably past 5*tau
-    // so both the two-point crossing fit AND the settle band would succeed.
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    s_at.step_rule = AUTOTUNE_RULE_SIMC;
-    write_synthetic_fopdt_trace(/*baseline_c=*/25.0f, /*k_gain_c_per_duty=*/50.0f, /*tau_s=*/200.0f,
-                                /*dead_time_s=*/20.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    finalize_fit_then_flush_coupling();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "a well-formed trace must fit");
-    TEST_CHECK(s_at.model.valid, "the FOPDT fit must have succeeded");
-    TEST_CHECK(s_at.proposed_gains.rule == AUTOTUNE_RULE_SIMC, "SIMC requested -> SIMC reported");
-    TEST_CHECK(s_at.proposed_gains.refusal == AUTOTUNE_REFUSAL_OK, "a valid model + SIMC must not refuse");
-    float simc_kp = s_at.proposed_gains.kp;
-    TEST_CHECK(simc_kp != 0.0f, "sanity: SIMC actually produced a nonzero Kp on this trace");
-
-    // Identical trace, Cohen-Coon requested instead: must report its OWN
-    // rule and produce different numbers than SIMC on the exact same fitted
-    // model -- if autotune_finalize_fit() were still passing AUTOTUNE_RULE_SIMC to
-    // pid_autotune_tune_from_fopdt() regardless of s_at.step_rule (the
-    // pre-fix defect this test exists to catch), both of these would read
-    // back as SIMC/simc_kp again.
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    s_at.step_rule = AUTOTUNE_RULE_COHEN_COON;
-    write_synthetic_fopdt_trace(/*baseline_c=*/25.0f, /*k_gain_c_per_duty=*/50.0f, /*tau_s=*/200.0f,
-                                /*dead_time_s=*/20.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    finalize_fit_then_flush_coupling();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "the same trace must fit again");
-    TEST_CHECK(s_at.model.valid, "the FOPDT fit must have succeeded");
-    TEST_CHECK(s_at.proposed_gains.rule == AUTOTUNE_RULE_COHEN_COON, "Cohen-Coon requested -> Cohen-Coon reported");
-    TEST_CHECK(s_at.proposed_gains.refusal == AUTOTUNE_REFUSAL_OK,
-               "this trace's dead time is well above AUTOTUNE_COHEN_COON_MIN_DEAD_TIME_S, so Cohen-Coon must not "
-               "refuse");
-    TEST_CHECK(s_at.proposed_gains.kp != simc_kp,
-               "Cohen-Coon's Kp must differ from SIMC's Kp on the identical fitted model -- if this fails, "
-               "autotune_finalize_fit() is still hardcoding one rule regardless of what was requested");
-}
 
 // CL-02: a valid model whose gain calculation is REFUSED (Cohen-Coon, dead time
 // below the minimum) must end ABORTED with the reason, never DONE with 0/0/0
 // gains; and accept must refuse a DONE result carrying a refusal.
-static void test_cl02_refused_gains_abort_and_accept_refuses(void)
-{
-    TEST_SECTION("CL-02: refused gain calculation -> ABORTED with reason; accept refuses unless refusal OK");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    /* A0b: L is floored at 60 s, so no fit can carry a tiny dead time any more and Cohen-Coon / SIMC cannot refuse on
-     * it from this path. A relay-only rule (Ziegler-Nichols) is still refused on the FOPDT path: the same refusal
-     * channel this test guards. */
-    s_at.step_rule = AUTOTUNE_RULE_ZIEGLER_NICHOLS;
-    write_synthetic_fopdt_trace(25.0f, 50.0f, 200.0f, /*dead_time_s=*/0.0f, 1.0f, 60);
-    finalize_fit_then_flush_coupling();
-    TEST_CHECK(s_at.model.valid, "CL-02 setup: the fit itself is valid");
-    TEST_CHECK(s_at.proposed_gains.refusal != AUTOTUNE_REFUSAL_OK, "CL-02 setup: a relay-only rule is refused on the FOPDT path");
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "a refused gain calculation must end ABORTED, not DONE");
-    TEST_CHECK(strstr(s_at.abort_reason, "refused") != NULL, "the abort reason names the refusal");
-
-    /* accept on a DONE result that carries a refusal (defence in depth) */
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.lock = xSemaphoreCreateMutex();
-    s_at.state = AUTOTUNE_ENGINE_DONE;
-    s_at.method = AUTOTUNE_METHOD_STEP;
-    s_at.zone_index = 0;
-    s_at.model.valid = true;
-    s_at.model.settled = true;
-    s_at.model.extrapolation_converged = true;
-    s_at.model.tau_consistent_with_gain = true;
-    s_at.model.k_gain_c_per_duty = 10.0f;
-    s_at.model.tau_s = 100.0f;
-    s_at.model.dead_time_s = 0.1f;
-    s_at.proposed_gains.refusal = AUTOTUNE_REFUSAL_DEAD_TIME_TOO_SMALL;
-    s_stub_set_pid_result = true;
-    s_stub_set_model_result = true;
-    int model_calls_before = s_stub_set_model_call_count;
-    TEST_CHECK(!autotune_engine_accept(&(autotune_accept_opts_t){.ack_unsettled = true}, NULL),
-               "accept must refuse a result whose gain calculation was refused");
-    TEST_CHECK(s_stub_set_model_call_count == model_calls_before, "nothing may be written on a refused accept");
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "refused accept leaves state alone");
-    s_stub_set_pid_result = false;
-}
 
 // tcdrop MED-2: a peer zone's trace with a held (sentinel) slot in its last 15 % gives the same cross-gain cell as the clean trace.
-static void test_tcdrop_cross_gain_with_sentinel_slot(void)
-{
-    TEST_SECTION("tcdrop MED-2: the cross-gain cell fitted from a peer trace with a held slot equals the clean one within 2 %");
-    float k0 = 0.0f;
-    for (int pass = 0; pass < 2; pass++) {
-        memset(&s_at, 0, sizeof(s_at));
-        reset_coupling_cell_calls();
-        s_stub_thermo_count = 3;
-        s_at.zone_index = 1;
-        s_at.step_rule = AUTOTUNE_RULE_SIMC;
-        s_at.step_settled = true;
-        write_synthetic_fopdt_trace_for_zone(1, 25.0f, 50.0f, 200.0f, 20.0f, 1.0f, 120);
-        write_synthetic_fopdt_trace_for_zone(0, 22.0f, 5.0f, 150.0f, 15.0f, 1.0f, 120);
-        s_at.zone_baseline_valid[2] = false;
-        if (pass == 1) s_at.zone_trace[0][115] = (autotune_trace_sample_t)AUTOTUNE_TRACE_TEMP_INVALID;
-        finalize_fit_then_flush_coupling();
-        TEST_CHECK(s_at.coupling.cell[1][0].valid && isfinite(s_at.coupling.cell[1][0].model.k_gain_c_per_duty), "the cross-gain cell is valid and its gain is a finite number");
-        if (pass == 0) k0 = s_at.coupling.cell[1][0].model.k_gain_c_per_duty;
-        else TEST_CHECK_NEAR(s_at.coupling.cell[1][0].model.k_gain_c_per_duty / (k0 > 0.0f ? k0 : 1.0f), 1.0, 0.02, "the cross-gain with a held slot in the last 15 % equals the clean one");
-    }
-}
 
 // 2026-08-30 (ZONES_CFG_VERSION 10->11): autotune_finalize_fit()'s new persist step
 // -- see that function's own comment in autotune_engine.c. Runs a real
@@ -1060,56 +518,6 @@ static void test_tcdrop_cross_gain_with_sentinel_slot(void)
 // zone's row at the STEPPED zone's column, an invalid/absent peer fit is
 // skipped, and the diagonal is never touched at all (that is model_k_dc's
 // job, not coupling_coeff[]'s).
-static void test_finalize_fit_persists_valid_cross_gain_cells(void)
-{
-    TEST_SECTION("autotune_finalize_fit() persists every valid cross-gain cell through "
-                 "zones_config_set_coupling_cell(), skips an invalid/missing peer, "
-                 "and never touches the diagonal");
-    memset(&s_at, 0, sizeof(s_at));
-    reset_coupling_cell_calls();
-    s_stub_thermo_count = 3;
-    s_at.zone_index = 1; // the zone under test -- the STEPPED zone
-    s_at.step_rule = AUTOTUNE_RULE_SIMC;
-    // 2026-09-02 review fix (item 4): coupling persist is now gated on
-    // model.settled (s_at.step_settled) -- this test is about the persist
-    // MECHANISM (right cell, right value, diagonal untouched), not about
-    // that gate, so simulate the honest detector having genuinely fired.
-    s_at.step_settled = true;
-
-    // Zone 1 (self): K=50, tau=200s, L=20s -- the direct fit autotune_finalize_fit()
-    // needs to succeed before it ever reaches the cross-zone loop.
-    write_synthetic_fopdt_trace_for_zone(1, /*baseline_c=*/25.0f, /*k_gain_c_per_duty=*/50.0f, /*tau_s=*/200.0f,
-                                         /*dead_time_s=*/20.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    // Zone 0: a real, fittable cross-gain, K=0.5 (well inside
-    // ZONE_COUPLING_COEFF_MAX) -- this is what must land in
-    // coupling_coeff[0] of ZONE 0's row (the AFFECTED zone), not zone 1's.
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/0.5f, /*tau_s=*/150.0f,
-                                         /*dead_time_s=*/15.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    // Zone 2: baseline never went valid -- autotune_finalize_fit()'s own
-    // !s_at.zone_baseline_valid[j] check must skip it, same as a sensor
-    // that never reported during the run.
-    s_at.zone_baseline_valid[2] = false;
-
-    finalize_fit_then_flush_coupling();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "the direct (zone 1) fit must succeed");
-    TEST_CHECK(s_at.model.valid, "zone 1's own model must be valid");
-    TEST_CHECK(s_at.coupling.cell[1][0].valid, "zone 0's cross-gain cell was fitted and marked valid");
-    TEST_CHECK(!s_at.coupling.cell[1][2].valid, "zone 2's cell is invalid -- its baseline never went valid");
-
-    TEST_CHECK(s_coupling_cell_calls[0][1].called,
-              "zone 0's row, column 1 (the AFFECTED zone's cell against the STEPPED zone) was persisted");
-    TEST_CHECK_NEAR(s_coupling_cell_calls[0][1].coeff, s_at.coupling.cell[1][0].model.k_gain_c_per_duty, 1e-4,
-                    "the persisted value is EXACTLY the fitted cross-gain, no scaling applied "
-                    "(coupling_coeff[] stores a raw degC/duty gain, not a ratio -- see autotune_finalize_fit()'s own "
-                    "comment)");
-    TEST_CHECK(!s_coupling_cell_calls[2][1].called,
-              "zone 2's cell was NEVER persisted -- its fit was invalid (unmeasured baseline)");
-    TEST_CHECK(!s_coupling_cell_calls[1][1].called,
-              "the diagonal (zone 1 against itself) was never touched by the persist step -- "
-              "that is model_k_dc's job, not coupling_coeff[]'s");
-
-    s_stub_thermo_count = 0; // restore this file's original hardcoded default for every other test
-}
 
 // ZONES_CFG_VERSION 11->12 (DATA PLUMBING pass): proves autotune_finalize_fit()'s
 // persist step carries tau_s/dead_time_s through zones_config_set_
@@ -1124,77 +532,6 @@ static void test_finalize_fit_persists_valid_cross_gain_cells(void)
 // run because autotune_finalize_fit() only ever persists the STEPPED zone's peers in
 // one call -- the [1][0] cell and the [0][1] cell are each written by a
 // DIFFERENT run in real operation, exactly as reproduced here.
-static void test_finalize_fit_persists_cross_gain_tau_dead_time_in_correct_orientation(void)
-{
-    TEST_SECTION("autotune_finalize_fit() persists coupling_tau_s/coupling_dead_time_s in the SAME "
-                 "[affected][stepped] orientation as coupling_coeff -- asymmetric fixture, "
-                 "a transpose bug would land the wrong pair's numbers");
-
-    // Run 1: zone 0 stepped, zone 1 the peer -- must land in cell [1][0]
-    // (zone 1's row, column 0) with tau=40s, L=5s.
-    memset(&s_at, 0, sizeof(s_at));
-    reset_coupling_cell_calls();
-    s_stub_thermo_count = 3;
-    s_at.zone_index = 0;
-    s_at.step_rule = AUTOTUNE_RULE_SIMC;
-    s_at.step_settled = true;
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/25.0f, /*k_gain_c_per_duty=*/50.0f, /*tau_s=*/200.0f,
-                                         /*dead_time_s=*/20.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    write_synthetic_fopdt_trace_for_zone(1, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/0.5f, /*tau_s=*/40.0f,
-                                         /*dead_time_s=*/80.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    s_at.zone_baseline_valid[2] = false; // zone 2 not part of this run's fixture
-    finalize_fit_then_flush_coupling();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "run 1 (zone 0 stepped) direct fit must succeed");
-    TEST_CHECK(s_coupling_cell_calls[1][0].called, "cell [1][0] (zone 1 affected, zone 0 stepped) was persisted");
-    // The FOPDT curve fit does not reproduce the fed-in tau/L exactly off a
-    // finite synthetic trace, so this checks against a generous envelope
-    // around pair (0,1)'s fed values (40s/5s) rather than pinning an exact
-    // number -- what actually proves orientation is the CROSS-comparison
-    // against run 2's cell below (fed 90s/15s), not either absolute value
-    // alone.
-    float run1_tau = s_coupling_cell_calls[1][0].tau_s;
-    float run1_dead_time = s_coupling_cell_calls[1][0].dead_time_s;
-    TEST_CHECK(run1_tau > 0.0f && run1_tau < 80.0f,
-              "cell [1][0]'s persisted tau_s is in pair (0,1)'s ballpark (fed 40s), nowhere near pair "
-              "(1,0)'s fed 90s");
-
-    // Run 2: zone 1 stepped, zone 0 the peer -- must land in cell [0][1]
-    // (zone 0's row, column 1) with tau=90s, L=15s, a DIFFERENT number from
-    // run 1's cell -- proof this is not just the same value read back twice.
-    memset(&s_at, 0, sizeof(s_at));
-    reset_coupling_cell_calls();
-    s_at.zone_index = 1;
-    s_at.step_rule = AUTOTUNE_RULE_SIMC;
-    s_at.step_settled = true;
-    write_synthetic_fopdt_trace_for_zone(1, /*baseline_c=*/25.0f, /*k_gain_c_per_duty=*/50.0f, /*tau_s=*/200.0f,
-                                         /*dead_time_s=*/20.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/0.5f, /*tau_s=*/90.0f,
-                                         /*dead_time_s=*/160.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    s_at.zone_baseline_valid[2] = false;
-    finalize_fit_then_flush_coupling();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "run 2 (zone 1 stepped) direct fit must succeed");
-    TEST_CHECK(s_coupling_cell_calls[0][1].called, "cell [0][1] (zone 0 affected, zone 1 stepped) was persisted");
-    float run2_tau = s_coupling_cell_calls[0][1].tau_s;
-    float run2_dead_time = s_coupling_cell_calls[0][1].dead_time_s;
-    TEST_CHECK(run2_tau > 80.0f,
-              "cell [0][1]'s persisted tau_s is in pair (1,0)'s ballpark (fed 90s), nowhere near pair "
-              "(0,1)'s fed 40s");
-    TEST_CHECK(!s_coupling_cell_calls[1][0].called,
-              "run 2 never touches cell [1][0] -- that was run 1's cell, a different (affected, stepped) pair");
-
-    // THE orientation proof: pair (1,0) was fed a materially larger tau/L
-    // than pair (0,1) (90s/15s vs 40s/5s). A transpose bug -- writing
-    // [stepped][affected] instead of [affected][stepped], or reading the
-    // wrong peer's fit -- would swap which cell ends up with the larger
-    // value; this fails on either kind of swap regardless of exactly how
-    // precisely the curve fit reproduces the fed-in numbers.
-    TEST_CHECK(run2_tau > run1_tau,
-              "cell [0][1] (fed the larger tau, 90s) must come out with a LARGER fitted tau_s than "
-              "cell [1][0] (fed the smaller tau, 40s) -- a transpose bug would reverse this");
-    TEST_CHECK(run2_dead_time > run1_dead_time, "cell [0][1] (fed the larger L, 160 s vs 80 s, both over the 60 s floor: the order is real) must come out with a LARGER fitted dead_time_s");
-
-    s_stub_thermo_count = 0;
-}
 
 // ZONES_CFG_VERSION 11->12 (DATA PLUMBING pass): an invalid peer fit
 // (cell->valid == false, e.g. an unmeasured baseline) must not persist ANY
@@ -1203,43 +540,6 @@ static void test_finalize_fit_persists_cross_gain_tau_dead_time_in_correct_orien
 // peer is skipped" coverage (which only checked `.called`) to also confirm
 // the recorded tau_s/dead_time_s stay at their fake's zero-initialized
 // default, i.e. genuinely never written, not written-then-ignored.
-static void test_finalize_fit_does_not_persist_tau_dead_time_for_invalid_peer(void)
-{
-    TEST_SECTION("autotune_finalize_fit() does not persist coupling_tau_s/coupling_dead_time_s "
-                 "for a peer whose fit is invalid");
-    memset(&s_at, 0, sizeof(s_at));
-    reset_coupling_cell_calls();
-    s_stub_thermo_count = 3;
-    s_at.zone_index = 1;
-    s_at.step_rule = AUTOTUNE_RULE_SIMC;
-    s_at.step_settled = true;
-
-    write_synthetic_fopdt_trace_for_zone(1, /*baseline_c=*/25.0f, /*k_gain_c_per_duty=*/50.0f, /*tau_s=*/200.0f,
-                                         /*dead_time_s=*/20.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    // Zone 0: a valid peer fit, for contrast with zone 2's invalid one below.
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/0.5f, /*tau_s=*/60.0f,
-                                         /*dead_time_s=*/8.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    // Zone 2: baseline never went valid -- same invalidity autotune_finalize_fit()'s
-    // existing !s_at.zone_baseline_valid[j] check must skip.
-    s_at.zone_baseline_valid[2] = false;
-
-    finalize_fit_then_flush_coupling();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "the direct (zone 1) fit must succeed");
-    TEST_CHECK(!s_at.coupling.cell[1][2].valid, "zone 2's cell is invalid -- its baseline never went valid");
-    TEST_CHECK(!s_coupling_cell_calls[2][1].called,
-              "zone 2's cell was never persisted -- neither coeff nor tau_s/dead_time_s");
-    TEST_CHECK_NEAR(s_coupling_cell_calls[2][1].coeff, 0.0f, 1e-6,
-                    "the fake's coeff for the untouched cell stays at its zero default");
-    TEST_CHECK_NEAR(s_coupling_cell_calls[2][1].tau_s, 0.0f, 1e-6,
-                    "the fake's tau_s for the untouched cell stays at its zero default -- proves this was "
-                    "never written, not written-then-discarded");
-    TEST_CHECK_NEAR(s_coupling_cell_calls[2][1].dead_time_s, 0.0f, 1e-6,
-                    "the fake's dead_time_s for the untouched cell stays at its zero default");
-    // The valid peer (zone 0), for contrast, DID persist all three.
-    TEST_CHECK(s_coupling_cell_calls[0][1].called, "zone 0's valid cell WAS persisted, unlike zone 2's");
-
-    s_stub_thermo_count = 0;
-}
 
 // 2026-08-31 panic fix: proves autotune_finalize_fit()'s persist step actually goes
 // THROUGH uart_bridge_ext_run_on_flash_worker() -- one submission per run,
@@ -1249,43 +549,6 @@ static void test_finalize_fit_does_not_persist_tau_dead_time_for_invalid_peer(vo
 // tell the two apart: both call this fake the same number of times either
 // way). Break-proof: this test is what actually catches a revert back to a
 // direct call, which is exactly the change that panicked real hardware.
-static void test_finalize_fit_routes_persist_through_flash_worker(void)
-{
-    TEST_SECTION("autotune_finalize_fit() submits coupling-cell persistence as ONE job to "
-                 "uart_bridge_ext_run_on_flash_worker(), not a direct call per cell");
-    memset(&s_at, 0, sizeof(s_at));
-    reset_coupling_cell_calls();
-    g_flash_worker_submit_calls = 0;
-    s_stub_thermo_count = 3;
-    s_at.zone_index = 1;
-    s_at.step_rule = AUTOTUNE_RULE_SIMC;
-    // See test_finalize_fit_persists_valid_cross_gain_cells()'s own comment:
-    // this test is about the flash-worker ROUTING, not the settled gate.
-    s_at.step_settled = true;
-
-    write_synthetic_fopdt_trace_for_zone(1, /*baseline_c=*/25.0f, /*k_gain_c_per_duty=*/50.0f, /*tau_s=*/200.0f,
-                                         /*dead_time_s=*/20.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    // Two fittable peers (zone 0 and zone 2) so a per-cell submission count
-    // (wrong) is distinguishable from a per-run submission count (right):
-    // per-cell would read 2 here, per-run reads 1 regardless of cell count.
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/0.5f, /*tau_s=*/150.0f,
-                                         /*dead_time_s=*/15.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    write_synthetic_fopdt_trace_for_zone(2, /*baseline_c=*/23.0f, /*k_gain_c_per_duty=*/0.7f, /*tau_s=*/160.0f,
-                                         /*dead_time_s=*/16.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-
-    finalize_fit_then_flush_coupling();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "the direct (zone 1) fit must succeed");
-    TEST_CHECK(s_coupling_cell_calls[0][1].called, "zone 0's cell was persisted");
-    TEST_CHECK(s_coupling_cell_calls[2][1].called, "zone 2's cell was persisted");
-    TEST_CHECK(g_flash_worker_submit_calls == 1,
-              "exactly ONE job submitted to the flash worker for the whole run, covering both cells -- "
-              "if this reads 2 (or 0), the persist path has drifted off "
-              "uart_bridge_ext_run_on_flash_worker() and a real board will panic the next time this runs "
-              "for real (see autotune_finalize_fit()'s and autotune_engine_start()'s own comments for the coredump "
-              "this guards against)");
-
-    s_stub_thermo_count = 0; // restore this file's original hardcoded default for every other test
-}
 
 /* F2, flash-worker lock-inversion audit 2026-10-09: production runs
  * autotune_finalize_fit() under s_at.lock (task_entry() -> tick body). It
@@ -1293,89 +556,12 @@ static void test_finalize_fit_routes_persist_through_flash_worker(void)
  * and the worker's UART autotune handlers take s_at.lock: deadlock. Called
  * here with s_at.lock held, exactly as the tick holds it, finalize must
  * dispatch NOTHING and leave the job parked for after the give. */
-static void test_finalize_fit_under_lock_does_not_dispatch_coupling_persist(void)
-{
-    TEST_SECTION("F2: autotune_finalize_fit() under s_at.lock parks the coupling persist instead of "
-                 "dispatching to the flash worker while the lock is held");
-    memset(&s_at, 0, sizeof(s_at));
-    reset_coupling_cell_calls();
-    g_flash_worker_submit_calls = 0;
-    g_flash_worker_dispatch_under_lock = 0;
-    s_stub_thermo_count = 3;
-    s_at.lock = xSemaphoreCreateMutex();
-    s_at.zone_index = 1;
-    s_at.step_rule = AUTOTUNE_RULE_SIMC;
-    s_at.step_settled = true;
-    write_synthetic_fopdt_trace_for_zone(1, 25.0f, 50.0f, 200.0f, 20.0f, 1.0f, 60);
-    write_synthetic_fopdt_trace_for_zone(0, 22.0f, 0.5f, 150.0f, 15.0f, 1.0f, 60);
-    write_synthetic_fopdt_trace_for_zone(2, 23.0f, 0.7f, 160.0f, 16.0f, 1.0f, 60);
-
-    xSemaphoreTake(s_at.lock, portMAX_DELAY);
-    autotune_finalize_fit();
-    TEST_CHECK(g_flash_worker_dispatch_under_lock == 0,
-               "MUST GO RED if autotune_finalize_fit() dispatches to the flash worker while s_at.lock is "
-               "held -- the worker's UART autotune handlers take s_at.lock, so that deadlocks");
-    TEST_CHECK(g_flash_worker_submit_calls == 0, "nothing is submitted from under the lock");
-    TEST_CHECK(s_at.pending_coupling_valid && s_at.pending_coupling.count == 2 &&
-                   s_at.pending_coupling.stepped_zone == 1,
-               "both valid peer cells are parked in s_at.pending_coupling for task_entry() to dispatch");
-    xSemaphoreGive(s_at.lock);
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "the direct (zone 1) fit must succeed");
-    TEST_CHECK(!s_coupling_cell_calls[0][1].called && !s_coupling_cell_calls[2][1].called,
-               "no coupling cell is written before the dispatch");
-
-    memset(&s_at, 0, sizeof(s_at));
-    s_stub_thermo_count = 0;
-}
 
 /* F2 companion: drives task_entry()'s real lock section
  * (autotune_engine_tick_under_lock()) with a parked coupling persist. The
  * engine is idle, so no tick body runs; the helper must still take the
  * parked job under the lock and dispatch it after the give. The stub worker
  * refuses (records a deadlock) if any lock is held at dispatch. */
-static void test_tick_under_lock_dispatches_coupling_persist_after_give(void)
-{
-    TEST_SECTION("F2: autotune_engine_tick_under_lock() dispatches the parked coupling persist only after "
-                 "giving s_at.lock, and writes exactly the parked cells");
-    memset(&s_at, 0, sizeof(s_at));
-    reset_coupling_cell_calls();
-    g_flash_worker_submit_calls = 0;
-    g_flash_worker_dispatch_under_lock = 0;
-    s_at.lock = xSemaphoreCreateMutex();
-    s_at.state = AUTOTUNE_ENGINE_DONE;
-    s_at.pending_coupling_valid = true;
-    s_at.pending_coupling.stepped_zone = 1;
-    s_at.pending_coupling.count = 2;
-    s_at.pending_coupling.affected_zone[0] = 0;
-    s_at.pending_coupling.coeff[0] = 0.5f;
-    s_at.pending_coupling.tau_s[0] = 150.0f;
-    s_at.pending_coupling.dead_time_s[0] = 15.0f;
-    s_at.pending_coupling.affected_zone[1] = 2;
-    s_at.pending_coupling.coeff[1] = 0.7f;
-    s_at.pending_coupling.tau_s[1] = 160.0f;
-    s_at.pending_coupling.dead_time_s[1] = 16.0f;
-
-    ThermoChannelSnapshot unused_snap;
-    memset(&unused_snap, 0, sizeof(unused_snap));
-    int depth_before = g_test_stub_lock_depth;
-    bool not_running = autotune_engine_tick_under_lock(false, false, &unused_snap);
-    TEST_CHECK(not_running, "an idle (DONE) engine reports not running");
-    TEST_CHECK(g_test_stub_lock_depth == depth_before, "the helper gives every lock it takes");
-    TEST_CHECK(g_flash_worker_dispatch_under_lock == 0,
-               "MUST GO RED if the coupling persist is dispatched before xSemaphoreGive(s_at.lock)");
-    TEST_CHECK(g_flash_worker_submit_calls == 1, "exactly one flash-worker job for the parked persist");
-    TEST_CHECK(!s_at.pending_coupling_valid, "the parked persist is consumed, never dispatched twice");
-    TEST_CHECK(s_coupling_cell_calls[0][1].called && s_coupling_cell_calls[2][1].called,
-               "both parked cells were written ([affected][stepped])");
-    TEST_CHECK_NEAR(s_coupling_cell_calls[0][1].coeff, 0.5f, 1e-6, "cell [0][1] carries the parked coeff");
-    TEST_CHECK_NEAR(s_coupling_cell_calls[2][1].tau_s, 160.0f, 1e-6, "cell [2][1] carries the parked tau");
-
-    g_flash_worker_submit_calls = 0;
-    autotune_engine_tick_under_lock(false, false, &unused_snap);
-    TEST_CHECK(g_flash_worker_submit_calls == 0, "a second tick with nothing parked dispatches nothing");
-
-    memset(&s_at, 0, sizeof(s_at));
-}
 
 /* Item (4), round-2 review: coupling-cell persistence used to run
  * unconditionally on every DONE run, INCLUDING one that reached DONE via
@@ -1384,34 +570,6 @@ static void test_tick_under_lock_dispatches_coupling_persist_after_give(void)
  * persisted to flash before the operator ever sees an Accept button. Same
  * trace shape as test_finalize_fit_persists_valid_cross_gain_cells() above,
  * but WITHOUT setting s_at.step_settled -- must persist NOTHING. */
-static void test_finalize_fit_skips_coupling_persist_when_unsettled(void)
-{
-    TEST_SECTION("(4) autotune_finalize_fit() does NOT persist cross-gain coupling cells when the fit never "
-                 "genuinely settled -- the same fits used to slip past this gate entirely");
-    memset(&s_at, 0, sizeof(s_at));
-    reset_coupling_cell_calls();
-    g_flash_worker_submit_calls = 0;
-    s_stub_thermo_count = 3;
-    s_at.zone_index = 1;
-    s_at.step_rule = AUTOTUNE_RULE_SIMC;
-    s_at.step_settled = false; /* the case under test -- max-duration backstop */
-
-    write_synthetic_fopdt_trace_for_zone(1, /*baseline_c=*/25.0f, /*k_gain_c_per_duty=*/50.0f, /*tau_s=*/200.0f,
-                                         /*dead_time_s=*/20.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/0.5f, /*tau_s=*/150.0f,
-                                         /*dead_time_s=*/15.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-
-    finalize_fit_then_flush_coupling();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "the direct fit itself still succeeds -- settled gates "
-                                                    "persistence, not the fit");
-    TEST_CHECK(!s_at.model.settled, "sanity: this run really is unsettled");
-    TEST_CHECK(!s_coupling_cell_calls[0][1].called,
-              "zone 0's cross-gain cell must NOT be persisted when the run never settled");
-    TEST_CHECK(g_flash_worker_submit_calls == 0,
-              "no job at all must reach the flash worker for an unsettled run's coupling cells");
-
-    s_stub_thermo_count = 0;
-}
 
 /* Round-3 follow-up: the coupling-persist gate was extended to require
  * extrapolation_converged AND tau_consistent_with_gain too, not just
@@ -1424,42 +582,6 @@ static void test_finalize_fit_skips_coupling_persist_when_unsettled(void)
  * anyway) when autotune_finalize_fit()'s coupling-persist condition is temporarily
  * stubbed back to `if (s_at.model.settled)` (the round-2-only gate) --
  * restoring the three-flag condition makes it pass again. */
-static void test_finalize_fit_skips_coupling_persist_when_extrapolation_did_not_converge(void)
-{
-    TEST_SECTION("(round-3) autotune_finalize_fit() does NOT persist cross-gain coupling cells when the "
-                 "direct fit's extrapolation did not converge / tau is inconsistent, even though "
-                 "the run itself settled");
-    memset(&s_at, 0, sizeof(s_at));
-    reset_coupling_cell_calls();
-    g_flash_worker_submit_calls = 0;
-    s_stub_thermo_count = 2;
-    s_at.zone_index = 1;
-    s_at.step_rule = AUTOTUNE_RULE_SIMC;
-    s_at.step_settled = true; /* isolates the extension: settled alone must NOT be enough here */
-
-    /* A0b: the old defeat-case trace (fast rise + long creep) is now refused outright for L_raw < -0.05 tau, so it
-     * no longer reaches this persist gate. A clean exponential cut at 45% of its asymptote still fits but pins
-     * the extrapolation at its 2x cap: unconverged and tau-inconsistent, which is what this test isolates. */
-    write_synthetic_fopdt_trace_for_zone(1, /*baseline_c=*/25.0f, /*k_gain_c_per_duty=*/100.0f, /*tau_s=*/200.0f,
-                                         /*dead_time_s=*/0.0f, /*duty_step=*/1.0f, /*n_samples=*/12);
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/0.5f, /*tau_s=*/150.0f,
-                                         /*dead_time_s=*/15.0f, /*duty_step=*/1.0f,
-                                         /*n_samples=*/s_at.trace_count);
-
-    finalize_fit_then_flush_coupling();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "the direct fit itself still succeeds");
-    TEST_CHECK(s_at.model.settled, "sanity: settled is true -- isolating the NEW conditions specifically");
-    TEST_CHECK(!s_at.model.extrapolation_converged || !s_at.model.tau_consistent_with_gain,
-              "sanity: the defeat-case trace really does produce an unconverged/tau-inconsistent "
-              "fit -- if this fails, the trace doesn't reproduce the defeat case");
-    TEST_CHECK(!s_coupling_cell_calls[0][1].called,
-              "zone 0's cross-gain cell must NOT be persisted when the direct fit's extrapolation "
-              "is not fully trustworthy, even though the run settled");
-    TEST_CHECK(g_flash_worker_submit_calls == 0,
-              "no job at all must reach the flash worker for this run's coupling cells");
-
-    s_stub_thermo_count = 0;
-}
 
 // 2026-08-31 defect fix: autotune_finalize_fit()'s own isfinite/range guard (~line
 // 437 in autotune_engine.c) must skip persisting a VALID cell whose fitted
@@ -1475,77 +597,11 @@ static void test_finalize_fit_skips_coupling_persist_when_extrapolation_did_not_
 // itself refuses the value, but the call happened at all, which is exactly
 // what this test exists to catch) -- proven below by deliberately breaking
 // the guard, re-running, and restoring it.
-static void test_finalize_fit_skips_a_valid_fit_with_out_of_range_gain(void)
-{
-    TEST_SECTION("autotune_finalize_fit() -- a cross-gain cell that fits VALID but lands outside "
-                 "0..ZONE_COUPLING_COEFF_MAX is skipped, not persisted");
-    memset(&s_at, 0, sizeof(s_at));
-    reset_coupling_cell_calls();
-    s_stub_thermo_count = 3;
-    s_at.zone_index = 1;
-    s_at.step_rule = AUTOTUNE_RULE_SIMC;
-
-    write_synthetic_fopdt_trace_for_zone(1, /*baseline_c=*/25.0f, /*k_gain_c_per_duty=*/50.0f, /*tau_s=*/200.0f,
-                                         /*dead_time_s=*/20.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    // Zone 0: a fittable but WAY out-of-range gain -- ZONE_COUPLING_COEFF_MAX
-    // is 100.0, this trace recovers something far past it.
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/500.0f, /*tau_s=*/150.0f,
-                                         /*dead_time_s=*/15.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    s_at.zone_baseline_valid[2] = false;
-
-    finalize_fit_then_flush_coupling();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "the direct (zone 1) fit must still succeed");
-    TEST_CHECK(s_at.coupling.cell[1][0].valid, "zone 0's cross-gain cell fit itself is valid -- the FIT is not "
-              "what's wrong here, only the recovered gain's magnitude");
-    TEST_CHECK(s_at.coupling.cell[1][0].model.k_gain_c_per_duty > ZONE_COUPLING_COEFF_MAX,
-              "sanity: the recovered gain really is past ZONE_COUPLING_COEFF_MAX, or this test proves nothing");
-
-    TEST_CHECK(!s_coupling_cell_calls[0][1].called,
-              "the out-of-range guard must skip the call entirely -- zones_config_set_coupling_cell() "
-              "was never even invoked for this cell");
-
-    s_stub_thermo_count = 0; // restore this file's original hardcoded default for every other test
-}
 
 // autotune_finalize_fit() must not persist ANYTHING from an aborted run -- proven by
 // giving zone 1 (the zone under test) a degenerate trace that fails to fit
 // at all: autotune_finalize_fit() returns early (before the cross-zone loop, let
 // alone the persist step) the exact same way an aborted relay run would.
-static void test_finalize_fit_persists_nothing_on_an_invalid_direct_fit(void)
-{
-    TEST_SECTION("autotune_finalize_fit() persists NOTHING -- not even a valid-looking peer cell -- "
-                 "when the direct (self) fit itself fails");
-    memset(&s_at, 0, sizeof(s_at));
-    reset_coupling_cell_calls();
-    s_stub_thermo_count = 3;
-    s_at.zone_index = 1;
-    s_at.step_rule = AUTOTUNE_RULE_SIMC;
-
-    // Zone 1: a flat trace (no rise at all) -- pid_autotune_fit_fopdt()
-    // refuses a plant with no measurable gain, so s_at.model.valid stays
-    // false and autotune_finalize_fit() returns before touching the coupling matrix
-    // or calling any setter at all.
-    write_synthetic_fopdt_trace_for_zone(1, /*baseline_c=*/25.0f, /*k_gain_c_per_duty=*/0.0f, /*tau_s=*/200.0f,
-                                         /*dead_time_s=*/20.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    // Zone 0: would fit perfectly well on its own -- if this cell got
-    // persisted anyway, that would prove the direct-fit guard is not
-    // actually gating the whole function the way it's supposed to.
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/0.5f, /*tau_s=*/150.0f,
-                                         /*dead_time_s=*/15.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-
-    finalize_fit_then_flush_coupling();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "a flat, unfittable direct trace must abort the run");
-    TEST_CHECK(!s_at.model.valid, "the direct model must be invalid");
-    for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
-        for (uint8_t j = 0; j < MAX31856_CHANNEL_COUNT; j++) {
-            char msg[96];
-            snprintf(msg, sizeof(msg), "coupling cell [%u][%u] was never persisted from an aborted fit", i, j);
-            TEST_CHECK(!s_coupling_cell_calls[i][j].called, msg);
-        }
-    }
-
-    s_stub_thermo_count = 0; // restore this file's original hardcoded default for every other test
-}
 
 // /api/autotune serializes proposed_gains.refusal/.refusal_reason, and unlike
 // kp/ki/kd those have no companion `valid` flag the page can discount them
@@ -1555,28 +611,6 @@ static void test_finalize_fit_persists_nothing_on_an_invalid_direct_fit(void)
 // above, and for the same reason it does NOT call start_stepping_run() to set
 // up the second run: that memsets s_at and would erase the very state this
 // test needs autotune_begin_run_locked() itself to clear.
-static void test_next_run_clears_prior_runs_refusal(void)
-{
-    TEST_SECTION("starting a new autotune run clears the previous run's refusal/refusal_reason");
-    start_stepping_run_rule(/*max_temp_c=*/0.0f, /*step_duty=*/1.0f, AUTOTUNE_RULE_SIMC);
-    // Stand in for a completed run whose tuning rule refused the fitted model
-    // (pid_autotune.c fills exactly these two fields and leaves kp/ki/kd at 0).
-    s_at.state = AUTOTUNE_ENGINE_DONE;
-    s_at.proposed_gains.refusal = AUTOTUNE_REFUSAL_DEAD_TIME_TOO_SMALL;
-    snprintf(s_at.proposed_gains.refusal_reason, sizeof(s_at.proposed_gains.refusal_reason),
-             "dead time 3.0s is below the 5.0s Cohen-Coon needs");
-    s_at.predicted_max_ramp_c_per_hr = 123.0f;
-
-    char errbuf[96] = {0};
-    bool ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
-    TEST_CHECK(ok, "a new run must be accepted on this zone after the earlier one finished");
-    TEST_CHECK(s_at.proposed_gains.refusal == AUTOTUNE_REFUSAL_OK,
-               "the new run must report no refusal until IT produces one -- not the previous run's verdict");
-    TEST_CHECK(s_at.proposed_gains.refusal_reason[0] == '\0',
-               "and no refusal_reason text: /api/autotune would serialize it verbatim as this run's");
-    TEST_CHECK(s_at.predicted_max_ramp_c_per_hr == 0.0f,
-               "the predicted ramp is the same class of stale number and is cleared with it");
-}
 
 // Reset-one-side bug class (project memory: three prior instances of this
 // exact shape in one day). autotune_begin_run_locked() used to clear ONLY
@@ -1596,12 +630,9 @@ static void test_next_run_clears_prior_runs_refusal(void)
 // this function fails.
 static void test_next_run_clears_prior_runs_model_payload(void)
 {
-    TEST_SECTION("starting a new autotune run clears the previous run's model/relay payload, not just .valid");
-    start_stepping_run_rule(/*max_temp_c=*/0.0f, /*step_duty=*/1.0f, AUTOTUNE_RULE_SIMC);
-    // Stand in for a completed run's fitted model/relay result -- exactly
-    // the shape autotune_finalize_fit()/finalize_relay_fit() leave behind, and
-    // exactly what autotune_engine_get_status() would serialize while
-    // state == DONE and .valid == true.
+    TEST_SECTION("starting a new all-zones run clears the previous run's model/relay payload, refusal text and predicted ramp, not just .valid");
+    k_start();
+    // Stand in for a completed run's fitted model/relay result and a tuning refusal, exactly what an earlier run leaves in s_at.
     s_at.state = AUTOTUNE_ENGINE_DONE;
     s_at.model.valid = true;
     s_at.model.k_gain_c_per_duty = 36.4f;
@@ -1617,52 +648,26 @@ static void test_next_run_clears_prior_runs_model_payload(void)
     s_at.relay.tu_s = 210.0f;
     s_at.relay.amplitude_c = 3.5f;
     s_at.relay.cycles_used = 5;
+    s_at.proposed_gains.refusal = AUTOTUNE_REFUSAL_DEAD_TIME_TOO_SMALL;
+    snprintf(s_at.proposed_gains.refusal_reason, sizeof(s_at.proposed_gains.refusal_reason), "dead time 3.0s is below the 5.0s Cohen-Coon needs");
+    s_at.predicted_max_ramp_c_per_hr = 123.0f;
 
-    char errbuf[96] = {0};
-    bool ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
-    TEST_CHECK(ok, "a new run must be accepted on this zone after the earlier one finished");
-    TEST_CHECK(!s_at.model.valid, "model.valid must be cleared (already was, before the fix too)");
-    TEST_CHECK(!s_at.relay.valid, "relay.valid must be cleared (already was, before the fix too)");
-    TEST_CHECK(s_at.model.k_gain_c_per_duty == 0.0f,
-               "k_gain_c_per_duty is the previous run's PAYLOAD, not just its valid flag -- must be cleared too");
-    TEST_CHECK(s_at.model.tau_s == 0.0f, "tau_s is the same class of stale payload");
-    TEST_CHECK(s_at.model.dead_time_s == 0.0f, "dead_time_s is the same class of stale payload");
-    TEST_CHECK(!s_at.model.settled, "settled is the same class of stale payload");
-    TEST_CHECK(s_at.model.baseline_c == 0.0f, "the new diagnostic baseline_c field is the same class of stale payload");
-    TEST_CHECK(s_at.model.rise_inf_c == 0.0f, "the new diagnostic rise_inf_c field is the same class of stale payload");
-    TEST_CHECK(s_at.relay.ku == 0.0f, "relay.ku is the same class of stale payload as model's fields");
-    TEST_CHECK(s_at.relay.tu_s == 0.0f, "relay.tu_s is the same class of stale payload");
-    TEST_CHECK(s_at.relay.amplitude_c == 0.0f, "relay.amplitude_c is the same class of stale payload");
-    TEST_CHECK(s_at.relay.cycles_used == 0, "relay.cycles_used is the same class of stale payload");
+    char errbuf[160] = {0};
+    bool ok = k_run_default(errbuf, sizeof(errbuf));
+    TEST_CHECK(ok, errbuf[0] ? errbuf : "a new run must be accepted after the earlier one finished");
+    TEST_CHECK(!s_at.model.valid && !s_at.relay.valid, "model.valid and relay.valid are cleared");
+    TEST_CHECK(s_at.model.k_gain_c_per_duty == 0.0f && s_at.model.tau_s == 0.0f && s_at.model.dead_time_s == 0.0f,
+               "the previous run's PAYLOAD (k, tau, L) is cleared, not just its valid flag");
+    TEST_CHECK(!s_at.model.settled && s_at.model.baseline_c == 0.0f && s_at.model.rise_inf_c == 0.0f, "settled and the diagnostics are the same class of stale payload");
+    TEST_CHECK(s_at.relay.ku == 0.0f && s_at.relay.tu_s == 0.0f && s_at.relay.amplitude_c == 0.0f && s_at.relay.cycles_used == 0, "so is the relay payload");
+    TEST_CHECK(s_at.proposed_gains.refusal == AUTOTUNE_REFUSAL_OK && s_at.proposed_gains.refusal_reason[0] == '\0',
+               "no refusal and no refusal_reason until THIS run produces one: /api/autotune would serialize the old text as this run's");
+    TEST_CHECK(s_at.predicted_max_ramp_c_per_hr == 0.0f, "the predicted ramp is the same class of stale number");
+    autotune_engine_abort("test cleanup");
+    (void)autotune_az_task_tick();
 }
 
-static void test_step_max_temp_configured_flat_reading_still_trips_guard1(void)
-{
-    TEST_SECTION("step test, max_temp_c configured, flat reading -- guard 1 still trips (no regression)");
-    // Same flat-reading scenario as above, but with a real ceiling
-    // configured -- this path was never affected by the bug or the fix (the
-    // fallback expression's max_temp_c > 0.0f branch is untouched), so it
-    // must behave exactly as it always has.
-    start_stepping_run(/*max_temp_c=*/500.0f, /*step_duty=*/1.0f);
-    run_ticks(/*start_temp_c=*/25.0f, /*per_tick_delta_c=*/0.0f, /*n_ticks=*/320);
 
-    TEST_CHECK(AT_ZR().guard_state.is_tripped, "a flat reading under commanded heat must trip a guard");
-    TEST_CHECK(AT_ZR().guard_state.reason == THERMAL_GUARD_TRIP_HEATING_FAILED,
-               "specifically guard 1 (HEATING_FAILED)");
-}
-
-static void test_step_no_ceiling_rising_reading_does_not_trip(void)
-{
-    TEST_SECTION("step test, no max_temp_c configured, healthy rise -- must NOT trip (no false positive)");
-    // ~1.2C/min, well above the 0.5C/min default sanity rate guard 1 checks
-    // against -- proves the fix (raw_c + headroom) doesn't cost false trips
-    // on a normal, healthily-heating run.
-    start_stepping_run(/*max_temp_c=*/0.0f, /*step_duty=*/1.0f);
-    run_ticks(/*start_temp_c=*/25.0f, /*per_tick_delta_c=*/0.02f, /*n_ticks=*/320);
-
-    TEST_CHECK(!AT_ZR().guard_state.is_tripped, "a healthily rising reading must not trip any guard");
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_STEPPING, "the run must still be stepping, not aborted");
-}
 
 // ---------------------------------------------------------------------------
 // 2026-09-10 opus review finding B: profile_executor.c's own guard-1 climb-
@@ -1703,80 +708,8 @@ static void test_step_no_ceiling_rising_reading_does_not_trip(void)
 #define GUARD1_FLOOR_TEST_SLOPE_C_PER_TICK 0.02f
 #define GUARD1_FLOOR_TEST_N_TICKS 340 /* > dead_time_s + tau_s (316.8s) with margin */
 
-static void run_guard1_floor_test_trace(float start_temp_c)
-{
-    for (int i = 0; i < GUARD1_FLOOR_TEST_N_TICKS && state_is_running(s_at.state); i++) {
-        xSemaphoreTake(s_at.lock, portMAX_DELAY);
-        float elapsed_s = (float)i; // 1s/tick, dt_ms defaults to AUTOTUNE_ENGINE_TICK_MS every tick
-        float rise_c = (elapsed_s > GUARD1_FLOOR_TEST_DEAD_TIME_S)
-                           ? (elapsed_s - GUARD1_FLOOR_TEST_DEAD_TIME_S) * GUARD1_FLOOR_TEST_SLOPE_C_PER_TICK
-                           : 0.0f;
-        s_stub_ch0_temp_c = start_temp_c + rise_c;
-        autotune_engine_tick_locked();
-        xSemaphoreGive(s_at.lock);
-    }
-}
 
-static void test_step_slow_healthy_zone_with_model_does_not_false_trip_guard1(void)
-{
-    TEST_SECTION("step test, real plant model + short operator wrong_dir_window_s -- a slow but healthy "
-                 "zone (still inside its own dead time at 60s) must NOT false-trip guard 1 (the finding B "
-                 "false trip cf3b5adb's climb_window_floor_s fix closes)");
-    start_stepping_run(/*max_temp_c=*/1300.0f, /*step_duty=*/1.0f);
-    // A short operator-configured window -- exactly the "60s, sized for
-    // guard 2's falling-while-heating case" scenario thermal_guard.c's own
-    // fix comment describes, poked directly (white-box, same convention as
-    // this file's other post-start guard_cfg overrides). Left at 0 (this
-    // file's default from zones_config_get_guard_thresholds()) this test
-    // would ALSO pass, for the wrong reason (no override, effective_f()
-    // falls back to PROGRESS_WINDOW_S=300s, already close to the floor) --
-    // an explicit short override is what actually exercises the bug.
-    AT_ZR().guard_cfg.wrong_dir_window_s = GUARD1_FLOOR_TEST_WRONG_DIR_WINDOW_S;
-    g_stub_model_valid[0] = true;
-    g_stub_model_k_dc[0] = 1.0f; // unused by climb_window_floor_s's derivation, set for realism
-    g_stub_model_tau_s[0] = GUARD1_FLOOR_TEST_TAU_S;
-    g_stub_model_dead_time_s[0] = GUARD1_FLOOR_TEST_DEAD_TIME_S;
 
-    run_guard1_floor_test_trace(/*start_temp_c=*/25.0f);
-
-    TEST_CHECK(!AT_ZR().guard_state.is_tripped,
-              "a slow-but-healthy zone with a trusted plant model must not false-trip guard 1 just because "
-              "the operator's own wrong_dir_window_s is shorter than the zone's physical dead_time_s+tau_s");
-    TEST_CHECK(state_is_running(s_at.state), "the run must still be stepping, not aborted");
-
-    g_stub_model_valid[0] = false; // restore this suite's default for every later test
-    g_stub_model_k_dc[0] = 0.0f;
-    g_stub_model_tau_s[0] = 0.0f;
-    g_stub_model_dead_time_s[0] = 0.0f;
-}
-
-static void test_step_slow_healthy_zone_without_model_still_false_trips_guard1(void)
-{
-    TEST_SECTION("companion/boundary case: the IDENTICAL trace and short window, but with NO trusted plant "
-                 "model yet (the ordinary state before any successful autotune run) -- proves the floor "
-                 "derivation is actually engaged above by showing the exact same input DOES trip without "
-                 "it, i.e. this is a real behavioural difference, not a test that would pass either way");
-    start_stepping_run(/*max_temp_c=*/1300.0f, /*step_duty=*/1.0f);
-    AT_ZR().guard_cfg.wrong_dir_window_s = GUARD1_FLOOR_TEST_WRONG_DIR_WINDOW_S;
-    // Firing review 2026-10-09 item 6: with no model a wrong_dir_window_s-derived window is now floored
-    // at 120 s by thermal_guard.c, so the false-trip shape needs the operator's OWN progress_window_s
-    // (honoured unchanged) to stay short.
-    AT_ZR().guard_cfg.progress_window_s = GUARD1_FLOOR_TEST_WRONG_DIR_WINDOW_S;
-    // g_stub_model_valid[0] left at this suite's default (false) -- no model
-    // fitted yet, zone_model_at() returns false, climb_window_floor_s stays
-    // 0.0f ("don't touch window_s"), identical to today's pre-fix behaviour
-    // for a zone with no model on file.
-
-    run_guard1_floor_test_trace(/*start_temp_c=*/25.0f);
-
-    TEST_CHECK(AT_ZR().guard_state.is_tripped,
-              "without a trusted model there is no floor to derive -- the same short window/slow rise "
-              "trips guard 1 exactly as it would have before this fix existed for the OTHER caller "
-              "(profile_executor.c), proving the test above is actually exercising the floor, not a "
-              "trace that never trips regardless");
-    TEST_CHECK(AT_ZR().guard_state.reason == THERMAL_GUARD_TRIP_HEATING_FAILED, "specifically guard 1");
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "the run must abort on this genuinely false-trip-shaped input");
-}
 
 // Reproduces the exact bench defect this slice exists to fix: an honest step
 // response that has already proven the element heats, then legitimately
@@ -1793,107 +726,16 @@ static void test_step_slow_healthy_zone_without_model_still_false_trips_guard1(v
 // REALISTIC ceiling (1300C) and at max_temp_c==0 (the old NO_CEILING
 // default) below -- both would have failed against the reused-threshold
 // version (7.5C at 80C ceiling vs. 190.5C at 1300C, 40.0C at no ceiling).
-static void run_guard1_relaxes_once_element_proven_then_response_plateaus(float max_temp_c)
-{
-    start_stepping_run(max_temp_c, /*step_duty=*/1.0f);
-    // start_stepping_run() jumps straight to STEPPING and never runs the
-    // real SETTLING->STEPPING transition (see its own header comment) --
-    // stand in for what that transition would have captured.
-    const float baseline_c = 30.0f;
-    s_at.zone_baseline_c[0] = baseline_c;
-    s_at.zone_baseline_valid[0] = true;
-    /* step_onset_seen is normally set by step_settle_check_locked() reading
-     * s_at.zone_trace -- populated by record_trace_sample(), which this
-     * harness's frozen xTaskGetTickCount() stub (always 0) never lets fire
-     * through repeated autotune_engine_tick_locked() calls (see
-     * start_stepping_run()'s own header comment for the same clock
-     * limitation). Stood in for directly, same convention as this file's
-     * other STEPPING-phase field pokes (e.g. run_one_dither_case_end_to_end
-     * setting s_at.step_settled directly) -- a real onset detects within
-     * ~60-90s of dead time ending at any plausible duty (RESPONSE_ONSET_
-     * SLOPE_C_PER_S), always well before AUTOTUNE_ELEMENT_ALIVE_RISE_C's
-     * 3.0C is reached, so this is the realistic case, not a shortcut around
-     * a real constraint. test_guard1_latch_requires_onset_not_just_rise()
-     * below proves the gate itself matters when this is left false. */
-    AT_ZR().step_onset_seen = true;
 
-    // AUTOTUNE_ELEMENT_ALIVE_RISE_C = 3.0C, ceiling-independent -- clears
-    // it within the first few rise ticks regardless of max_temp_c.
-    const float plateau_c = baseline_c + 15.0f;
-    const int rise_ticks = 20; /* 0.75C/tick, reaches plateau_c smoothly, crossing 3.0C by tick 4-5 */
-    /* Long enough that a SECOND, fully flat 300s window completes: the rise
-     * itself (folded into the FIRST window, which started when the window
-     * activated at the beginning of the rise phase) already satisfies that
-     * first window's own requirement regardless of relaxation, so a short
-     * plateau would pass for the wrong reason -- 20 (rise) + ~280
-     * (remainder of window 1) + 300 (all-flat window 2) needs >= 580
-     * plateau ticks; 650 leaves margin. Confirmed against a shorter (320)
-     * plateau during this task's own negative-test pass: it passed even
-     * with the relaxation bypassed, because no fully-flat window ever
-     * completed -- see this task's report for that exact (mis)pass. */
-    const int plateau_ticks = 650;
-
-    for (int i = 0; i < rise_ticks; i++) {
-        xSemaphoreTake(s_at.lock, portMAX_DELAY);
-        s_stub_ch0_temp_c = baseline_c + (plateau_c - baseline_c) * ((float)(i + 1) / (float)rise_ticks);
-        autotune_engine_tick_locked();
-        xSemaphoreGive(s_at.lock);
-    }
-    TEST_CHECK(AT_ZR().step_element_proven, "a genuine 15C rise past the 3.0C absolute threshold must set "
-                                         "step_element_proven, regardless of max_temp_c");
-    TEST_CHECK(state_is_running(s_at.state), "proving the element must not itself abort the run");
-
-    for (int i = 0; i < plateau_ticks && state_is_running(s_at.state); i++) {
-        xSemaphoreTake(s_at.lock, portMAX_DELAY);
-        /* Real sensor noise, not a bit-identical constant -- +/-0.06C
-         * (over guard 7's FROZEN_EPS_C=0.05C tolerance) so this plateau
-         * exercises guard 1 without ALSO tripping guard 7 (frozen sensor)
-         * on a reading that is too perfectly flat to be real, which a
-         * first version of this test did (a 650-tick bit-identical
-         * plateau crosses guard 7's 600s window) -- guard 7 tripping is
-         * correct behavior for THAT input, not a defect in this fix, but
-         * it is not what this test is about. Net window-average delta is
-         * still ~0, which is what guard 1 actually integrates over, and
-         * well under AUTOTUNE_ELEMENT_DEATH_DROP_C (5.0C) so the death
-         * check does not fire either. */
-        s_stub_ch0_temp_c = plateau_c + ((i % 2) ? 0.06f : -0.06f);
-        autotune_engine_tick_locked();
-        xSemaphoreGive(s_at.lock);
-    }
-
-    TEST_CHECK(!AT_ZR().guard_state.is_tripped, "an honest plateau AFTER proving the element must NOT trip any guard");
-    TEST_CHECK(state_is_running(s_at.state), "must still be running/stepping, not aborted");
-}
-
-static void test_guard1_relaxes_once_element_proven_then_response_plateaus(void)
-{
-    TEST_SECTION("guard 1 relaxes once the step response has proven the element heats, and does NOT trip "
-                 "when an honest response then plateaus at its asymptote (the exact bench defect: aborted "
-                 "at 840s/69.61C, 'rose only 0.5C in 1.0min', approaching a ~72C asymptote) -- max_temp_c=80, "
-                 "the configuration the FIRST (defective) version of this test happened to use");
-    run_guard1_relaxes_once_element_proven_then_response_plateaus(80.0f);
-}
 
 // Review finding 1's own repro: the OLD (removed) threshold reused
 // autotune_finalize_fit()'s fit-trust floor, which at a REALISTIC ceiling (1300C, a
 // real high-fire kiln) is 0.15*(1300-30) = 190.5C -- unreachable at any sane
 // duty. The NEW absolute threshold has no such dependency; prove it here.
-static void test_guard1_relaxation_engages_at_a_realistic_ceiling(void)
-{
-    TEST_SECTION("guard 1 relaxation engages at a REALISTIC ceiling (max_temp_c=1300) -- the OLD "
-                 "ceiling-scaled threshold (190.5C at this ceiling) never would have");
-    run_guard1_relaxes_once_element_proven_then_response_plateaus(1300.0f);
-}
 
 // Review finding 1's other repro: no ceiling at all uses AUTOTUNE_MIN_RISE_
 // NO_CEILING_C (40.0C) under the OLD (removed) mechanism -- ALSO above the
 // 39.3C cumulative rise the measured plant's own guard 1 trip happened at.
-static void test_guard1_relaxation_engages_with_no_ceiling_configured(void)
-{
-    TEST_SECTION("guard 1 relaxation engages with NO ceiling configured (max_temp_c=0) -- the OLD "
-                 "NO_CEILING threshold (40.0C) was itself above the plant's own 39.3C trip point");
-    run_guard1_relaxes_once_element_proven_then_response_plateaus(0.0f);
-}
 
 // The gate half of the latch: a large rise with NO onset detected must NOT
 // latch -- proves this is genuinely "onset AND absolute rise", not just the
@@ -1901,248 +743,41 @@ static void test_guard1_relaxation_engages_with_no_ceiling_configured(void)
 // coincidental quantization ticks landing far enough apart, the exact
 // false-trigger RESPONSE_ONSET_SLOPE_C_PER_S exists to rule out elsewhere in
 // this file).
-static void test_guard1_latch_requires_onset_not_just_rise(void)
-{
-    TEST_SECTION("the element-proven latch requires step_onset_seen, not JUST a large absolute rise");
-    start_stepping_run(/*max_temp_c=*/80.0f, /*step_duty=*/1.0f);
-    s_at.zone_baseline_c[0] = 30.0f;
-    s_at.zone_baseline_valid[0] = true;
-    AT_ZR().step_onset_seen = false; /* explicit -- this is the case under test */
-
-    xSemaphoreTake(s_at.lock, portMAX_DELAY);
-    s_stub_ch0_temp_c = 30.0f + 15.0f; /* well past the 3.0C threshold on rise alone */
-    autotune_engine_tick_locked();
-    xSemaphoreGive(s_at.lock);
-
-    TEST_CHECK(!AT_ZR().step_element_proven, "a large rise WITHOUT a detected onset must not latch the element "
-                                          "as proven -- the onset gate is load-bearing, not decorative");
-}
 
 // Review finding 2: guard 2 is structurally unreachable during a step test
 // (setpoint pinned to the ceiling), so this file's own running-peak death
 // check is what catches an element that dies AFTER being proven alive.
-static void test_element_death_after_proven_aborts_the_run(void)
-{
-    TEST_SECTION("an element that dies AFTER being proven alive is caught by the running-peak death "
-                 "check (AUTOTUNE_ELEMENT_DEATH_DROP_C) -- guard 2 cannot reach this case here");
-    start_stepping_run(/*max_temp_c=*/80.0f, /*step_duty=*/1.0f);
-    const float baseline_c = 30.0f;
-    s_at.zone_baseline_c[0] = baseline_c;
-    s_at.zone_baseline_valid[0] = true;
-    AT_ZR().step_onset_seen = true;
-
-    // Rise past the alive threshold, same as the positive test above.
-    const float peak_c = baseline_c + 15.0f;
-    for (int i = 0; i < 20; i++) {
-        xSemaphoreTake(s_at.lock, portMAX_DELAY);
-        s_stub_ch0_temp_c = baseline_c + (peak_c - baseline_c) * ((float)(i + 1) / 20.0f);
-        autotune_engine_tick_locked();
-        xSemaphoreGive(s_at.lock);
-    }
-    TEST_CHECK(AT_ZR().step_element_proven, "sanity: must be proven before the death check is meaningful");
-    TEST_CHECK(state_is_running(s_at.state), "sanity: still running after the rise");
-
-    // Now the element dies: reading falls well past AUTOTUNE_ELEMENT_
-    // DEATH_DROP_C (5.0C) below its running peak, despite duty still
-    // commanded at 1.0 -- exactly what guard 2 would have caught if it were
-    // reachable here.
-    // E3a: the drop must persist one heater window (1 Hz ticks) before it counts.
-    int death_ticks = (int)((AT_ZR().heater_cfg.window_ms + 999u) / 1000u);
-    for (int i = 0; i < death_ticks; i++) {
-        TEST_CHECK(state_is_running(s_at.state), "the drop has not yet persisted a full window: still running");
-        xSemaphoreTake(s_at.lock, portMAX_DELAY);
-        s_stub_ch0_temp_c = peak_c - 8.0f;
-        autotune_engine_tick_locked();
-        xSemaphoreGive(s_at.lock);
-    }
-
-    TEST_CHECK(!state_is_running(s_at.state), "a post-proof drop past the death threshold must abort the run");
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "specifically ABORTED, not left running");
-    TEST_CHECK(strstr(s_at.abort_reason, "died after proving") != NULL,
-              "abort_reason must name this specific failure mode");
-}
 
 // E3a MED-2: the drop counter resets on any recovery tick. need-1 drop ticks, one recovery tick, need-1 drop ticks
 // again must stay running (a counter that is never reset would trip on the second burst); an unbroken drop trips at
 // exactly `need` ticks, not one earlier.
-static int death_tick_at(float temp_c)
-{
-    xSemaphoreTake(s_at.lock, portMAX_DELAY);
-    s_stub_ch0_temp_c = temp_c;
-    autotune_engine_tick_locked();
-    xSemaphoreGive(s_at.lock);
-    return state_is_running(s_at.state) ? 1 : 0;
-}
 
-static void prove_element_for_death_tests(float *peak_c)
-{
-    start_stepping_run(/*max_temp_c=*/80.0f, /*step_duty=*/1.0f);
-    const float baseline_c = 30.0f;
-    s_at.zone_baseline_c[0] = baseline_c;
-    s_at.zone_baseline_valid[0] = true;
-    AT_ZR().step_onset_seen = true;
-    *peak_c = baseline_c + 15.0f;
-    for (int i = 0; i < 20; i++) death_tick_at(baseline_c + 15.0f * ((float)(i + 1) / 20.0f));
-}
 
-static void test_element_death_drop_counter_resets_on_recovery(void)
-{
-    TEST_SECTION("E3a: element-death drop counter resets on a recovery tick (need-1 drops, recover, need-1 drops: running)");
-    float peak_c = 0.0f;
-    prove_element_for_death_tests(&peak_c);
-    TEST_CHECK(AT_ZR().step_element_proven && state_is_running(s_at.state), "sanity: proven and running");
-    int need = (int)((AT_ZR().heater_cfg.window_ms + 999u) / 1000u);
-    TEST_CHECK(need >= 2, "sanity: persistence is more than one tick");
-    for (int i = 0; i < need - 1; i++) TEST_CHECK(death_tick_at(peak_c - 8.0f), "first burst: still running");
-    TEST_CHECK(death_tick_at(peak_c), "one recovery tick: running");
-    TEST_CHECK(AT_ZR().step_death_drop_ticks == 0u, "the recovery tick reset the counter");
-    for (int i = 0; i < need - 1; i++) TEST_CHECK(death_tick_at(peak_c - 8.0f), "second burst: still running");
-    TEST_CHECK(state_is_running(s_at.state), "two sub-window bursts never trip");
-}
 
-static void test_element_death_sustained_drop_trips_at_exactly_need_ticks(void)
-{
-    TEST_SECTION("E3a: a sustained drop trips at exactly `need` ticks");
-    float peak_c = 0.0f;
-    prove_element_for_death_tests(&peak_c);
-    int need = (int)((AT_ZR().heater_cfg.window_ms + 999u) / 1000u);
-    int tripped_at = -1;
-    for (int i = 1; i <= need + 2 && tripped_at < 0; i++) {
-        if (!death_tick_at(peak_c - 8.0f)) tripped_at = i;
-    }
-    TEST_CHECK(tripped_at == need, "trips on tick number `need`, neither earlier nor later");
-    TEST_CHECK(strstr(s_at.abort_reason, "died after proving") != NULL, "names the dead element");
-}
 
 // E3a LOW-4/5: a window that cannot render the floored probe as a partial duty is refused (no run starts).
-static void test_run_to_target_refuses_unrenderable_probe_duty(void)
-{
-    TEST_SECTION("E3a: floored probe duty that cannot render a partial duty (min_off, window) is refused");
-    heater_output_cfg_t c = {.window_ms = 60000u, .min_on_ms = 10000u, .min_off_ms = 50000u};
-    TEST_CHECK(autotune_probe_duty_for_cfg(&c) == 0.0f, "min_off leaves no room for the floored on-time: refused");
-    c.min_off_ms = 10000u;
-    TEST_CHECK(autotune_probe_duty_for_cfg(&c) > 0.0f, "default min_off renders");
-    c.window_ms = 12000u; /* floor 12.5 s of a 12 s window */
-    TEST_CHECK(autotune_probe_duty_for_cfg(&c) == 0.0f, "a window shorter than the floored pulse: refused");
-}
 
 // The same drop, but small (well under AUTOTUNE_ELEMENT_DEATH_DROP_C) --
 // ordinary quantization/sensor noise on an honest plateau must NOT abort.
 // Negative control for the death check above, same pairing convention as
 // this file's other threshold tests.
-static void test_element_small_dip_after_proven_does_not_abort(void)
-{
-    TEST_SECTION("a small dip (well under AUTOTUNE_ELEMENT_DEATH_DROP_C) after being proven does NOT "
-                 "abort -- the death check has real margin over sensor noise");
-    start_stepping_run(/*max_temp_c=*/80.0f, /*step_duty=*/1.0f);
-    const float baseline_c = 30.0f;
-    s_at.zone_baseline_c[0] = baseline_c;
-    s_at.zone_baseline_valid[0] = true;
-    AT_ZR().step_onset_seen = true;
-
-    const float peak_c = baseline_c + 15.0f;
-    for (int i = 0; i < 20; i++) {
-        xSemaphoreTake(s_at.lock, portMAX_DELAY);
-        s_stub_ch0_temp_c = baseline_c + (peak_c - baseline_c) * ((float)(i + 1) / 20.0f);
-        autotune_engine_tick_locked();
-        xSemaphoreGive(s_at.lock);
-    }
-    TEST_CHECK(AT_ZR().step_element_proven, "sanity: must be proven first");
-
-    xSemaphoreTake(s_at.lock, portMAX_DELAY);
-    s_stub_ch0_temp_c = peak_c - 1.0f; /* well under the 5.0C death threshold */
-    autotune_engine_tick_locked();
-    xSemaphoreGive(s_at.lock);
-
-    TEST_CHECK(state_is_running(s_at.state), "a small dip must not abort the run");
-    TEST_CHECK(!AT_ZR().guard_state.is_tripped, "and must not trip any guard either");
-}
 
 // Review finding 3: thermal_guard.c's default progress_duty_min (0.5) left
 // guards 1/2 completely inert below that duty -- exactly target mode's own
 // typical duties (0.15 probe, often well under 0.5 identify). Proves a dead
 // element at a LOW duty still trips guard 1, driven through the real
-// autotune_begin_run_locked()->autotune_engine_run() path (not a hand-poked cfg) so
+// autotune_begin_run_locked()->the start path (not a hand-poked cfg) so
 // the override this file now applies is exercised for real, not assumed.
-static void test_dead_element_trips_guard1_below_the_old_0_5_duty_floor(void)
-{
-    TEST_SECTION("a dead element at a LOW commanded duty (0.15, below thermal_guard.c's old 0.5 "
-                 "progress_duty_min floor) still trips guard 1 -- autotune_begin_run_locked() must have armed "
-                 "the progress window at this duty");
-    start_stepping_run(/*max_temp_c=*/1300.0f, /*step_duty=*/0.15f);
-    TEST_CHECK_NEAR(AT_ZR().guard_cfg.progress_duty_min, AUTOTUNE_PROGRESS_DUTY_MIN_FOR_STEP_TEST, 1e-6f,
-                    "sanity: autotune_begin_run_locked() must have overridden progress_duty_min for this run");
-    run_ticks(/*start_temp_c=*/25.0f, /*per_tick_delta_c=*/0.0f, /*n_ticks=*/320);
-
-    TEST_CHECK(AT_ZR().guard_state.is_tripped, "a dead element at 0.15 duty must still trip a guard");
-    TEST_CHECK(AT_ZR().guard_state.reason == THERMAL_GUARD_TRIP_HEATING_FAILED, "specifically guard 1 (HEATING_FAILED)");
-}
 
 // Pins the method==STEP conjunct in autotune_engine.c's gin construction --
 // a RELAY run must never see progress_rise_check_relaxed=true regardless of
 // AT_ZR().step_element_proven's value (which a relay run should never set in
 // the first place, but this proves the READ side stays pinned too).
-static void test_guard1_relaxation_never_applies_to_relay_method(void)
-{
-    TEST_SECTION("guard 1 relaxation never applies to a RELAY run, even if step_element_proven somehow "
-                 "reads true (defense in depth on the method==STEP conjunct)");
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    bus.initialized = true;
-    s_at.thermo_bus = &bus;
-    s_at.safety = &safety;
-    s_at.lock = xSemaphoreCreateMutex();
-    s_stub_max_temp_c = 500.0f;
-    s_stub_ch0_ok = true;
-
-    char errbuf[96] = {0};
-    bool ok = autotune_engine_run_relay(0, /*setpoint_c=*/300.0f, 0.0f, 0.0f, AUTOTUNE_RULE_TYREUS_LUYBEN, errbuf,
-                                        sizeof(errbuf));
-    TEST_CHECK(ok, "test setup: relay run must start");
-
-    xSemaphoreTake(s_at.lock, portMAX_DELAY);
-    s_at.state = AUTOTUNE_ENGINE_RELAY_CYCLING;
-    s_at.phase_start_tick = 0;
-    s_at.last_sample_tick = 0;
-    // Forced true purely to prove the READ side (gin construction) is
-    // pinned by method==STEP -- a real relay run never sets this itself.
-    AT_ZR().step_element_proven = true;
-    xSemaphoreGive(s_at.lock);
-
-    xSemaphoreTake(s_at.lock, portMAX_DELAY);
-    s_stub_ch0_temp_c = 25.0f; /* flat, well below setpoint, commanded duty from the relay law */
-    autotune_engine_tick_locked();
-    xSemaphoreGive(s_at.lock);
-
-    // Not asserting a trip here (the relay law's own duty/timing makes that
-    // fragile to pin exactly) -- this test exists purely to prove the code
-    // compiles/runs this path with step_element_proven=true on a RELAY run
-    // without the (s_at.method == AUTOTUNE_METHOD_STEP) guard being
-    // bypassable; see the source for the actual conjunct being pinned.
-    TEST_CHECK(s_at.method == AUTOTUNE_METHOD_RELAY, "sanity: this is genuinely a relay run");
-}
 
 // The case the guard exists for, driven through the SAME real tick loop as
 // the positive test above: an element that NEVER proves itself (flat from
 // the very start, never crosses the 7.5C threshold) must still trip guard 1
 // -- the relaxation must never protect a genuinely dead element.
-static void test_guard1_still_trips_a_dead_element_that_never_gets_proven(void)
-{
-    TEST_SECTION("a dead element (never proves itself -- flat from the start) still trips guard 1, driven "
-                 "through the real autotune_engine tick loop");
-    start_stepping_run(/*max_temp_c=*/80.0f, /*step_duty=*/1.0f);
-    s_at.zone_baseline_c[0] = 30.0f;
-    s_at.zone_baseline_valid[0] = true;
-
-    run_ticks(/*start_temp_c=*/30.0f, /*per_tick_delta_c=*/0.0f, /*n_ticks=*/320);
-
-    TEST_CHECK(!AT_ZR().step_element_proven, "sanity: a flat reading must never cross the proven threshold");
-    TEST_CHECK(AT_ZR().guard_state.is_tripped, "a dead element must still trip a guard");
-    TEST_CHECK(AT_ZR().guard_state.reason == THERMAL_GUARD_TRIP_HEATING_FAILED, "specifically guard 1 (HEATING_FAILED)");
-}
 
 // ---------------------------------------------------------------------------
 // RELAY method guard 1/2 arm-during-identification pins (PID audit,
@@ -2178,133 +813,12 @@ static void test_guard1_still_trips_a_dead_element_that_never_gets_proven(void)
 // 2.0), same sentinel autotune_engine_run_relay() itself documents -- so
 // every pre-existing call site that passed 0.0f/0.0f keeps behaving exactly
 // as before.
-static void start_relay_cycling_run_with(float max_temp_c, float setpoint_c, float relay_d, float hysteresis_c)
-{
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    bus.initialized = true;
-    s_at.thermo_bus = &bus;
-    s_at.safety = &safety;
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
 
-    s_stub_max_temp_c = max_temp_c;
-    s_stub_min_temp_c = 0.0f;
-    s_stub_ch0_ok = true;
 
-    char errbuf[96] = {0};
-    bool ok = autotune_engine_run_relay(0, setpoint_c, relay_d, hysteresis_c,
-                                        AUTOTUNE_RULE_TYREUS_LUYBEN, errbuf, sizeof(errbuf));
-    TEST_CHECK(ok, "test setup: relay run must start");
 
-    xSemaphoreTake(s_at.lock, portMAX_DELAY);
-    s_at.state = AUTOTUNE_ENGINE_RELAY_CYCLING;
-    s_at.phase_start_tick = 0;
-    s_at.last_sample_tick = 0;
-    xSemaphoreGive(s_at.lock);
-}
 
-static void start_relay_cycling_run(float max_temp_c, float setpoint_c)
-{
-    start_relay_cycling_run_with(max_temp_c, setpoint_c, /*relay_d=*/0.0f, /*hysteresis_c=*/0.0f);
-}
 
-// Drives a physically plausible relay LIMIT CYCLE through the real tick
-// loop, closed through the real relay_law_tick() -- unlike run_ticks()
-// above (a straight ramp in one direction, which can only ever exercise one
-// bang-bang branch), this actually reverses direction the way a real kiln
-// does, with a DEAD TIME between a branch change and the plant responding to
-// it. dead_time_ticks delays the plant's response to whichever branch
-// s_at.relay_on last selected; rate_high/low_c_per_min is the plant's rate
-// of change once the delayed effective branch takes hold (rate_low is
-// usually negative -- cooling on the low branch). 1 tick == 1s
-// (AUTOTUNE_ENGINE_TICK_MS).
-//
-// history[] holds the branch (true=high) the law selected on each past tick,
-// prefilled for the first dead_time_ticks entries with the run's actual
-// starting branch (s_at.relay_on -- true, per autotune_engine_run_relay()'s
-// own "start on the high branch" comment) so the very first ticks of the run
-// aren't an artificial edge this helper invented.
-static float run_relay_limit_cycle_ticks(float start_temp_c, int dead_time_ticks, float rate_high_c_per_min,
-                                          float rate_low_c_per_min, int n_ticks)
-{
-    static bool history[4096];
-    TEST_CHECK(dead_time_ticks + n_ticks <= (int)(sizeof(history) / sizeof(history[0])),
-               "test bug: history[] too small for this run's dead_time_ticks + n_ticks");
-    for (int i = 0; i < dead_time_ticks; i++) {
-        history[i] = s_at.relay_on;
-    }
 
-    float temp_c = start_temp_c;
-    for (int i = 0; i < n_ticks; i++) {
-        bool other_zone_active_hint = any_other_zone_profile_active(s_at.zone_index);
-        xSemaphoreTake(s_at.lock, portMAX_DELAY);
-        if (!state_is_running(s_at.state)) {
-            xSemaphoreGive(s_at.lock);
-            break;
-        }
-        s_stub_ch0_temp_c = temp_c;
-        s_at.other_zone_profile_active_hint = other_zone_active_hint;
-        autotune_engine_tick_locked();
-        history[dead_time_ticks + i] = s_at.relay_on;
-        xSemaphoreGive(s_at.lock);
-
-        bool effective_branch_high = history[i]; // whatever the law picked dead_time_ticks ago
-        float rate_c_per_min = effective_branch_high ? rate_high_c_per_min : rate_low_c_per_min;
-        temp_c += rate_c_per_min / 60.0f; // 1 tick == 1s
-    }
-    return temp_c;
-}
-
-static void test_relay_run_overrides_progress_duty_min_same_as_step_test(void)
-{
-    TEST_SECTION("autotune_engine_run_relay() overrides progress_duty_min the same way the step-test path "
-                 "does -- otherwise the low bang-bang branch (0.15 default) degates guard 1/2 every half-cycle");
-    start_relay_cycling_run(/*max_temp_c=*/500.0f, /*setpoint_c=*/300.0f);
-    TEST_CHECK(AT_ZR().guard_cfg.progress_duty_min == AUTOTUNE_PROGRESS_DUTY_MIN_FOR_STEP_TEST,
-               "relay run must arm guard 1/2 at any nonzero commanded duty, same as a step test");
-}
-
-static void test_relay_run_flat_dead_element_now_trips_a_guard(void)
-{
-    TEST_SECTION("relay run: a dead/flat element on the HIGH branch still trips a guard, driven through the "
-                 "real autotune_engine tick loop -- this is the exact case that was silently inert before "
-                 "this pass' fix");
-    start_relay_cycling_run(/*max_temp_c=*/500.0f, /*setpoint_c=*/300.0f);
-    // Flat, well below setpoint - h: the relay law latches its high branch
-    // and never releases it (meas never crosses setpoint_c + h), so this
-    // exercises the branch that used to toggle in and out of commanded_duty
-    // on every PWM sub-cycle even though the LOGICAL branch never changed.
-    run_ticks(/*start_temp_c=*/25.0f, /*per_tick_delta_c=*/0.0f, /*n_ticks=*/320);
-
-    TEST_CHECK(AT_ZR().guard_state.is_tripped, "a dead element on a relay run must still trip a guard");
-    // Post-swing-discriminator (this pass): a RELAY run's guards 1/2 no
-    // longer reason about direction at all (see thermal_guard_input_t.
-    // relay_min_swing_c) -- a flat reading produces zero window swing
-    // regardless of which branch the law is stuck on, so this trips the
-    // relay-specific reason, not guard 1's directional HEATING_FAILED.
-    TEST_CHECK(AT_ZR().guard_state.reason == THERMAL_GUARD_TRIP_RELAY_STALLED,
-               "the relay-cycling discriminator -- zero swing while cycling -- not guard 1/2's directional test");
-}
-
-static void test_relay_run_flat_dead_element_on_low_branch_also_trips(void)
-{
-    TEST_SECTION("relay run: a dead/flat element on the LOW branch also trips a guard -- the task brief's own "
-                 "coverage gap (the pre-existing test only ever drove the high/0.85 branch)");
-    start_relay_cycling_run(/*max_temp_c=*/500.0f, /*setpoint_c=*/300.0f);
-    // Flat, well ABOVE setpoint + h: the relay law immediately switches to
-    // (and latches on) its low branch (0.15 default) and never releases it,
-    // since a dead element never falls back below setpoint - h either.
-    run_ticks(/*start_temp_c=*/400.0f, /*per_tick_delta_c=*/0.0f, /*n_ticks=*/320);
-
-    TEST_CHECK(!s_at.relay_on, "sanity: a reading this far above setpoint+h must select the LOW branch");
-    TEST_CHECK(AT_ZR().guard_state.is_tripped, "a dead element stuck on the low branch must still trip a guard");
-    TEST_CHECK(AT_ZR().guard_state.reason == THERMAL_GUARD_TRIP_RELAY_STALLED,
-               "zero swing while cycling, exactly as the high-branch case above -- direction never enters into it");
-}
 
 // Replaces a VACUOUS predecessor (a straight 1C/tick, 320-tick ramp) that
 // passed identically with the fix under test reverted: it never reversed
@@ -2313,21 +827,6 @@ static void test_relay_run_flat_dead_element_on_low_branch_also_trips(void)
 // limit cycle. This drives an actual closed-loop oscillation, with a
 // realistic dead time, through the real tick loop via
 // run_relay_limit_cycle_ticks() -- see that helper's own comment.
-static void test_relay_run_healthy_limit_cycle_does_not_spuriously_trip(void)
-{
-    TEST_SECTION("relay run: a HEALTHY limit cycle (real oscillation, realistic dead time) never trips a "
-                 "guard over a long run -- default d/h");
-    start_relay_cycling_run(/*max_temp_c=*/500.0f, /*setpoint_c=*/300.0f);
-    // Default d (0.35) / h (2.0C). 40s dead time (mid the documented 34-53s
-    // range) each direction; +/-6C/min once the delayed branch takes hold --
-    // comfortably clears 2*h=4C swing per half-cycle, so this is a genuinely
-    // healthy run, not a marginal one. 1200 ticks = 20min, several full
-    // cycles and several complete 300s guard windows.
-    run_relay_limit_cycle_ticks(/*start_temp_c=*/300.0f, /*dead_time_ticks=*/40,
-                                /*rate_high_c_per_min=*/6.0f, /*rate_low_c_per_min=*/-6.0f, /*n_ticks=*/1200);
-
-    TEST_CHECK(!AT_ZR().guard_state.is_tripped, "a healthy oscillating element must never trip a guard");
-}
 
 // The GUARD 2 downswing scenario from the task brief, reproduced almost
 // verbatim: d=0.35, h=2.0, setpoint 300C, dead time inside the documented
@@ -2335,47 +834,12 @@ static void test_relay_run_healthy_limit_cycle_does_not_spuriously_trip(void)
 // landing on the low branch's downswing (falling past 298C after the law
 // already dropped to the low branch at 302C) read as guard 2's
 // wrong-direction trip on a perfectly healthy cycle.
-static void test_relay_run_guard2_downswing_scenario_does_not_trip(void)
-{
-    TEST_SECTION("relay run: guard-2 downswing scenario (d=0.35, h=2.0, 300C, 34-53s dead time) does not trip "
-                 "a healthy cycle");
-    start_relay_cycling_run_with(/*max_temp_c=*/500.0f, /*setpoint_c=*/300.0f, /*relay_d=*/0.35f,
-                                 /*hysteresis_c=*/2.0f);
-    // 53s dead time (top of the documented range -- the slower, more
-    // exposed end) with a modest rate so the plant genuinely overshoots the
-    // 2C band by a couple of degrees each way (matching the task brief's
-    // "keeps falling past 298C" description) without being an unrealistic
-    // step change.
-    run_relay_limit_cycle_ticks(/*start_temp_c=*/300.0f, /*dead_time_ticks=*/53,
-                                /*rate_high_c_per_min=*/4.0f, /*rate_low_c_per_min=*/-4.0f, /*n_ticks=*/1800);
-
-    TEST_CHECK(!AT_ZR().guard_state.is_tripped,
-               "a healthy cycle in the exact scenario that used to false-trip guard 2 must not trip any guard");
-}
 
 // The GUARD 1 large-hysteresis scenario from the task brief: h=20.0
 // (AUTOTUNE_RELAY_MAX_H_C, legal) spends most of each low half-cycle more
 // than progress_band_c (3.0C default) below setpoint, which used to put
 // guard 1's directional "must be rising" test on a zone that is deliberately
 // COOLING for a big chunk of every cycle.
-static void test_relay_run_guard1_large_hysteresis_scenario_does_not_trip(void)
-{
-    TEST_SECTION("relay run: guard-1 large-hysteresis scenario (h=20.0=AUTOTUNE_RELAY_MAX_H_C) does not trip "
-                 "a healthy cycle");
-    start_relay_cycling_run_with(/*max_temp_c=*/500.0f, /*setpoint_c=*/300.0f, /*relay_d=*/0.35f,
-                                 /*hysteresis_c=*/AUTOTUNE_RELAY_MAX_H_C);
-    // 40s dead time, +/-20C/min -- fast enough that a single 300s guard
-    // window reliably spans more than one full half-cycle (band crossing
-    // ~40C/(20C/min)=120s, plus 40s dead time =~160s per half-cycle) so the
-    // window's observed swing is never a lucky/unlucky partial slice of the
-    // full ~50-60C peak-to-peak amplitude this cycle actually produces
-    // (2*h=40C is only the guaranteed floor, not the target).
-    run_relay_limit_cycle_ticks(/*start_temp_c=*/300.0f, /*dead_time_ticks=*/40,
-                                /*rate_high_c_per_min=*/20.0f, /*rate_low_c_per_min=*/-20.0f, /*n_ticks=*/2400);
-
-    TEST_CHECK(!AT_ZR().guard_state.is_tripped,
-               "a healthy large-hysteresis cycle must not trip guard 1 for spending half its time cooling");
-}
 
 // ---------------------------------------------------------------------------
 // C2: relay Accept writes a plant model derived from the DELIVERED relay cycles.
@@ -2384,26 +848,6 @@ static void test_relay_run_guard1_large_hysteresis_scenario_does_not_trip(void)
 static bool s_stub_claim_busy; /* defined with its initializer near the end of this file */
 
 // Starts a relay run (state RELAY_APPROACH, so T0 is captured by the real approach code) on zone 0.
-static void start_relay_approach_run(float max_temp_c, float setpoint_c)
-{
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    bus.initialized = true;
-    s_at.thermo_bus = &bus;
-    s_at.safety = &safety;
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-    s_stub_max_temp_c = max_temp_c;
-    s_stub_min_temp_c = 0.0f;
-    s_stub_ch0_ok = true;
-    s_stub_ch0_cj_c = 25.0f;
-    char errbuf[96] = {0};
-    TEST_CHECK(autotune_engine_run_relay(0, setpoint_c, 0.0f, 0.0f, AUTOTUNE_RULE_TYREUS_LUYBEN, errbuf, sizeof(errbuf)),
-               "test setup: relay run must start");
-}
 
 // Closed loop through the real tick: a FOPDT plant (K degC per FULL delivered duty, tau, dead time) driven by the
 // relay state the engine actually applied that tick (s_at.duty > 0), not the commanded branch duty.
@@ -2413,39 +857,6 @@ static int s_plant_invalid_len = 1;      /* ticks the sensor stays invalid from 
 static int s_plant_invalid_after_step = -1; /* tcdrop H1: >= 0: the sensor reads invalid for s_plant_invalid_len ticks starting this many ticks after the STEPPING state begins */
 static int s_plant_step_tick0 = -1;
 static float s_plant_wobble_c = 0.0f; /* tcdrop MED-2: a square wobble of this amplitude (30 s half period) on the sensor, so a flat plateau is not a frozen sensor to guard 7 in a noise-free plant */
-static void run_relay_fopdt_plant(double k, double tau_s, int dead_ticks, double amb_c, double start_c, int max_ticks)
-{
-    static double hist[20000];
-    TEST_CHECK(max_ticks + dead_ticks <= (int)(sizeof(hist) / sizeof(hist[0])), "test bug: hist[] too small");
-    for (int i = 0; i < dead_ticks; i++) hist[i] = 0.0;
-    double temp = start_c;
-    for (int i = 0; i < max_ticks; i++) {
-        bool other_zone_active_hint = any_other_zone_profile_active(s_at.zone_index);
-        xSemaphoreTake(s_at.lock, portMAX_DELAY);
-        if (!state_is_running(s_at.state)) {
-            xSemaphoreGive(s_at.lock);
-            break;
-        }
-        g_test_stub_tick = pdMS_TO_TICKS((uint32_t)(i + 1) * s_plant_tick_ms); /* so elapsed_s and the trace sampler run */
-        if (s_plant_step_tick0 < 0 && s_at.state == AUTOTUNE_ENGINE_STEPPING) s_plant_step_tick0 = i;
-        s_stub_ch0_ok = !(s_plant_invalid_tick >= 0 && i >= s_plant_invalid_tick && i < s_plant_invalid_tick + s_plant_invalid_len);
-        if (s_plant_invalid_after_step >= 0 && s_plant_step_tick0 >= 0 && i >= s_plant_step_tick0 + s_plant_invalid_after_step && i < s_plant_step_tick0 + s_plant_invalid_after_step + s_plant_invalid_len) s_stub_ch0_ok = false;
-        s_stub_ch0_temp_c = (float)temp + s_plant_wobble_c * ((((i / 30) & 1) != 0) ? 1.0f : -1.0f);
-        s_at.other_zone_profile_active_hint = other_zone_active_hint;
-        autotune_engine_tick_locked();
-        hist[dead_ticks + i] = (s_at.duty > 0.0f) ? 1.0 : 0.0;
-        xSemaphoreGive(s_at.lock);
-        temp += (amb_c + k * hist[i] - temp) / tau_s;
-    }
-    g_test_stub_tick = 0; /* the rest of this file relies on the frozen clock */
-    s_stub_ch0_ok = true;
-    s_plant_tick_ms = 1000u;
-    s_plant_invalid_tick = -1;
-    s_plant_invalid_len = 1;
-    s_plant_invalid_after_step = -1;
-    s_plant_step_tick0 = -1;
-    s_plant_wobble_c = 0.0f;
-}
 
 static void relay_model_test_reset_stubs(void)
 {
@@ -2462,206 +873,14 @@ static void relay_model_test_reset_stubs(void)
     s_c1_model_source[0] = ZONE_MODEL_SOURCE_EFFECTIVE;
 }
 
-static void test_relay_run_cold_start_accept_writes_isolated_model_with_paired_writes(void)
-{
-    TEST_SECTION("C2 relay: a cold start through the real tick loop -> 5+ closed cycles, relay_model_ok, Accept writes an "
-                 "ISOLATED model from the DELIVERED duty plus the step path's paired writes; begin_run resets the ring");
-    relay_model_test_reset_stubs();
-    start_relay_approach_run(/*max_temp_c=*/500.0f, /*setpoint_c=*/60.0f);
-    run_relay_fopdt_plant(/*k=*/100.0, /*tau=*/1200.0, /*dead_ticks=*/120, /*amb=*/25.0, /*start=*/25.0, /*max=*/19000);
 
-    if (s_at.state != AUTOTUNE_ENGINE_DONE) {
-        printf("  diag: state=%d abort='%s' seen=%u closed=%u elapsed=%us temp=%.1f\n", (int)s_at.state, s_at.abort_reason,
-               (unsigned)s_at.relay_cycles_seen, (unsigned)s_at.relay_cycles_closed, (unsigned)s_at.elapsed_s, (double)s_at.actual_c);
-    }
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "the run reached DONE");
-    TEST_CHECK(s_at.relay_t0_captured && fabsf(s_at.relay_t0_c - 25.0f) < 0.01f, "T0 is the first approach reading");
-    TEST_CHECK(!s_at.relay_model_warm, "a 25 C start is below the 40 C cut -- not warm");
-    TEST_CHECK(s_at.relay_cycles_closed >= 5u, "at least 5 whole cycles closed (the first is dropped)");
-    TEST_CHECK(s_at.relay_model_ok, "relay_model_ok set from the last 4 whole cycles");
-    if (!s_at.relay_model_ok) printf("  note: %s\n", s_at.relay_model_note);
-    {
-        const unsigned slot = (s_at.relay_cycles_closed - 1u) % 4u;
-        TEST_CHECK(s_at.relay_cyc_end_s[slot] > s_at.relay_cyc_start_s[slot] && s_at.relay_cyc_start_s[slot] > 0.0f,
-                   "ring holds the closed cycle's edge times");
-        unsigned on_total = 0;
-        for (unsigned i = 0; i < s_at.trace_count; i++) on_total += s_at.relay_u_on[i];
-        TEST_CHECK(on_total > 0, "the delivered relay state is stored per trace sample");
-    }
-    printf("  relay engine model: K=%.2f tau=%.1f L=%.1f\n", (double)s_at.relay_fopdt.k_gain_c_per_duty,
-           (double)s_at.relay_fopdt.tau_s, (double)s_at.relay_fopdt.dead_time_s);
-    TEST_CHECK_NEAR(s_at.relay_fopdt.k_gain_c_per_duty / 100.0, 1.0, 0.05,
-                    "K matches the plant's gain per DELIVERED duty (summing the commanded branch duty would miss it: the heater floor drops the low branch)");
-    TEST_CHECK_NEAR(s_at.relay_fopdt.tau_s / 1200.0, 1.0, 0.05, "tau within 5% of the plant's (measured response point, no describing function)");
-    TEST_CHECK_NEAR(s_at.relay_fopdt.dead_time_s / 120.0, 1.0, 0.01, "L within 1% of the plant's (120 s): the delivered-duty samples sit on the trace's clock");
-
-    {
-        autotune_engine_status_t st;
-        autotune_engine_get_status(&st);
-        TEST_CHECK(st.relay_model_ok && !st.relay_model_needs_confirm, "status: model ok, no confirmation needed for a cold start");
-        TEST_CHECK_NEAR(st.relay_t0_c, 25.0, 0.01, "status: relay_t0_c");
-    }
-    TEST_CHECK(autotune_engine_accept(NULL, NULL), "relay accept succeeds");
-    TEST_CHECK(s_stub_set_model_call_count == 1, "the model was written");
-    TEST_CHECK(s_c1_model_source[0] == ZONE_MODEL_SOURCE_ISOLATED, "the model is written as ISOLATED");
-    TEST_CHECK_NEAR(s_stub_set_model_last_k, s_at.relay_fopdt.k_gain_c_per_duty, 1e-3, "the setter got the relay K");
-    TEST_CHECK(s_stub_set_model_fit_context_call_count == 1 && s_stub_set_autotune_baseline_k_dc_call_count == 1 &&
-                   s_stub_set_coupling_diag_k_dc_call_count == 1,
-               "H4: fit context, adaptive baseline K and coupling diag K are written with the model");
-    TEST_CHECK_NEAR(s_stub_set_model_fit_context_ambient_c, 25.0, 0.01, "fit-context reference temperature is T0 for a cold start");
-    TEST_CHECK(s_stub_set_model_fit_context_temp_c > 25.5f, "fit-context temperature is the cycle-mean temperature");
-    TEST_CHECK_NEAR(s_stub_set_autotune_baseline_k_dc_value, s_at.relay_fopdt.k_gain_c_per_duty, 1e-3, "baseline K = the model K");
-
-    /* begin_run resets the ring (a fresh run must not see the last run's cycles) */
-    s_at.relay_cycles_closed = 7u;
-    s_at.relay_ring.t_c[0] = 123.0f;
-    s_at.relay_u_on[3] = 7;
-    char errbuf[96] = {0};
-    s_at.state = AUTOTUNE_ENGINE_IDLE;
-    TEST_CHECK(autotune_engine_run_relay(0, 60.0f, 0.0f, 0.0f, AUTOTUNE_RULE_TYREUS_LUYBEN, errbuf, sizeof(errbuf)),
-               "a new relay run starts");
-    TEST_CHECK(s_at.relay_cycles_closed == 0u && s_at.relay_ring.t_c[0] == 0.0f && !s_at.relay_model_ok &&
-                   !s_at.relay_t0_captured && s_at.relay_u_on[3] == 0,
-               "begin_run resets the cycle ring, counters and model flags");
-    relay_model_test_reset_stubs();
-}
-
-static void test_relay_run_model_survives_invalid_tick_and_tick_jitter(void)
-{
-    TEST_SECTION("C2 relay: one invalid-sensor tick mid-run keeps every sample on its slot, and a 1.01 s effective tick "
-                 "(cycle edges stamped on the trace clock) still recovers the plant");
-    relay_model_test_reset_stubs();
-    start_relay_approach_run(500.0f, 60.0f);
-    s_plant_invalid_tick = 7000;
-    run_relay_fopdt_plant(100.0, 1200.0, 120, 25.0, 25.0, 19000);
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && s_at.relay_model_ok, "invalid tick: run done with a model");
-    printf("  relay model (1 invalid tick): K=%.2f tau=%.1f L=%.1f\n", (double)s_at.relay_fopdt.k_gain_c_per_duty,
-           (double)s_at.relay_fopdt.tau_s, (double)s_at.relay_fopdt.dead_time_s);
-    TEST_CHECK_NEAR(s_at.relay_fopdt.k_gain_c_per_duty / 100.0, 1.0, 0.05, "invalid tick: K");
-    TEST_CHECK_NEAR(s_at.relay_fopdt.tau_s / 1200.0, 1.0, 0.05, "invalid tick: tau");
-    TEST_CHECK_NEAR(s_at.relay_fopdt.dead_time_s / 120.0, 1.0, 0.03, "invalid tick: L");
-    relay_model_test_reset_stubs();
-
-    start_relay_approach_run(500.0f, 60.0f);
-    s_plant_tick_ms = 1010u;
-    run_relay_fopdt_plant(100.0, 1200.0, 120, 25.0, 25.0, 19000);
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && s_at.relay_model_ok, "jitter: run done with a model");
-    printf("  relay model (1.01 s tick): K=%.2f tau=%.1f L=%.1f\n", (double)s_at.relay_fopdt.k_gain_c_per_duty,
-           (double)s_at.relay_fopdt.tau_s, (double)s_at.relay_fopdt.dead_time_s);
-    /* the plant steps per tick, so in seconds tau = 1200*1.01 and L = 120*1.01 */
-    TEST_CHECK_NEAR(s_at.relay_fopdt.k_gain_c_per_duty / 100.0, 1.0, 0.05, "jitter: K");
-    TEST_CHECK_NEAR(s_at.relay_fopdt.tau_s / 1212.0, 1.0, 0.05, "jitter: tau");
-    TEST_CHECK_NEAR(s_at.relay_fopdt.dead_time_s / 121.2, 1.0, 0.05, "jitter: L");
-    relay_model_test_reset_stubs();
-}
 
 /* tcdrop M4: a 10 s dropout of the tested zone's thermocouple in the middle of a relay half-cycle is held (no abort, no invalid tick), the cycle it fell in is
  * discarded (trace rewound, not counted) and the stored model equals the undisturbed run's. A dropout of the same zone that outlasts the hold is today's rule. */
-static void test_tcdrop_single_zone_relay_cycle_discard(void)
-{
-    TEST_SECTION("tcdrop M4: single-zone relay -- a 10 s held dropout discards the cycle it fell in; the stored model equals the undisturbed run's");
-    relay_model_test_reset_stubs();
-    start_relay_approach_run(500.0f, 60.0f);
-    run_relay_fopdt_plant(100.0, 1200.0, 120, 25.0, 25.0, 19000);
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && s_at.relay_model_ok && s_at.relay_cycles_discarded == 0u, "baseline: done with a model, no discarded cycle");
-    const float k0 = s_at.relay_fopdt.k_gain_c_per_duty, tau0 = s_at.relay_fopdt.tau_s, l0 = s_at.relay_fopdt.dead_time_s;
-    const unsigned seen0 = s_at.relay_cycles_seen;
-    relay_model_test_reset_stubs();
-    start_relay_approach_run(500.0f, 60.0f);
-    s_plant_invalid_tick = 2300;
-    s_plant_invalid_len = 10;
-    run_relay_fopdt_plant(100.0, 1200.0, 120, 25.0, 25.0, 19000);
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && s_at.relay_model_ok, "10 s dropout: not aborted, done with a model");
-    TEST_CHECK(s_at.relay_cycles_discarded >= 1u, "the cycle that contained the held reading was discarded");
-    TEST_CHECK_NEAR(s_at.relay_fopdt.k_gain_c_per_duty / k0, 1.0, 0.03, "K equals the undisturbed run's");
-    TEST_CHECK_NEAR(s_at.relay_fopdt.tau_s / tau0, 1.0, 0.03, "tau equals the undisturbed run's");
-    TEST_CHECK_NEAR(s_at.relay_fopdt.dead_time_s / l0, 1.0, 0.03, "L equals the undisturbed run's");
-    TEST_CHECK(s_at.relay_cycles_seen >= seen0, "another cycle was measured in its place (the discarded one is not counted)");
-    relay_model_test_reset_stubs();
-    /* a dropout that outlasts the 15 s hold is today's rule (3 invalid ticks end the run) */
-    start_relay_approach_run(500.0f, 60.0f);
-    s_plant_invalid_tick = 2300;
-    s_plant_invalid_len = 40;
-    run_relay_fopdt_plant(100.0, 1200.0, 120, 25.0, 25.0, 19000);
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "a 40 s dropout: the hold runs out and the run aborts as before");
-    relay_model_test_reset_stubs();
-}
 
 /* tcdrop H1: the step trace keeps time in its index. A held sample (the reading is the last trusted value) must keep its slot, written as the invalid sentinel; skipping it
  * squeezed the time axis and the fitted L came out short by the dropout. A 10 s dropout in the dead time leaves K, tau and L where the undisturbed run puts them. */
-static void test_tcdrop_single_zone_step_dropout_in_dead_time(void)
-{
-    TEST_SECTION("tcdrop H1: single-zone step -- a 10 s held dropout in the dead time leaves K, tau and L within tolerance of the undisturbed run");
-    float k0 = 0.0f, tau0 = 0.0f, l0 = 0.0f;
-    int after_ticks[8] = {0};
-    int n_after = 2;
-    unsigned clean_trace = 0u;
-    for (int pass = 0; pass < n_after + 1 && pass < 8; pass++) {
-        s_stub_thermo_count = 1;
-        start_settling_run(500.0f, 1.0f);
-        if (pass >= 1) { s_plant_invalid_after_step = after_ticks[pass - 1]; s_plant_invalid_len = 10; }
-        s_plant_wobble_c = 0.15f;
-        run_relay_fopdt_plant(100.0, 300.0, 120, 25.0, 25.0, 9000);
-        printf("  step run pass %d: state %d model.valid %d trace %u K=%.2f tau=%.1f L=%.1f [%s]\n", pass, (int)s_at.state, (int)s_at.model.valid, (unsigned)s_at.trace_count, (double)s_at.model.k_gain_c_per_duty, (double)s_at.model.tau_s, (double)s_at.model.dead_time_s, s_at.abort_reason);
-        const bool fitted = s_at.model.valid;
-        if (pass == 0) {
-            TEST_CHECK(fitted, "baseline step run produced a model");
-            k0 = s_at.model.k_gain_c_per_duty, tau0 = s_at.model.tau_s, l0 = s_at.model.dead_time_s;
-            clean_trace = s_at.trace_count;
-            /* tcdrop MED-2: dropouts (1 sample) at 30 ticks, in the last 15 %, at the very end, and straddling the 28.3 % and 63.2 % crossings (dead time 120 s, tau 300 s) */
-            after_ticks[0] = 30;
-            after_ticks[1] = (int)(clean_trace * AUTOTUNE_ENGINE_SAMPLE_PERIOD_S * 0.92);
-            after_ticks[2] = (int)(clean_trace * AUTOTUNE_ENGINE_SAMPLE_PERIOD_S) - 12;
-            after_ticks[3] = 120 + 100 - 5;
-            after_ticks[4] = 120 + 300 - 5;
-            n_after = 5;
-        } else {
-            TEST_CHECK(fitted && s_at.state != AUTOTUNE_ENGINE_ABORTED, "dropout run: not aborted, produced a model");
-            { unsigned inv = 0; for (unsigned ti = 0; ti < s_at.trace_count; ti++) if (s_at.zone_trace[0][ti] == AUTOTUNE_TRACE_TEMP_INVALID) inv++;
-              TEST_CHECK(inv >= 1u, "the held slots stay in the trace as the invalid sentinel (not skipped, not the held value)"); }
-            { const double tol = (pass == 1) ? 0.05 : 0.02;
-              TEST_CHECK(isfinite(s_at.model.k_gain_c_per_duty) && isfinite(s_at.model.tau_s), "K and tau are finite numbers");
-            TEST_CHECK_NEAR(s_at.model.k_gain_c_per_duty / (k0 > 0.0f ? k0 : 1.0f), 1.0, tol, "K within tolerance of the undisturbed run (a sentinel the fit cannot read would give NaN or abort)");
-              TEST_CHECK_NEAR(s_at.model.tau_s / (tau0 > 0.0f ? tau0 : 1.0f), 1.0, tol, "tau within tolerance of the undisturbed run"); }
-            TEST_CHECK(fabsf(s_at.model.dead_time_s - l0) <= 3.0f, "L within 3 s of the undisturbed run (a skipped slot would make it about 10 s short)");
-        }
-        relay_model_test_reset_stubs();
-    }
-}
 
-static void test_relay_run_warm_start_needs_the_override_to_save_the_model(void)
-{
-    TEST_SECTION("C2 relay (owner 2026-12-13): a start at or above 40 C derives a model but Accept saves it only with "
-                 "save_warm_model; the K reference is then the cold-junction ambient; the status says why");
-    relay_model_test_reset_stubs();
-    start_relay_approach_run(500.0f, 60.0f);
-    run_relay_fopdt_plant(100.0, 1200.0, 120, 25.0, /*start=*/63.0, 19000);
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "the warm run reached DONE");
-    TEST_CHECK(s_at.relay_model_warm, "a 63 C start is warm");
-    if (!s_at.relay_model_ok) printf("  note: %s\n", s_at.relay_model_note);
-    TEST_CHECK(s_at.relay_model_ok, "a model was still derived (with the ambient reference)");
-    TEST_CHECK_NEAR(s_at.relay_fopdt.baseline_c, 25.0, 0.01, "the K reference is the cold-junction ambient, not the 63 C start");
-    autotune_engine_status_t st;
-    autotune_engine_get_status(&st);
-    TEST_CHECK(st.relay_model_ok && st.relay_model_needs_confirm, "status: model derived and needs confirmation");
-    TEST_CHECK_NEAR(st.relay_t0_c, 63.0, 0.01, "status: relay_t0_c is the warm start");
-    TEST_CHECK(strstr(st.relay_model_note, "63") != NULL && strstr(st.relay_model_note, "40") != NULL &&
-                   strstr(st.relay_model_note, "not saved unless confirmed") != NULL,
-               "status note names the start temperature, the cut and the confirmation");
-    TEST_CHECK(autotune_engine_accept(NULL, NULL), "accept without the override succeeds (gains)");
-    TEST_CHECK(s_stub_set_model_call_count == 0, "no model written without save_warm_model");
-    TEST_CHECK(s_stub_set_model_fit_context_call_count == 0 && s_stub_set_autotune_baseline_k_dc_call_count == 0 &&
-                   s_stub_set_coupling_diag_k_dc_call_count == 0,
-               "and none of the paired writes either");
-    s_at.state = AUTOTUNE_ENGINE_DONE; /* the first accept returned the engine to IDLE; offer the same result again */
-    TEST_CHECK(autotune_engine_accept(&(autotune_accept_opts_t){.save_warm_model = true}, NULL), "accept with the override succeeds");
-    TEST_CHECK(s_stub_set_model_call_count == 1 && s_c1_model_source[0] == ZONE_MODEL_SOURCE_ISOLATED, "the model is written, ISOLATED");
-    TEST_CHECK(s_stub_set_model_fit_context_call_count == 1 && s_stub_set_autotune_baseline_k_dc_call_count == 1 &&
-                   s_stub_set_coupling_diag_k_dc_call_count == 1,
-               "with the paired writes");
-    TEST_CHECK_NEAR(s_stub_set_model_fit_context_ambient_c, 25.0, 0.01, "fit-context reference is the ambient");
-    relay_model_test_reset_stubs();
-}
 
 static void relay_model_test_arm_done(bool warm)
 {
@@ -2682,32 +901,6 @@ static void relay_model_test_arm_done(bool warm)
     relay_model_test_reset_stubs();
 }
 
-static void test_relay_accept_model_rejection_keeps_gains_and_busy_does_not_retry(void)
-{
-    TEST_SECTION("C2 relay Accept: a model the zones store REJECTS still lands the gains (gains-only retry, no paired "
-                 "writes); BUSY is refused with no retry; a warm override flag is ignored for a cold result");
-    relay_model_test_arm_done(false);
-    s_stub_atomic_reject = true;
-    int pid_calls_before = s_fake_set_pid_call_count;
-    TEST_CHECK(autotune_engine_accept(NULL, NULL), "accept still succeeds when the model is rejected");
-    TEST_CHECK(s_fake_set_pid_call_count > pid_calls_before, "the gains were written by the retry");
-    TEST_CHECK(s_stub_set_model_call_count == 0, "no model landed");
-    TEST_CHECK(s_stub_set_model_fit_context_call_count == 0 && s_stub_set_autotune_baseline_k_dc_call_count == 0 &&
-                   s_stub_set_coupling_diag_k_dc_call_count == 0,
-               "no paired write for a model that did not land");
-
-    relay_model_test_arm_done(false);
-    s_stub_set_pid_busy = true;
-    pid_calls_before = s_fake_set_pid_call_count;
-    TEST_CHECK(!autotune_engine_accept(NULL, NULL), "BUSY refuses the accept");
-    TEST_CHECK(s_fake_set_pid_call_count == pid_calls_before, "BUSY is not retried gains-only");
-    s_stub_set_pid_busy = false;
-
-    relay_model_test_arm_done(false);
-    TEST_CHECK(autotune_engine_accept(&(autotune_accept_opts_t){.save_warm_model = true}, NULL), "accept ok");
-    TEST_CHECK(s_stub_set_model_call_count == 1, "a cold result saves the model with or without the flag");
-    relay_model_test_reset_stubs();
-}
 
 // ---------------------------------------------------------------------------
 // TODO.md 6A.6 ownership tests -- autotune_engine.c claims RELAY_OWNER_AUTOTUNE
@@ -2721,32 +914,7 @@ static void test_relay_accept_model_rejection_keeps_gains_and_busy_does_not_retr
 // start_stepping_run()/run_ticks() harness as the guard-coverage tests above.
 // ---------------------------------------------------------------------------
 
-static void test_step_test_claims_autotune_ownership_on_start(void)
-{
-    TEST_SECTION("autotune_engine_run() -- claims RELAY_OWNER_AUTOTUNE on the zone's mask");
-    reset_owner_recorder();
-    start_stepping_run(/*max_temp_c=*/0.0f, /*step_duty=*/1.0f);
 
-    TEST_CHECK(s_claim_calls == 1, "exactly one claim on run start, not zero and not repeated per tick");
-    TEST_CHECK(s_claim_last_owner == RELAY_OWNER_AUTOTUNE, "claimed as RELAY_OWNER_AUTOTUNE specifically");
-    TEST_CHECK(s_claim_last_mask == 0x01, "claims the zone's configured relay mask (stub: 0x01)");
-    TEST_CHECK(s_release_calls == 0, "must not release what it just claimed before the run has done anything");
-}
-
-static void test_guard_trip_releases_autotune_ownership(void)
-{
-    TEST_SECTION("STEPPING guard trip -- force_relays_off() releases the RELAY_OWNER_AUTOTUNE claim");
-    reset_owner_recorder();
-    // Same flat-reading/no-ceiling scenario as test_step_no_ceiling_flat_reading_trips_guard1()
-    // above -- this test only adds the ownership-release assertion.
-    start_stepping_run(/*max_temp_c=*/0.0f, /*step_duty=*/1.0f);
-    TEST_CHECK(s_claim_calls == 1, "sanity: claimed once on start, same as the claim test above");
-    run_ticks(/*start_temp_c=*/25.0f, /*per_tick_delta_c=*/0.0f, /*n_ticks=*/320);
-
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "sanity: the guard-trip abort this test rides on");
-    TEST_CHECK(s_release_calls == 1, "a claim that outlives an aborted run is worse than no claim at all");
-    TEST_CHECK(s_release_last_mask == 0x01, "releases the same mask it claimed");
-}
 
 // Runs up to n_ticks ticks with the sensor reporting a fault every tick,
 // stopping early if the run leaves the "running" states -- same shape as
@@ -2755,19 +923,6 @@ static void test_guard_trip_releases_autotune_ownership(void)
 // flat-vs-rising reading, so it trips THERMAL_GUARD_TRIP_SENSOR_INVALID --
 // a GLOBAL trip (autotune_escalate_and_abort()'s `global` branch), which is what the
 // global-fault-source tests below need.
-static void run_bad_sensor_ticks(int n_ticks)
-{
-    for (int i = 0; i < n_ticks; i++) {
-        xSemaphoreTake(s_at.lock, portMAX_DELAY);
-        if (!state_is_running(s_at.state)) {
-            xSemaphoreGive(s_at.lock);
-            break;
-        }
-        s_stub_ch0_ok = false;
-        autotune_engine_tick_locked();
-        xSemaphoreGive(s_at.lock);
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Global-fault-source clearing tests (defect 1 in the task brief): a global
@@ -2779,52 +934,23 @@ static void run_bad_sensor_ticks(int n_ticks)
 // autotune run.
 // ---------------------------------------------------------------------------
 
-static void test_global_guard_trip_asserts_fault_source(void)
-{
-    TEST_SECTION("STEPPING sensor-invalid trip (global) -- fault source asserted and recorded");
-    reset_fault_recorder();
-    start_stepping_run(/*max_temp_c=*/0.0f, /*step_duty=*/1.0f);
-    reset_fault_recorder(); // start_stepping_run()'s own autotune_begin_run_locked() calls nothing here (no prior
-                            // fault to clear), but reset again anyway so this test only sees the trip's own call.
-
-    run_bad_sensor_ticks(/*n_ticks=*/10); // SENSOR_FAULT_DEBOUNCE_TICKS is 3; 10 gives margin.
-
-    TEST_CHECK(AT_ZR().guard_state.is_tripped, "a persistently bad sensor must trip a guard");
-    TEST_CHECK(AT_ZR().guard_state.reason == THERMAL_GUARD_TRIP_SENSOR_INVALID, "specifically guard 6 (SENSOR_INVALID)");
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "the run must abort");
-    TEST_CHECK(s_at.global_fault_source == SAFETY_FAULT_SRC_THERMO,
-               "global_fault_source must record what THIS run raised, mirroring profile_executor.c");
-    TEST_CHECK(s_fault_calls == 1, "exactly one safety_link_set_fault_source() call for the trip");
-    TEST_CHECK(s_fault_last_source == SAFETY_FAULT_SRC_THERMO, "asserted the sensor-invalid source");
-    TEST_CHECK(s_fault_last_assert == true, "asserted (true), not cleared");
-}
 
 static void test_next_autotune_run_clears_prior_global_fault_source(void)
 {
-    TEST_SECTION("starting a new autotune run clears a fault source an earlier run left asserted");
+    TEST_SECTION("starting a new all-zones run clears a fault source an earlier run left asserted");
+    k_start();
     reset_fault_recorder();
-    start_stepping_run(/*max_temp_c=*/0.0f, /*step_duty=*/1.0f);
-    reset_fault_recorder();
-    run_bad_sensor_ticks(/*n_ticks=*/10);
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "sanity: the trip this test rides on landed");
-    TEST_CHECK(s_at.global_fault_source == SAFETY_FAULT_SRC_THERMO, "sanity: fault source recorded by the trip");
-
-    // The bug: WITHOUT the fix, nothing above this line ever clears. The
-    // regression this test exists to catch is exactly "starts a new run and
-    // the board-wide mask never returns to clean" -- deliberately NOT calling
-    // start_stepping_run() again here, because that memsets s_at and would
-    // erase the very state (global_fault_source, s_at.lock) this test needs
-    // to prove gets cleared by autotune_begin_run_locked() itself, not by test setup.
-    reset_fault_recorder();
-    char errbuf[96] = {0};
-    bool ok = autotune_engine_run(0, 1.0f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
-
-    TEST_CHECK(ok, "a new autotune run must be accepted on this zone after the earlier one aborted");
-    TEST_CHECK(s_at.global_fault_source == 0,
-               "global_fault_source must be cleared by the operator starting a new run");
+    s_at.state = AUTOTUNE_ENGINE_ABORTED; /* an earlier run ended on a global (sensor) trip and left the board-wide source asserted */
+    s_at.global_fault_source = SAFETY_FAULT_SRC_THERMO;
+    char errbuf[160] = {0};
+    bool ok = k_run_default(errbuf, sizeof(errbuf));
+    TEST_CHECK(ok, errbuf[0] ? errbuf : "a new autotune run must be accepted after the earlier one aborted");
+    TEST_CHECK(s_at.global_fault_source == 0, "global_fault_source must be cleared by the operator starting a new run");
     TEST_CHECK(s_fault_calls == 1, "exactly one safety_link_set_fault_source() call to clear it");
     TEST_CHECK(s_fault_last_source == SAFETY_FAULT_SRC_THERMO, "clears the SAME source the earlier run raised");
     TEST_CHECK(s_fault_last_assert == false, "cleared (false), not re-asserted");
+    autotune_engine_abort("test cleanup");
+    (void)autotune_az_task_tick();
 }
 
 // ---------------------------------------------------------------------------
@@ -2836,79 +962,16 @@ static void test_next_autotune_run_clears_prior_global_fault_source(void)
 // tick.
 // ---------------------------------------------------------------------------
 
-static void test_autotune_relay_switching_is_counted(void)
-{
-    TEST_SECTION("autotune's relay switching reaches relay_cycles_add(), not just profile_executor's");
-    reset_cycles_recorder();
-    // step_duty=1.0 (see start_stepping_run()'s callers' own comments): the
-    // relay closes once at the start of STEPPING and stays closed for the
-    // ticks below, so heater_state.cycle_count goes 0->1 on that edge, and
-    // this run's tick loop reports that single edge.
-    //
-    // autotune_engine_abort() afterwards forces the relay back off, a SECOND
-    // edge (1->2) -- but that one happens outside any call to
-    // autotune_engine_tick_locked() (abort_locked() calls force_relays_off()
-    // directly), so it is never reported this run, exactly like
-    // profile_executor.c's identical cycles_reported pattern: that field's
-    // accounting is likewise tick-driven only, and force_zone_relay_off()
-    // calls outside a tick (its own abort/guard-trip paths) leave the same
-    // kind of trailing edge unreported until a later tick happens to run.
-    // This test asserts what the mirrored pattern actually delivers -- the
-    // in-tick edge counted exactly once -- not a stronger guarantee neither
-    // module makes.
-    start_stepping_run(/*max_temp_c=*/0.0f, /*step_duty=*/1.0f);
-    reset_cycles_recorder(); // start_stepping_run()'s own first tick(s) are not part of this test's count.
 
-    // A HEALTHY, sensor-ok run this time (unlike the fault-source tests
-    // above): with the sensor reading bad, heater_output_duty() is fed a
-    // forced 0.0f duty and the relay never switches at all, so that scenario
-    // cannot exercise this accounting. A few ticks of a normal reading (well
-    // short of guard 1's 300-tick window) let the relay actually close.
-    run_ticks(/*start_temp_c=*/25.0f, /*per_tick_delta_c=*/0.0f, /*n_ticks=*/5);
-    uint32_t cycle_count_after_ticks = AT_ZR().heater_state.cycle_count;
-
-    TEST_CHECK(s_cycles_add_calls >= 1, "at least one relay_cycles_add() call -- before the fix, there were zero");
-    TEST_CHECK(s_cycles_last_mask == 0x01, "reports against the zone's own relay mask (stub: 0x01)");
-    TEST_CHECK(s_cycles_total_added == cycle_count_after_ticks,
-               "every cycle heater_output counted DURING A TICK must reach relay_cycles.c exactly once "
-               "(no drop, no double-count)");
-    TEST_CHECK(cycle_count_after_ticks >= 1, "sanity: the relay actually switched at least once");
-
-    // The abort's own edge, verified separately: heater_state.cycle_count
-    // (the lifetime counter) does move, proving force_relays_off() really
-    // did open the relay -- this module is not silently failing to switch it
-    // -- it is simply not yet reported to relay_cycles.c, per the comment
-    // above.
-    autotune_engine_abort("test: cycle accounting");
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "sanity: the run this test rides on aborted");
-    TEST_CHECK(AT_ZR().heater_state.cycle_count == cycle_count_after_ticks + 1,
-               "sanity: abort's force-off is a real second edge on the lifetime counter");
-}
-
-static void test_manual_abort_releases_autotune_ownership(void)
-{
-    TEST_SECTION("autotune_engine_abort() (operator Abort button) -- releases the RELAY_OWNER_AUTOTUNE claim");
-    reset_owner_recorder();
-    start_stepping_run(/*max_temp_c=*/0.0f, /*step_duty=*/1.0f);
-    TEST_CHECK(s_claim_calls == 1, "sanity: claimed once on start");
-
-    autotune_engine_abort("operator cancelled");
-
-    TEST_CHECK(s_release_calls == 1, "abort_locked() -> force_relays_off() must release the claim");
-    TEST_CHECK(s_release_last_mask == 0x01, "releases the same mask it claimed");
-    autotune_engine_status_t st;
-    autotune_engine_get_status(&st);
-    TEST_CHECK(st.state == AUTOTUNE_ENGINE_ABORTED, "sanity: the abort actually landed");
-}
 
 // B2 (opus review, 2026-08-27): autotune_begin_run_locked() must refuse while a zone
 // current sweep is active. Same real-mutex-no-real-task pattern
-// start_stepping_run() above uses -- autotune_engine_run() itself, including
+// start_stepping_run() above uses -- the start itself, including
 // autotune_begin_run_locked()'s real guard_cfg setup, runs for real; only the
 // never-succeeding task spawn is bypassed.
 static void test_run_refuses_while_zone_sweep_is_active(void)
 {
-    TEST_SECTION("autotune_engine_run() refuses while a zone current sweep is active (B2)");
+    TEST_SECTION("the start refuses while a zone current sweep is active (B2)");
     static MAX31856BusClass bus;
     static SafetyLinkClass safety;
     memset(&s_at, 0, sizeof(s_at));
@@ -2925,7 +988,7 @@ static void test_run_refuses_while_zone_sweep_is_active(void)
     s_test_sweep_active = true;
 
     char errbuf[96] = {0};
-    bool ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
+    bool ok = prestart_both(0, errbuf, sizeof(errbuf));
 
     TEST_CHECK(!ok, "B2: a live zone sweep must refuse the autotune run, not merely warn");
     TEST_CHECK(strstr(errbuf, "sweep") != NULL, "the refusal must name the sweep specifically");
@@ -2939,42 +1002,11 @@ static void test_run_refuses_while_zone_sweep_is_active(void)
     s_at.safety = &safety;
     s_at.lock = xSemaphoreCreateMutex();
     errbuf[0] = '\0';
-    ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
+    ok = prestart_both(0, errbuf, sizeof(errbuf));
     TEST_CHECK(ok, "control: with no sweep active, the identical setup must succeed");
 }
 
-// A-L3: a single-zone autotune start is held to the suspect-thermocouple latch like a firing; an unlatched zone (and another zone's latch) starts.
-static void test_run_refuses_zone_with_suspect_tc_latch(void)
-{
-    TEST_SECTION("autotune_engine_run() refuses a zone whose thermocouple the cones latched suspect");
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    bus.initialized = true;
-    s_at.thermo_bus = &bus;
-    s_at.safety = &safety;
-    s_at.lock = xSemaphoreCreateMutex();
-    s_stub_max_temp_c = 500.0f;
-    s_stub_ch0_ok = true;
-    s_stub_tc_suspect_mask = 0x01;
-    s_stub_start_refusal_item = NULL;
-    char errbuf[160] = {0};
-    bool ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
-    TEST_CHECK(!ok && strstr(errbuf, "thermocouple") != NULL && s_stub_start_refusal_item != NULL && strcmp(s_stub_start_refusal_item, "tc_suspect") == 0,
-               "A-L3: a latched zone refuses the single-zone autotune start, item tc_suspect");
-    TEST_CHECK(s_at.state != AUTOTUNE_ENGINE_STEPPING, "nothing started");
-    s_stub_tc_suspect_mask = 0x02; /* another zone's latch does not block zone 0 */
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.thermo_bus = &bus;
-    s_at.safety = &safety;
-    s_at.lock = xSemaphoreCreateMutex();
-    errbuf[0] = '\0';
-    ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
-    TEST_CHECK(ok, "control: a latch on another zone does not refuse");
-    s_stub_tc_suspect_mask = 0;
-}
+
 
 // docs/audits/autotune_readiness_2026-09-07.md item 3: a zone with no
 // thermocouple channel assigned (thermo_mask == 0) used to sail through
@@ -2986,7 +1018,7 @@ static void test_run_refuses_zone_with_suspect_tc_latch(void)
 // same convention as test_run_refuses_while_zone_sweep_is_active() above.
 static void test_run_refuses_zone_with_no_thermo_mask(void)
 {
-    TEST_SECTION("autotune_engine_run() refuses a zone with no thermocouple channel assigned");
+    TEST_SECTION("the start refuses a zone with no thermocouple channel assigned");
     static MAX31856BusClass bus;
     static SafetyLinkClass safety;
     memset(&s_at, 0, sizeof(s_at));
@@ -3003,7 +1035,7 @@ static void test_run_refuses_zone_with_no_thermo_mask(void)
     s_stub_thermo_mask = 0x00;
 
     char errbuf[128] = {0};
-    bool ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
+    bool ok = prestart_both(0, errbuf, sizeof(errbuf));
 
     TEST_CHECK(!ok, "a zone with thermo_mask==0 must refuse the autotune run before any heating starts");
     TEST_CHECK(strstr(errbuf, "thermocouple") != NULL, "the refusal must name the missing sensor assignment");
@@ -3019,7 +1051,7 @@ static void test_run_refuses_zone_with_no_thermo_mask(void)
     s_at.safety = &safety;
     s_at.lock = xSemaphoreCreateMutex();
     errbuf[0] = '\0';
-    ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
+    ok = prestart_both(0, errbuf, sizeof(errbuf));
     TEST_CHECK(ok, "control: with a thermo_mask assigned, the identical setup must succeed");
 
     // M-C: a loaded zone-zone relay overlap refuses autotune with the overlap text.
@@ -3029,7 +1061,7 @@ static void test_run_refuses_zone_with_no_thermo_mask(void)
     s_at.safety = &safety;
     s_at.lock = xSemaphoreCreateMutex();
     errbuf[0] = 0;
-    ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
+    ok = prestart_both(0, errbuf, sizeof(errbuf));
     s_stub_live_conflict = false;
     TEST_CHECK(!ok && strstr(errbuf, "K3/J8 is assigned to zone 1 and zone 2") != NULL,
                "M-C: a loaded relay overlap refuses an autotune run and names it");
@@ -3041,7 +1073,7 @@ static void test_run_refuses_zone_with_no_thermo_mask(void)
 // passing the thermo_mask check only to fail later on a flat trace.
 static void test_run_refuses_on_off_zone(void)
 {
-    TEST_SECTION("autotune_engine_run() refuses a ZONE_TYPE_ON_OFF zone before any heating starts");
+    TEST_SECTION("the start refuses a ZONE_TYPE_ON_OFF zone before any heating starts");
     static MAX31856BusClass bus;
     static SafetyLinkClass safety;
     memset(&s_at, 0, sizeof(s_at));
@@ -3059,7 +1091,7 @@ static void test_run_refuses_on_off_zone(void)
     s_stub_zone_is_on_off = true;
 
     char errbuf[128] = {0};
-    bool ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
+    bool ok = prestart_both(0, errbuf, sizeof(errbuf));
 
     TEST_CHECK(!ok, "an on/off zone must refuse the autotune run before any heating starts");
     TEST_CHECK(strstr(errbuf, "on/off") != NULL, "the refusal must name the zone as an on/off device");
@@ -3075,7 +1107,7 @@ static void test_run_refuses_on_off_zone(void)
     s_at.safety = &safety;
     s_at.lock = xSemaphoreCreateMutex();
     errbuf[0] = '\0';
-    ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
+    ok = prestart_both(0, errbuf, sizeof(errbuf));
     TEST_CHECK(ok, "control: with zone_type back to HEATER, the identical setup must succeed");
 }
 
@@ -3083,7 +1115,7 @@ static void test_run_refuses_on_off_zone(void)
 // aux) has nothing for autotune to drive; refuse before any heating starts.
 static void test_run_refuses_monitor_only_zone(void)
 {
-    TEST_SECTION("autotune_engine_run() refuses a monitor-only zone before any heating starts");
+    TEST_SECTION("the start refuses a monitor-only zone before any heating starts");
     static MAX31856BusClass bus;
     static SafetyLinkClass safety;
     memset(&s_at, 0, sizeof(s_at));
@@ -3099,7 +1131,7 @@ static void test_run_refuses_monitor_only_zone(void)
     s_stub_zone_monitor_only = true;
 
     char errbuf[128] = {0};
-    bool ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
+    bool ok = prestart_both(0, errbuf, sizeof(errbuf));
     TEST_CHECK(!ok, "a monitor-only zone must refuse the autotune run");
     TEST_CHECK(strstr(errbuf, "monitor-only") != NULL, "the refusal must name the zone as monitor-only");
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE, "a refused run must never leave the engine running");
@@ -3110,7 +1142,7 @@ static void test_run_refuses_monitor_only_zone(void)
     s_at.safety = &safety;
     s_at.lock = xSemaphoreCreateMutex();
     errbuf[0] = '\0';
-    ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
+    ok = prestart_both(0, errbuf, sizeof(errbuf));
     TEST_CHECK(ok, "control: with the zone no longer monitor-only, the identical setup must succeed");
 }
 
@@ -3120,202 +1152,11 @@ static void test_run_refuses_monitor_only_zone(void)
 // zones_current_sweep_is_active() check test_run_refuses_while_zone_sweep_
 // is_active() above already covers. Same real-full-path setup as that
 // test's control case, which is known to reach the actual commit.
-static void test_run_refuses_at_atomic_heat_claim_gate(void)
-{
-    TEST_SECTION("autotune_engine_run() -- the LATE atomic heat-claim gate refuses even when the EARLY "
-                 "zones_current_sweep_is_active() check passed (the race window the claim exists to close)");
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    bus.initialized = true;
-    s_at.thermo_bus = &bus;
-    s_at.safety = &safety;
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-
-    s_stub_max_temp_c = 500.0f;
-    s_stub_ch0_ok = true;
-    s_test_sweep_active = false; /* the EARLY check passes -- this is the race window itself */
-    reset_owner_recorder();
-    s_heat_zone_claim_begin_calls = 0;
-    s_heat_zone_claim_end_calls = 0;
-    s_zone_claim_begin_calls = 0;
-    s_zone_claim_end_calls = 0;
-    s_last_zone_claim_mask = 0;
-
-    // RED: force the atomic gate itself to refuse, simulating a sweep that
-    // won the race and claimed exclusivity in the window between the early
-    // check above and this call.
-    s_test_heat_zone_claim_refused = true;
-    char errbuf[96] = {0};
-    bool ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
-
-    TEST_CHECK(!ok, "the atomic gate alone must be able to refuse a run the early check let through");
-    TEST_CHECK(strstr(errbuf, "sweep") != NULL, "the refusal must still name the sweep specifically");
-    TEST_CHECK(s_claim_calls == 0, "relay_authority_claim_mask() (the actual relay ownership grab) "
-                                   "must never be reached when the atomic gate refuses");
-    // The per-zone claim (review of 933a7eec) is taken just BEFORE this gate,
-    // so a refusal here must roll it back -- once, as AUTOTUNE, with the same
-    // zone bit it claimed -- or the zone could never start again until reboot.
-    TEST_CHECK(s_zone_claim_begin_calls == 1, "the per-zone claim is taken before the heat-claim gate");
-    TEST_CHECK(s_zone_claim_end_calls == 1, "a heat-claim-gate refusal must roll the per-zone claim back");
-    TEST_CHECK(s_last_zone_claimant == RELAY_HEAT_ZONE_CLAIM_AUTOTUNE,
-               "the rollback must release as AUTOTUNE, the claimant that took it");
-    TEST_CHECK(s_last_zone_claim_mask == 0x01, "the rollback must release the same zone bit it claimed");
-
-    // GREEN: same setup, atomic gate now allows it -- proves the RED result
-    // above was really the gate, not some other stub failing closed.
-    s_test_heat_zone_claim_refused = false;
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.thermo_bus = &bus;
-    s_at.safety = &safety;
-    s_at.lock = xSemaphoreCreateMutex();
-    errbuf[0] = '\0';
-    ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
-
-    TEST_CHECK(ok, "with the atomic gate allowing it, the identical setup must succeed");
-    TEST_CHECK(s_heat_zone_claim_begin_calls == 2, "the gate is attempted exactly once per autotune_engine_run() call");
-    TEST_CHECK(s_last_heat_zone_claimant == RELAY_HEAT_ZONE_CLAIM_AUTOTUNE,
-              "autotune_engine_run() must claim as AUTOTUNE, not PROFILE");
-
-    autotune_engine_abort("test cleanup");
-    TEST_CHECK(s_heat_zone_claim_end_calls >= 1, "abort must release the heat claim it just took");
-
-    s_test_heat_zone_claim_refused = false;
-}
 
 // MED-1 (review 3): update claim taken after the early check -> refused at commit, claims released.
-static void test_run_refuses_when_update_claims_after_early_check(void)
-{
-    TEST_SECTION("autotune_engine_run() -- update claim taken after the early check refuses at commit and releases claims");
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    bus.initialized = true;
-    s_at.thermo_bus = &bus;
-    s_at.safety = &safety;
-    s_at.lock = xSemaphoreCreateMutex();
-    s_stub_max_temp_c = 500.0f;
-    s_stub_ch0_ok = true;
-    s_test_sweep_active = false;
-    reset_owner_recorder();
-    s_heat_zone_claim_begin_calls = 0;
-    s_heat_zone_claim_end_calls = 0;
-    s_zone_claim_begin_calls = 0;
-    s_zone_claim_end_calls = 0;
-
-    s_test_update_claim_after_heat_claim = true;
-    char errbuf[96] = {0};
-    bool ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
-    s_test_update_claim_after_heat_claim = false;
-    TEST_CHECK(!ok, "an update claim taken after the early check must refuse the autotune start");
-    TEST_CHECK(strstr(errbuf, "update") != NULL, "the refusal names the update");
-    TEST_CHECK(s_claim_calls == 0, "relay ownership is never grabbed");
-    TEST_CHECK(s_heat_zone_claim_end_calls >= 1, "the published heat claim is released");
-    TEST_CHECK(s_zone_claim_end_calls == 1, "the per-zone claim is released");
-}
 // HTTP audit E1 finding 1: zones config committed during the start -> refused at commit, claims released.
-static void test_run_refuses_when_zones_config_changes_during_start(void)
-{
-    TEST_SECTION("autotune_engine_run() -- zones config changed during the start refuses at commit and releases claims");
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    bus.initialized = true;
-    s_at.thermo_bus = &bus;
-    s_at.safety = &safety;
-    s_at.lock = xSemaphoreCreateMutex();
-    s_stub_max_temp_c = 500.0f;
-    s_stub_ch0_ok = true;
-    s_test_sweep_active = false;
-    reset_owner_recorder();
-    s_heat_zone_claim_begin_calls = 0;
-    s_heat_zone_claim_end_calls = 0;
-    s_zone_claim_begin_calls = 0;
-    s_zone_claim_end_calls = 0;
-
-    s_test_zones_gen_bump_after_heat_claim = true;
-    char errbuf[128] = {0};
-    bool ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
-    s_test_zones_gen_bump_after_heat_claim = false;
-    TEST_CHECK(!ok, "a zones config commit during the start must refuse the autotune start");
-    TEST_CHECK(strstr(errbuf, "zones configuration changed") != NULL, "the refusal names the config change");
-    TEST_CHECK(s_claim_calls == 0, "relay ownership is never grabbed");
-    TEST_CHECK(s_heat_zone_claim_end_calls >= 1, "the published heat claim is released");
-    TEST_CHECK(s_zone_claim_end_calls == 1, "the per-zone claim is released");
-}
 // Factory reset in flight: a reset mark set before the start's late check refuses it, claims released.
-static void test_run_refuses_when_factory_reset_in_flight(void)
-{
-    TEST_SECTION("autotune_engine_run() -- a factory reset in flight refuses at commit and releases claims");
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    bus.initialized = true;
-    s_at.thermo_bus = &bus;
-    s_at.safety = &safety;
-    s_at.lock = xSemaphoreCreateMutex();
-    s_stub_max_temp_c = 500.0f;
-    s_stub_ch0_ok = true;
-    s_test_sweep_active = false;
-    reset_owner_recorder();
-    s_heat_zone_claim_begin_calls = 0;
-    s_heat_zone_claim_end_calls = 0;
-    s_zone_claim_begin_calls = 0;
-    s_zone_claim_end_calls = 0;
-
-    s_test_reset_in_flight = true;
-    char errbuf[128] = {0};
-    bool ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
-    s_test_reset_in_flight = false;
-    TEST_CHECK(!ok, "a factory reset in flight must refuse the autotune start");
-    TEST_CHECK(strstr(errbuf, "factory reset in progress") != NULL, "the refusal names the factory reset");
-    TEST_CHECK(s_claim_calls == 0, "relay ownership is never grabbed");
-    TEST_CHECK(s_heat_zone_claim_begin_calls >= 1, "the heat claim was published before the mark was read");
-    TEST_CHECK(s_heat_zone_claim_end_calls >= 1, "the published heat claim is released");
-    TEST_CHECK(s_zone_claim_end_calls == 1, "the per-zone claim is released");
-}
 // LCD review R2: danger mode opening after the early gate refuses at commit and releases claims.
-static void test_run_refuses_when_danger_mode_opens_at_commit(void)
-{
-    TEST_SECTION("autotune_engine_run() -- danger mode opening after the early gate refuses at commit and releases claims");
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    bus.initialized = true;
-    s_at.thermo_bus = &bus;
-    s_at.safety = &safety;
-    s_at.lock = xSemaphoreCreateMutex();
-    s_stub_max_temp_c = 500.0f;
-    s_stub_ch0_ok = true;
-    s_test_sweep_active = false;
-    reset_owner_recorder();
-    s_heat_zone_claim_begin_calls = 0;
-    s_heat_zone_claim_end_calls = 0;
-    s_zone_claim_begin_calls = 0;
-    s_zone_claim_end_calls = 0;
-
-    s_test_danger_opens_after_heat_claim = true;
-    char errbuf[128] = {0};
-    bool ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
-    s_test_danger_opens_after_heat_claim = false;
-    TEST_CHECK(!ok, "danger mode opening after the early gate must refuse the autotune start");
-    TEST_CHECK(strstr(errbuf, "danger mode is active") != NULL, "the refusal names danger mode");
-    TEST_CHECK(s_claim_calls == 0, "relay ownership is never grabbed");
-    TEST_CHECK(s_heat_zone_claim_begin_calls >= 1, "the heat claim was published before danger mode was re-read");
-    TEST_CHECK(s_heat_zone_claim_end_calls >= 1, "the published heat claim is released");
-    TEST_CHECK(s_zone_claim_end_calls == 1, "the per-zone claim is released");
-}
 // Review of 933a7eec: autotune start peeks profile_executor_zone_is_active()
 // and profile start peeks autotune_engine_is_active_on_zone(), but each peek
 // runs BEFORE the caller's own module lock, so two starts on the same zone
@@ -3323,70 +1164,6 @@ static void test_run_refuses_when_danger_mode_opens_at_commit(void)
 // start) winning the atomic relay_authority_zone_claim_begin() race in the
 // window between side A's (this autotune run) early peek and its own atomic
 // claim attempt -- side A must then be refused, never take the relay claim.
-static void test_run_refuses_at_atomic_zone_claim_gate(void)
-{
-    TEST_SECTION("autotune_engine_run() -- the atomic per-zone claim refuses even when the EARLY "
-                 "profile_executor_zone_is_active() peek passed (the race window it exists to close)");
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    bus.initialized = true;
-    s_at.thermo_bus = &bus;
-    s_at.safety = &safety;
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-
-    s_stub_max_temp_c = 500.0f;
-    s_stub_ch0_ok = true;
-    s_test_sweep_active = false;
-    memset(s_stub_zone_active, 0, sizeof(s_stub_zone_active)); /* the EARLY peek passes on zone 0 */
-    reset_owner_recorder();
-    s_zone_claim_begin_calls = 0;
-    s_zone_claim_end_calls = 0;
-    s_heat_zone_claim_begin_calls = 0;
-    s_heat_zone_claim_end_calls = 0;
-
-    // RED: the early profile_executor_zone_is_active() stub above returns
-    // false for zone 0, so the cheap early peek passes -- but force the
-    // atomic claim itself to refuse, simulating a profile having taken zone
-    // 0 in the window between that peek and this call.
-    s_test_zone_claim_refused = true;
-    s_test_zone_claim_conflict_mask = 0x01;
-    char errbuf[128] = {0};
-    bool ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
-
-    TEST_CHECK(!ok, "the atomic zone-claim gate alone must be able to refuse a run the early peek let through");
-    TEST_CHECK(strstr(errbuf, "profile") != NULL, "the refusal must name a profile, not a sweep");
-    TEST_CHECK(s_claim_calls == 0, "relay_authority_claim_mask() must never be reached when the atomic "
-                                   "zone-claim gate refuses");
-    TEST_CHECK(s_heat_zone_claim_begin_calls == 0, "the whole-board sweep claim must not even be attempted "
-                                                   "once the per-zone claim has already refused");
-    TEST_CHECK(s_zone_claim_end_calls == 0, "a refused claim must not be released -- it was never held");
-
-    // GREEN: same setup, atomic zone claim now allows it -- proves the RED
-    // result above was really this gate, not some other stub failing closed.
-    s_test_zone_claim_refused = false;
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.thermo_bus = &bus;
-    s_at.safety = &safety;
-    s_at.lock = xSemaphoreCreateMutex();
-    errbuf[0] = '\0';
-    ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
-
-    TEST_CHECK(ok, "with the atomic zone-claim gate allowing it, the identical setup must succeed");
-    TEST_CHECK(s_zone_claim_begin_calls == 2, "the gate is attempted exactly once per autotune_engine_run() call");
-    TEST_CHECK(s_last_zone_claimant == RELAY_HEAT_ZONE_CLAIM_AUTOTUNE,
-              "autotune_engine_run() must claim as AUTOTUNE, not PROFILE");
-    TEST_CHECK(s_last_zone_claim_mask == 0x01, "the claimed mask must be this zone's own bit");
-
-    autotune_engine_abort("test cleanup");
-    TEST_CHECK(s_zone_claim_end_calls >= 1, "abort must release the per-zone claim it just took");
-
-    s_test_zone_claim_refused = false;
-    s_test_zone_claim_conflict_mask = 0;
-}
 
 
 // ---------------------------------------------------------------------------
@@ -3401,57 +1178,8 @@ static void test_run_refuses_at_atomic_zone_claim_gate(void)
 // autotune_begin_run_locked()/force_relays_off() seams the ownership tests above use.
 // ---------------------------------------------------------------------------
 
-static void test_autotune_start_requests_heat_enable_once(void)
-{
-    TEST_SECTION("autotune start -- asks the safety processor to permit heating (K4), exactly once");
-    reset_heat_enable_recorder(true);
-    start_stepping_run(/*max_temp_c=*/0.0f, /*step_duty=*/1.0f);
 
-    TEST_CHECK(s_req_enable_true_calls == 1,
-               "autotune_begin_run_locked() must send exactly one REQUEST_ENABLE(true) -- without it the relay "
-               "closes on this board and K4 stays open, which is the whole bug");
-    TEST_CHECK(heat_enable_is_granted(), "and the request must be recorded as granted");
-    TEST_CHECK(heat_enable_is_held(HEAT_ENABLE_CLAIMANT_AUTOTUNE), "held by the autotune claimant");
-    TEST_CHECK(s_req_enable_false_calls == 0, "and nothing released it on the way in");
-}
 
-static void test_autotune_guard_trip_releases_heat_enable(void)
-{
-    TEST_SECTION("autotune guard trip -- gives K4 back");
-    reset_heat_enable_recorder(true);
-    start_stepping_run(/*max_temp_c=*/0.0f, /*step_duty=*/1.0f);
-    s_req_enable_false_calls = 0;
-
-    run_bad_sensor_ticks(/*n_ticks=*/10);
-    heat_enable_service_pending_release(); /* 2026-09-15 fix: deferred send, drained by hand here */
-
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "sanity: the trip landed");
-    TEST_CHECK(s_req_enable_false_calls == 1,
-               "autotune_escalate_and_abort() -> force_relays_off() must send exactly one REQUEST_ENABLE(false)");
-    TEST_CHECK(!heat_enable_is_granted(), "no heat request may outlive a tripped run");
-}
-
-static void test_autotune_manual_abort_releases_heat_enable(void)
-{
-    TEST_SECTION("autotune_engine_abort() (operator Abort) -- gives K4 back");
-    reset_heat_enable_recorder(true);
-    start_stepping_run(/*max_temp_c=*/0.0f, /*step_duty=*/1.0f);
-    s_req_enable_false_calls = 0;
-
-    autotune_engine_abort("operator cancelled");
-    heat_enable_service_pending_release(); /* 2026-09-15 fix: deferred send, drained by hand here */
-
-    TEST_CHECK(s_req_enable_false_calls == 1, "abort_locked() -> force_relays_off() must release it");
-    TEST_CHECK(!heat_enable_is_granted(), "nothing left standing");
-
-    /* The engine's task loop calls heat_enable_release() on every tick it
-     * spends in a non-running state, as a backstop. That must not put a
-     * frame on the wire per tick. */
-    heat_enable_release_backstop(HEAT_ENABLE_CLAIMANT_AUTOTUNE);
-    heat_enable_release_backstop(HEAT_ENABLE_CLAIMANT_AUTOTUNE);
-    heat_enable_service_pending_release();
-    TEST_CHECK(s_req_enable_false_calls == 1, "the per-tick backstop is free after the first release");
-}
 
 
 /* Host-test campaign (linkdn). With the safety link down/stale/never up AND the poll task's
@@ -3478,7 +1206,7 @@ static void test_begin_run_refuses_on_down_link_with_latched_link_source(void)
     s_stub_blocked_real_semantics = true;
 
     char errbuf[128] = {0};
-    bool ok = autotune_engine_run(0, 1.0f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
+    bool ok = prestart_both(0, errbuf, sizeof(errbuf));
     s_stub_blocked_real_semantics = false;
 
     TEST_CHECK(!ok, "start must be refused while the safety link is down");
@@ -3511,7 +1239,7 @@ static void test_begin_run_refuses_unlatched_link_down(void)
         s_stub_blocked_real_semantics = true;
         s_stub_link_mode = (mode == 4) ? 1 : mode;
         char errbuf[128] = {0};
-        bool ok = autotune_engine_run(0, 1.0f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
+        bool ok = prestart_both(0, errbuf, sizeof(errbuf));
         s_stub_blocked_real_semantics = false;
         s_stub_link_mode = 0;
         TEST_CHECK(!ok, "start refused while the link is not positively up");
@@ -3542,7 +1270,7 @@ static void test_begin_run_refuses_stale_diag(void)
     s_stub_blocked_real_semantics = true;
     s_stub_link_mode = 5;
     char errbuf[128] = {0};
-    bool ok = autotune_engine_run(0, 1.0f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
+    bool ok = prestart_both(0, errbuf, sizeof(errbuf));
     s_stub_blocked_real_semantics = false;
     s_stub_link_mode = 0;
     TEST_CHECK(!ok, "start refused while the DIAG is stale");
@@ -3571,7 +1299,7 @@ static void test_begin_run_refuses_own_tc_fault(void)
     s_stub_blocked_real_semantics = true;
     s_stub_link_mode = 6;
     char errbuf[128] = {0};
-    bool ok = autotune_engine_run(0, 1.0f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
+    bool ok = prestart_both(0, errbuf, sizeof(errbuf));
     s_stub_blocked_real_semantics = false;
     s_stub_link_mode = 0;
     TEST_CHECK(!ok, "start refused while the Pico own TC is faulted");
@@ -3579,18 +1307,6 @@ static void test_begin_run_refuses_own_tc_fault(void)
     TEST_CHECK(strstr(errbuf, "Safety thermocouple faulted") != NULL, "refusal names the safety thermocouple");
 }
 
-static void test_autotune_start_on_a_down_link_does_not_claim_heat(void)
-{
-    TEST_SECTION("autotune start with the safety link down -- never claims a request it did not send");
-    reset_heat_enable_recorder(false);
-    start_stepping_run(/*max_temp_c=*/0.0f, /*step_duty=*/1.0f);
-
-    TEST_CHECK(s_req_enable_true_calls == 1, "the request is attempted");
-    TEST_CHECK(!heat_enable_is_granted(),
-               "but NOT recorded as granted -- reporting success into the void is the exact bug "
-               "danger_mode.c had to be fixed for");
-    TEST_CHECK(heat_enable_retry_pending(), "it is visible as pending instead, and retried by the watchdog");
-}
 
 // ---------------------------------------------------------------------------
 // 2026-08-31/2026-09-01: honest settle detection (A), minimum-excursion (B)
@@ -3605,31 +1321,6 @@ static void test_autotune_start_on_a_down_link_does_not_claim_heat(void)
 // pid_autotune_fit_fopdt()'s own comments for the full defect and fix.
 // ---------------------------------------------------------------------------
 
-/* Deliberate, clearly-labelled REPLICA of the pre-fix fixed-band detector
- * (its constant, SETTLE_CHECK_BAND_C, no longer exists in production code --
- * this is NOT a call into any real function) used only to prove the
- * negative half of test_settle_detector_rejects_a_slow_constant_ramp_the_
- * old_one_accepted() below: that the OLD logic really would have declared
- * the test's synthetic ramp settled, so the new detector's refusal is a
- * genuine behavior change and not a test that would have passed either way. */
-#define OLD_SETTLE_CHECK_BAND_C 1.0f
-#define OLD_SETTLE_CHECK_SAMPLES 6u /* the pre-A0b fixed 50 s window, only for the replica below */
-static bool old_fixed_band_would_settle(uint8_t zone, uint16_t trace_count)
-{
-    if (trace_count < MIN_STEPPING_SAMPLES_BEFORE_SETTLE_CHECK || trace_count < OLD_SETTLE_CHECK_SAMPLES) {
-        return false;
-    }
-    float lo = 1e9f, hi = -1e9f;
-    for (uint16_t i = trace_count - OLD_SETTLE_CHECK_SAMPLES; i < trace_count; i++) {
-        int16_t dc = s_at.zone_trace[zone][i];
-        if (dc == AUTOTUNE_TRACE_TEMP_INVALID) continue;
-        float v = (float)dc / 10.0f;
-        if (v < lo) lo = v;
-        if (v > hi) hi = v;
-    }
-    return (hi - lo) <= OLD_SETTLE_CHECK_BAND_C;
-}
-
 // Drives step_settle_check_locked() (the real production seam, see its own
 // comment in autotune_engine.c for why this is called directly rather than
 // through 1000+ real ticks) one synthetic sample at a time over a slow,
@@ -3638,50 +1329,6 @@ static bool old_fixed_band_would_settle(uint8_t zone, uint16_t trace_count)
 // end). This is exactly the shape of trace a kiln's true multi-minute time
 // constant produces early on, and exactly what the fixed 1.0C absolute band
 // mistook for steady state.
-static void test_settle_detector_rejects_a_slow_constant_ramp_the_old_one_accepted(void)
-{
-    TEST_SECTION("(A) settle detector -- a slow constant-rate ramp, flat within 1.0C over any 60s "
-                 "window but still clearly rising overall, must be REJECTED by the new relative-slope "
-                 "detector even though the OLD fixed-band detector would have accepted it");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    s_at.zone_baseline_c[0] = 25.0f;
-    s_at.zone_baseline_valid[0] = true;
-
-    s_at.step_duty = 1.0f;
-    const float baseline_c = 25.0f;
-    const float rate_c_per_s = 0.015f; /* 0.15C/10s sample -> 0.75C over the 50s (6-sample) settle window */
-    const uint16_t n_samples = 200;    /* 2000s of stepping -- rise reaches 30C, unmistakably still climbing */
-
-    bool new_detector_ever_fired = false;
-    bool old_detector_would_have_fired = false;
-    uint16_t old_detector_first_fired_at = 0;
-
-    for (uint16_t i = 0; i < n_samples; i++) {
-        float t_s = (float)i * (float)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S;
-        float v = baseline_c + rate_c_per_s * t_s;
-        s_at.zone_trace[0][i] = (int16_t)lroundf(v * 10.0f);
-        s_at.trace_count = i + 1;
-        s_at.elapsed_s = (uint32_t)t_s;
-
-        if (!old_detector_would_have_fired && old_fixed_band_would_settle(0, s_at.trace_count)) {
-            old_detector_would_have_fired = true;
-            old_detector_first_fired_at = s_at.trace_count;
-        }
-        if (step_settle_check_locked()) {
-            new_detector_ever_fired = true;
-        }
-    }
-
-    TEST_CHECK(old_detector_would_have_fired,
-              "sanity: the OLD fixed-band detector really would have accepted this ramp as settled -- "
-              "if this fails, the test trace doesn't reproduce the defect");
-    TEST_CHECK(old_detector_first_fired_at == MIN_STEPPING_SAMPLES_BEFORE_SETTLE_CHECK,
-              "sanity: the old detector fired at the earliest possible sample (120s in), i.e. deep mid-transient");
-    TEST_CHECK(!new_detector_ever_fired,
-              "the remaining-rise settle must NEVER declare this constant-rate ramp settled over "
-              "the whole 2000s run -- its slope never decays, so slope * tau stays far over 2% of the rise");
-}
 
 /* MANDATORY per review: a POSITIVE test that the detector actually fires on
  * a genuine clean FOPDT step response (K=100, tau=200s, L=20s -- the same
@@ -3692,111 +1339,16 @@ static void test_settle_detector_rejects_a_slow_constant_ramp_the_old_one_accept
  * check_locked()'s body is temporarily replaced with a bare `return false;`
  * -- restoring the real body makes it pass again; see this test's own
  * TEST_CHECK for the exact assertion that flips. */
-static void test_settle_detector_fires_on_a_clean_exponential_no_earlier_than_3tau(void)
-{
-    TEST_SECTION("(A) settle detector -- POSITIVE: fires on a genuine clean FOPDT step response, "
-                 "no earlier than ~3*tau past dead time");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-
-    const float baseline_c = 25.0f;
-    const float k_gain_c_per_duty = 100.0f;
-    const float tau_s = 200.0f;
-    const float dead_time_s = 20.0f;
-    const float duty_step = 1.0f;
-    const uint16_t n_samples = 400; /* 4000 s: past 3 tau and the 600 s LS window, and the run-cap tail bound (A0b) */
-    s_at.zone_baseline_c[0] = baseline_c;
-    s_at.zone_baseline_valid[0] = true;
-    s_at.step_duty = duty_step;
-
-    int32_t fired_at_sample = -1;
-    for (uint16_t i = 0; i < n_samples; i++) {
-        float t_s = (float)i * (float)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S;
-        float rise = (t_s <= dead_time_s)
-                         ? 0.0f
-                         : k_gain_c_per_duty * duty_step * (1.0f - expf(-(t_s - dead_time_s) / tau_s));
-        s_at.zone_trace[0][i] = (int16_t)lroundf((baseline_c + rise) * 10.0f);
-        s_at.trace_count = i + 1;
-        s_at.elapsed_s = (uint32_t)t_s;
-        if (fired_at_sample < 0 && step_settle_check_locked()) {
-            fired_at_sample = (int32_t)i;
-        }
-    }
-
-    TEST_CHECK(fired_at_sample >= 0,
-              "the detector must fire at some point on a trace that genuinely reaches steady state -- "
-              "if this fails with the real (non-stubbed) detector body, something is badly wrong, not "
-              "just the review's specific complaints");
-    if (fired_at_sample >= 0) {
-        float fired_at_t_s = (float)fired_at_sample * (float)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S;
-        TEST_CHECK(fired_at_t_s >= dead_time_s + 3.0f * tau_s,
-                  "must not fire earlier than dead_time + 3*tau (620s) -- firing on a genuine "
-                  "exponential before the response has actually decayed enough would be exactly the "
-                  "original mid-transient-settle defect, just with a real trace instead of a ramp");
-        /* Pin the engine-level time to the 2% rule: the 600 s window slope of the exact exponential carried at the run cap
-         * (the tail bound) must be at most 2% of the rise. A 5% bound would fire about 0.9 tau (180 s) earlier; the 3 tau
-         * term alone (620 s) would fire 3000 s earlier. */
-        float t_2pct = -1.0f, t_5pct = -1.0f;
-        for (float t = 700.0f; t < 4000.0f && (t_2pct < 0.0f || t_5pct < 0.0f); t += 10.0f) {
-            const float sl = k_gain_c_per_duty * (expf(-(t - 600.0f - dead_time_s) / tau_s) - expf(-(t - dead_time_s) / tau_s)) / 600.0f;
-            if (t_5pct < 0.0f && sl * (float)AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S <= 0.05f * k_gain_c_per_duty) t_5pct = t;
-            if (t_2pct < 0.0f && sl * (float)AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S <= 0.02f * k_gain_c_per_duty) t_2pct = t;
-        }
-        TEST_CHECK(t_2pct > 0.0f && t_5pct > 0.0f && t_5pct < t_2pct - 100.0f, "sanity: the 5% and 2% bounds are 100+ s apart on this trace");
-        TEST_CHECK(fired_at_t_s >= t_2pct - 40.0f && fired_at_t_s <= t_2pct + 120.0f,
-                   "fires within [-40 s, +120 s] of the analytic 2% time (a 5% remaining bound fires about 180 s earlier)");
-    }
-}
 
 /* Covers the early "peak never cleared the noise floor" gate (bails out
  * before any ratio/floor comparison at all): a perfectly flat trace (a
  * sensor that never moved, or heat that never actually applied) must never
  * be declared settled, however long it runs -- there is nothing here for
  * "settled" to mean. */
-static void test_settle_detector_never_fires_on_a_perfectly_flat_trace(void)
-{
-    TEST_SECTION("(A) settle detector -- a perfectly flat trace (peak slope never clears the noise "
-                 "floor) must never fire, however long it runs");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    const uint16_t n_samples = 60;
-    for (uint16_t i = 0; i < n_samples; i++) {
-        s_at.zone_trace[0][i] = (int16_t)lroundf(25.0f * 10.0f); /* bit-identical every sample */
-        s_at.trace_count = i + 1;
-        s_at.elapsed_s = (uint32_t)i * AUTOTUNE_ENGINE_SAMPLE_PERIOD_S;
-        TEST_CHECK(!step_settle_check_locked(),
-                  "a trace that has never moved at all must never be declared settled");
-    }
-}
 
 /* A0b: settle by remaining rise, negative and positive halves. A clean exponential (K=100, tau=200 s) is NOT
  * settled at 3 tau (slope * tau is still 5% of the rise), and IS settled once the 600 s LS window (longer than 20%
  * of tau) sees slope * tau under 2% of the rise. Confirmed to FAIL (fires at 3 tau) when the 2% bound is relaxed. */
-static void test_settle_detector_uses_remaining_rise_not_a_fixed_slope_floor(void)
-{
-    TEST_SECTION("(A0b) settle detector -- remaining rise: not at 3 tau, yes once slope * tau <= 2% of the rise");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    s_at.zone_baseline_c[0] = 25.0f;
-    s_at.zone_baseline_valid[0] = true;
-    s_at.step_duty = 1.0f;
-    const float tau_s = 200.0f;
-    bool fired_before_4tau = false;
-    int32_t fired_at = -1;
-    for (uint16_t i = 0; i < 300; i++) {
-        float t_s = (float)i * (float)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S;
-        float rise = 100.0f * (1.0f - expf(-t_s / tau_s));
-        s_at.zone_trace[0][i] = (int16_t)lroundf((25.0f + rise) * 10.0f);
-        s_at.trace_count = i + 1;
-        s_at.elapsed_s = (uint32_t)t_s;
-        if (step_settle_check_locked()) {
-            if (fired_at < 0) fired_at = i;
-            if (t_s < 4.0f * tau_s) fired_before_4tau = true;
-        }
-    }
-    TEST_CHECK(!fired_before_4tau, "never settled before 4 tau: at 3 tau the remaining rise is still 5%");
-    TEST_CHECK(fired_at >= 0, "settled once the remaining rise is under 2% of the rise");
-}
 
 /* Item (9) -- the AUTOTUNE_ENGINE_MAX_SAMPLES latent defect. Simulates a
  * trace that hit the buffer cap: trace_count pinned at AUTOTUNE_ENGINE_
@@ -3809,28 +1361,6 @@ static void test_settle_detector_uses_remaining_rise_not_a_fixed_slope_floor(voi
  * Confirmed to FAIL (fires true) when the `trace_count >=
  * AUTOTUNE_ENGINE_MAX_SAMPLES` guard is temporarily removed from step_
  * settle_check_locked() -- restoring it makes this pass again. */
-static void test_settle_detector_refuses_a_frozen_full_trace(void)
-{
-    TEST_SECTION("(A) settle detector -- item (9): a trace pinned at AUTOTUNE_ENGINE_MAX_SAMPLES with a "
-                 "frozen trailing window must NOT be declared settled just because recent_slope reads 0");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    s_at.trace_count = AUTOTUNE_ENGINE_MAX_SAMPLES;
-    /* A real peak earlier in the (never-recorded, out of window) trace --
-     * doesn't matter for this test since the guard must bail before this is
-     * even read, but set it anyway so a broken guard would fall through to
-     * a realistic (not degenerate-zero-peak) settle evaluation, making a
-     * regression here fail for the RIGHT reason (fires true) rather than an
-     * unrelated one (peak==0 gate). */
-    s_at.step_peak_slope_c_per_s = 0.5f;
-    s_at.elapsed_s = 14400u; /* well past the peak, plausible late-run value */
-    for (uint16_t i = AUTOTUNE_ENGINE_MAX_SAMPLES - OLD_SETTLE_CHECK_SAMPLES; i < AUTOTUNE_ENGINE_MAX_SAMPLES; i++) {
-        s_at.zone_trace[0][i] = (int16_t)lroundf(180.0f * 10.0f); /* identical, frozen value */
-    }
-    TEST_CHECK(!step_settle_check_locked(),
-              "a full, frozen trace must never be declared settled -- recent_slope==0 here means the "
-              "buffer stopped recording, not that the plant stopped moving");
-}
 
 /* Item (5), round-2 review: dead time > 300s (PEAK_SLOPE_SEARCH_SAMPLES*
  * AUTOTUNE_ENGINE_SAMPLE_PERIOD_S, the OLD fixed search-window cutoff) used
@@ -3845,47 +1375,6 @@ static void test_settle_detector_refuses_a_frozen_full_trace(void)
  * <= PEAK_SLOPE_SEARCH_SAMPLES (the old fixed-window behavior) instead of
  * the onset-relative window -- restoring the real onset-anchored gate makes
  * it pass again; see the TEST_CHECK below. */
-static void test_settle_detector_fires_with_dead_time_over_300s(void)
-{
-    TEST_SECTION("(5) settle detector -- a dead time > 300s (the old fixed peak-search cutoff) must "
-                 "NOT permanently disable the detector; it must still fire once the response starts");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-
-    const float baseline_c = 25.0f;
-    const float k_gain_c_per_duty = 100.0f;
-    const float tau_s = 100.0f;
-    const float dead_time_s = 400.0f; /* > PEAK_SLOPE_SEARCH_SAMPLES*10s=300s -- the whole point */
-    const float duty_step = 1.0f;
-    const uint16_t n_samples = 200; /* 2000s -- dead_time(400) + 600 s LS window + 3*tau: comfortable margin */
-    s_at.zone_baseline_c[0] = baseline_c;
-    s_at.zone_baseline_valid[0] = true;
-    s_at.step_duty = duty_step;
-
-    int32_t fired_at_sample = -1;
-    for (uint16_t i = 0; i < n_samples; i++) {
-        float t_s = (float)i * (float)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S;
-        float rise = (t_s <= dead_time_s)
-                         ? 0.0f
-                         : k_gain_c_per_duty * duty_step * (1.0f - expf(-(t_s - dead_time_s) / tau_s));
-        s_at.zone_trace[0][i] = (int16_t)lroundf((baseline_c + rise) * 10.0f);
-        s_at.trace_count = i + 1;
-        s_at.elapsed_s = (uint32_t)t_s;
-        if (fired_at_sample < 0 && step_settle_check_locked()) {
-            fired_at_sample = (int32_t)i;
-        }
-    }
-
-    TEST_CHECK(fired_at_sample >= 0,
-              "must eventually fire despite a 400s dead time -- the OLD fixed-30-sample search window "
-              "would leave step_peak_slope_c_per_s at 0 forever and this would never fire");
-    TEST_CHECK(AT_ZR().step_onset_seen, "response onset must have been detected at all");
-    if (AT_ZR().step_onset_seen) {
-        TEST_CHECK(AT_ZR().step_onset_trace_count > PEAK_SLOPE_SEARCH_SAMPLES,
-                  "sanity: onset really did occur past sample 30 (the old fixed cutoff) -- if this "
-                  "fails, the trace's dead time isn't actually exercising the >300s case");
-    }
-}
 
 /* Item (5) sub-case, round-2 review: two coincidental quantization ticks
  * (0.1 + 0.1 degC) landing inside one PEAK_SLOPE_WINDOW_SAMPLES window
@@ -3896,1375 +1385,6 @@ static void test_settle_detector_fires_with_dead_time_over_300s(void)
  * latches) when RESPONSE_ONSET_SLOPE_C_PER_S is temporarily stubbed down to
  * SETTLE_ABS_SLOPE_FLOOR_C_PER_S (1x instead of 3x) -- restoring the real
  * 3x margin makes it pass again; see the TEST_CHECK below. */
-static void test_settle_detector_ignores_two_quantum_dead_time_noise(void)
-{
-    TEST_SECTION("(5) settle detector -- two coincidental quantization ticks during dead time must "
-                 "NOT be mistaken for response onset");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-
-    float v = 25.0f;
-    uint16_t i = 0;
-    /* Flat for a while (well past MIN_STEPPING_SAMPLES_BEFORE_SETTLE_CHECK),
-     * simulating dead time. */
-    for (; i < 20; i++) {
-        s_at.zone_trace[0][i] = (int16_t)lroundf(v * 10.0f);
-        s_at.trace_count = i + 1;
-        s_at.elapsed_s = (uint32_t)i * AUTOTUNE_ENGINE_SAMPLE_PERIOD_S;
-        (void)step_settle_check_locked();
-    }
-    /* Two quantization ticks (+0.1C each) landing within the next
-     * PEAK_SLOPE_WINDOW_SAMPLES-sample window, then flat again -- 0.2C
-     * total over the 6-sample/50s window = 0.004 degC/s. */
-    v += 0.1f;
-    s_at.zone_trace[0][i] = (int16_t)lroundf(v * 10.0f);
-    s_at.trace_count = ++i;
-    s_at.elapsed_s = (uint32_t)(i - 1) * AUTOTUNE_ENGINE_SAMPLE_PERIOD_S;
-    (void)step_settle_check_locked();
-    v += 0.1f;
-    s_at.zone_trace[0][i] = (int16_t)lroundf(v * 10.0f);
-    s_at.trace_count = ++i;
-    s_at.elapsed_s = (uint32_t)(i - 1) * AUTOTUNE_ENGINE_SAMPLE_PERIOD_S;
-    (void)step_settle_check_locked();
-    for (; i < 30; i++) {
-        s_at.zone_trace[0][i] = (int16_t)lroundf(v * 10.0f); /* flat again */
-        s_at.trace_count = i + 1;
-        s_at.elapsed_s = (uint32_t)i * AUTOTUNE_ENGINE_SAMPLE_PERIOD_S;
-        (void)step_settle_check_locked();
-    }
-
-    TEST_CHECK(!AT_ZR().step_onset_seen,
-              "two coincidental quantization ticks (0.004 degC/s) must NOT clear "
-              "autotune_onset_slope_c_per_s() (about 0.007 degC/s at the quantum noise floor) -- a false onset here is exactly the "
-              "spurious mid-dead-time settle this sub-case guards against");
-}
-
-/* Item (2) -- autotune_engine_accept()'s new ack_unsettled gate. Constructs
- * a DONE, STEP-method result whose model.settled is false (as if finalize_
- * fit() had reached DONE via the max-duration backstop) and proves accept()
- * refuses it without an explicit ack, then accepts it with one. Confirmed
- * to FAIL (both calls return true) when the `!s_at.model.settled &&
- * !ack_unsettled` gate is temporarily stubbed to `if (0)` in autotune_
- * engine.c -- restoring the real gate makes this pass again. */
-static void test_autotune_engine_accept_gates_on_settled(void)
-{
-    TEST_SECTION("(2) autotune_engine_accept() refuses an UNSETTLED fit without ack_unsettled=true, "
-                 "and accepts it with one");
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-    s_at.state = AUTOTUNE_ENGINE_DONE;
-    s_at.method = AUTOTUNE_METHOD_STEP;
-    s_at.zone_index = 0;
-    s_at.model.valid = true;
-    s_at.model.settled = false; /* the case under test -- isolated: the other two read true */
-    s_at.model.extrapolation_converged = true;
-    s_at.model.tau_consistent_with_gain = true;
-    s_at.model.k_gain_c_per_duty = 10.0f;
-    s_at.model.tau_s = 100.0f;
-    s_at.model.dead_time_s = 5.0f;
-
-    s_stub_set_pid_result = true; /* so a would-be-successful accept has something to report */
-    bool refused = autotune_engine_accept(NULL, NULL);
-    TEST_CHECK(!refused, "an unsettled STEP result must be refused without ack_unsettled");
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "a refused accept must not have reset the engine to IDLE");
-
-    bool accepted = autotune_engine_accept(&(autotune_accept_opts_t){.ack_unsettled = true}, NULL);
-    TEST_CHECK(accepted, "the SAME unsettled result must be accepted once ack_unsettled=true");
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE, "a successful accept resets the engine to IDLE");
-    s_stub_set_pid_result = false; /* restore this file's default for every other test */
-}
-
-/* Owner decision 2026-10-08: accept writes zone gains/max_ramp, so it is
- * refused (mode gate, 409 over HTTP) while a firing or autotune run is
- * active and nothing is written; allowed when idle. */
-static void test_autotune_engine_accept_refused_by_mode_gate_while_running(void)
-{
-    TEST_SECTION("autotune_engine_accept() is refused by the system mode gate while a run is active, "
-                 "allowed when idle");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.lock = xSemaphoreCreateMutex();
-    s_at.state = AUTOTUNE_ENGINE_DONE;
-    s_at.method = AUTOTUNE_METHOD_STEP;
-    s_at.zone_index = 0;
-    s_at.model.valid = true;
-    s_at.model.settled = true;
-    s_at.model.extrapolation_converged = true;
-    s_at.model.tau_consistent_with_gain = true;
-    s_at.model.k_gain_c_per_duty = 10.0f;
-    s_at.model.tau_s = 100.0f;
-    s_at.model.dead_time_s = 5.0f;
-    s_stub_set_pid_result = true;
-    bool saved_set_model_result = s_stub_set_model_result;
-    s_stub_set_model_result = true;
-    s_at.predicted_max_ramp_ambient_c_per_hr = 500.0f; /* so adopt_ceiling has a max_ramp to write */
-
-    /* Seed known gains/max_ramp; a refused accept must leave them bit-identical. */
-    const float seed_kp = 1.25f, seed_ki = 0.0625f, seed_kd = 3.5f, seed_ramp = 200.0f;
-    s_fake_zone_kp = seed_kp; s_fake_zone_ki = seed_ki; s_fake_zone_kd = seed_kd;
-    s_fake_zone_max_ramp = seed_ramp;
-    s_fake_set_pid_call_count = 0;
-    int ramp_calls_before = s_stub_set_max_ramp_call_count;
-    int model_calls_before = s_stub_set_model_call_count;
-    int clear_ki_calls_before = g_clear_ki_baseline_calls;
-    s_zones_write_total = 0;
-    autotune_accept_opts_t adopt = {.adopt_ceiling = true};
-
-    for (int which = 0; which < 2; which++) {
-        s_stub_profile_running = (which == 0);
-        s_stub_autotune_running = (which == 1);
-        autotune_accept_result_t res = {0};
-        bool ok = autotune_engine_accept(&adopt, &res);
-        TEST_CHECK(!ok, "accept must be refused while a firing/autotune run is active");
-        TEST_CHECK(res.refused_by_mode_gate, "refusal must be flagged as a mode-gate refusal (HTTP 409)");
-        TEST_CHECK(res.mode_reason[0] != '\0', "gate reason text must be reported");
-        TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "refused accept must not consume the result");
-        TEST_CHECK(s_fake_set_pid_call_count == 0, "refused accept must not call the zones-config PID write");
-        TEST_CHECK(s_zones_write_total == 0, "refused accept must call NO zones_config_set_* writer");
-        TEST_CHECK(s_stub_set_max_ramp_call_count == ramp_calls_before,
-                   "refused accept must not call the zones-config max_ramp write");
-        TEST_CHECK(s_stub_set_model_call_count == model_calls_before, "refused accept must not call zones_config_set_model");
-        TEST_CHECK(g_clear_ki_baseline_calls == clear_ki_calls_before, "refused accept must not call adaptive_tune_clear_ki_baseline");
-        TEST_CHECK(!s_at.external_write_reserved, "refused accept must not leave external_write_reserved set");
-        TEST_CHECK(memcmp(&s_fake_zone_kp, &seed_kp, sizeof(float)) == 0 &&
-                   memcmp(&s_fake_zone_ki, &seed_ki, sizeof(float)) == 0 &&
-                   memcmp(&s_fake_zone_kd, &seed_kd, sizeof(float)) == 0,
-                   "zone PID gains must be bit-identical after a refused accept");
-        TEST_CHECK(memcmp(&s_fake_zone_max_ramp, &seed_ramp, sizeof(float)) == 0,
-                   "zone max_ramp must be bit-identical after a refused accept");
-    }
-    s_stub_profile_running = false;
-    s_stub_autotune_running = false;
-    autotune_accept_result_t res = {0};
-    TEST_CHECK(autotune_engine_accept(&adopt, &res), "accept must succeed when idle");
-    TEST_CHECK(!res.refused_by_mode_gate, "no gate refusal when idle");
-    TEST_CHECK(s_fake_set_pid_call_count == 1, "idle accept must write the PID gains exactly once");
-    TEST_CHECK(s_fake_zone_kp != seed_kp || s_fake_zone_ki != seed_ki || s_fake_zone_kd != seed_kd,
-               "idle accept must change the stored gains");
-    TEST_CHECK(s_stub_set_max_ramp_call_count == ramp_calls_before + 1 &&
-               s_fake_zone_max_ramp == 500.0f, "idle accept with adopt_ceiling must write max_ramp once");
-    s_stub_set_model_result = saved_set_model_result;
-    s_stub_set_pid_result = false;
-}
-
-/* Review finding 1b: a profile start landing AFTER the first gate check but
- * before the writes must still be refused, with nothing written. */
-static void test_autotune_engine_accept_rechecks_gate_before_writes(void)
-{
-    TEST_SECTION("autotune_engine_accept() re-checks the mode gate after reserving, before any write");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.lock = xSemaphoreCreateMutex();
-    s_at.state = AUTOTUNE_ENGINE_DONE;
-    s_at.method = AUTOTUNE_METHOD_STEP;
-    s_at.zone_index = 0;
-    s_at.model.valid = true;
-    s_at.model.settled = true;
-    s_at.model.extrapolation_converged = true;
-    s_at.model.tau_consistent_with_gain = true;
-    s_at.model.k_gain_c_per_duty = 10.0f;
-    s_at.model.tau_s = 100.0f;
-    s_at.model.dead_time_s = 5.0f;
-    s_at.predicted_max_ramp_ambient_c_per_hr = 500.0f;
-    s_stub_set_pid_result = true;
-    s_stub_profile_running = false;
-    s_stub_autotune_running = false;
-    s_fake_set_pid_call_count = 0;
-    int ramp_calls_before = s_stub_set_max_ramp_call_count;
-    s_zones_write_total = 0;
-    s_stub_heat_calls = 0;
-    s_stub_heat_flip_at_call = 1; /* first check passes, the re-check sees the start */
-    autotune_accept_result_t res = {0};
-    bool ok = autotune_engine_accept(&(autotune_accept_opts_t){.adopt_ceiling = true}, &res);
-    s_stub_heat_flip_at_call = -1;
-    s_stub_profile_running = false;
-    TEST_CHECK(!ok, "accept must be refused when a run starts after the first gate check");
-    TEST_CHECK(res.refused_by_mode_gate && res.mode_reason[0] != '\0', "flagged as a mode-gate refusal");
-    TEST_CHECK(s_fake_set_pid_call_count == 0, "set_pid must be called 0 times");
-    TEST_CHECK(s_zones_write_total == 0, "no zones_config_set_* writer may be called");
-    TEST_CHECK(s_stub_set_max_ramp_call_count == ramp_calls_before, "set_max_ramp must be called 0 times");
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "result not consumed");
-    TEST_CHECK(!s_at.external_write_reserved, "reservation must be released on the refusal");
-    s_stub_set_pid_result = false;
-}
-
-/* Dev review 9 L1/L2: Accept refuses (409 path) while an adaptive run-end write is in flight, and
- * when the setter reports the zone is run-claimed. Both must write nothing and release the reservation. */
-static void test_autotune_engine_accept_refused_by_adaptive_write_and_run_claim(void)
-{
-    TEST_SECTION("autotune_engine_accept() refuses on adaptive write_in_flight and on BUSY_RUNNING");
-    for (int pass = 0; pass < 2; pass++) {
-        memset(&s_at, 0, sizeof(s_at));
-        s_at.lock = xSemaphoreCreateMutex();
-        s_at.state = AUTOTUNE_ENGINE_DONE;
-        s_at.method = AUTOTUNE_METHOD_STEP;
-        s_at.zone_index = 0;
-        s_at.model.valid = true;
-        s_at.model.settled = true;
-        s_at.model.extrapolation_converged = true;
-        s_at.model.tau_consistent_with_gain = true;
-        s_at.model.k_gain_c_per_duty = 10.0f;
-        s_at.model.tau_s = 100.0f;
-        s_at.model.dead_time_s = 5.0f;
-        s_stub_set_pid_result = true;
-        s_stub_profile_running = false;
-        s_stub_autotune_running = false;
-        s_fake_set_pid_call_count = 0;
-        s_zones_write_total = 0;
-        s_stub_adaptive_write_in_flight = (pass == 0);
-        s_stub_set_pid_busy = (pass == 1);
-        autotune_accept_result_t res = {0};
-        bool ok = autotune_engine_accept(NULL, &res);
-        s_stub_adaptive_write_in_flight = false;
-        s_stub_set_pid_busy = false;
-        TEST_CHECK(!ok, "accept must be refused");
-        TEST_CHECK(res.refused_by_mode_gate && res.mode_reason[0] != '\0', "flagged as a mode-gate refusal (409)");
-        TEST_CHECK(pass == 0 ? s_fake_set_pid_call_count == 0 : true, "adaptive write in flight: set_pid never called");
-        TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "result not consumed");
-        TEST_CHECK(!s_at.external_write_reserved, "reservation must be released on the refusal");
-    }
-    s_stub_set_pid_result = false;
-}
-
-/* Round-3 follow-up: the SAME gate, isolating extrapolation_converged ==
- * false (settled and tau_consistent both true) -- proves the gate was
- * genuinely EXTENDED to this flag, not left checking settled alone.
- * Confirmed to FAIL (both calls return true) when the `!converged` half of
- * the gate's OR is temporarily stubbed to `false` in autotune_engine.c --
- * restoring it makes this pass again. */
-static void test_autotune_engine_accept_gates_on_extrapolation_converged(void)
-{
-    TEST_SECTION("(round-3) autotune_engine_accept() refuses a fit whose extrapolation did not "
-                 "converge, without ack_unsettled=true, and accepts it with one");
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-    s_at.state = AUTOTUNE_ENGINE_DONE;
-    s_at.method = AUTOTUNE_METHOD_STEP;
-    s_at.zone_index = 0;
-    s_at.model.valid = true;
-    s_at.model.settled = true;
-    s_at.model.extrapolation_converged = false; /* the case under test -- isolated */
-    s_at.model.tau_consistent_with_gain = true;
-    s_at.model.k_gain_c_per_duty = 10.0f;
-    s_at.model.tau_s = 100.0f;
-    s_at.model.dead_time_s = 5.0f;
-
-    s_stub_set_pid_result = true;
-    bool refused = autotune_engine_accept(NULL, NULL);
-    TEST_CHECK(!refused, "an unconverged extrapolation must be refused without ack_unsettled, even "
-                         "though settled and tau_consistent are both true");
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "a refused accept must not have reset the engine to IDLE");
-
-    bool accepted = autotune_engine_accept(&(autotune_accept_opts_t){.ack_unsettled = true}, NULL);
-    TEST_CHECK(accepted, "the SAME result must be accepted once ack_unsettled=true");
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE, "a successful accept resets the engine to IDLE");
-    s_stub_set_pid_result = false;
-}
-
-/* Round-3 follow-up: the SAME gate, isolating tau_consistent_with_gain ==
- * false (settled and extrapolation_converged both true). Confirmed to FAIL
- * (both calls return true) when the `!tau_ok` half of the gate's OR is
- * temporarily stubbed to `false` in autotune_engine.c -- restoring it makes
- * this pass again. */
-static void test_autotune_engine_accept_gates_on_tau_consistent(void)
-{
-    TEST_SECTION("(round-3) autotune_engine_accept() refuses a fit whose tau is inconsistent with "
-                 "the corrected gain, without ack_unsettled=true, and accepts it with one");
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-    s_at.state = AUTOTUNE_ENGINE_DONE;
-    s_at.method = AUTOTUNE_METHOD_STEP;
-    s_at.zone_index = 0;
-    s_at.model.valid = true;
-    s_at.model.settled = true;
-    s_at.model.extrapolation_converged = true;
-    s_at.model.tau_consistent_with_gain = false; /* the case under test -- isolated */
-    s_at.model.k_gain_c_per_duty = 10.0f;
-    s_at.model.tau_s = 100.0f;
-    s_at.model.dead_time_s = 5.0f;
-
-    s_stub_set_pid_result = true;
-    bool refused = autotune_engine_accept(NULL, NULL);
-    TEST_CHECK(!refused, "a tau-inconsistent fit must be refused without ack_unsettled, even though "
-                         "settled and extrapolation_converged are both true");
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "a refused accept must not have reset the engine to IDLE");
-
-    bool accepted = autotune_engine_accept(&(autotune_accept_opts_t){.ack_unsettled = true}, NULL);
-    TEST_CHECK(accepted, "the SAME result must be accepted once ack_unsettled=true");
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE, "a successful accept resets the engine to IDLE");
-    s_stub_set_pid_result = false;
-}
-
-/* MANDATORY positive case (explicitly requested): a fully clean result --
- * settled, converged, AND tau-consistent, all true -- must be accepted
- * WITHOUT ack_unsettled at all. The failure mode a gate like this must
- * never have is "nobody can open it even when they shouldn't need to";
- * this is the test that would catch a gate accidentally left requiring
- * ack_unsettled unconditionally (e.g. an `||` that should have been `&&`,
- * or a stray `!` on one of the three conditions). */
-static void test_autotune_engine_accept_does_not_block_a_fully_clean_fit(void)
-{
-    TEST_SECTION("(round-3) autotune_engine_accept() must NOT require ack_unsettled for a fit that "
-                 "is settled, converged, AND tau-consistent -- a gate nobody can open is worse than "
-                 "no gate");
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-    s_at.state = AUTOTUNE_ENGINE_DONE;
-    s_at.method = AUTOTUNE_METHOD_STEP;
-    s_at.zone_index = 0;
-    s_at.model.valid = true;
-    s_at.model.settled = true;
-    s_at.model.extrapolation_converged = true;
-    s_at.model.tau_consistent_with_gain = true;
-    s_at.model.k_gain_c_per_duty = 10.0f;
-    s_at.model.tau_s = 100.0f;
-    s_at.model.dead_time_s = 5.0f;
-
-    s_stub_set_pid_result = true;
-    bool accepted = autotune_engine_accept(NULL, NULL);
-    TEST_CHECK(accepted, "a fully clean fit must be accepted with ack_unsettled=false -- the common, "
-                         "healthy path must never require the acknowledgement checkbox");
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE, "a successful accept resets the engine to IDLE");
-    s_stub_set_pid_result = false;
-}
-
-/* ZONES_CFG_VERSION 12->13: the tuning-quality record (set 1 -- see
- * zone_cfg_t::tuning_valid's own doc comment, zones_config_json.h). A
- * completed, accepted STEP-method run must write it -- with the same
- * baseline_c/raw_rise_c/rise_inf_c/settled/extrapolation_converged/
- * tau_consistent_with_gain/rule the fit actually produced -- but ONLY once
- * the gains AND the model have both already persisted; the model-persist
- * failure and RELAY-method cases each get their own negative proof right
- * below this one. */
-static void test_autotune_engine_accept_writes_tuning_quality_on_step_success(void)
-{
-    TEST_SECTION("autotune_engine_accept() writes zones_config_set_tuning_quality() on a successful "
-                 "STEP-method accept, with the fit's own fields");
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-    s_at.state = AUTOTUNE_ENGINE_DONE;
-    s_at.method = AUTOTUNE_METHOD_STEP;
-    s_at.zone_index = 2; /* deliberately not zone 0 -- catches a hardcoded index */
-    s_at.step_ambient_c = 24.5f;
-    s_at.proposed_gains.rule = AUTOTUNE_RULE_COHEN_COON;
-    s_at.model.valid = true;
-    s_at.model.settled = true;
-    s_at.model.extrapolation_converged = true;
-    s_at.model.tau_consistent_with_gain = true;
-    s_at.model.k_gain_c_per_duty = 10.0f;
-    s_at.model.tau_s = 100.0f;
-    s_at.model.dead_time_s = 5.0f;
-    s_at.model.baseline_c = 25.0f;
-    s_at.model.raw_rise_c = 38.2f;
-    s_at.model.rise_inf_c = 41.7f;
-
-    s_stub_set_pid_result = true;
-    s_stub_set_model_result = true;
-    s_stub_tuning_quality_call_count = 0;
-    s_stub_tuning_quality_zone = 0xFF;
-    memset(&s_stub_tuning_quality_written, 0, sizeof(s_stub_tuning_quality_written));
-
-    bool accepted = autotune_engine_accept(NULL, NULL);
-
-    TEST_CHECK(accepted, "a fully clean STEP fit accepts");
-    TEST_CHECK(s_stub_tuning_quality_call_count == 1,
-              "zones_config_set_tuning_quality() is called exactly once on a successful STEP accept");
-    TEST_CHECK(s_stub_tuning_quality_zone == 2, "written for the zone under test, not a hardcoded index");
-    TEST_CHECK(s_stub_tuning_quality_written.valid, "the written record's valid flag is true");
-    TEST_CHECK(s_stub_tuning_quality_written.method == (uint8_t)AUTOTUNE_METHOD_STEP, "method is STEP");
-    TEST_CHECK(s_stub_tuning_quality_written.rule == (uint8_t)AUTOTUNE_RULE_COHEN_COON,
-              "rule is exactly the tuning rule this run actually used, not a default");
-    TEST_CHECK(s_stub_tuning_quality_written.settled && s_stub_tuning_quality_written.extrapolation_converged &&
-              s_stub_tuning_quality_written.tau_consistent,
-              "all three fit-confidence flags carried through from the model");
-    TEST_CHECK_NEAR(s_stub_tuning_quality_written.baseline_c, 25.0f, 1e-4, "baseline_c carried through");
-    TEST_CHECK_NEAR(s_stub_tuning_quality_written.step_ambient_c, 24.5f, 1e-4,
-                    "step_ambient_c carried through -- captured under the lock, not re-read after release");
-    TEST_CHECK_NEAR(s_stub_tuning_quality_written.raw_rise_c, 38.2f, 1e-4, "raw_rise_c carried through");
-    TEST_CHECK_NEAR(s_stub_tuning_quality_written.rise_inf_c, 41.7f, 1e-4, "rise_inf_c carried through");
-
-    s_stub_set_pid_result = false;
-    s_stub_set_model_result = false;
-}
-
-/* Negative proof 1: the model failing to persist must skip the
- * tuning-quality write entirely -- a quality record attached to a model
- * that isn't actually stored would describe a fit the zone isn't running. */
-static void test_autotune_engine_accept_skips_tuning_quality_when_model_persist_fails(void)
-{
-    TEST_SECTION("autotune_engine_accept() does NOT write tuning quality when zones_config_set_model() "
-                 "itself fails/refuses");
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-    s_at.state = AUTOTUNE_ENGINE_DONE;
-    s_at.method = AUTOTUNE_METHOD_STEP;
-    s_at.zone_index = 0;
-    s_at.model.valid = true;
-    s_at.model.settled = true;
-    s_at.model.extrapolation_converged = true;
-    s_at.model.tau_consistent_with_gain = true;
-    s_at.model.k_gain_c_per_duty = 10.0f;
-    s_at.model.tau_s = 100.0f;
-    s_at.model.dead_time_s = 5.0f;
-
-    s_stub_set_pid_result = true;
-    s_stub_atomic_reject = true; /* the case under test -- the atomic model+gains write refuses */
-    s_stub_tuning_quality_call_count = 0;
-
-    bool accepted = autotune_engine_accept(NULL, NULL);
-
-    TEST_CHECK(!accepted, "F1: model and gains are one atomic write, so a refused write fails the accept "
-                          "(no gains-without-model state to report success for)");
-    s_stub_atomic_reject = false;
-    TEST_CHECK(s_stub_tuning_quality_call_count == 0,
-              "zones_config_set_tuning_quality() must NOT be called when the model failed to persist");
-
-    s_stub_set_pid_result = false;
-}
-
-/* Negative proof 2: a RELAY-method accept measures no FOPDT model at all
- * (see autotune_engine_accept()'s own comment on the RELAY branch) and must
- * not write a tuning-quality record either. */
-static void test_autotune_engine_accept_skips_tuning_quality_on_relay_method(void)
-{
-    TEST_SECTION("autotune_engine_accept() does NOT write tuning quality on the RELAY path -- "
-                 "a relay test measures no FOPDT model to attach one to");
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-    s_at.state = AUTOTUNE_ENGINE_DONE;
-    s_at.method = AUTOTUNE_METHOD_RELAY;
-    s_at.zone_index = 0;
-    s_at.relay.valid = true; /* autotune_engine_accept()'s own have_result gate reads
-                              * s_at.relay.valid, not s_at.model.valid, on this path */
-
-    s_stub_set_pid_result = true;
-    s_stub_set_model_result = true;
-    s_stub_tuning_quality_call_count = 0;
-
-    bool accepted = autotune_engine_accept(NULL, NULL);
-
-    TEST_CHECK(accepted, "a relay-method accept still succeeds -- gains only, no model");
-    TEST_CHECK(s_stub_tuning_quality_call_count == 0,
-              "zones_config_set_tuning_quality() must NOT be called on the RELAY path");
-
-    s_stub_set_pid_result = false;
-    s_stub_set_model_result = false;
-}
-
-/* PID_EXPANSION_PLAN.md section 3.2 follow-up ("on-board identification pass
- * for coupling_diag_k_dc"). A completed, accepted STEP-method run must
- * persist coupling_diag_k_dc for the zone under test, from the SAME fitted
- * gain zones_config_set_model() just wrote to model_k_dc -- see
- * autotune_engine_accept()'s own comment on why the direct fit IS the
- * diagonal cell. */
-static void test_autotune_engine_accept_writes_coupling_diag_k_dc_on_step_success(void)
-{
-    TEST_SECTION("autotune_engine_accept() writes zones_config_set_coupling_diag_k_dc() on a successful "
-                 "STEP-method accept, with the SAME gain as model_k_dc");
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-    s_at.state = AUTOTUNE_ENGINE_DONE;
-    s_at.method = AUTOTUNE_METHOD_STEP;
-    s_at.zone_index = 1; /* deliberately not zone 0 -- catches a hardcoded index */
-    s_at.model.valid = true;
-    s_at.model.settled = true;
-    s_at.model.extrapolation_converged = true;
-    s_at.model.tau_consistent_with_gain = true;
-    s_at.model.k_gain_c_per_duty = 27.32f;
-    s_at.model.tau_s = 100.0f;
-    s_at.model.dead_time_s = 5.0f;
-
-    s_stub_set_pid_result = true;
-    s_stub_set_model_result = true;
-    s_stub_set_coupling_diag_k_dc_result = true;
-    s_stub_set_coupling_diag_k_dc_call_count = 0;
-    s_stub_set_coupling_diag_k_dc_zone = 0xFF;
-    s_stub_set_coupling_diag_k_dc_value = 0.0f;
-    s_c1_model_source[1] = 99; /* poison: the accept must overwrite it */
-
-    bool accepted = autotune_engine_accept(NULL, NULL);
-
-    TEST_CHECK(accepted, "a fully clean STEP fit accepts");
-    TEST_CHECK(s_c1_model_source[1] == ZONE_MODEL_SOURCE_ISOLATED,
-               "C1: a single-zone step Accept writes its model with model_source = ISOLATED");
-    s_c1_model_source[1] = ZONE_MODEL_SOURCE_ISOLATED;
-    TEST_CHECK(s_stub_set_coupling_diag_k_dc_call_count == 1,
-              "zones_config_set_coupling_diag_k_dc() is called exactly once on a successful STEP accept");
-    TEST_CHECK(s_stub_set_coupling_diag_k_dc_zone == 1, "written for the zone under test, not a hardcoded index");
-    TEST_CHECK_NEAR(s_stub_set_coupling_diag_k_dc_value, 27.32f, 1e-4,
-                    "the diagonal gain persisted is exactly the direct fit's k_gain_c_per_duty -- the same "
-                    "rested single-zone step data model_k_dc was just written from, not a separate estimate");
-
-    s_stub_set_pid_result = false;
-    s_stub_set_model_result = false;
-}
-
-/* Negative proof 1: the model failing to persist must skip the
- * coupling_diag_k_dc write too -- writing a diagonal cell for a model that
- * isn't actually stored would describe a fit the zone isn't running,
- * exactly the same reasoning the tuning-quality skip above rests on. */
-static void test_autotune_engine_accept_skips_coupling_diag_k_dc_when_model_persist_fails(void)
-{
-    TEST_SECTION("autotune_engine_accept() does NOT write coupling_diag_k_dc when zones_config_set_model() "
-                 "itself fails/refuses");
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-    s_at.state = AUTOTUNE_ENGINE_DONE;
-    s_at.method = AUTOTUNE_METHOD_STEP;
-    s_at.zone_index = 0;
-    s_at.model.valid = true;
-    s_at.model.settled = true;
-    s_at.model.extrapolation_converged = true;
-    s_at.model.tau_consistent_with_gain = true;
-    s_at.model.k_gain_c_per_duty = 10.0f;
-    s_at.model.tau_s = 100.0f;
-    s_at.model.dead_time_s = 5.0f;
-
-    s_stub_set_pid_result = true;
-    s_stub_atomic_reject = true; /* the case under test -- the atomic model+gains write refuses */
-    s_stub_set_coupling_diag_k_dc_call_count = 0;
-
-    bool accepted = autotune_engine_accept(NULL, NULL);
-
-    TEST_CHECK(!accepted, "F1: atomic write refused -> accept fails, nothing follow-on written");
-    s_stub_atomic_reject = false;
-    TEST_CHECK(s_stub_set_coupling_diag_k_dc_call_count == 0,
-              "zones_config_set_coupling_diag_k_dc() must NOT be called when the model failed to persist");
-
-    s_stub_set_pid_result = false;
-}
-
-/* Negative proof 2: a RELAY-method accept measures no FOPDT model, so there
- * is no diagonal gain to persist either -- same reasoning as the
- * tuning-quality RELAY skip above. */
-static void test_autotune_engine_accept_skips_coupling_diag_k_dc_on_relay_method(void)
-{
-    TEST_SECTION("autotune_engine_accept() does NOT write coupling_diag_k_dc on the RELAY path -- "
-                 "a relay test measures no FOPDT model to take a diagonal gain from");
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-    s_at.state = AUTOTUNE_ENGINE_DONE;
-    s_at.method = AUTOTUNE_METHOD_RELAY;
-    s_at.zone_index = 0;
-    s_at.relay.valid = true;
-
-    s_stub_set_pid_result = true;
-    s_stub_set_model_result = true;
-    s_stub_set_coupling_diag_k_dc_call_count = 0;
-
-    bool accepted = autotune_engine_accept(NULL, NULL);
-
-    TEST_CHECK(accepted, "a relay-method accept still succeeds -- gains only, no model");
-    TEST_CHECK(s_stub_set_coupling_diag_k_dc_call_count == 0,
-              "zones_config_set_coupling_diag_k_dc() must NOT be called on the RELAY path");
-
-    s_stub_set_pid_result = false;
-    s_stub_set_model_result = false;
-}
-
-/* docs/audits/adaptive_tune_vs_owner_requirements_2026-09-11.md item 4:
- * a NEW full autotune Accept must re-anchor adaptive_tune_model.c's
- * ratchet-prevention baseline (autotune_baseline_k_dc) to the fresh model
- * just written -- same "reset one side of a pair" contract adaptive_tune_
- * clear_ki_baseline() already covers for the Ki side (called unconditionally
- * for both methods, elsewhere in autotune_engine_guard.c). Positive proof,
- * same convention as test_autotune_engine_accept_writes_coupling_diag_k_dc_
- * on_a_clean_step_accept() above. */
-static void test_autotune_engine_accept_resets_adaptive_tune_baseline_on_a_clean_step_accept(void)
-{
-    TEST_SECTION("autotune_engine_accept() re-anchors adaptive_tune's K_dc baseline to the new model on a "
-                 "successful STEP accept");
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-    s_at.state = AUTOTUNE_ENGINE_DONE;
-    s_at.method = AUTOTUNE_METHOD_STEP;
-    s_at.zone_index = 2; /* deliberately not zone 0/1 -- catches a hardcoded index */
-    s_at.model.valid = true;
-    s_at.model.settled = true;
-    s_at.model.extrapolation_converged = true;
-    s_at.model.tau_consistent_with_gain = true;
-    s_at.model.k_gain_c_per_duty = 33.7f;
-    s_at.model.tau_s = 100.0f;
-    s_at.model.dead_time_s = 5.0f;
-
-    s_stub_set_pid_result = true;
-    s_stub_set_model_result = true;
-    s_stub_set_autotune_baseline_k_dc_result = true;
-    s_stub_set_autotune_baseline_k_dc_call_count = 0;
-    s_stub_set_autotune_baseline_k_dc_zone = 0xFF;
-    s_stub_set_autotune_baseline_k_dc_value = 0.0f;
-
-    bool accepted = autotune_engine_accept(NULL, NULL);
-
-    TEST_CHECK(accepted, "a fully clean STEP fit accepts");
-    TEST_CHECK(s_stub_set_autotune_baseline_k_dc_call_count == 1,
-              "zones_config_set_autotune_baseline_k_dc() is called exactly once on a successful STEP accept");
-    TEST_CHECK(s_stub_set_autotune_baseline_k_dc_zone == 2, "written for the zone under test, not a hardcoded index");
-    TEST_CHECK_NEAR(s_stub_set_autotune_baseline_k_dc_value, 33.7f, 1e-4,
-                    "the baseline persisted is exactly this accept's own k_gain_c_per_duty -- the same value "
-                    "model_k_dc was just written with, never a stale or unrelated number");
-
-    s_stub_set_pid_result = false;
-    s_stub_set_model_result = false;
-}
-
-/* ELEMENT_AGING C6: a zone's FIRST accepted STEP model switches adaptive tune on; a re-accept (prior model
- * present) never touches the flag, so an operator's later OFF sticks. MUST GO RED if the first-model branch in
- * autotune_engine_guard.c is removed (first case) or loses its had_model_before condition (second case). */
-static void c6_prepare_step_accept(uint8_t zone)
-{
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    s_at.lock = xSemaphoreCreateMutex();
-    s_at.state = AUTOTUNE_ENGINE_DONE;
-    s_at.method = AUTOTUNE_METHOD_STEP;
-    s_at.zone_index = zone;
-    s_at.model.valid = true;
-    s_at.model.settled = true;
-    s_at.model.extrapolation_converged = true;
-    s_at.model.tau_consistent_with_gain = true;
-    s_at.model.k_gain_c_per_duty = 33.7f;
-    s_at.model.tau_s = 100.0f;
-    s_at.model.dead_time_s = 5.0f;
-    s_stub_set_pid_result = true;
-    s_stub_set_model_result = true;
-    s_stub_set_autotune_baseline_k_dc_result = true;
-    memset(s_stub_adaptive_enabled, 0, sizeof(s_stub_adaptive_enabled));
-    s_stub_adaptive_set_enabled_calls = 0;
-}
-
-static void test_autotune_engine_accept_c6_first_model_enables_adaptive_tune(void)
-{
-    TEST_SECTION("autotune_engine_accept() C6: first accepted STEP model enables adaptive tune; a re-accept does not");
-    c6_prepare_step_accept(2);
-    s_stub_prior_model_k_dc = 0.0f; /* no model before this accept */
-    TEST_CHECK(autotune_engine_accept(NULL, NULL), "first accept succeeds");
-    TEST_CHECK(s_stub_adaptive_enabled[2] && s_stub_adaptive_set_enabled_calls == 1,
-               "a zone's first accepted model switches adaptive tune on for THAT zone");
-
-    c6_prepare_step_accept(2);
-    s_stub_prior_model_k_dc = 12.0f; /* already had a model: operator's choice stands */
-    TEST_CHECK(autotune_engine_accept(NULL, NULL), "re-accept succeeds");
-    TEST_CHECK(!s_stub_adaptive_enabled[2] && s_stub_adaptive_set_enabled_calls == 0,
-               "a re-accept must not touch the opt-in flag");
-
-    s_stub_set_pid_result = false;
-    s_stub_set_model_result = false;
-    s_stub_prior_model_k_dc = 0.0f;
-}
-
-/* Negative proof: the model failing to persist must skip the baseline reset
- * too -- re-anchoring to a model that isn't actually stored would leave
- * adaptive_tune bounding drift against a fit the zone isn't running. */
-static void test_autotune_engine_accept_skips_adaptive_tune_baseline_reset_when_model_persist_fails(void)
-{
-    TEST_SECTION("autotune_engine_accept() does NOT reset the adaptive-tune baseline when "
-                 "zones_config_set_model() itself fails/refuses");
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-    s_at.state = AUTOTUNE_ENGINE_DONE;
-    s_at.method = AUTOTUNE_METHOD_STEP;
-    s_at.zone_index = 0;
-    s_at.model.valid = true;
-    s_at.model.settled = true;
-    s_at.model.extrapolation_converged = true;
-    s_at.model.tau_consistent_with_gain = true;
-    s_at.model.k_gain_c_per_duty = 10.0f;
-    s_at.model.tau_s = 100.0f;
-    s_at.model.dead_time_s = 5.0f;
-
-    s_stub_set_pid_result = true;
-    s_stub_atomic_reject = true; /* the case under test -- the atomic model+gains write refuses */
-    s_stub_set_autotune_baseline_k_dc_call_count = 0;
-
-    bool accepted = autotune_engine_accept(NULL, NULL);
-
-    TEST_CHECK(!accepted, "F1: atomic write refused -> accept fails, nothing follow-on written");
-    s_stub_atomic_reject = false;
-    TEST_CHECK(s_stub_set_autotune_baseline_k_dc_call_count == 0,
-              "zones_config_set_autotune_baseline_k_dc() must NOT be called when the model failed to persist");
-
-    s_stub_set_pid_result = false;
-}
-
-/* Negative proof 2: a RELAY-method accept measures no FOPDT model, so there
- * is nothing for the K_dc baseline to re-anchor to either. */
-static void test_autotune_engine_accept_skips_adaptive_tune_baseline_reset_on_relay_method(void)
-{
-    TEST_SECTION("autotune_engine_accept() does NOT reset the adaptive-tune baseline on the RELAY path -- "
-                 "a relay test measures no FOPDT model to re-anchor to");
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-    s_at.state = AUTOTUNE_ENGINE_DONE;
-    s_at.method = AUTOTUNE_METHOD_RELAY;
-    s_at.zone_index = 0;
-    s_at.relay.valid = true;
-
-    s_stub_set_pid_result = true;
-    s_stub_set_model_result = true;
-    s_stub_set_autotune_baseline_k_dc_call_count = 0;
-
-    bool accepted = autotune_engine_accept(NULL, NULL);
-
-    TEST_CHECK(accepted, "a relay-method accept still succeeds -- gains only, no model");
-    TEST_CHECK(s_stub_set_autotune_baseline_k_dc_call_count == 0,
-              "zones_config_set_autotune_baseline_k_dc() must NOT be called on the RELAY path");
-
-    s_stub_set_pid_result = false;
-    s_stub_set_model_result = false;
-}
-
-/* TODO.md 6A.4 positive proof: autotune_engine_accept(opts={ack_unsettled=ack, adopt_ceiling=true}) on a
- * successful STEP accept with a real predicted ceiling must adopt it into
- * max_ramp_c_per_hr via zones_config_set_max_ramp(), with exactly this
- * run's zone and predicted value. */
-static void test_autotune_engine_accept_adopts_ceiling_when_requested(void)
-{
-    TEST_SECTION("autotune_engine_accept(.., adopt_ceiling=true) writes zones_config_set_max_ramp() "
-                 "with this run's predicted ceiling, on a successful STEP accept");
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-    s_at.state = AUTOTUNE_ENGINE_DONE;
-    s_at.method = AUTOTUNE_METHOD_STEP;
-    s_at.zone_index = 3;
-    s_at.model.valid = true;
-    s_at.model.settled = true;
-    s_at.model.extrapolation_converged = true;
-    s_at.model.tau_consistent_with_gain = true;
-    s_at.model.k_gain_c_per_duty = 10.0f;
-    s_at.model.tau_s = 100.0f;
-    s_at.model.dead_time_s = 5.0f;
-    /* End-of-step field left at a DIFFERENT value than the ambient field on
-     * purpose: this proves the ambient-evaluated field is what actually
-     * gets adopted, not the (smaller, temperature-dependent) end-of-step
-     * one -- see autotune_engine.h's field comments. */
-    s_at.predicted_max_ramp_c_per_hr = 40.0f;
-    s_at.predicted_max_ramp_ambient_c_per_hr = 123.5f;
-
-    s_stub_set_pid_result = true;
-    s_stub_set_model_result = true;
-    s_stub_set_max_ramp_result = true;
-    s_stub_set_max_ramp_call_count = 0;
-    s_stub_set_max_ramp_zone = 0xFF;
-    s_stub_set_max_ramp_value = -1.0f;
-    s_stub_get_max_ramp_result = true;
-    s_stub_get_max_ramp_value = 0.0f; /* no ceiling configured yet -- adoption cannot tighten */
-
-    autotune_accept_opts_t opts = {.adopt_ceiling = true};
-    autotune_accept_result_t result = {.adoption = AUTOTUNE_CEILING_SKIPPED_NOT_REQUESTED,
-                                        .old_ceiling_c_per_hr = -1.0f, .new_ceiling_c_per_hr = -1.0f};
-    bool accepted = autotune_engine_accept(&opts, &result);
-
-    TEST_CHECK(accepted, "a fully clean STEP fit accepts with adopt_ceiling requested");
-    TEST_CHECK(s_stub_set_max_ramp_call_count == 1,
-              "zones_config_set_max_ramp() is called exactly once when adopt_ceiling is requested");
-    TEST_CHECK(s_stub_set_max_ramp_zone == 3, "written for the zone under test, not a hardcoded index");
-    TEST_CHECK_NEAR(s_stub_set_max_ramp_value, 123.5f, 1e-4,
-                    "written with the AMBIENT-evaluated predicted_max_ramp_ambient_c_per_hr, not the "
-                    "end-of-step predicted_max_ramp_c_per_hr (40.0f)");
-    TEST_CHECK(result.adoption == AUTOTUNE_CEILING_ADOPTED, "reported outcome is ADOPTED");
-    TEST_CHECK_NEAR(result.new_ceiling_c_per_hr, 123.5f, 1e-4, "reported new ceiling matches what was written");
-
-    s_stub_set_pid_result = false;
-    s_stub_set_model_result = false;
-    s_stub_set_max_ramp_result = true;
-    s_stub_get_max_ramp_result = true;
-    s_stub_get_max_ramp_value = 0.0f;
-}
-
-/* Review fix: adoption must never silently TIGHTEN an existing, nonzero
- * zone ceiling. A stored ceiling already at or below the new ambient
- * estimate is left untouched and the outcome reports SKIPPED_WOULD_TIGHTEN,
- * not ADOPTED. */
-static void test_autotune_engine_accept_skips_when_it_would_tighten(void)
-{
-    TEST_SECTION("autotune_engine_accept(.., adopt_ceiling=true) skips adoption -- "
-                 "SKIPPED_WOULD_TIGHTEN -- when the stored ceiling is already tighter than the new estimate");
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-    s_at.state = AUTOTUNE_ENGINE_DONE;
-    s_at.method = AUTOTUNE_METHOD_STEP;
-    s_at.zone_index = 2;
-    s_at.model.valid = true;
-    s_at.model.settled = true;
-    s_at.model.extrapolation_converged = true;
-    s_at.model.tau_consistent_with_gain = true;
-    s_at.model.k_gain_c_per_duty = 10.0f;
-    s_at.model.tau_s = 100.0f;
-    s_at.model.dead_time_s = 5.0f;
-    s_at.predicted_max_ramp_ambient_c_per_hr = 50.0f;
-
-    s_stub_set_pid_result = true;
-    s_stub_set_model_result = true;
-    s_stub_set_max_ramp_call_count = 0;
-    s_stub_get_max_ramp_result = true;
-    s_stub_get_max_ramp_value = 150.0f; /* stored ceiling is LOOSER than the new 50.0f estimate --
-                                          * adopting the estimate would TIGHTEN it, so it must skip */
-
-    autotune_accept_opts_t opts = {.adopt_ceiling = true};
-    autotune_accept_result_t result = {.adoption = AUTOTUNE_CEILING_ADOPTED,
-                                        .old_ceiling_c_per_hr = -1.0f, .new_ceiling_c_per_hr = -1.0f};
-    bool accepted = autotune_engine_accept(&opts, &result);
-
-    TEST_CHECK(accepted, "the accept itself still succeeds");
-    TEST_CHECK(s_stub_set_max_ramp_call_count == 0,
-              "zones_config_set_max_ramp() must NOT be called when it would tighten the stored ceiling");
-    TEST_CHECK(result.adoption == AUTOTUNE_CEILING_SKIPPED_WOULD_TIGHTEN, "reported outcome is SKIPPED_WOULD_TIGHTEN");
-    TEST_CHECK_NEAR(result.old_ceiling_c_per_hr, 150.0f, 1e-4, "reported old ceiling is the stored (looser) value");
-    TEST_CHECK_NEAR(result.new_ceiling_c_per_hr, 0.0f, 1e-4, "reported new ceiling stays at its init value -- nothing was written");
-
-    s_stub_set_pid_result = false;
-    s_stub_set_model_result = false;
-    s_stub_get_max_ramp_result = true;
-    s_stub_get_max_ramp_value = 0.0f;
-}
-
-/* Review fix: a failed read of the currently stored ceiling must never be
- * treated as "no old value" -- that would let adoption proceed and silently
- * overwrite a ceiling we could not actually confirm the value of.
- * s_stub_get_max_ramp_result = false models zones_config_get_max_ramp()
- * failing (see that stub just above); the accept must report
- * AUTOTUNE_CEILING_SKIPPED_READ_FAILED and never call
- * zones_config_set_max_ramp() at all. */
-static void test_autotune_engine_accept_skips_ceiling_adoption_when_read_fails(void)
-{
-    TEST_SECTION("autotune_engine_accept(.., adopt_ceiling=true) skips adoption -- SKIPPED_READ_FAILED -- "
-                 "when zones_config_get_max_ramp() fails, never falling through to adopt as if unconfigured");
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-    s_at.state = AUTOTUNE_ENGINE_DONE;
-    s_at.method = AUTOTUNE_METHOD_STEP;
-    s_at.zone_index = 2;
-    s_at.model.valid = true;
-    s_at.model.settled = true;
-    s_at.model.extrapolation_converged = true;
-    s_at.model.tau_consistent_with_gain = true;
-    s_at.model.k_gain_c_per_duty = 10.0f;
-    s_at.model.tau_s = 100.0f;
-    s_at.model.dead_time_s = 5.0f;
-    s_at.predicted_max_ramp_ambient_c_per_hr = 50.0f;
-
-    s_stub_set_pid_result = true;
-    s_stub_set_model_result = true;
-    s_stub_set_max_ramp_call_count = 0;
-    s_stub_get_max_ramp_result = false; /* forces the read to fail */
-    s_stub_get_max_ramp_value = 999.0f; /* must never surface -- the read failed */
-
-    autotune_accept_opts_t opts = {.adopt_ceiling = true};
-    autotune_accept_result_t result = {.adoption = AUTOTUNE_CEILING_ADOPTED,
-                                        .old_ceiling_c_per_hr = -1.0f, .new_ceiling_c_per_hr = -1.0f};
-    bool accepted = autotune_engine_accept(&opts, &result);
-
-    TEST_CHECK(accepted, "the accept itself still succeeds -- gains/model are already live");
-    TEST_CHECK(s_stub_set_max_ramp_call_count == 0,
-              "zones_config_set_max_ramp() must NOT be called when the old ceiling could not be read");
-    TEST_CHECK(result.adoption == AUTOTUNE_CEILING_SKIPPED_READ_FAILED, "reported outcome is SKIPPED_READ_FAILED");
-    TEST_CHECK_NEAR(result.old_ceiling_c_per_hr, 0.0f, 1e-4,
-                    "reported old ceiling stays at the function's own reset value -- the failed read's "
-                    "999.0f value must never surface");
-
-    s_stub_set_pid_result = false;
-    s_stub_set_model_result = false;
-    s_stub_get_max_ramp_result = true;
-    s_stub_get_max_ramp_value = 0.0f;
-}
-
-/* Review fix: a failed persist of the new ceiling (zones_config_set_max_ramp()
- * returning false) used to be silently discarded -- the caller had no way to
- * tell it apart from ADOPTED. Must now report AUTOTUNE_CEILING_FAILED_TO_
- * PERSIST distinctly. */
-static void test_autotune_engine_accept_reports_ceiling_persist_failure(void)
-{
-    TEST_SECTION("autotune_engine_accept(.., adopt_ceiling=true) reports FAILED_TO_PERSIST -- not ADOPTED -- "
-                 "when zones_config_set_max_ramp() itself fails");
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-    s_at.state = AUTOTUNE_ENGINE_DONE;
-    s_at.method = AUTOTUNE_METHOD_STEP;
-    s_at.zone_index = 2;
-    s_at.model.valid = true;
-    s_at.model.settled = true;
-    s_at.model.extrapolation_converged = true;
-    s_at.model.tau_consistent_with_gain = true;
-    s_at.model.k_gain_c_per_duty = 10.0f;
-    s_at.model.tau_s = 100.0f;
-    s_at.model.dead_time_s = 5.0f;
-    s_at.predicted_max_ramp_ambient_c_per_hr = 123.5f;
-
-    s_stub_set_pid_result = true;
-    s_stub_set_model_result = true;
-    s_stub_set_max_ramp_call_count = 0;
-    s_stub_set_max_ramp_result = false; /* forces the persist to fail */
-    s_stub_set_max_ramp_ram_on_fail = true; /* ... AFTER the RAM write, like the real nvs_save() failure */
-    s_stub_get_max_ramp_result = true;
-    s_stub_get_max_ramp_value = 0.0f; /* no ceiling configured yet -- would otherwise be adoptable */
-
-    autotune_accept_opts_t opts = {.adopt_ceiling = true};
-    autotune_accept_result_t result = {.adoption = AUTOTUNE_CEILING_SKIPPED_NOT_REQUESTED,
-                                        .old_ceiling_c_per_hr = -1.0f, .new_ceiling_c_per_hr = -1.0f};
-    bool accepted = autotune_engine_accept(&opts, &result);
-    s_stub_set_max_ramp_ram_on_fail = false;
-
-    TEST_CHECK(accepted, "the accept itself still succeeds -- gains/model are already live");
-    TEST_CHECK(s_stub_set_max_ramp_call_count == 1,
-              "zones_config_set_max_ramp() is still attempted exactly once");
-    TEST_CHECK(result.adoption == AUTOTUNE_CEILING_FAILED_TO_PERSIST, "reported outcome is FAILED_TO_PERSIST, "
-              "not ADOPTED, even though the estimate itself was adoptable");
-    /* Review fix: zones_config_set_max_ramp() writes RAM and bumps
-     * s_config_generation BEFORE it calls nvs_save() -- so on an NVS
-     * failure the new ceiling IS live in RAM for this boot. new_ceiling
-     * must report that live value (not stay at the function's reset 0.0f),
-     * so a caller can tell the operator what is actually running right now
-     * versus what will come back after a reboot (old_ceiling_c_per_hr). */
-    TEST_CHECK_NEAR(result.new_ceiling_c_per_hr, 123.5f, 1e-4,
-                    "reported new ceiling is the value now live in RAM for this boot, even though it "
-                    "was not persisted");
-    TEST_CHECK_NEAR(result.old_ceiling_c_per_hr, 0.0f, 1e-4,
-                    "reported old ceiling is what a reboot will revert to");
-
-    s_stub_set_pid_result = false;
-    s_stub_set_model_result = false;
-    s_stub_set_max_ramp_result = true;
-    s_stub_get_max_ramp_result = true;
-    s_stub_get_max_ramp_value = 0.0f;
-}
-
-/* Review 15 LOW-2: a setter refusal that wrote nothing (a run holds the heat
- * claim) must NOT be reported as FAILED_TO_PERSIST ("live in RAM"). */
-static void test_autotune_engine_accept_ceiling_claim_refusal_not_live_in_ram(void)
-{
-    TEST_SECTION("autotune_engine_accept(.., adopt_ceiling=true) reports REFUSED_NOT_WRITTEN when the setter "
-                 "refuses without writing RAM");
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    s_at.lock = xSemaphoreCreateMutex();
-    s_at.state = AUTOTUNE_ENGINE_DONE;
-    s_at.method = AUTOTUNE_METHOD_STEP;
-    s_at.zone_index = 2;
-    s_at.model.valid = true;
-    s_at.model.settled = true;
-    s_at.model.extrapolation_converged = true;
-    s_at.model.tau_consistent_with_gain = true;
-    s_at.model.k_gain_c_per_duty = 10.0f;
-    s_at.model.tau_s = 100.0f;
-    s_at.model.dead_time_s = 5.0f;
-    s_at.predicted_max_ramp_ambient_c_per_hr = 123.5f;
-
-    s_stub_set_pid_result = true;
-    s_stub_set_model_result = true;
-    s_stub_set_max_ramp_call_count = 0;
-    s_stub_set_max_ramp_result = false;
-    s_stub_set_max_ramp_ram_on_fail = false; /* refusal: nothing written */
-    s_stub_get_max_ramp_result = true;
-    s_stub_get_max_ramp_value = 0.0f;
-
-    autotune_accept_opts_t opts = {.adopt_ceiling = true};
-    autotune_accept_result_t result = {.adoption = AUTOTUNE_CEILING_SKIPPED_NOT_REQUESTED,
-                                        .old_ceiling_c_per_hr = -1.0f, .new_ceiling_c_per_hr = -1.0f};
-    (void)autotune_engine_accept(&opts, &result);
-
-    TEST_CHECK(result.adoption == AUTOTUNE_CEILING_REFUSED_NOT_WRITTEN,
-              "a refusal that wrote nothing is REFUSED_NOT_WRITTEN, not FAILED_TO_PERSIST");
-    TEST_CHECK_NEAR(result.new_ceiling_c_per_hr, 0.0f, 1e-4,
-                    "reported ceiling is the unchanged old value, not the refused estimate");
-
-    s_stub_set_pid_result = false;
-    s_stub_set_model_result = false;
-    s_stub_set_max_ramp_result = true;
-    s_stub_get_max_ramp_result = true;
-    s_stub_get_max_ramp_value = 0.0f;
-}
-
-/* Review fix: an out-of-range predicted ceiling is REJECTED, never clamped.
- * ZONE_MAX_RAMP_C_PER_HR_MAX is 1000.0f (zones_http.h). */
-static void test_autotune_engine_accept_rejects_out_of_range_not_clamped(void)
-{
-    TEST_SECTION("autotune_engine_accept(.., adopt_ceiling=true) rejects (does not clamp) a "
-                 "predicted ceiling above ZONE_MAX_RAMP_C_PER_HR_MAX");
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-    s_at.state = AUTOTUNE_ENGINE_DONE;
-    s_at.method = AUTOTUNE_METHOD_STEP;
-    s_at.zone_index = 4;
-    s_at.model.valid = true;
-    s_at.model.settled = true;
-    s_at.model.extrapolation_converged = true;
-    s_at.model.tau_consistent_with_gain = true;
-    s_at.model.k_gain_c_per_duty = 10.0f;
-    s_at.model.tau_s = 100.0f;
-    s_at.model.dead_time_s = 5.0f;
-    s_at.predicted_max_ramp_ambient_c_per_hr = 5000.0f; /* well above the 1000.0f max */
-
-    s_stub_set_pid_result = true;
-    s_stub_set_model_result = true;
-    s_stub_set_max_ramp_call_count = 0;
-    s_stub_get_max_ramp_result = true;
-    s_stub_get_max_ramp_value = 0.0f;
-
-    autotune_accept_opts_t opts = {.adopt_ceiling = true};
-    autotune_accept_result_t result = {.adoption = AUTOTUNE_CEILING_ADOPTED,
-                                        .old_ceiling_c_per_hr = -1.0f, .new_ceiling_c_per_hr = -1.0f};
-    bool accepted = autotune_engine_accept(&opts, &result);
-
-    TEST_CHECK(accepted, "the accept itself still succeeds -- gains/model are already live");
-    TEST_CHECK(s_stub_set_max_ramp_call_count == 0,
-              "zones_config_set_max_ramp() must NOT be called -- out of range is a refusal, not a clamp");
-    TEST_CHECK(result.adoption == AUTOTUNE_CEILING_REJECTED_OUT_OF_RANGE, "reported outcome is REJECTED_OUT_OF_RANGE");
-    TEST_CHECK_NEAR(result.new_ceiling_c_per_hr, 0.0f, 1e-4, "reported new ceiling stays at its init value -- nothing was written");
-
-    s_stub_set_pid_result = false;
-    s_stub_set_model_result = false;
-    s_stub_get_max_ramp_result = true;
-    s_stub_get_max_ramp_value = 0.0f;
-}
-
-/* Negative proof 1 (the "default false does not adopt" requirement): the
- * exact same DONE result as above, but through the plain autotune_engine_
- * accept() wrapper (which always passes adopt_ceiling=false) must NOT touch
- * max_ramp_c_per_hr at all -- proves the default preserves today's
- * behavior. */
-static void test_autotune_engine_accept_does_not_adopt_ceiling_by_default(void)
-{
-    TEST_SECTION("autotune_engine_accept() (adopt_ceiling defaults false) does NOT write "
-                 "zones_config_set_max_ramp(), even when a predicted ceiling exists");
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-    s_at.state = AUTOTUNE_ENGINE_DONE;
-    s_at.method = AUTOTUNE_METHOD_STEP;
-    s_at.zone_index = 3;
-    s_at.model.valid = true;
-    s_at.model.settled = true;
-    s_at.model.extrapolation_converged = true;
-    s_at.model.tau_consistent_with_gain = true;
-    s_at.model.k_gain_c_per_duty = 10.0f;
-    s_at.model.tau_s = 100.0f;
-    s_at.model.dead_time_s = 5.0f;
-    s_at.predicted_max_ramp_c_per_hr = 123.5f;
-
-    s_stub_set_pid_result = true;
-    s_stub_set_model_result = true;
-    s_stub_set_max_ramp_call_count = 0;
-
-    bool accepted = autotune_engine_accept(NULL, NULL);
-
-    TEST_CHECK(accepted, "the accept itself still succeeds -- adopt_ceiling only ever adds a write");
-    TEST_CHECK(s_stub_set_max_ramp_call_count == 0,
-              "zones_config_set_max_ramp() must NOT be called via the default-false wrapper");
-
-    s_stub_set_pid_result = false;
-    s_stub_set_model_result = false;
-}
-
-/* Negative proof 2: a predicted ceiling of exactly 0.0 (never computed --
- * autotune_begin_run_locked() resets it there and pid_autotune_estimate_
- * max_ramp_c_per_hr() leaves it there when it has nothing to extrapolate
- * from) must not be adopted even when adopt_ceiling=true -- 0 is zone_
- * cfg_t::max_ramp_c_per_hr's own "never configured" encoding, so adopting
- * it would silently CLEAR an existing operator-set ceiling. */
-static void test_autotune_engine_accept_does_not_adopt_a_zero_ceiling(void)
-{
-    TEST_SECTION("autotune_engine_accept(.., adopt_ceiling=true) does NOT write zones_config_set_max_ramp() "
-                 "when predicted_max_ramp_c_per_hr is 0 (never computed)");
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-    s_at.state = AUTOTUNE_ENGINE_DONE;
-    s_at.method = AUTOTUNE_METHOD_STEP;
-    s_at.zone_index = 1;
-    s_at.model.valid = true;
-    s_at.model.settled = true;
-    s_at.model.extrapolation_converged = true;
-    s_at.model.tau_consistent_with_gain = true;
-    s_at.model.k_gain_c_per_duty = 10.0f;
-    s_at.model.tau_s = 100.0f;
-    s_at.model.dead_time_s = 5.0f;
-    s_at.predicted_max_ramp_c_per_hr = 0.0f;
-    s_at.predicted_max_ramp_ambient_c_per_hr = 0.0f;
-
-    s_stub_set_pid_result = true;
-    s_stub_set_model_result = true;
-    s_stub_set_max_ramp_call_count = 0;
-    s_stub_get_max_ramp_result = true;
-    s_stub_get_max_ramp_value = 0.0f;
-
-    autotune_accept_opts_t opts = {.adopt_ceiling = true};
-    bool accepted = autotune_engine_accept(&opts, NULL);
-
-    TEST_CHECK(accepted, "the accept itself still succeeds");
-    TEST_CHECK(s_stub_set_max_ramp_call_count == 0,
-              "zones_config_set_max_ramp() must NOT be called when the predicted ceiling is 0");
-
-    s_stub_set_pid_result = false;
-    s_stub_set_model_result = false;
-}
-
-/* Negative proof 3: a RELAY-method accept measures no FOPDT model, so there
- * is no predicted ceiling to adopt either -- same reasoning as the
- * coupling-diag and tuning-quality RELAY skips above. */
-static void test_autotune_engine_accept_does_not_adopt_ceiling_on_relay_method(void)
-{
-    TEST_SECTION("autotune_engine_accept(.., adopt_ceiling=true) does NOT write zones_config_set_max_ramp() "
-                 "on the RELAY path");
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-    s_at.state = AUTOTUNE_ENGINE_DONE;
-    s_at.method = AUTOTUNE_METHOD_RELAY;
-    s_at.zone_index = 0;
-    s_at.relay.valid = true;
-    s_at.predicted_max_ramp_c_per_hr = 200.0f; /* should never be reachable on RELAY, but set anyway to
-                                                 * prove the method check, not just an incidental zero */
-
-    s_stub_set_pid_result = true;
-    s_stub_set_model_result = true;
-    s_stub_set_max_ramp_call_count = 0;
-
-    autotune_accept_opts_t opts = {.adopt_ceiling = true};
-    bool accepted = autotune_engine_accept(&opts, NULL);
-
-    TEST_CHECK(accepted, "a relay-method accept still succeeds -- gains only, no model, no ceiling");
-    TEST_CHECK(s_stub_set_max_ramp_call_count == 0,
-              "zones_config_set_max_ramp() must NOT be called on the RELAY path");
-
-    s_stub_set_pid_result = false;
-    s_stub_set_model_result = false;
-}
-
-static void test_min_excursion_refuses_a_fit_below_the_rise_floor(void)
-{
-    TEST_SECTION("(B) minimum-excursion requirement -- a fit whose total rise is below the "
-                 "(now span-scaled) minimum must be refused, through the existing abort-reason channel");
-
-    /* No-ceiling case: threshold is the bare AUTOTUNE_MIN_RISE_NO_CEILING_C
-     * fallback (40.0C). K=1.0, duty=1.0 -> rise=1.0C: comfortably above
-     * pid_autotune_fit_fopdt()'s OWN 0.5C noise floor (the two-point fit
-     * itself succeeds), but far below the fallback. */
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    s_at.step_rule = AUTOTUNE_RULE_SIMC;
-    AT_ZR().guard_cfg.max_temp_c = 0.0f;
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/25.0f, /*k_gain_c_per_duty=*/1.0f, /*tau_s=*/200.0f,
-                                         /*dead_time_s=*/20.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    finalize_fit_then_flush_coupling();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "a below-floor rise must abort the run, not accept the fit");
-    TEST_CHECK(strstr(s_at.abort_reason, "rise") != NULL,
-              "the refusal is surfaced through the existing abort_reason channel with a specific reason "
-              "mentioning the rise");
-
-    /* Span-scaled case -- the whole point of item (6): a 22C rise (one of
-     * the TWO REAL incidents this pass exists to fix, k_dc=21.74 -- see
-     * this file's autotune_engine.c AUTOTUNE_MIN_RISE_FRACTION_OF_SPAN
-     * comment) must be refused when the configured max_temp_c gives it a
-     * large headroom (1200C nameplate, 25C baseline -> headroom 1175C,
-     * 15% of that is 176.25C -- 22C is nowhere close). The OLD bare 3.0C
-     * constant would have accepted this rise outright; this is exactly the
-     * regression the reviewer's audit caught. */
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    s_at.step_rule = AUTOTUNE_RULE_SIMC;
-    AT_ZR().guard_cfg.max_temp_c = 1200.0f;
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/25.0f, /*k_gain_c_per_duty=*/22.0f, /*tau_s=*/200.0f,
-                                         /*dead_time_s=*/20.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    finalize_fit_then_flush_coupling();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED,
-              "a 22C rise (one of the two real incident gains) must be refused against a 1200C-ceiling "
-              "zone's scaled threshold -- the old bare 3.0C floor would have accepted it");
-    TEST_CHECK(strstr(s_at.abort_reason, "rise") != NULL, "refusal reason mentions the rise, same channel");
-
-    /* Positive control: a rise comfortably above the SAME zone's scaled
-     * (B) threshold (176.25C) AND large enough that ambient(25C) + K also
-     * clears the (C) plausibility check against the same 1200C ceiling
-     * (K=1200 -> implied max 1225C) -- proves (B)'s threshold is a real,
-     * fraction-scaled minimum, not a disguised blanket refusal, without
-     * accidentally exercising (C)'s unrelated check instead. */
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    s_at.step_rule = AUTOTUNE_RULE_SIMC;
-    AT_ZR().guard_cfg.max_temp_c = 1200.0f;
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/25.0f, /*k_gain_c_per_duty=*/1200.0f, /*tau_s=*/200.0f,
-                                         /*dead_time_s=*/20.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    finalize_fit_then_flush_coupling();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE,
-              "positive control: a 1200C rise against the same 1200C-ceiling zone clears both the "
-              "scaled (B) threshold and the (C) plausibility check, and must still fit");
-}
-
-static void test_physical_plausibility_refuses_gain_implying_ceiling_below_max_temp(void)
-{
-    TEST_SECTION("(C) physical plausibility -- a fitted gain implying less than max_temp_c at full "
-                 "duty, WITH its measured cross-coupling folded in, must be refused, naming both "
-                 "numbers; max_temp_c==0 (guard DISABLED, not a 0-degree ceiling) must NOT trigger "
-                 "the check");
-    /* Case 1: implausible EVEN WITH measured coupling folded in -- K~=100,
-     * baseline=25=ambient (this helper defaults ambient to baseline -- see
-     * write_synthetic_fopdt_trace_for_zone()'s own comment; a dedicated
-     * hot-start test below covers the ambient-vs-baseline distinction
-     * itself), plus a modest measured cross-coupling from zone 1 (30C/duty)
-     * -> implied max ~=155C, still far below the zone's configured 500C
-     * ceiling -- 2026-08-31 fix: this now HAS to seed coupling data (via
-     * s_stub_coupling_row + s_stub_thermo_count), because the reachability
-     * check degrades to a no-op with none measured (see its own comment in
-     * autotune_engine.c) -- exactly the behavior
-     * test_coupling_reachable_ceiling_is_accepted_even_with_low_single_zone_
-     * gain() below proves is not vacuous. K raised from the original 5.0 to
-     * 100.0 so this trace also clears (B)'s now-scaled minimum-excursion
-     * floor (0.15 * (500-25) = 71.25C) and reaches the (C) check under test
-     * at all. The two-point fit's recovered K is not bit-exact to the
-     * synthetic K fed in (discrete 10s sampling + linear crossing
-     * interpolation), so the expected implied-max string is built from the
-     * SAME trace's actual fitted model (obtained with the check disarmed via
-     * max_temp_c=0 below) rather than hardcoded, so this test cannot flake
-     * on fit-precision noise. */
-    reset_stub_coupling_row();
-    s_stub_thermo_count = 2;
-    s_stub_coupling_row[0][1] = 30.0f;
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    s_at.step_rule = AUTOTUNE_RULE_SIMC;
-    AT_ZR().guard_cfg.max_temp_c = 0.0f;
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/25.0f, /*k_gain_c_per_duty=*/100.0f, /*tau_s=*/200.0f,
-                                         /*dead_time_s=*/20.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    finalize_fit_then_flush_coupling();
-    TEST_CHECK(s_at.model.valid, "sanity: the fit itself must succeed before the plausibility case matters");
-    float implied_max_c = 25.0f + s_at.model.k_gain_c_per_duty + 30.0f;
-    char expect_implied[32], expect_limit[32];
-    snprintf(expect_implied, sizeof(expect_implied), "%.1fC", (double)implied_max_c);
-    snprintf(expect_limit, sizeof(expect_limit), "%.1fC", 500.0);
-
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    s_at.step_rule = AUTOTUNE_RULE_SIMC;
-    AT_ZR().guard_cfg.max_temp_c = 500.0f;
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/25.0f, /*k_gain_c_per_duty=*/100.0f, /*tau_s=*/200.0f,
-                                         /*dead_time_s=*/20.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    finalize_fit_then_flush_coupling();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "an implausible gain must refuse, not accept the fit");
-    TEST_CHECK(strstr(s_at.abort_reason, expect_implied) != NULL, "abort reason names the implied ceiling");
-    TEST_CHECK(strstr(s_at.abort_reason, expect_limit) != NULL, "abort reason names the configured max_temp_c (500.0C)");
-
-    /* Case 2: the ZERO-SEMANTICS TRAP -- max_temp_c == 0 means the guard is
-     * DISABLED, not "a ceiling of zero degrees". The IDENTICAL implausible
-     * gain must NOT be refused by this check when no ceiling is configured. */
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    s_at.step_rule = AUTOTUNE_RULE_SIMC;
-    AT_ZR().guard_cfg.max_temp_c = 0.0f;
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/25.0f, /*k_gain_c_per_duty=*/100.0f, /*tau_s=*/200.0f,
-                                         /*dead_time_s=*/20.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    finalize_fit_then_flush_coupling();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE,
-              "max_temp_c == 0 (guard disabled) must NOT trigger the plausibility refusal");
-    TEST_CHECK(s_at.model.valid, "the fit itself is unaffected by the check being skipped");
-    reset_stub_coupling_row();
-    s_stub_thermo_count = 0;
-}
 
 /* (8) 2026-09-01 review fix: implied_max_c must be referenced to AMBIENT,
  * not to baseline_c -- a hot-start re-tune (the zone was already partway up
@@ -5276,43 +1396,6 @@ static void test_physical_plausibility_refuses_gain_implying_ceiling_below_max_t
  * (would PASS, wrongly); ambient (25C, the true room temperature captured
  * at SETTLING->STEPPING) + K (100C) = 125C, BELOW the ceiling (correctly
  * ABORTS). */
-static void test_physical_plausibility_uses_ambient_not_baseline_on_a_hot_start(void)
-{
-    TEST_SECTION("(C) physical plausibility is referenced to ambient, not baseline_c -- a hot-start "
-                 "re-tune must not let a bad fit through just because the zone was already warm");
-    /* 2026-08-31 fix: seed a modest measured coupling (same reasoning as
-     * test_physical_plausibility_refuses_gain_implying_ceiling_below_max_temp()
-     * above -- the reachability check is a no-op without SOME measured
-     * coupling) small enough that ambient (25C) + K (100C) + coupling (30C)
-     * = 155C is still below the 250C ceiling, so this case still proves what
-     * it always proved: the ambient reference, not the coupling fold-in,
-     * is what's under test here. */
-    reset_stub_coupling_row();
-    s_stub_thermo_count = 2;
-    s_stub_coupling_row[0][1] = 30.0f;
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    s_at.step_rule = AUTOTUNE_RULE_SIMC;
-    AT_ZR().guard_cfg.max_temp_c = 250.0f;
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/200.0f, /*k_gain_c_per_duty=*/100.0f, /*tau_s=*/200.0f,
-                                         /*dead_time_s=*/20.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    /* Override the helper's default (ambient == baseline) with a genuine
-     * cold ambient reading -- exactly what the real SETTLING->STEPPING
-     * transition captures via cj_c when a run starts mid-firing. */
-    s_at.step_ambient_c = 25.0f;
-    finalize_fit_then_flush_coupling();
-
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED,
-              "ambient (25C) + K (100C) + coupling (30C) = 155C is below the 250C ceiling -- must "
-              "refuse. A baseline-referenced check (200C + 100C + 30C = 330C) would have wrongly "
-              "accepted this fit");
-    /* "zone limit" (not "max_temp_c" literally -- see the real message in
-     * autotune_finalize_fit()'s (C) block) is unique to THIS check's abort message,
-     * distinguishing it from (B)'s "minimum needed to trust" refusal. */
-    TEST_CHECK(strstr(s_at.abort_reason, "zone limit") != NULL, "refused through the same (C) channel");
-    reset_stub_coupling_row();
-    s_stub_thermo_count = 0;
-}
 
 /* 2026-08-31 THE GATING BUG, reproduced from tonight's real hardware run:
  * two consecutive step tests on zone 0 of a coupled 3-zone kiln both fit a
@@ -5337,39 +1420,6 @@ static void test_physical_plausibility_uses_ambient_not_baseline_on_a_hot_start(
  * (s_at.state == AUTOTUNE_ENGINE_ABORTED, not DONE) against that old code,
  * then passes again once the fix is restored -- proving this test actually
  * exercises the fixed code path rather than passing by construction. */
-static void test_coupling_reachable_ceiling_is_accepted_even_with_low_single_zone_gain(void)
-{
-    TEST_SECTION("2026-08-31 THE GATING BUG (real hardware repro): a zone whose OWN gain implies "
-                 "less than the configured ceiling must still be ACCEPTED once its measured "
-                 "cross-zone coupling closes the gap -- reproduces tonight's two real, wrongly-"
-                 "rejected step tests (K~=40.6, ambient~=29.8, zone limit 80.0C, coupled 3-zone kiln)");
-    reset_stub_coupling_row();
-    s_stub_thermo_count = 3;
-    s_stub_coupling_row[0][1] = 10.0f; /* zone 0's measured response to zone 1's heater */
-    s_stub_coupling_row[0][2] = 8.0f;  /* zone 0's measured response to zone 2's heater */
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    s_at.step_rule = AUTOTUNE_RULE_SIMC;
-    AT_ZR().guard_cfg.max_temp_c = 80.0f;
-    /* Realistic, quantized (0.1C-step) values matching tonight's real runs --
-     * not an idealized clean number (this repo's own documented "idealized
-     * test input" bug class: unquantized synthetic data hides branches a
-     * real 0.1C-resolution trace would exercise). write_synthetic_fopdt_
-     * trace_for_zone() already quantizes every sample via lroundf(...*10)/10. */
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/29.8f, /*k_gain_c_per_duty=*/40.6f, /*tau_s=*/285.0f,
-                                         /*dead_time_s=*/15.0f, /*duty_step=*/1.0f, /*n_samples=*/90);
-    s_at.step_ambient_c = 29.8f; /* cold-junction reading at SETTLING->STEPPING, same as baseline here */
-    s_at.step_settled = true;    /* tonight's real runs both genuinely settled -- not the max-duration backstop */
-    finalize_fit_then_flush_coupling();
-
-    TEST_CHECK(s_at.model.valid, "sanity: the fit itself must succeed");
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE,
-              "a correct single-zone fit on a coupled kiln must be ACCEPTED once measured "
-              "cross-coupling shows the CONFIGURATION (not the one heater alone) can reach the "
-              "ceiling -- this is exactly the case the old check rejected on real hardware");
-    reset_stub_coupling_row();
-    s_stub_thermo_count = 0;
-}
 
 /* 2026-08-31: the (C0) scale-free sanity floor must still catch a nonsense
  * fit (here: a NEGATIVE gain -- e.g. a step test run while the zone was
@@ -5385,31 +1435,6 @@ static void test_coupling_reachable_ceiling_is_accepted_even_with_low_single_zon
  * test -- it FAILS (state reaches DONE with a negative k_gain_c_per_duty
  * proposed) against the weakened code, then passes again once (C0) is
  * restored. */
-static void test_nonsense_negative_gain_fit_is_still_rejected(void)
-{
-    TEST_SECTION("(C0) scale-free sanity floor -- a negative fitted gain (a cooling trace, or a "
-                 "miswired relay/TC pair) must still be refused, independent of coupling data or "
-                 "whether a ceiling is even configured");
-    reset_stub_coupling_row();
-    s_stub_thermo_count = 0;
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    s_at.step_rule = AUTOTUNE_RULE_SIMC;
-    AT_ZR().guard_cfg.max_temp_c = 0.0f; /* guard disabled -- isolates (C0) from (C) */
-    /* A trace that COOLS from baseline (negative k_gain_c_per_duty) --
-     * realistic 0.1C-quantized samples, same helper every other test here
-     * uses, just with a negative synthetic gain. */
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/120.0f, /*k_gain_c_per_duty=*/-50.0f, /*tau_s=*/200.0f,
-                                         /*dead_time_s=*/20.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    finalize_fit_then_flush_coupling();
-
-    TEST_CHECK(s_at.model.valid, "sanity: the two-point fit itself succeeds on a clean (if negative) exponential");
-    TEST_CHECK(s_at.model.k_gain_c_per_duty < 0.0f, "sanity: the synthetic trace really does fit a negative gain");
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED,
-              "a negative fitted gain is not a plausible heater and must be refused, not accepted");
-    TEST_CHECK(strstr(s_at.abort_reason, "not a plausible heater gain") != NULL,
-              "refused through the (C0) sanity-floor channel, not (B) or (C)");
-}
 
 /* 2026-08-31 THE DIAGNOSTICS-ERASED BUG: a rejected fit's diagnostics
  * (baseline_c/final_c/raw_rise_c/rise_inf_c, added specifically to make a
@@ -5421,78 +1446,7 @@ static void test_nonsense_negative_gain_fit_is_still_rejected(void)
  * had been computed). Both halves matter: preserved on THIS run's own
  * reject, but still cleared at the START of the NEXT run (the begin_run_
  * locked() full-zero fix, commit 49d979d, must not be undone). */
-static void test_rejected_fit_diagnostics_survive_the_reject_but_clear_on_next_run(void)
-{
-    TEST_SECTION("2026-08-31 THE DIAGNOSTICS-ERASED BUG: baseline_c/final_c/raw_rise_c/rise_inf_c "
-                 "must survive a REJECTED fit through autotune_engine_get_status(), and still read "
-                 "zero at the START of the next run");
-    reset_stub_coupling_row();
-    s_stub_thermo_count = 0;
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    s_at.step_rule = AUTOTUNE_RULE_SIMC;
-    AT_ZR().guard_cfg.max_temp_c = 80.0f; /* reachability check (C) armed, no coupling measured -> degrades, */
-    /* so this trace is rejected by (B) minimum-excursion instead -- any
-     * rejection path works here since the bug under test is the getter, not
-     * a specific reject reason; (B) needs the smallest, least contrived
-     * trace of the three reject paths available. Realistic 0.1C-quantized
-     * samples, same helper as every test in this file. */
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/25.0f, /*k_gain_c_per_duty=*/2.0f, /*tau_s=*/200.0f,
-                                         /*dead_time_s=*/20.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-    finalize_fit_then_flush_coupling();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "sanity: this trace must actually be rejected (by (B))");
 
-    autotune_engine_status_t status;
-    autotune_engine_get_status(&status);
-    TEST_CHECK(status.state == AUTOTUNE_ENGINE_ABORTED, "status reflects the reject");
-    TEST_CHECK(fabsf(status.model.baseline_c - 25.0f) < 0.15f,
-              "baseline_c survives the reject through the status getter (was 0.00 before the fix)");
-    TEST_CHECK(status.model.final_c > 25.0f && status.model.final_c < 35.0f,
-              "final_c survives the reject through the status getter (was 0.00 before the fix)");
-    TEST_CHECK(status.model.raw_rise_c > 0.0f,
-              "raw_rise_c survives the reject through the status getter (was 0.00 before the fix)");
-    TEST_CHECK(status.model.rise_inf_c > 0.0f,
-              "rise_inf_c survives the reject through the status getter (was 0.00 before the fix)");
-
-    // Second half: a NEW run's autotune_begin_run_locked() must still zero s_at.model
-    // -- the stale-payload fix (commit 49d979d) must not be undone by this
-    // change. Uses the real start_stepping_run() path (autotune_engine_run()
-    // -> autotune_begin_run_locked() for real), not a hand-poked reset, so this is
-    // the actual production reset path, not a stand-in for it.
-    start_stepping_run(/*max_temp_c=*/0.0f, /*step_duty=*/0.5f);
-    TEST_CHECK(s_at.model.baseline_c == 0.0f && s_at.model.final_c == 0.0f && s_at.model.raw_rise_c == 0.0f &&
-                   s_at.model.rise_inf_c == 0.0f,
-              "a NEW run's autotune_begin_run_locked() still clears every diagnostic field -- the previous "
-              "run's rejected-fit numbers do not leak into this one");
-}
-
-static void test_model_settled_flag_reflects_step_settled(void)
-{
-    TEST_SECTION("autotune_finalize_fit() sets fopdt_model_t.settled from s_at.step_settled -- a fit that "
-                 "reached autotune_finalize_fit() via the max-duration backstop (step_settled never set by the "
-                 "detector) must NOT be silently reported as steady state");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    s_at.step_rule = AUTOTUNE_RULE_SIMC;
-    s_at.step_settled = false; /* simulates the AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S backstop path */
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/25.0f, /*k_gain_c_per_duty=*/50.0f, /*tau_s=*/200.0f,
-                                         /*dead_time_s=*/20.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    finalize_fit_then_flush_coupling();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "the fit itself still succeeds -- settled is a flag, not a gate");
-    TEST_CHECK(!s_at.model.settled, "settled must read false -- this run never satisfied the detector");
-
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    s_at.step_rule = AUTOTUNE_RULE_SIMC;
-    s_at.step_settled = true; /* simulates the honest detector having genuinely fired */
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/25.0f, /*k_gain_c_per_duty=*/50.0f, /*tau_s=*/200.0f,
-                                         /*dead_time_s=*/20.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    finalize_fit_then_flush_coupling();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "the fit succeeds here too");
-    TEST_CHECK(s_at.model.settled, "settled must read true -- carried through from s_at.step_settled");
-}
 
 // ---------------------------------------------------------------------------
 // Target-temperature step mode (autotune_engine_run_to_target(),
@@ -5543,39 +1497,19 @@ static void test_tcnoise_relay_phase_wiring(void)
 // tcdrop LOW 5: both autotune producers of the guard input must carry the held flag (guard 7 pauses, guard 3 rate windows end on live ticks), as the executor does.
 static void test_tcdrop_autotune_guard_inputs_carry_reading_held(void)
 {
-    TEST_SECTION("tcdrop LOW 5: the single-zone autotune guard input and the all-zones relay guard input set reading_held");
+    TEST_SECTION("tcdrop LOW 5: the all-zones relay guard input sets reading_held");
     static const char *const cand_a[] = {"../drivers/control/autotune_engine.c", "App/drivers/control/autotune_engine.c", "firmware/KilnFW/App/drivers/control/autotune_engine.c"};
     static const char *const cand_r[] = {"../drivers/control/autotune_engine_allzones_relay.c", "App/drivers/control/autotune_engine_allzones_relay.c",
                                          "firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c"};
     char *a = test_read_source_anchored(__FILE__, "../drivers/control/autotune_engine.c", cand_a, sizeof(cand_a) / sizeof(cand_a[0]));
     char *r = test_read_source_anchored(__FILE__, "../drivers/control/autotune_engine_allzones_relay.c", cand_r, sizeof(cand_r) / sizeof(cand_r[0]));
-    TEST_CHECK(a != NULL && r != NULL, "both sources are readable");
-    if (a) { TEST_CHECK(strstr(a, ".reading_held = ") != NULL, "single-zone autotune: the guard input carries reading_held"); free(a); }
+    TEST_CHECK(r != NULL, "the source is readable");
+    free(a);
     if (r) { TEST_CHECK(strstr(r, "g->reading_held = ") != NULL, "all-zones relay: rl_gin carries reading_held"); free(r); }
 }
 
 // tcdrop MED-2: a held reading in the probe trace is a sentinel slot; the rough fit must read the trace with its time axis intact (a NaN in the last 15 % made
 // K = nan, a sentinel at the very end gave "never reaches 28.3 %"). Same K=41, tau=270 s, L=20 s probe as above, sentinel at each position.
-static void test_tcdrop_probe_trace_with_sentinel_slots(void)
-{
-    TEST_SECTION("tcdrop MED-2: handle_probe_done_locked() with a held (sentinel) slot at the end, in the last 15 %, and across the 28.3 % / 63.2 % crossings gives the clean K within 2 %");
-    const int n_samples = (int)(AUTOTUNE_ENGINE_PROBE_DURATION_S / AUTOTUNE_ENGINE_SAMPLE_PERIOD_S);
-    const int at_idx[5] = { -1, n_samples - 1, n_samples - 6, 9, 20 };
-    float k_clean = 0.0f;
-    for (int c = 0; c < 5; c++) {
-        memset(&s_at, 0, sizeof(s_at));
-        s_at.zone_index = 0;
-        AT_ZR().heater_cfg = (heater_output_cfg_t){.window_ms = 60000u, .min_on_ms = 10000u, .min_off_ms = 10000u};
-        const float baseline_c = 30.6f;
-        write_synthetic_fopdt_trace_for_zone(0, baseline_c, 41.0f, 270.0f, 20.0f, AUTOTUNE_ENGINE_PROBE_DUTY, (uint16_t)n_samples);
-        s_at.target_c = baseline_c + 15.0f;
-        if (at_idx[c] >= 0) s_at.zone_trace[0][at_idx[c]] = (autotune_trace_sample_t)AUTOTUNE_TRACE_TEMP_INVALID;
-        handle_probe_done_locked();
-        TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_SETTLING && s_at.probe_k_rough > 0.0f && isfinite(s_at.probe_k_rough), "the probe fit is valid with a held slot (no abort, no NaN)");
-        if (c == 0) k_clean = s_at.probe_k_rough;
-        else TEST_CHECK_NEAR(s_at.probe_k_rough / (k_clean > 0.0f ? k_clean : 1.0f), 1.0, 0.02, "probe K within 2 % of the clean trace");
-    }
-}
 
 // K=41 degC/duty, tau=270s, L=20s, probe duty 0.15, 60 samples (600s ==
 // AUTOTUNE_ENGINE_PROBE_DURATION_S) -- the exact numbers measured on zone 0
@@ -5584,43 +1518,6 @@ static void test_tcdrop_probe_trace_with_sentinel_slots(void)
 // the probe's own (small) asymptote, comfortably past dead time, so the real
 // two-point fit + extrapolation loop in pid_autotune_fit_fopdt() has genuine
 // curvature to work from -- this is not a full-settle trace.
-static void test_probe_done_computes_identify_duty_and_rewinds_to_settling(void)
-{
-    TEST_SECTION("handle_probe_done_locked() -- POSITIVE: rough K from a genuinely truncated, "
-                 "quantized probe trace picks an identify duty and rewinds to SETTLING");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    AT_ZR().heater_cfg = (heater_output_cfg_t){.window_ms = 60000u, .min_on_ms = 10000u, .min_off_ms = 10000u};
-    const float baseline_c = 30.6f;
-    write_synthetic_fopdt_trace_for_zone(0, baseline_c, /*k_gain_c_per_duty=*/41.0f, /*tau_s=*/270.0f,
-                                         /*dead_time_s=*/20.0f, /*duty_step=*/AUTOTUNE_ENGINE_PROBE_DUTY,
-                                         /*n_samples=*/(uint16_t)(AUTOTUNE_ENGINE_PROBE_DURATION_S /
-                                                                   AUTOTUNE_ENGINE_SAMPLE_PERIOD_S));
-    s_at.target_c = baseline_c + 15.0f; /* 45.6C -- well inside what K=41 at duty<=1 can reach */
-
-    handle_probe_done_locked();
-
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_SETTLING,
-              "a reachable target must rewind to SETTLING for the real identification step, not abort");
-    TEST_CHECK(!s_at.probe_phase, "probe_phase must clear once the probe fit is used");
-    TEST_CHECK(s_at.probe_k_rough > 0.0f, "a valid probe fit must report a positive K_rough");
-    TEST_CHECK(s_at.step_duty > 0.0f && s_at.step_duty <= 1.0f,
-              "the chosen identify duty must land in (0, 1] -- the same bound autotune_engine_run() enforces "
-              "on an operator-supplied duty");
-    // Self-consistency: step_duty must be EXACTLY (target_c - baseline_c) /
-    // probe_k_rough, i.e. the two fields the code actually stored, not some
-    // other derivation -- this does not depend on how accurately the probe
-    // recovered the true K=41.
-    float expected_duty = (s_at.target_c - baseline_c) / s_at.probe_k_rough;
-    TEST_CHECK_NEAR(s_at.step_duty, expected_duty, 1e-4f,
-                    "step_duty must equal (target_c - baseline_c) / probe_k_rough exactly");
-    // Sanity: the rough fit should be in the right ballpark of the true
-    // K=41 despite the truncated trace (loose tolerance -- this is testing
-    // "usable", not pid_autotune_fit_fopdt()'s own accuracy, which is
-    // test_pid_autotune.c's job).
-    TEST_CHECK(s_at.probe_k_rough > 20.0f && s_at.probe_k_rough < 41.0f * 1.2f,
-              "probe_k_rough must be a plausible estimate of the true K=41, not garbage");
-}
 
 // ---------------------------------------------------------------------------
 // A0a (docs/AUTOTUNE_ALL_ZONES.md sec 1.2): slow-kiln stop, target-mode 75% checkpoint, overrun abort,
@@ -5633,38 +1530,10 @@ static float a0a_exp(float baseline_c, float k_total_c, float tau_s, int n)
     return baseline_c + k_total_c * (1.0f - expf(-(float)((n - 1) * (int)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S) / tau_s));
 }
 
-static int a0a_feed_exponential(float baseline_c, float k_total_c, float tau_s, int n_max, int *first_checkpoint_n)
-{
-    for (int n = 1; n <= n_max; n++) {
-        float v = a0a_exp(baseline_c, k_total_c, tau_s, n);
-        s_at.zone_trace[0][n - 1] = (int16_t)lroundf(v * 10.0f);
-        s_at.trace_count = (uint16_t)n;
-        s_at.actual_c = v;
-        s_at.actual_valid = true;
-        if (n == 8) {
-            AT_ZR().step_onset_seen = true;
-            AT_ZR().step_onset_trace_count = 8;
-        }
-        if (first_checkpoint_n && !*first_checkpoint_n && s_at.target_mode &&
-            (v - baseline_c) >= 0.75f * (s_at.target_c - baseline_c)) {
-            *first_checkpoint_n = n;
-        }
-        if (autotune_slow_kiln_check_locked()) return n;
-    }
-    return 0;
-}
 
-static void a0a_start_run(void)
-{
-    reset_owner_recorder();
-    start_stepping_run(/*max_temp_c=*/0.0f, /*step_duty=*/1.0f);
-    s_at.zone_baseline_c[0] = 25.0f;
-    s_at.zone_baseline_valid[0] = true;
-}
 
 static void a0a_start_target_run(float target_c)
 {
-    a0a_start_run();
     s_at.target_mode = true;
     s_at.probe_phase = false;
     s_at.target_c = target_c;
@@ -5672,195 +1541,19 @@ static void a0a_start_target_run(float target_c)
 
 // Drives the real tick: one recorded sample per tick (last_sample_tick = 1 makes the 10 s period "due" against the
 // frozen zero tick count). temp(n) is the reading of sample n. Stops when the run leaves STEPPING.
-static int a0a_tick_run(float (*temp)(int n), int n_max)
-{
-    for (int n = 1; n <= n_max; n++) {
-        xSemaphoreTake(s_at.lock, portMAX_DELAY);
-        if (s_at.state != AUTOTUNE_ENGINE_STEPPING) {
-            xSemaphoreGive(s_at.lock);
-            return n - 1;
-        }
-        s_at.last_sample_tick = 1;
-        s_stub_ch0_temp_c = temp(n);
-        autotune_engine_tick_locked();
-        xSemaphoreGive(s_at.lock);
-    }
-    return n_max;
-}
 
 static float a0a_temp_big(int n) { return a0a_exp(25.0f, 2000.0f, 21600.0f, n); }
 static float a0a_temp_small(int n) { return a0a_exp(25.0f, 300.0f, 2400.0f, n); }
 static float a0a_temp_ramp_overrun(int n) { return 25.0f + 1.0f * (float)n; } /* 1 C per sample past a 125 C target */
 static float a0a_temp_ramp_ok(int n) { return 25.0f + 0.3f * (float)n; } /* never settles, 85 C at sample 200 */
 
-static void test_a0a_tick_stops_a_big_kiln(void)
-{
-    TEST_SECTION("A0a: the REAL tick stops a 6 h kiln by onset + 75 min: ABORTED, message, relays released");
-    a0a_start_run();
-    int n = a0a_tick_run(a0a_temp_big, 400);
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "the tick aborted the run");
-    TEST_CHECK(n <= 8 + 75 * 60 / (int)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S, "...by onset + 75 min");
-    TEST_CHECK(strstr(s_at.abort_reason, "kiln too slow for a one-zone test (time constant about") != NULL &&
-                   strstr(s_at.abort_reason, "use the all-zones autotune") != NULL,
-               "the abort reason is the slow-kiln message");
-    TEST_CHECK(strstr(s_at.abort_reason, "99.9") == NULL && strlen(s_at.abort_reason) < sizeof(s_at.abort_reason),
-               "the message names a real time constant, never the cap, and fits its buffer");
-    TEST_CHECK(s_release_calls == 1, "relays released (force_relays_off) exactly once");
-    TEST_CHECK(!s_at.pending_coupling_valid, "nothing is queued for persistence");
-    {
-        thermal_guard_state_t zero;
-        memset(&zero, 0, sizeof(zero));
-        thermal_guard_reset(&zero);
-        TEST_CHECK(memcmp(&AT_ZR().guard_state, &zero, sizeof(zero)) == 0, "the guard state is cleared on the abort (same path as abort_locked)");
-    }
-}
 
-static void test_a0a_tick_never_stops_a_small_kiln(void)
-{
-    TEST_SECTION("A0a: the REAL tick leaves a 40 min kiln step running for 3 h");
-    a0a_start_run();
-    int n = a0a_tick_run(a0a_temp_small, 600);
-    TEST_CHECK(n == 600 && s_at.state == AUTOTUNE_ENGINE_STEPPING, "no slow-kiln stop on a tau = 40 min plant");
-    TEST_CHECK(s_at.slow_kiln.estimates > 3, "estimates were taken through the tick");
-}
 
-static void test_a0a_tick_aborts_on_target_overrun(void)
-{
-    TEST_SECTION("A0a: the REAL tick aborts a target-mode reading above target + margin");
-    a0a_start_target_run(125.0f); /* baseline 25: rise 100, margin 10, limit 135 */
-    int n = a0a_tick_run(a0a_temp_ramp_overrun, 200);
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "target overrun") != NULL,
-               "ABORTED with the overrun reason");
-    /* 0.1 C/s x 180 s = 18 C of coast: the anticipatory check ends it when 25 + n + 18 > 135 (sample 93), well before
-     * the reading itself reaches 135 C (sample 111). */
-    TEST_CHECK(n >= 90 && n <= 96, "ended by the anticipated coast overrun (sample ~93), before the reading reaches the limit");
-    TEST_CHECK(strstr(s_at.abort_reason, "rising too fast") != NULL, "...with the anticipatory reason");
-    TEST_CHECK(s_release_calls == 1, "relays released");
-    a0a_start_target_run(125.0f);
-    n = a0a_tick_run(a0a_temp_ramp_ok, 200);
-    TEST_CHECK(n == 200 && s_at.state == AUTOTUNE_ENGINE_STEPPING, "a run that stays under target + margin is left alone");
-}
 
-static void test_a0a_slow_and_overrun_helpers(void)
-{
-    TEST_SECTION("A0a: slow-kiln stop at the seam, margin and limit rules");
-    a0a_start_run();
-    int stop_n = a0a_feed_exponential(25.0f, 2000.0f, 21600.0f, 1000, NULL);
-    TEST_CHECK(stop_n > 0 && stop_n <= 8 + 75 * 60 / (int)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S, "6 h plant stopped by +75 min");
-    TEST_CHECK(strstr(s_at.abort_reason, "about 6.") != NULL || strstr(s_at.abort_reason, "about 5.") != NULL,
-               "the message reports the median agreeing lower bound in hours (about 6 h)");
-    TEST_CHECK_NEAR(autotune_target_margin_c(100.0f), 10.0f, 1e-4f, "margin floor 10 C");
-    TEST_CHECK_NEAR(autotune_target_margin_c(400.0f), 20.0f, 1e-4f, "margin 5% of a 400 C rise");
-    TEST_CHECK_NEAR(autotune_target_margin_c(-50.0f), 10.0f, 1e-4f, "a negative rise counts as 0: margin 10 C");
-    TEST_CHECK_NEAR(autotune_target_limit_c(25.0f, 425.0f, 0.0f), 445.0f, 1e-3f, "no ceiling: target + margin");
-    TEST_CHECK_NEAR(autotune_target_limit_c(25.0f, 425.0f, 440.0f), 440.0f, 1e-3f, "capped at the zone ceiling");
-    TEST_CHECK_NEAR(autotune_target_limit_c(25.0f, 425.0f, 900.0f), 445.0f, 1e-3f, "a higher ceiling does not raise it");
-    a0a_start_target_run(25.0f);
-    s_at.actual_valid = true;
-    s_at.actual_c = 30.0f;
-    TEST_CHECK(!autotune_target_overrun_check_locked(), "a target at the baseline: inside the 10 C margin keeps running");
-    s_at.actual_c = 36.0f;
-    TEST_CHECK(autotune_target_overrun_check_locked(), "...and a reading above baseline + margin ends it (no rise precondition)");
-    a0a_start_run();
-    s_at.target_mode = false;
-    s_at.target_c = 425.0f;
-    s_at.actual_valid = true;
-    s_at.actual_c = 900.0f;
-    TEST_CHECK(!autotune_target_overrun_check_locked(), "a plain duty step has no target to overrun");
-}
 
-static void test_a0a_target_checkpoint_projects_an_overrun(void)
-{
-    TEST_SECTION("A0a: target mode, the 75% checkpoint ends a step whose lower-bound T_inf is over target + margin");
-    int cp = 0;
-    a0a_start_target_run(325.0f);
-    int stop_n = a0a_feed_exponential(25.0f, 400.0f, 3000.0f, 1000, &cp); /* asymptote 425 C vs target 325 */
-    TEST_CHECK(cp > 0 && stop_n >= cp && stop_n <= cp + 2, "stops at the 75% checkpoint, no later");
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "kiln too slow") != NULL,
-               "same slow-kiln message");
-    TEST_CHECK(s_at.step_checkpoint_done, "checkpoint latched once the projection was computed");
 
-    a0a_start_target_run(325.0f);
-    cp = 0;
-    stop_n = a0a_feed_exponential(25.0f, 300.0f, 3000.0f, 1000, &cp); /* asymptote = target */
-    TEST_CHECK(cp > 0 && stop_n == 0 && s_at.state == AUTOTUNE_ENGINE_STEPPING, "an on-target plant is not stopped");
-    TEST_CHECK(s_at.step_checkpoint_done, "checkpoint was evaluated");
 
-    a0a_start_target_run(325.0f);
-    cp = 0;
-    stop_n = a0a_feed_exponential(25.0f, 300.0f, 900.0f, 600, &cp);
-    TEST_CHECK(stop_n == 0, "no false projection abort on a tau = 15 min plant that lands on target");
-}
 
-static void test_a0a_checkpoint_is_not_latched_before_a_projection_exists(void)
-{
-    TEST_SECTION("A0a: crossing 75% before the first projection is possible does not skip the checkpoint");
-    a0a_start_target_run(125.0f); /* rise 100: 75 C reached after ~13 samples, before two 12-sample windows exist (24) */
-    int cp = 0;
-    int stop_n = a0a_feed_exponential(25.0f, 400.0f, 600.0f, 20, &cp);
-    TEST_CHECK(cp > 0 && cp < 20 && stop_n == 0, "the 75% point passed early and nothing could be projected yet");
-    TEST_CHECK(!s_at.step_checkpoint_done, "the checkpoint is NOT latched without a projection");
-    /* more data arrives: the first computable sample projects (asymptote 425 C against a 125 C target) and aborts */
-    for (int n = 21; n <= 200 && s_at.state == AUTOTUNE_ENGINE_STEPPING; n++) {
-        float v = a0a_exp(25.0f, 400.0f, 600.0f, n);
-        s_at.zone_trace[0][n - 1] = (int16_t)lroundf(v * 10.0f);
-        s_at.trace_count = (uint16_t)n;
-        s_at.actual_c = v;
-        if (autotune_slow_kiln_check_locked()) {
-            TEST_CHECK(n >= 24 && n <= 30, "aborted at the first sample with two short (12-sample) windows of data");
-            break;
-        }
-    }
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && s_at.step_checkpoint_done,
-               "the checkpoint fired later and is latched only now");
-}
-
-static void test_a0a_guard_setpoint_and_scale_clamp(void)
-{
-    TEST_SECTION("A0a: target-mode STEP guard setpoint is target + margin (capped at the ceiling); ratio clamped [0.25, 4]");
-    a0a_start_target_run(125.0f);
-    AT_ZR().guard_cfg.max_temp_c = 0.0f;
-    TEST_CHECK_NEAR(autotune_guard_setpoint_c(60.0f, 5.0f), 135.0f, 1e-4f, "target mode: target + 10 C margin");
-    AT_ZR().guard_cfg.max_temp_c = 130.0f;
-    TEST_CHECK_NEAR(autotune_guard_setpoint_c(60.0f, 5.0f), 130.0f, 1e-4f, "target mode: capped at the ceiling");
-    AT_ZR().guard_cfg.max_temp_c = 800.0f;
-    TEST_CHECK_NEAR(autotune_guard_setpoint_c(60.0f, 5.0f), 135.0f, 1e-4f, "target mode: a high ceiling does not raise it");
-    s_at.target_mode = false;
-    TEST_CHECK_NEAR(autotune_guard_setpoint_c(60.0f, 5.0f), 800.0f, 1e-4f, "plain step: the ceiling");
-    AT_ZR().guard_cfg.max_temp_c = 0.0f;
-    TEST_CHECK_NEAR(autotune_guard_setpoint_c(60.0f, 5.0f), 65.0f, 1e-4f, "plain step, no ceiling: reading + headroom");
-    s_at.state = AUTOTUNE_ENGINE_SETTLING;
-    s_at.target_mode = true;
-    TEST_CHECK_NEAR(autotune_guard_setpoint_c(60.0f, 5.0f), 60.0f, 1e-4f, "SETTLING: the reading itself");
-    s_at.state = AUTOTUNE_ENGINE_STEPPING;
-    s_at.method = AUTOTUNE_METHOD_RELAY;
-    s_at.relay_setpoint_c = 777.0f;
-    TEST_CHECK_NEAR(autotune_guard_setpoint_c(60.0f, 5.0f), 777.0f, 1e-4f, "relay: its real setpoint");
-    TEST_CHECK_NEAR(autotune_scale_threshold_c(5.0f, 1.0e6f), 20.0f, 1e-3f, "ratio clamped at 4");
-    TEST_CHECK_NEAR(autotune_scale_threshold_c(5.0f, 0.001f), 1.25f, 1e-4f, "ratio clamped at 0.25");
-    TEST_CHECK_NEAR(autotune_scale_threshold_c(5.0f, AUTOTUNE_REFERENCE_K_C_PER_DUTY * 2.0f), 10.0f, 1e-3f,
-                    "in range, unchanged");
-}
-
-static void test_a0a_tick_hands_thermal_guard_the_target_limit(void)
-{
-    TEST_SECTION("A0a: the REAL tick hands thermal_guard target + margin (capped at the ceiling) as its setpoint");
-    a0a_start_target_run(125.0f); /* baseline 25: rise 100, margin 10 */
-    AT_ZR().guard_cfg.max_temp_c = 0.0f;
-    s_a0a_guard_calls = 0;
-    s_a0a_guard_setpoint_c = -1.0f;
-    (void)a0a_tick_run(a0a_temp_ramp_ok, 1);
-    TEST_CHECK(s_a0a_guard_calls == 1, "the tick called thermal_guard_tick once");
-    TEST_CHECK_NEAR(s_a0a_guard_setpoint_c, 135.0f, 1e-3f, "target mode, no ceiling: setpoint 135 C");
-    a0a_start_target_run(125.0f);
-    AT_ZR().guard_cfg.max_temp_c = 130.0f;
-    (void)a0a_tick_run(a0a_temp_ramp_ok, 1);
-    TEST_CHECK_NEAR(s_a0a_guard_setpoint_c, 130.0f, 1e-3f, "capped at the zone ceiling");
-    a0a_start_run();
-    AT_ZR().guard_cfg.max_temp_c = 800.0f;
-    (void)a0a_tick_run(a0a_temp_ramp_ok, 1);
-    TEST_CHECK_NEAR(s_a0a_guard_setpoint_c, 800.0f, 1e-3f, "plain duty step: the ceiling");
-}
 
 static void test_a0a_coast_horizon_is_the_measured_onset_delay(void)
 {
@@ -5869,72 +1562,7 @@ static void test_a0a_coast_horizon_is_the_measured_onset_delay(void)
     TEST_CHECK_NEAR(pid_autotune_overrun_coast_s(30u, 10u), 300.0f, 1e-3f, "a 300 s onset delay is used as measured");
 }
 
-static void test_a0a_hold_and_budget_refusal_rules(void)
-{
-    TEST_SECTION("A0a H-A: the identify step may not settle until the estimator LATCHED not-slow; the budget end refuses without it");
-    a0a_start_run();
-    TEST_CHECK(!autotune_slow_kiln_hold_locked(), "no onset seen yet: the old detector (which latches onset) runs");
-    AT_ZR().step_onset_seen = true;
-    s_at.slow_kiln.estimates = 40;
-    s_at.slow_kiln.tau_est_s = 100.0f; /* a small, noisy latest estimate is NOT enough */
-    s_at.slow_kiln.not_slow = 0;
-    TEST_CHECK(autotune_slow_kiln_hold_locked(), "many estimates and a small latest tau_est, but no latch: held");
-    s_at.slow_kiln.tau_est_s = 0.0f;
-    TEST_CHECK(autotune_slow_kiln_hold_locked(), "a plateau (tau_est 0) does not open the gate");
-    s_at.slow_kiln.not_slow = 1;
-    TEST_CHECK(!autotune_slow_kiln_hold_locked(), "latched: released");
-    s_at.slow_kiln.tau_est_s = 1.0e6f;
-    TEST_CHECK(!autotune_slow_kiln_hold_locked(), "the latch is not undone by a later estimate");
-    s_at.target_mode = true;
-    s_at.probe_phase = true;
-    s_at.slow_kiln.not_slow = 0;
-    TEST_CHECK(!autotune_slow_kiln_hold_locked(), "the probe phase is never held");
-    s_at.probe_phase = false;
-    s_at.method = AUTOTUNE_METHOD_RELAY;
-    TEST_CHECK(!autotune_slow_kiln_hold_locked(), "relay runs are not held");
 
-    a0a_start_run();
-    AT_ZR().step_onset_seen = true;
-    s_at.slow_kiln.not_slow = 1;
-    TEST_CHECK(!autotune_slow_kiln_budget_refuse_locked() && s_at.state == AUTOTUNE_ENGINE_STEPPING,
-               "budget end with the latch: the fit goes ahead");
-    s_at.slow_kiln.not_slow = 0;
-    s_at.slow_kiln.estimates = 2;
-    s_at.slow_kiln.tau_est_s = 500.0f;
-    TEST_CHECK(autotune_slow_kiln_budget_refuse_locked() && s_at.state == AUTOTUNE_ENGINE_ABORTED &&
-                   strstr(s_at.abort_reason, "kiln too slow for a one-zone test") != NULL,
-               "budget end without the latch (fewer than 4 estimates): refused with the slow-kiln message");
-    a0a_start_run();
-    AT_ZR().step_onset_seen = true;
-    s_at.slow_kiln.estimates = 30;
-    s_at.slow_kiln.tau_est_s = 0.0f;
-    TEST_CHECK(autotune_slow_kiln_budget_refuse_locked() && strstr(s_at.abort_reason, "time constant not measurable") != NULL,
-               "budget end with tau_est 0 and no latch: refused, saying the constant could not be measured (not naming the threshold)");
-}
-
-static void test_a0a_tick_refuses_at_the_budget_end_on_a_slow_kiln(void)
-{
-    TEST_SECTION("A0a H-A: the REAL tick, 4 h phase budget over: no latch is refused, never fitted");
-    const TickType_t budget_ticks = (TickType_t)(AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S * configTICK_RATE_HZ);
-    a0a_start_run();
-    AT_ZR().step_onset_seen = true;
-    s_at.slow_kiln.estimates = 20;
-    s_at.slow_kiln.tau_est_s = 0.0f; /* a plateau reading: the old gate would have opened here */
-    s_at.phase_start_tick = (TickType_t)0 - budget_ticks;
-    (void)a0a_tick_run(a0a_temp_ramp_ok, 1);
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "kiln too slow for a one-zone test") != NULL,
-               "budget end without the latch: ABORTED with the slow-kiln message");
-    TEST_CHECK(!s_at.model.valid, "no fit was offered");
-    TEST_CHECK(s_release_calls >= 1, "relays released");
-    a0a_start_run();
-    AT_ZR().step_onset_seen = true;
-    s_at.slow_kiln.estimates = 20;
-    s_at.slow_kiln.not_slow = 1;
-    s_at.phase_start_tick = (TickType_t)0 - budget_ticks;
-    (void)a0a_tick_run(a0a_temp_ramp_ok, 1);
-    TEST_CHECK(s_at.state != AUTOTUNE_ENGINE_STEPPING && strstr(s_at.abort_reason, "kiln too slow") == NULL,
-               "budget end with the latch: the fit is attempted (not the slow-kiln refusal)");
-}
 
 // H-A: noisy S1 big-preset traces through the REAL tick. The old settle detector used to end the step 9-22 min
 // after onset on these (and finalize saved a fast-path model with settled = true); the gate must hand every one
@@ -5950,103 +1578,10 @@ static float a0a_gauss(uint32_t *s)
 }
 
 static float s_a0a_noise_c = 0.3f;
-static int a0a_run_preset(const char *name, float duty, uint32_t seed, int n_max)
-{
-    sim_kiln_cfg_t c;
-    if (!sim_kiln_preset_by_name(name, &c)) return -1;
-    c.sensor_noise_c = 0.0f;
-    static sim_kiln_state_t st;
-    sim_kiln_reset(&st, &c);
-    a0a_start_run();
-    s_at.step_noise_sigma_c = (s_a0a_noise_c > 0.03f) ? s_a0a_noise_c : 0.03f; /* what the rest window would have measured */
-    s_at.zone_baseline_c[0] = sim_kiln_reading_c(&st, &c, 0);
-    float d[SIM_KILN_MAX_ZONES] = {0};
-    d[0] = duty;
-    uint32_t rng = seed * 2654435761u + 12345u;
-    for (int n = 1; n <= n_max; n++) {
-        sim_kiln_step(&st, &c, d, 5.0f);
-        sim_kiln_step(&st, &c, d, 5.0f);
-        xSemaphoreTake(s_at.lock, portMAX_DELAY);
-        if (s_at.state != AUTOTUNE_ENGINE_STEPPING) {
-            xSemaphoreGive(s_at.lock);
-            return n - 1;
-        }
-        s_at.last_sample_tick = 1;
-        s_stub_ch0_temp_c = sim_kiln_reading_c(&st, &c, 0) + s_a0a_noise_c * a0a_gauss(&rng);
-        autotune_engine_tick_locked();
-        xSemaphoreGive(s_at.lock);
-    }
-    return n_max;
-}
 
-static void test_a0a_big_presets_reach_the_slow_kiln_stop_not_the_settle_detector(void)
-{
-    TEST_SECTION("A0a H-A: noisy big-preset traces end in the slow-kiln message, never a settled fit (duties 0.3 and the 0.2 floor)");
-    static const struct { const char *name; float duty; } k_cases[] = {
-        {"big_coupling_vstrong", 0.5f}, {"big_coupling_vstrong", 0.3f}, {"big_coupling_vstrong", 0.2f},
-        {"big_load_3x", 0.3f},          {"big_load_3x", 0.2f},          {"big_rad60", 0.3f},
-        {"big_rad60", 0.2f},            {"big_uneven_power70", 0.3f},   {"big_uneven_power70", 0.2f},
-        {"big_coupling_strong", 0.2f},  {"big_uncoupled", 0.2f},        {"big_dead_time_x2", 0.2f},
-    };
-    static const float k_noise[2] = {0.3f, 0.05f};
-    int slow = 0, total = 0, settled = 0;
-    for (int ni = 0; ni < 2; ni++) {
-        s_a0a_noise_c = k_noise[ni];
-        for (size_t i = 0; i < sizeof(k_cases) / sizeof(k_cases[0]); i++) {
-            for (uint32_t seed = 1; seed <= 3; seed++) {
-                int n = a0a_run_preset(k_cases[i].name, k_cases[i].duty, seed, 1440);
-                total++;
-                const bool is_slow = s_at.state == AUTOTUNE_ENGINE_ABORTED &&
-                                     strstr(s_at.abort_reason, "kiln too slow for a one-zone test") != NULL;
-                slow += is_slow ? 1 : 0;
-                settled += (s_at.step_settled || s_at.model.settled) ? 1 : 0;
-                if (!is_slow) {
-                    printf("  [A0a H-A] %s duty %.2f noise %.2f seed %u: state %d after %d samples, reason '%s'\n",
-                           k_cases[i].name, (double)k_cases[i].duty, (double)s_a0a_noise_c, (unsigned)seed,
-                           (int)s_at.state, n, s_at.abort_reason);
-                }
-            }
-        }
-    }
-    s_a0a_noise_c = 0.3f;
-    TEST_CHECK(slow == total, "every noisy big-preset run ended with the slow-kiln message");
-    TEST_CHECK(settled == 0, "no run was ever marked settled (no fast-path fit saved)");
-}
 
 // Small kilns must still settle (the latch must open for them) and keep their TRUE peak slope (the settle detector
 // runs, and tracks the peak, while the gate holds). small_tau15 at duty 1.0 plateaus before the first estimate.
-static void test_a0a_small_presets_settle_through_the_tick_with_their_true_peak(void)
-{
-    TEST_SECTION("A0a: small presets settle through the REAL tick, latch set, true peak slope kept, no budget refusal");
-    static const struct { const char *name; float duty; float min_peak; int max_end_min; } k_cases[] = {
-        {"small_tau15", 1.0f, 1.5f, 60},      {"small_tau15", 0.5f, 0.8f, 85},   {"small_tau30", 1.0f, 0.8f, 138},
-        {"small_tau60", 1.0f, 0.4f, 240},     {"size_20min_1z", 1.0f, 0.6f, 125}, /* observed + 20%, A0b review round */
-        {"small_tau15_b20", 1.0f, 1.5f, 60},  {"small_tau30", 0.2f, 0.15f, 225},
-    };
-    int ok_settled = 0, ok_latch = 0, ok_peak = 0, ok_time = 0, total = 0;
-    for (size_t i = 0; i < sizeof(k_cases) / sizeof(k_cases[0]); i++) {
-        for (uint32_t seed = 1; seed <= 3; seed++) {
-            int n = a0a_run_preset(k_cases[i].name, k_cases[i].duty, seed, 1440);
-            total++;
-            const bool settled = s_at.step_settled && s_at.state != AUTOTUNE_ENGINE_STEPPING &&
-                                 !(s_at.state == AUTOTUNE_ENGINE_ABORTED);
-            ok_settled += settled ? 1 : 0;
-            ok_latch += s_at.slow_kiln.not_slow ? 1 : 0;
-            ok_peak += (s_at.step_peak_slope_c_per_s >= k_cases[i].min_peak) ? 1 : 0;
-            const int end_min = ((int)n - (int)AT_ZR().step_onset_trace_count) / 6;
-            ok_time += (end_min <= k_cases[i].max_end_min) ? 1 : 0;
-            if (!settled || !s_at.slow_kiln.not_slow || s_at.step_peak_slope_c_per_s < k_cases[i].min_peak || end_min > k_cases[i].max_end_min) {
-                printf("  [A0a small] %s duty %.2f seed %u: state %d settled %d latch %d peak %.3f end onset+%d min '%s'\n",
-                       k_cases[i].name, (double)k_cases[i].duty, (unsigned)seed, (int)s_at.state, (int)s_at.step_settled,
-                       (int)s_at.slow_kiln.not_slow, (double)s_at.step_peak_slope_c_per_s, end_min, s_at.abort_reason);
-            }
-        }
-    }
-    TEST_CHECK(ok_settled == total, "every small preset run settled (no budget refusal, no abort)");
-    TEST_CHECK(ok_latch == total, "...with the not-slow latch set");
-    TEST_CHECK(ok_peak == total, "...keeping its true peak slope (the settle detector kept tracking it while the gate held)");
-    TEST_CHECK(ok_time == total, "...and ended by its expected time after onset");
-}
 
 
 // ---- A0b: settle by remaining rise, accuracy against a noise-free reference fit ----
@@ -6073,213 +1608,14 @@ static bool a0b_reference_fit(const char *name, float duty, fopdt_model_t *out)
     return out->valid;
 }
 
-static int a0b_run_preset(const char *name, float duty, uint32_t seed, int n_max)
-{
-    sim_kiln_cfg_t c;
-    if (!sim_kiln_preset_by_name(name, &c)) return -1;
-    c.sensor_noise_c = 0.0f;
-    static sim_kiln_state_t st;
-    sim_kiln_reset(&st, &c);
-    a0a_start_run();
-    s_at.step_duty = duty;
-    s_at.step_noise_sigma_c = (s_a0a_noise_c > 0.03f) ? s_a0a_noise_c : 0.03f;
-    s_at.zone_baseline_c[0] = sim_kiln_reading_c(&st, &c, 0);
-    float d[SIM_KILN_MAX_ZONES] = {0};
-    d[0] = duty;
-    uint32_t rng = seed * 2654435761u + 12345u;
-    for (int n = 1; n <= n_max; n++) {
-        sim_kiln_step(&st, &c, d, 5.0f);
-        sim_kiln_step(&st, &c, d, 5.0f);
-        xSemaphoreTake(s_at.lock, portMAX_DELAY);
-        if (s_at.state != AUTOTUNE_ENGINE_STEPPING) {
-            xSemaphoreGive(s_at.lock);
-            return n - 1;
-        }
-        s_at.last_sample_tick = 1;
-        s_stub_ch0_temp_c = sim_kiln_reading_c(&st, &c, 0) + s_a0a_noise_c * a0a_gauss(&rng);
-        autotune_engine_tick_locked();
-        xSemaphoreGive(s_at.lock);
-    }
-    return n_max;
-}
 
-static void test_a0b_small_and_medium_presets_settle_by_the_remaining_rise_with_the_right_tau(void)
-{
-    TEST_SECTION("A0b: small/medium presets settle through the REAL tick by the remaining-rise rule, tau/L/K match the settled reference");
-    static const struct { const char *name; float duty; } k_cases[] = {
-        {"small_tau15", 1.0f}, {"small_tau15", 0.5f}, {"small_tau30", 1.0f}, {"small_tau30", 0.5f},
-        {"small_tau60", 1.0f}, {"size_20min_1z", 1.0f}, {"size_20min_1z", 0.5f}, {"small_tau15_b20", 1.0f},
-        {"small_tau30", 0.2f},
-    };
-    s_a0a_noise_c = 0.3f;
-    int total = 0, settled = 0, tau_ok = 0, l_ok = 0, k_ok = 0, flags_ok = 0;
-    for (size_t i = 0; i < sizeof(k_cases) / sizeof(k_cases[0]); i++) {
-        fopdt_model_t ref;
-        const bool have_ref = a0b_reference_fit(k_cases[i].name, k_cases[i].duty, &ref);
-        for (uint32_t seed = 1; seed <= 5; seed++) {
-            int n = a0b_run_preset(k_cases[i].name, k_cases[i].duty, seed, 1440);
-            total++;
-            const bool done = s_at.state == AUTOTUNE_ENGINE_DONE && s_at.model.valid && s_at.step_settled;
-            settled += done ? 1 : 0;
-            float tr = 0, lr = 0, kr = 0;
-            if (done && have_ref) {
-                tr = s_at.model.tau_s / ref.tau_s;
-                lr = s_at.model.dead_time_s - ref.dead_time_s;
-                kr = s_at.model.k_gain_c_per_duty / ref.k_gain_c_per_duty;
-                tau_ok += (tr > 0.85f && tr < 1.15f) ? 1 : 0;
-                l_ok += (fabsf(lr) <= fmaxf(30.0f, 0.25f * ref.dead_time_s)) ? 1 : 0;
-                k_ok += (kr > 0.93f && kr < 1.07f) ? 1 : 0;
-                flags_ok += (s_at.model.extrapolation_converged && s_at.model.tau_consistent_with_gain) ? 1 : 0;
-            }
-            printf("  [A0b] %-16s duty %.2f seed %u: %s end onset+%d min  tau %.0f (ref %.0f, x%.2f)  L %.0f (ref %.0f)  K x%.2f  '%s'\n",
-                   k_cases[i].name, (double)k_cases[i].duty, (unsigned)seed, done ? "settled" : "NOT SETTLED",
-                   ((int)n - (int)AT_ZR().step_onset_trace_count) / 6, (double)s_at.model.tau_s, (double)ref.tau_s, (double)tr,
-                   (double)s_at.model.dead_time_s, (double)ref.dead_time_s, (double)kr, s_at.abort_reason);
-        }
-    }
-    TEST_CHECK(settled == total, "every small/medium run settled by the new rule (no abort, no budget refusal)");
-    TEST_CHECK(tau_ok == total, "...with tau within 15% of the settled reference fit");
-    TEST_CHECK(l_ok == total, "...and L within max(30 s, 25%) of the reference tangent L");
-    TEST_CHECK(k_ok == total, "...and K within 7% of the reference");
-    TEST_CHECK(flags_ok == total, "...and the extrapolation flags (converged, tau consistent) true");
-}
 
-static void test_a0b_size_45min_2z_never_settles_and_is_offered_unsettled(void)
-{
-    TEST_SECTION("A0b: a kiln whose 3 tau does not fit the budget never settles; the budget-end fit is offered UNSETTLED (Accept needs the ack)");
-    s_a0a_noise_c = 0.3f;
-    (void)a0b_run_preset("size_45min_2z", 0.5f, 1u, 1440);
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_STEPPING && !s_at.step_settled,
-               "size_45min_2z (tau300 5.7-7.6 ks) is still STEPPING, never settled, at 4 h of samples");
-    autotune_finalize_fit();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && s_at.model.valid && !s_at.model.settled,
-               "the budget-end fit (tau under budget/3) is offered, marked UNSETTLED");
-}
 
 
 // ---- A0b: rested check, spread limit, onset sigma, L_raw provisional stop, tau > budget/3 refusal ----
-static void test_a0b_spread_limit_is_5c_not_15_percent_of_the_span(void)
-{
-    TEST_SECTION("A0b: the cross-zone spread limit is max(5 C, 10 sigma): a 5.5 C hot neighbour refuses (15% of span would have allowed it)");
-    start_settling_run(/*max_temp_c=*/80.0f, /*step_duty=*/0.5f);
-    s_stub_ch0_temp_c = 30.0f;
-    s_stub_extra_ch_mask = (1u << 1);
-    s_stub_extra_ch_ok[1] = true;
-    s_stub_extra_ch_temp_c[1] = 35.5f; /* spread 5.5 C; the old limit at this zone was max(3, 15% of 44.5) = 6.7 C */
-    force_settling_transition_tick();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 2") != NULL,
-               "a 5.5 C spread is over max(5 C, 10 sigma) at quantum-level noise: refused, naming zone 2");
-    start_settling_run(/*max_temp_c=*/80.0f, /*step_duty=*/0.5f);
-    s_stub_ch0_temp_c = 30.0f;
-    s_stub_extra_ch_mask = (1u << 1);
-    s_stub_extra_ch_ok[1] = true;
-    s_stub_extra_ch_temp_c[1] = 34.0f; /* 4 C: under the limit */
-    force_settling_transition_tick();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_STEPPING, "a 4 C spread passes");
-}
 
-static void test_a0b_rested_check_uses_the_ls_drift_over_the_rest_trace(void)
-{
-    TEST_SECTION("A0b: rested = LS drift over the rest trace against drift * tau_expected <= 2% of the expected rise");
-    start_settling_run(/*max_temp_c=*/80.0f, /*step_duty=*/0.5f);
-    float raw[MAX31856_CHANNEL_COUNT] = {0};
-    bool ok[MAX31856_CHANNEL_COUNT] = {false};
-    ok[0] = true;
-    char why[96] = "";
-    /* a 60-sample rest trace: noise-free flat, then a 0.01 C/s drift (the old 0.003 C/s floor refused only above 0.003) */
-    s_at.trace_count = 60;
-    for (int i = 0; i < 60; i++) s_at.zone_trace[0][i] = (int16_t)(300 + ((i * 7) % 3)); /* 30.0..30.2 dither, no trend */
-    raw[0] = 30.1f;
-    TEST_CHECK(check_thermal_readiness_locked(raw, ok, why, sizeof(why)), "a flat rest trace is rested");
-    for (int i = 0; i < 60; i++) s_at.zone_trace[0][i] = (int16_t)(300 + i); /* 0.01 C/s */
-    raw[0] = 36.0f;
-    TEST_CHECK(!check_thermal_readiness_locked(raw, ok, why, sizeof(why)) && strstr(why, "still drifting") != NULL,
-               "a 0.01 C/s LS drift is refused");
-    /* a drift that the old 0.003 C/s floor accepted but the 2%-of-rise rule refuses: 0.002 C/s on this kiln */
-    for (int i = 0; i < 60; i++) s_at.zone_trace[0][i] = (int16_t)(300 + (i * 2) / 10 * 1 + (i / 5)); /* ~0.0014..0.002 C/s */
-    for (int i = 0; i < 60; i++) s_at.zone_trace[0][i] = (int16_t)(300 + (int)lroundf(0.02f * (float)i * 10.0f / 10.0f)); /* 0.002 C/s */
-    raw[0] = 31.2f;
-    TEST_CHECK(!check_thermal_readiness_locked(raw, ok, why, sizeof(why)),
-               "0.002 C/s of drift (under the old 0.003 floor) is refused: 0.002 * tau_expected is over 2% of the expected rise");
-    TEST_CHECK_NEAR(pid_autotune_rest_drift_limit(100.0f, 4000.0f), 5.0e-4, 1e-9, "limit = 2% of the rise over tau_expected");
-    TEST_CHECK(pid_autotune_rest_window_n(0.3f, 5.0e-4f, 10u) > pid_autotune_rest_window_n(0.3f, 5.0e-3f, 10u),
-               "a tighter drift limit needs a longer LS window");
-    TEST_CHECK(pid_autotune_rest_window_n(0.3f, 1.0e-3f, 10u) > 18u, "the fixed 180 s (18 samples) cannot resolve a 1e-3 C/s limit at 0.3 C noise");
-}
 
-static void test_a0b_rest_window_extends_until_the_limit_is_resolved(void)
-{
-    TEST_SECTION("A0b: SETTLING does not end at 180 s while the LS window cannot resolve the drift limit (capped at a twelfth of the budget)");
-    start_settling_run(/*max_temp_c=*/80.0f, /*step_duty=*/0.5f);
-    s_at.step_duty = 0.5f;
-    s_at.elapsed_s = AUTOTUNE_ENGINE_SETTLE_S;
-    s_at.trace_count = 18;
-    for (int i = 0; i < 18; i++) s_at.zone_trace[0][i] = (int16_t)(300 + ((i * 5) % 7) * 6 - 18); /* about 0.2 C of noise */
-    s_at.actual_valid = true;
-    s_at.actual_c = 30.0f;
-    TEST_CHECK(!autotune_rest_ready_locked(), "a noisy 180 s rest trace does not resolve the drift limit: keep resting");
-    s_at.elapsed_s = AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S / 12u;
-    TEST_CHECK(autotune_rest_ready_locked(), "at the extension cap the check goes ahead and judges the point estimate");
-    s_at.elapsed_s = AUTOTUNE_ENGINE_SETTLE_S - 1u;
-    TEST_CHECK(!autotune_rest_ready_locked(), "never before the baseline hold");
-    s_at.elapsed_s = AUTOTUNE_ENGINE_SETTLE_S;
-    s_stub_max_temp_c = 1300.0f; /* a real kiln ceiling: 15% of the span is a 190 C expected rise, so the limit is resolvable */
-    for (int i = 0; i < 18; i++) s_at.zone_trace[0][i] = 300; /* dead flat: only the quantum floor sigma */
-    TEST_CHECK(autotune_rest_ready_locked(), "a flat rest trace resolves the limit at 180 s");
-}
 
-static void test_a0b_onset_threshold_scales_with_the_measured_noise(void)
-{
-    TEST_SECTION("A0b: onset = 4 sigma of the LS slope at the window used; the window grows with the measured noise");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    s_at.step_noise_sigma_c = 0.0f;
-    const float quiet = autotune_onset_slope_c_per_s();
-    const uint32_t w_quiet = autotune_onset_window_samples();
-    s_at.step_noise_sigma_c = 0.3f;
-    const uint32_t w_mid = autotune_onset_window_samples();
-    s_at.step_noise_sigma_c = 1.5f;
-    const uint32_t w_noisy = autotune_onset_window_samples();
-    TEST_CHECK(quiet > 0.004f && quiet < 0.009f, "quantum-level noise: just over two quanta per window (0.004), under the old 0.009");
-    TEST_CHECK(w_quiet == 6u && w_mid >= 14u && w_mid <= 20u && w_noisy == 60u,
-               "the onset window is 6 samples at the quantum floor, about 17 at 0.3 C and capped at 60 at 1.5 C");
-    /* a 0.02 C/s ramp starting at sample 20 is an onset at every noise level (noise-free trace here); the verdict must
-     * not depend on a fixed 6-sample window */
-    for (int pass = 0; pass < 3; pass++) {
-        memset(&s_at, 0, sizeof(s_at));
-        s_at.zone_index = 0;
-        s_at.step_noise_sigma_c = (pass == 0) ? 0.0f : (pass == 1) ? 0.3f : 1.5f;
-        for (int i = 0; i < 120; i++) {
-            const float v = 25.0f + ((i > 20) ? 0.2f * (float)(i - 20) : 0.0f);
-            s_at.zone_trace[0][i] = (int16_t)lroundf(v * 10.0f);
-            s_at.trace_count = (uint16_t)(i + 1);
-            (void)step_settle_check_locked();
-        }
-        TEST_CHECK(AT_ZR().step_onset_seen, "a 0.02 C/s ramp is an onset at every measured noise level");
-    }
-    /* a 0.008 C/s ramp (0.08 C per sample) is under the old fixed 0.009 but over the derived quantum-level threshold (0.0068) */
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    s_at.step_noise_sigma_c = 0.0f;
-    for (int i = 0; i < 120; i++) {
-        const float v = 25.0f + ((i > 20) ? 0.08f * (float)(i - 20) : 0.0f);
-        s_at.zone_trace[0][i] = (int16_t)lroundf(v * 10.0f);
-        s_at.trace_count = (uint16_t)(i + 1);
-        (void)step_settle_check_locked();
-    }
-    TEST_CHECK(AT_ZR().step_onset_seen, "a 0.008 C/s ramp is an onset at quantum-level noise (the threshold is derived, not the old fixed 0.009)");
-    /* noise alone (sigma 0.3, 400 samples, no ramp) is never an onset */
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    s_at.step_noise_sigma_c = 0.3f;
-    uint32_t rng = 5u;
-    for (int i = 0; i < 400; i++) {
-        s_at.zone_trace[0][i] = (int16_t)lroundf((25.0f + 0.3f * a0a_gauss(&rng)) * 10.0f);
-        s_at.trace_count = (uint16_t)(i + 1);
-        (void)step_settle_check_locked();
-    }
-    TEST_CHECK(!AT_ZR().step_onset_seen, "0.3 C noise with no ramp is not an onset");
-}
 
 // ---- A0b review round: H1 (a glitch at rest must not disable onset and with it the slow-kiln stop), M1 (a slow tail
 // behind a settled-looking fast pole) ----
@@ -6288,142 +1624,8 @@ static void test_a0b_onset_threshold_scales_with_the_measured_noise(void)
 // driven through the real tick on a sim preset. Returns the samples run; fills the measured sigma.
 static float s_h1_sigma_c = 0.0f;
 static bool s_h1_ready = false;
-static int h1_run_preset(const char *name, float duty, uint32_t seed, float noise_c, float spike_c, int n_max)
-{
-    sim_kiln_cfg_t c;
-    if (!sim_kiln_preset_by_name(name, &c)) return -1;
-    c.sensor_noise_c = 0.0f;
-    static sim_kiln_state_t st;
-    sim_kiln_reset(&st, &c);
-    a0a_start_run();
-    s_at.step_duty = duty;
-    const float base_c = sim_kiln_reading_c(&st, &c, 0);
-    s_at.zone_baseline_c[0] = base_c;
-    uint32_t rng = seed * 2654435761u + 12345u;
-    memset(s_at.zone_trace, 0, sizeof(s_at.zone_trace));
-    for (int i = 0; i < 30; i++) {
-        const float v = base_c + noise_c * a0a_gauss(&rng) + ((i == 12) ? spike_c : 0.0f);
-        s_at.zone_trace[0][i] = (int16_t)lroundf(v * 10.0f);
-    }
-    s_at.trace_count = 30;
-    autotune_rest_measure_noise_locked();
-    s_h1_sigma_c = s_at.step_noise_sigma_c;
-    {
-        float raw_[MAX31856_CHANNEL_COUNT] = {0};
-        bool ok_[MAX31856_CHANNEL_COUNT] = {false};
-        char why_[96] = "";
-        raw_[0] = base_c;
-        ok_[0] = true;
-        s_h1_ready = check_thermal_readiness_locked(raw_, ok_, why_, sizeof(why_));
-    }
-    s_at.trace_count = 0; /* the trace restarts at the step, as the engine does */
-    float d[SIM_KILN_MAX_ZONES] = {0};
-    d[0] = duty;
-    for (int n = 1; n <= n_max; n++) {
-        sim_kiln_step(&st, &c, d, 5.0f);
-        sim_kiln_step(&st, &c, d, 5.0f);
-        xSemaphoreTake(s_at.lock, portMAX_DELAY);
-        if (s_at.state != AUTOTUNE_ENGINE_STEPPING) {
-            xSemaphoreGive(s_at.lock);
-            return n - 1;
-        }
-        s_at.last_sample_tick = 1;
-        s_stub_ch0_temp_c = sim_kiln_reading_c(&st, &c, 0) + noise_c * a0a_gauss(&rng);
-        autotune_engine_tick_locked();
-        xSemaphoreGive(s_at.lock);
-    }
-    return n_max;
-}
 
-static void test_a0b_h1_a_glitch_at_rest_keeps_onset_and_the_slow_kiln_stop(void)
-{
-    TEST_SECTION("A0b H1: one 5/10/20 C glitch in the rest window leaves sigma, onset and the slow-kiln stop intact (big presets, duty 0.3 and 0.5)");
-    static const struct { const char *name; float duty; } k_cases[] = {
-        {"big_coupling_vstrong", 0.5f}, {"big_coupling_vstrong", 0.3f}, {"big_load_3x", 0.5f}, {"big_load_3x", 0.3f},
-        {"big_rad60", 0.5f},            {"big_rad60", 0.3f},            {"big_uneven_power70", 0.5f},
-        {"big_uneven_power70", 0.3f},
-    };
-    static const float k_spike[4] = {0.0f, 5.0f, 10.0f, 20.0f};
-    s_a0a_noise_c = 0.3f;
-    int total = 0, onset_ok = 0, slow = 0, sigma_ok = 0, settled = 0, ready_ok = 0;
-    for (int si = 0; si < 4; si++) {
-        int row_onset = 0, row_slow = 0, row_n = 0;
-        float sig_max = 0.0f;
-        for (size_t i = 0; i < sizeof(k_cases) / sizeof(k_cases[0]); i++) {
-            (void)h1_run_preset(k_cases[i].name, k_cases[i].duty, 1u, 0.3f, k_spike[si], 1440);
-            const bool is_slow = s_at.state == AUTOTUNE_ENGINE_ABORTED &&
-                                 strstr(s_at.abort_reason, "kiln too slow for a one-zone test") != NULL;
-            total++; row_n++;
-            onset_ok += AT_ZR().step_onset_seen ? 1 : 0;
-            row_onset += AT_ZR().step_onset_seen ? 1 : 0;
-            slow += is_slow ? 1 : 0;
-            row_slow += is_slow ? 1 : 0;
-            sigma_ok += (s_h1_sigma_c < 0.5f) ? 1 : 0;
-            ready_ok += s_h1_ready ? 1 : 0;
-            if (s_h1_sigma_c > sig_max) sig_max = s_h1_sigma_c;
-            settled += (s_at.step_settled || s_at.model.settled) ? 1 : 0;
-        }
-        printf("  [A0b H1] glitch %4.0f C: rest sigma max %.3f C, onset seen %d/%d, slow-kiln stop %d/%d\n",
-               (double)k_spike[si], (double)sig_max, row_onset, row_n, row_slow, row_n);
-    }
-    TEST_CHECK(sigma_ok == total, "the rest sigma stays under 0.5 C whatever the glitch (a mean/variance estimator read 1.9 C at 20 C)");
-    TEST_CHECK(ready_ok == total, "the rested check passes on a rest window holding a glitch (the rest trace is despiked before the drift check)");
-    TEST_CHECK(onset_ok == total, "onset is seen on every big-preset run, glitch or not");
-    TEST_CHECK(slow == total, "every run ends with the slow-kiln stop (the kiln is never heated for the whole phase)");
-    TEST_CHECK(settled == 0, "none ends settled");
-}
 
-static void test_a0b_h1_noisy_tc_is_refused_and_the_onset_has_a_fallback(void)
-{
-    TEST_SECTION("A0b H1: a TC too noisy to identify is refused at start; the onset has a cumulative-rise fallback; no onset at the budget end fails closed");
-    start_settling_run(/*max_temp_c=*/300.0f, /*step_duty=*/1.0f);
-    float raw[MAX31856_CHANNEL_COUNT] = {0};
-    bool ok[MAX31856_CHANNEL_COUNT] = {false};
-    ok[0] = true;
-    raw[0] = 25.0f;
-    char why[96] = "";
-    s_at.trace_count = 0;
-    s_at.step_noise_sigma_c = 0.3f;
-    TEST_CHECK(check_thermal_readiness_locked(raw, ok, why, sizeof(why)), "0.3 C noise on a 300 C ceiling (min rise 41 C) is fine");
-    s_at.step_noise_sigma_c = 2.0f; /* 10 sigma = 20 C, under half of 41 C */
-    TEST_CHECK(check_thermal_readiness_locked(raw, ok, why, sizeof(why)), "2 C noise: 10 sigma is under half the minimum rise");
-    s_at.step_noise_sigma_c = 2.2f; /* 22 C over half of 41.25 C */
-    TEST_CHECK(!check_thermal_readiness_locked(raw, ok, why, sizeof(why)) && strstr(why, "too noisy") != NULL,
-               "2.2 C noise: 10 sigma exceeds half the minimum rise: refused 'thermocouple too noisy'");
-
-    /* fallback: sigma 3 C makes every window blind (60 samples cannot resolve a slope), a 0.1 C/s ramp is still an onset */
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    s_at.step_noise_sigma_c = 3.0f;
-    s_at.zone_baseline_valid[0] = true;
-    s_at.zone_baseline_c[0] = 25.0f;
-    for (int i = 0; i < 60; i++) {
-        s_at.zone_trace[0][i] = (int16_t)lroundf((25.0f + ((i > 5) ? 1.0f * (float)(i - 5) : 0.0f)) * 10.0f);
-        s_at.trace_count = (uint16_t)(i + 1);
-        (void)step_settle_check_locked();
-    }
-    TEST_CHECK(AT_ZR().step_onset_seen && AT_ZR().step_onset_trace_count < 20u,
-               "very noisy sensor: the cumulative-rise fallback (last three samples above baseline + 3 C) latches onset on a real ramp");
-    /* ...and a lone 20 C glitch is no onset through either path */
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    s_at.step_noise_sigma_c = 0.1f;
-    s_at.zone_baseline_valid[0] = true;
-    s_at.zone_baseline_c[0] = 25.0f;
-    for (int i = 0; i < 80; i++) {
-        s_at.zone_trace[0][i] = (int16_t)lroundf((25.0f + ((i == 40) ? 20.0f : 0.0f)) * 10.0f);
-        s_at.trace_count = (uint16_t)(i + 1);
-        (void)step_settle_check_locked();
-    }
-    TEST_CHECK(!AT_ZR().step_onset_seen, "a one-sample 20 C glitch is not an onset");
-
-    /* no onset at the budget end: refuse, never fit */
-    a0a_start_run();
-    AT_ZR().step_onset_seen = false;
-    TEST_CHECK(autotune_slow_kiln_budget_refuse_locked() && s_at.state == AUTOTUNE_ENGINE_ABORTED &&
-                   strstr(s_at.abort_reason, "kiln too slow for a one-zone test") != NULL,
-               "budget end with no onset ever seen: refused (fail closed), not fitted");
-}
 
 // A two-pole kiln: a fast pole carrying (1 - a) of the rise and a slow pole carrying a. The first-order settle must
 // not call a fit taken while the slow pole is still climbing settled.
@@ -6437,422 +1639,35 @@ static float two_pole_temp(int n)
     return 25.0f + y + 0.3f * a0a_gauss(&s_two_rng);
 }
 
-static void test_a0b_m1_a_two_pole_kiln_is_never_settled_with_a_low_gain(void)
-{
-    TEST_SECTION("A0b M1: 600 s main pole plus a 5 h slow pole at 30/20/10%: stays open, stops as slow, or is offered unsettled; never settled with K under 0.95 of true");
-    static const float k_a[3] = {0.3f, 0.2f, 0.1f};
-    static const float k_ts[2] = {18000.0f, 7200.0f};
-    int bad = 0, total = 0;
-    for (int ai = 0; ai < 3; ai++) {
-        for (int ti = 0; ti < 2; ti++) {
-            for (uint32_t seed = 1; seed <= 3; seed++) {
-                s_two_a = k_a[ai];
-                s_two_ts = k_ts[ti];
-                s_two_rng = seed * 2654435761u + 5u;
-                a0a_start_run();
-                s_at.step_duty = 1.0f;
-                s_at.step_noise_sigma_c = 0.3f;
-                s_at.zone_baseline_c[0] = 25.0f;
-                const int n = a0a_tick_run(two_pole_temp, 1440);
-                const bool slow = s_at.state == AUTOTUNE_ENGINE_ABORTED &&
-                                  strstr(s_at.abort_reason, "kiln too slow") != NULL;
-                if (s_at.state == AUTOTUNE_ENGINE_STEPPING) autotune_finalize_fit(); /* the budget-end fit */
-                const bool done = s_at.state == AUTOTUNE_ENGINE_DONE && s_at.model.valid;
-                const float kr = done ? s_at.model.k_gain_c_per_duty / s_two_r : 0.0f;
-                const bool settled = done && s_at.model.settled;
-                total++;
-                if (settled && kr < 0.95f) bad++;
-                printf("  [A0b M1] a %.1f tau_slow %.0f seed %u: %s, end %d min, K/true %.3f, %s\n", (double)s_two_a,
-                       (double)s_two_ts, (unsigned)seed, slow ? "stopped as slow" : done ? (settled ? "SETTLED" : "offered unsettled") : "refused",
-                       n / 6, (double)kr, s_at.abort_reason);
-            }
-        }
-    }
-    TEST_CHECK(total == 18 && bad == 0, "no two-pole case ends settled with K under 0.95 of the true gain");
-}
 
-static void test_a0b_rest_noise_is_measured_from_adjacent_differences(void)
-{
-    TEST_SECTION("A0b: the rest noise sigma comes from adjacent-sample differences, so a slow drift does not read as noise");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    uint32_t rng = 99u;
-    s_at.trace_count = 600;
-    for (int i = 0; i < 600; i++) {
-        const float v = 30.0f - 0.004f * (float)i * 10.0f + 0.3f * a0a_gauss(&rng); /* 0.004 C/s drift plus 0.3 C noise */
-        s_at.zone_trace[0][i] = (int16_t)lroundf(v * 10.0f);
-    }
-    autotune_rest_measure_noise_locked();
-    TEST_CHECK(s_at.step_noise_sigma_c > 0.27f && s_at.step_noise_sigma_c < 0.33f, "sigma about 0.3 C within 10% over 600 samples (a /sqrt(2) slip reads 0.42, a mean-square estimator reads the drift)");
-    /* a 20 C glitch every 100 samples (6 of 600) does not move the robust estimate */
-    for (int i = 50; i < 600; i += 100) s_at.zone_trace[0][i] = (int16_t)(s_at.zone_trace[0][i] + 200);
-    autotune_rest_measure_noise_locked();
-    TEST_CHECK(s_at.step_noise_sigma_c < 0.33f, "...and six 20 C glitches in the window leave it under 0.33 C");
-    for (int i = 0; i < 600; i++) s_at.zone_trace[0][i] = 300;
-    autotune_rest_measure_noise_locked();
-    TEST_CHECK(s_at.step_noise_sigma_c > 0.025f && s_at.step_noise_sigma_c < 0.035f, "a dead flat trace reads the 0.1 C quantum's own sigma (0.029)");
-}
 
 // ---- A0b review round: layering, the phase budget, the relay timeout, the slow-kiln messages ----
-static void test_a0b_review_layering_budget_relay_and_messages(void)
-{
-    TEST_SECTION("A0b review: thermal_guard does not include pid_autotune; phase budget min(cap, k tau_est); relay timeout k x Tu; messages say what was measured");
-    {
-        static const char *const cand[] = {"../drivers/control/thermal_guard.c", "App/drivers/control/thermal_guard.c",
-                                           "firmware/KilnFW/App/drivers/control/thermal_guard.c"};
-        char *tg = test_read_source_anchored(__FILE__, "../drivers/control/thermal_guard.c", cand, sizeof(cand) / sizeof(cand[0]));
-        TEST_CHECK(tg != NULL, "thermal_guard.c is readable for the layering scan");
-        if (tg) {
-            TEST_CHECK(strstr(tg, "#include \"pid_autotune.h\"") == NULL,
-                       "thermal_guard.c does not include pid_autotune.h (the dead-time floor lives in the leaf header ident_floor.h)");
-            TEST_CHECK(strstr(tg, "#include \"ident_floor.h\"") != NULL, "...it takes the floor from ident_floor.h");
-            free(tg);
-        }
-    }
-    /* phase budget */
-    a0a_start_run();
-    TEST_CHECK(autotune_phase_budget_s() == AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S, "no latch: the run cap");
-    s_at.slow_kiln.not_slow = 1;
-    s_at.slow_kiln.tau_est_s = 300.0f;
-    TEST_CHECK(autotune_phase_budget_s() == 3000u, "latched with tau_est 300 s: 10 tau_est = 3000 s");
-    s_at.slow_kiln.tau_est_s = 3000.0f;
-    TEST_CHECK(autotune_phase_budget_s() == AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S, "latched with tau_est 3000 s: 10 tau_est is over the cap, the cap stands");
-    /* relay timeout: k x the measured cycle period once two cycles are closed */
-    memset(&s_at, 0, sizeof(s_at));
-    TEST_CHECK(autotune_relay_cycle_timeout_s() == (float)AUTOTUNE_RELAY_CYCLE_MAX_S, "no closed cycle: the 4 h cap");
-    s_at.relay_cycles_closed = 3;
-    s_at.relay_cyc_end_s[2] = 900.0f; /* three cycles closed by t = 900 s: Tu = 300 s */
-    TEST_CHECK_NEAR(autotune_relay_cycle_timeout_s(), (double)AUTOTUNE_RELAY_TIMEOUT_TU_FACTOR * 300.0, 1e-3,
-                    "three closed cycles by 900 s: timeout = k x 300 s");
-    s_at.relay_cyc_end_s[2] = 40000.0f; /* a 4 h-ish period: k x Tu is past the cap */
-    TEST_CHECK(autotune_relay_cycle_timeout_s() == (float)AUTOTUNE_RELAY_CYCLE_MAX_S, "...and never beyond the cap");
-    /* messages */
-    a0a_start_run();
-    autotune_abort_slow_kiln_locked(0.0f, false);
-    TEST_CHECK(strstr(s_at.abort_reason, "not measurable") != NULL && strstr(s_at.abort_reason, "1.3") == NULL,
-               "no estimate: 'time constant not measurable', no threshold named");
-    a0a_start_run();
-    autotune_abort_slow_kiln_locked(2000.0f, false);
-    TEST_CHECK(strstr(s_at.abort_reason, "time constant about 0.6 h") != NULL, "a small estimate is reported as measured (0.6 h), not clamped up to the threshold");
-    a0a_start_run();
-    autotune_abort_slow_kiln_locked(900.0f, true);
-    TEST_CHECK(strstr(s_at.abort_reason, "fast pole, then a slow tail") != NULL, "the L_raw stop names the shape it measured");
-}
 
-static void test_a0b_provisional_l_raw_stop(void)
-{
-    TEST_SECTION("A0b (the A0a-deferred stop): a provisional two-point fit with L_raw < -0.05 tau stops the run with the slow-kiln message, after two looks");
-    a0a_start_run();
-    AT_ZR().step_onset_seen = true;
-    AT_ZR().step_onset_trace_count = 5;
-    s_at.step_noise_sigma_c = 0.03f;
-    s_at.zone_baseline_c[0] = 25.0f;
-    s_at.trace_count = 400;
-    /* a fast pole (60 C in 600 s) then a long creep to 125 C: t63 lands far past 1.5 (t63 - t28) */
-    for (int i = 0; i < 400; i++) {
-        const float t = (float)(i * 10);
-        const float v = (i < 60) ? 25.0f + 60.0f * (1.0f - expf(-t / 100.0f)) : 85.0f + 40.0f * (float)(i - 60) / 340.0f;
-        s_at.zone_trace[0][i] = (int16_t)lroundf(v * 10.0f);
-    }
-    s_at.slow_kiln.estimates = 1;
-    TEST_CHECK(!autotune_slow_kiln_lraw_check_locked() && s_at.state == AUTOTUNE_ENGINE_STEPPING, "one look is not enough");
-    TEST_CHECK(!autotune_slow_kiln_lraw_check_locked(), "no new estimate, no new look");
-    s_at.slow_kiln.estimates = 2;
-    TEST_CHECK(autotune_slow_kiln_lraw_check_locked() && s_at.state == AUTOTUNE_ENGINE_ABORTED &&
-                   strstr(s_at.abort_reason, "kiln too slow for a one-zone test") != NULL,
-               "the second look stops the run with the slow-kiln message");
-    /* the same fast-pole shape at a 1.2 C rest noise: a 100 C rise is under the 100-sigma floor (120 C), so L_raw is not judged */
-    a0a_start_run();
-    AT_ZR().step_onset_seen = true;
-    AT_ZR().step_onset_trace_count = 5;
-    s_at.step_noise_sigma_c = 1.2f;
-    s_at.zone_baseline_c[0] = 25.0f;
-    s_at.trace_count = 400;
-    for (int i = 0; i < 400; i++) {
-        const float t = (float)(i * 10);
-        const float v = (i < 60) ? 25.0f + 60.0f * (1.0f - expf(-t / 100.0f)) : 85.0f + 40.0f * (float)(i - 60) / 340.0f;
-        s_at.zone_trace[0][i] = (int16_t)lroundf(v * 10.0f);
-    }
-    s_at.slow_kiln.estimates = 1;
-    (void)autotune_slow_kiln_lraw_check_locked();
-    s_at.slow_kiln.estimates = 2;
-    TEST_CHECK(!autotune_slow_kiln_lraw_check_locked() && s_at.state == AUTOTUNE_ENGINE_STEPPING,
-               "a rise under 100 sigma is not judged for L_raw: no stop at 1.2 C noise");
-    /* a clean exponential never stops */
-    a0a_start_run();
-    AT_ZR().step_onset_seen = true;
-    AT_ZR().step_onset_trace_count = 5;
-    s_at.step_noise_sigma_c = 0.03f;
-    s_at.zone_baseline_c[0] = 25.0f;
-    s_at.trace_count = 400;
-    for (int i = 0; i < 400; i++) s_at.zone_trace[0][i] = (int16_t)lroundf((25.0f + 100.0f * (1.0f - expf(-(float)(i * 10) / 600.0f))) * 10.0f);
-    for (int e = 1; e <= 6; e++) {
-        s_at.slow_kiln.estimates = (uint8_t)e;
-        TEST_CHECK(!autotune_slow_kiln_lraw_check_locked(), "a first-order trace is never stopped by L_raw");
-    }
-}
 
-static void test_a0b_finalize_refuses_a_tau_over_budget_over_3(void)
-{
-    TEST_SECTION("A0b: a fit with tau over budget/3 (80 min) is refused at finalize with the slow-kiln message");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    s_at.step_rule = AUTOTUNE_RULE_SIMC;
-    s_at.step_settled = true;
-    write_synthetic_fopdt_trace_for_zone(0, 25.0f, 100.0f, 6000.0f, 0.0f, 1.0f, 1440);
-    finalize_fit_then_flush_coupling();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "kiln too slow for a one-zone test") != NULL,
-               "tau 6000 s (1.7 h) is over 80 min: ABORTED with the slow-kiln message");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    s_at.step_rule = AUTOTUNE_RULE_SIMC;
-    s_at.step_settled = true;
-    write_synthetic_fopdt_trace_for_zone(0, 25.0f, 100.0f, 3000.0f, 0.0f, 1.0f, 1440);
-    finalize_fit_then_flush_coupling();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "tau 3000 s fits the budget: a fit is offered");
-}
 
-static void test_a0a_step_duty_floor_is_refused_at_start(void)
-{
-    TEST_SECTION("A0a: a STEP tune below the 0.2 duty floor is refused at start with a message naming the floor");
-    char err[160] = "";
-    TEST_CHECK(!autotune_engine_run(0, 0.1f, AUTOTUNE_RULE_SIMC, err, sizeof(err)), "duty 0.1 is refused");
-    TEST_CHECK(strstr(err, "0.20") != NULL && strstr(err, "below") != NULL, "the message names the floor");
-    err[0] = '\0';
-    TEST_CHECK(!autotune_engine_run(0, 0.19f, AUTOTUNE_RULE_SIMC, err, sizeof(err)), "duty 0.19 is refused too");
-    TEST_CHECK(strstr(err, "step_duty must be in") == NULL, "...by the floor check, not the range check");
-}
 
-static void test_a0a_probe_that_saw_only_the_fast_path_gets_the_slow_kiln_message(void)
-{
-    TEST_SECTION("A0a: a probe tau under a tenth of the STORED model tau replaces the unreachable 'est max' refusal");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    write_synthetic_fopdt_trace_for_zone(0, 30.0f, 5.0f, 200.0f, 20.0f, AUTOTUNE_ENGINE_PROBE_DUTY, 60);
-    s_at.target_c = 45.0f;
-    s_stub_model_tau_s = 7200.0f; /* a stored 2 h model against a 200 s probe fit (tau_est cannot exist yet) */
-    TEST_CHECK(s_at.slow_kiln.tau_est_s == 0.0f, "no running estimate during the probe");
-    handle_probe_done_locked();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "kiln too slow") != NULL,
-               "slow-kiln message");
-    TEST_CHECK(strstr(s_at.abort_reason, "unreachable") == NULL, "not the wrong 'est max' refusal");
-    TEST_CHECK(strstr(s_at.abort_reason, "about 2.0 h") != NULL, "names the stored tau (2.0 h)");
-    /* a first-ever run (no stored model) still gets the est-max refusal; a stored tau close to the probe's does not fire */
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    write_synthetic_fopdt_trace_for_zone(0, 30.0f, 5.0f, 200.0f, 20.0f, AUTOTUNE_ENGINE_PROBE_DUTY, 60);
-    s_at.target_c = 45.0f;
-    s_stub_model_tau_s = 0.0f;
-    handle_probe_done_locked();
-    TEST_CHECK(strstr(s_at.abort_reason, "unreachable") != NULL, "no stored model: the existing refusal stands");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    write_synthetic_fopdt_trace_for_zone(0, 30.0f, 5.0f, 200.0f, 20.0f, AUTOTUNE_ENGINE_PROBE_DUTY, 60);
-    s_at.target_c = 45.0f;
-    s_stub_model_tau_s = 1500.0f; /* 200 s is above a tenth of 1500 s */
-    handle_probe_done_locked();
-    TEST_CHECK(strstr(s_at.abort_reason, "kiln too slow") == NULL, "a probe tau within a tenth of the stored tau does not fire");
-    s_stub_model_tau_s = 100.0f;
-}
 
-static void test_probe_done_refuses_unreachable_target(void)
-{
-    TEST_SECTION("handle_probe_done_locked() -- refuses (does not silently clamp) a target the zone "
-                 "cannot reach at full duty");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    const float baseline_c = 30.0f;
-    write_synthetic_fopdt_trace_for_zone(0, baseline_c, /*k_gain_c_per_duty=*/5.0f, /*tau_s=*/200.0f,
-                                         /*dead_time_s=*/20.0f, /*duty_step=*/AUTOTUNE_ENGINE_PROBE_DUTY,
-                                         /*n_samples=*/60);
-    // True K=5: full duty reaches ~35C. Ask for +10C above true full-duty
-    // reach so estimation noise in the rough fit cannot accidentally make
-    // this look reachable.
-    s_at.target_c = baseline_c + 5.0f * 1.0f + 10.0f; /* 45C */
 
-    handle_probe_done_locked();
-
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "an unreachable target must ABORT, not clamp to duty 1.0");
-    TEST_CHECK(strstr(s_at.abort_reason, "unreachable") != NULL,
-              "abort_reason must name the refusal, not a generic message");
-    TEST_CHECK(strlen(s_at.abort_reason) < sizeof(s_at.abort_reason),
-              "abort_reason must be a valid, NUL-terminated string within its 96-byte buffer");
-}
-
-static void test_probe_done_refuses_target_not_above_baseline(void)
-{
-    TEST_SECTION("handle_probe_done_locked() -- refuses a target at or below the probe baseline "
-                 "(duty would have to be <= 0)");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    const float baseline_c = 30.0f;
-    write_synthetic_fopdt_trace_for_zone(0, baseline_c, /*k_gain_c_per_duty=*/41.0f, /*tau_s=*/270.0f,
-                                         /*dead_time_s=*/20.0f, /*duty_step=*/AUTOTUNE_ENGINE_PROBE_DUTY,
-                                         /*n_samples=*/60);
-    s_at.target_c = baseline_c - 2.0f;
-
-    handle_probe_done_locked();
-
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "target below baseline must ABORT");
-    TEST_CHECK(strstr(s_at.abort_reason, "baseline") != NULL, "abort_reason must name the actual problem");
-}
 
 // Round-3 finding 3: identify_duty has no lower floor. A target a hair
 // above baseline yields a duty below AUTOTUNE_PROGRESS_DUTY_MIN_FOR_STEP_
 // TEST (0.01), silently disarming guard 1/2 for the entire identify phase.
-static void test_probe_done_refuses_identify_duty_below_the_progress_duty_min_floor(void)
-{
-    TEST_SECTION("round-3 finding 3: handle_probe_done_locked() refuses (not clamps) an identify_duty "
-                 "below AUTOTUNE_PROGRESS_DUTY_MIN_FOR_STEP_TEST -- below that floor guard 1/2 never arm "
-                 "at all for the whole identify phase");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    const float baseline_c = 30.0f;
-    write_synthetic_fopdt_trace_for_zone(0, baseline_c, /*k_gain_c_per_duty=*/41.0f, /*tau_s=*/270.0f,
-                                         /*dead_time_s=*/20.0f, /*duty_step=*/AUTOTUNE_ENGINE_PROBE_DUTY,
-                                         /*n_samples=*/60);
-    // reach ~= 0.2 / 41 ~= 0.0049 -- well below the 0.01 floor.
-    s_at.target_c = baseline_c + 0.2f;
-
-    handle_probe_done_locked();
-
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "an identify_duty below the progress_duty_min floor "
-                                                       "must ABORT, not silently clamp up or proceed disarmed");
-    TEST_CHECK(strstr(s_at.abort_reason, "floor") != NULL, "abort_reason must name the actual problem");
-}
 
 // Sanity companion: a target that computes an identify_duty comfortably
 // ABOVE the floor must proceed normally (no over-correction).
-static void test_probe_done_accepts_identify_duty_above_the_progress_duty_min_floor(void)
-{
-    TEST_SECTION("round-3 finding 3 sanity: an identify_duty comfortably above the floor is accepted "
-                 "normally, unaffected by the new check");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    AT_ZR().heater_cfg = (heater_output_cfg_t){.window_ms = 60000u, .min_on_ms = 10000u, .min_off_ms = 10000u};
-    const float baseline_c = 30.0f;
-    write_synthetic_fopdt_trace_for_zone(0, baseline_c, /*k_gain_c_per_duty=*/41.0f, /*tau_s=*/270.0f,
-                                         /*dead_time_s=*/20.0f, /*duty_step=*/AUTOTUNE_ENGINE_PROBE_DUTY,
-                                         /*n_samples=*/60);
-    s_at.target_c = baseline_c + 15.0f; /* reach ~= 15/41 ~= 0.366 -- well above 0.01 */
-
-    handle_probe_done_locked();
-
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_SETTLING, "a comfortably-above-floor identify_duty must "
-                                                       "rewind to SETTLING for phase 2, unaffected");
-    TEST_CHECK(s_at.step_duty > AUTOTUNE_PROGRESS_DUTY_MIN_FOR_STEP_TEST, "sanity: duty is genuinely above "
-                                                                          "the floor");
-}
 
 // A0a round 4: the identify duty floor (AUTOTUNE_STEP_MIN_DUTY). Below it a big kiln cannot be told from a small one.
-static void test_probe_done_refuses_identify_duty_below_the_step_floor(void)
-{
-    TEST_SECTION("A0a: target mode refuses (never raises) an identify duty under the 0.2 floor, naming the fix");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    AT_ZR().heater_cfg = (heater_output_cfg_t){.window_ms = 60000u, .min_on_ms = 10000u, .min_off_ms = 10000u};
-    const float baseline_c = 30.0f;
-    write_synthetic_fopdt_trace_for_zone(0, baseline_c, 41.0f, 270.0f, 20.0f, AUTOTUNE_ENGINE_PROBE_DUTY, 60);
-    s_at.target_c = baseline_c + 5.0f; /* reach ~ 0.12: above the 0.01 arming floor, under 0.2 */
-    handle_probe_done_locked();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "target too low for a target-mode tune") != NULL &&
-                   strstr(s_at.abort_reason, "0.20") != NULL && strstr(s_at.abort_reason, "step tune") != NULL,
-               "identify duty 0.12 is refused with the target-too-low message naming the floor");
-    TEST_CHECK(strlen(s_at.abort_reason) < sizeof(s_at.abort_reason) - 1u, "the message fits its 96 B buffer untruncated");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    AT_ZR().heater_cfg = (heater_output_cfg_t){.window_ms = 60000u, .min_on_ms = 10000u, .min_off_ms = 10000u};
-    write_synthetic_fopdt_trace_for_zone(0, baseline_c, 41.0f, 270.0f, 20.0f, AUTOTUNE_ENGINE_PROBE_DUTY, 60);
-    s_at.target_c = baseline_c + 10.0f; /* reach ~ 0.24 */
-    handle_probe_done_locked();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_SETTLING && s_at.step_duty >= AUTOTUNE_STEP_MIN_DUTY,
-               "identify duty 0.24 is accepted, at the duty the target needs");
-}
 
 // E3b: the identify duty must render at the effective min-on; refused (never raised) otherwise.
-static void test_probe_done_refuses_identify_duty_that_renders_off(void)
-{
-    TEST_SECTION("E3b: target identify duty 0.24 at min_on 20 s on a 60 s window renders OFF -> refused");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    AT_ZR().heater_cfg = (heater_output_cfg_t){.window_ms = 60000u, .min_on_ms = 20000u, .min_off_ms = 10000u};
-    const float baseline_c = 30.0f;
-    write_synthetic_fopdt_trace_for_zone(0, baseline_c, 41.0f, 270.0f, 20.0f, AUTOTUNE_ENGINE_PROBE_DUTY, 60);
-    s_at.target_c = baseline_c + 10.0f; /* reach ~ 0.24: 14 s on of a 20 s min-on */
-    handle_probe_done_locked();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "cannot render as a partial duty") != NULL,
-               "refused with the min-on message");
-}
 
-static void test_probe_done_propagates_probe_fit_failure(void)
-{
-    TEST_SECTION("handle_probe_done_locked() -- a probe trace too short/flat to fit propagates "
-                 "pid_autotune_fit_fopdt()'s own refusal, not a generic failure");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    s_at.zone_baseline_c[0] = 30.0f;
-    s_at.zone_baseline_valid[0] = true;
-    s_at.step_ambient_c = 30.0f;
-    // Two flat (bit-identical) samples: never reaches 28.3% of any rise.
-    s_at.zone_trace[0][0] = (int16_t)lroundf(30.0f * 10.0f);
-    s_at.zone_trace[0][1] = (int16_t)lroundf(30.0f * 10.0f);
-    s_at.trace_count = 2;
-    s_at.target_c = 45.0f;
-
-    handle_probe_done_locked();
-
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "a flat probe trace must ABORT");
-    TEST_CHECK(strstr(s_at.abort_reason, "probe fit failed") != NULL,
-              "abort_reason must identify this as a PROBE fit failure, distinct from autotune_finalize_fit()'s "
-              "identical-looking 'fit failed:' message on the real identification step");
-}
 
 // Drives the real public entry point through autotune_begin_run_locked(), same setup
 // as start_stepping_run_rule() above (autotune_engine_start() cannot
 // succeed in this host build -- see that helper's own header comment for
 // why the lock is created directly instead).
-static bool call_run_to_target(float max_temp_c, float target_c, autotune_rule_t rule, char *errbuf, size_t errcap)
-{
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    bus.initialized = true;
-    s_at.thermo_bus = &bus;
-    s_at.safety = &safety;
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-
-    s_stub_max_temp_c = max_temp_c;
-    s_stub_ch0_ok = true;
-
-    return autotune_engine_run_to_target(0, target_c, rule, errbuf, errcap);
-}
 
 // Same setup convention as call_run_to_target() above, for
 // autotune_engine_run_relay()'s setpoint-window guard.
-static bool call_run_relay(float max_temp_c, float min_temp_c, float setpoint_c, char *errbuf, size_t errcap)
-{
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    bus.initialized = true;
-    s_at.thermo_bus = &bus;
-    s_at.safety = &safety;
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-
-    s_stub_max_temp_c = max_temp_c;
-    s_stub_min_temp_c = min_temp_c;
-    s_stub_ch0_ok = true;
-
-    return autotune_engine_run_relay(0, setpoint_c, /*relay_d=*/0.0f /* -> default */,
-                                      /*hysteresis_c=*/0.0f /* -> default */, AUTOTUNE_RULE_ZIEGLER_NICHOLS, errbuf,
-                                      errcap);
-}
 
 // Live-proven blocker (see task): this rig's zone limits are max=80C,
 // min=0C. Against the old fixed 50C-each-side headroom that demanded 100C
@@ -6860,63 +1675,7 @@ static bool call_run_relay(float max_temp_c, float min_temp_c, float setpoint_c,
 // refused: 55C got "must be at least 50C below the 80C limit", 30C got
 // "must be at least 50C above the 0C floor". No setpoint could ever be
 // accepted and relay identification could never run on this hardware.
-static void test_relay_setpoint_narrow_rig_span_now_has_a_usable_window(void)
-{
-    TEST_SECTION("relay setpoint window on this rig's real 80C/0C span must NOT be empty -- a sensible "
-                 "setpoint (e.g. 40C, the span's midpoint) must now be ACCEPTED");
-    char err[128] = {0};
 
-    // Span 80, 2*50=100 > 80, so headroom scales to 80*0.25=20 -> window
-    // [20, 60]. 55C (refused live on hardware under the old logic) and
-    // 30C (also refused live) must both be accepted now.
-    bool ok = call_run_relay(/*max_temp_c=*/80.0f, /*min_temp_c=*/0.0f, /*setpoint_c=*/55.0f, err, sizeof(err));
-    TEST_CHECK(ok, "55C under an 80/0 span must be accepted -- this exact setpoint was refused live on hardware");
-    TEST_CHECK(s_at.method == AUTOTUNE_METHOD_RELAY, "an accepted call must actually start the relay method");
-
-    ok = call_run_relay(/*max_temp_c=*/80.0f, /*min_temp_c=*/0.0f, /*setpoint_c=*/30.0f, err, sizeof(err));
-    TEST_CHECK(ok, "30C under an 80/0 span must be accepted -- this exact setpoint was also refused live on "
-                   "hardware");
-
-    // Outside the scaled window must still refuse, but with a single
-    // message naming the real window -- not the old two-sided contradiction.
-    ok = call_run_relay(/*max_temp_c=*/80.0f, /*min_temp_c=*/0.0f, /*setpoint_c=*/65.0f, err, sizeof(err));
-    TEST_CHECK(!ok, "65C is above the scaled window's 60C top -- must refuse");
-    TEST_CHECK(strstr(err, "20") != NULL && strstr(err, "60") != NULL,
-               "err_msg must name the actual computed window (20C to 60C), not a fixed 50C headroom claim");
-
-    ok = call_run_relay(/*max_temp_c=*/80.0f, /*min_temp_c=*/0.0f, /*setpoint_c=*/10.0f, err, sizeof(err));
-    TEST_CHECK(!ok, "10C is below the scaled window's 20C bottom -- must refuse");
-    TEST_CHECK(strstr(err, "20") != NULL && strstr(err, "60") != NULL,
-               "err_msg must name the actual computed window (20C to 60C) here too");
-}
-
-static void test_relay_setpoint_wide_span_keeps_the_full_50c_headroom(void)
-{
-    TEST_SECTION("a wide span (plenty of room for the full 50C headroom on both sides) must behave exactly "
-                 "as before -- no regression from the narrow-span fallback");
-    char err[128] = {0};
-
-    // Span 1000 (min 0, max 1000), 2*50=100 << 1000, so the full 50C
-    // headroom applies unchanged -> window [50, 950].
-    bool ok = call_run_relay(/*max_temp_c=*/1000.0f, /*min_temp_c=*/0.0f, /*setpoint_c=*/500.0f, err, sizeof(err));
-    TEST_CHECK(ok, "500C is comfortably inside [50, 950] on a wide span -- must be accepted");
-
-    ok = call_run_relay(/*max_temp_c=*/1000.0f, /*min_temp_c=*/0.0f, /*setpoint_c=*/970.0f, err, sizeof(err));
-    TEST_CHECK(!ok, "970C is inside the full 50C headroom under a 1000C ceiling -- must still refuse");
-    TEST_CHECK(strstr(err, "50") != NULL, "err_msg must still reflect the un-scaled 50C headroom on a wide span");
-
-    ok = call_run_relay(/*max_temp_c=*/1000.0f, /*min_temp_c=*/0.0f, /*setpoint_c=*/949.0f, err, sizeof(err));
-    TEST_CHECK(ok, "949C is just outside the 50C headroom (window top 950) -- must be accepted");
-
-    ok = call_run_relay(/*max_temp_c=*/1000.0f, /*min_temp_c=*/0.0f, /*setpoint_c=*/951.0f, err, sizeof(err));
-    TEST_CHECK(!ok, "951C is just inside the 50C headroom (window top 950) -- must refuse");
-
-    ok = call_run_relay(/*max_temp_c=*/1000.0f, /*min_temp_c=*/0.0f, /*setpoint_c=*/40.0f, err, sizeof(err));
-    TEST_CHECK(!ok, "40C is inside the full 50C headroom above the 0C floor -- must still refuse");
-
-    ok = call_run_relay(/*max_temp_c=*/1000.0f, /*min_temp_c=*/0.0f, /*setpoint_c=*/60.0f, err, sizeof(err));
-    TEST_CHECK(ok, "60C is just outside the 50C headroom above the floor (window bottom 50) -- must be accepted");
-}
 
 // Opus review finding 8 (2026-09-02): the fallback-headroom condition used
 // `span < 2.0f*HEADROOM`, a strict `<`. At span EXACTLY 2*HEADROOM (100C,
@@ -6926,75 +1685,8 @@ static void test_relay_setpoint_wide_span_keeps_the_full_50c_headroom(void)
 // quarter-span branch and got a real, usable window. A WIDER span (100)
 // refused where a narrower one (99.9) worked. Fixed to `<=` so the fallback
 // applies at the boundary too.
-static void test_relay_setpoint_span_exactly_100_is_usable(void)
-{
-    TEST_SECTION("a span of EXACTLY 100C (2x the default 50C headroom) must fall into the scaled-headroom "
-                 "branch and produce a usable window, not the knife-edge degenerate one");
-    char err[128] = {0};
 
-    // Span 100 (min 0, max 100), 2*50 == 100 -- the boundary itself. Scaled
-    // headroom = 100*0.25 = 25 -> window [25, 75]. The midpoint (50C) must be
-    // accepted, proving the window is not empty/inverted at this exact span.
-    bool ok = call_run_relay(/*max_temp_c=*/100.0f, /*min_temp_c=*/0.0f, /*setpoint_c=*/50.0f, err, sizeof(err));
-    TEST_CHECK(ok, "50C at the midpoint of an exactly-100C span must be accepted -- the window must not be "
-                   "degenerate at this boundary");
-    TEST_CHECK(s_at.method == AUTOTUNE_METHOD_RELAY, "an accepted call must actually start the relay method");
 
-    // Just inside the scaled window edges must also be accepted...
-    ok = call_run_relay(/*max_temp_c=*/100.0f, /*min_temp_c=*/0.0f, /*setpoint_c=*/26.0f, err, sizeof(err));
-    TEST_CHECK(ok, "26C is just inside the scaled window's 25C bottom edge -- must be accepted");
-    ok = call_run_relay(/*max_temp_c=*/100.0f, /*min_temp_c=*/0.0f, /*setpoint_c=*/74.0f, err, sizeof(err));
-    TEST_CHECK(ok, "74C is just inside the scaled window's 75C top edge -- must be accepted");
-
-    // ...and just outside them must still refuse, naming the real window.
-    ok = call_run_relay(/*max_temp_c=*/100.0f, /*min_temp_c=*/0.0f, /*setpoint_c=*/24.0f, err, sizeof(err));
-    TEST_CHECK(!ok, "24C is below the scaled window's 25C bottom -- must refuse");
-    TEST_CHECK(strstr(err, "25") != NULL && strstr(err, "75") != NULL,
-               "err_msg must name the scaled window (25C to 75C), not the un-scaled 50C headroom");
-}
-
-static void test_relay_setpoint_pathologically_narrow_span_refuses_with_stated_window(void)
-{
-    TEST_SECTION("a span too narrow to leave ANY window (max_temp_c == min_temp_c) must refuse with ONE "
-                 "message that states the computed (empty/inverted) window -- never two contradictory ones");
-    char err[128] = {0};
-
-    // Zero-width span: max == min == 40C. headroom = 0*0.25 = 0, so
-    // window_lo == window_hi == 40C -- window_lo >= window_hi, refused by
-    // the dedicated "no window exists" branch, one message only.
-    bool ok = call_run_relay(/*max_temp_c=*/40.0f, /*min_temp_c=*/40.0f, /*setpoint_c=*/40.0f, err, sizeof(err));
-    TEST_CHECK(!ok, "a zero-width span must refuse -- there is no safe setpoint");
-    TEST_CHECK(s_at.method != AUTOTUNE_METHOD_RELAY, "a refused call must not have started a run at all");
-    TEST_CHECK(strstr(err, "40") != NULL, "err_msg must name the actual span (40C to 40C), not a generic refusal");
-    // Exactly one refusal message, not the old pair -- check neither of the
-    // two retired phrasings survived as dead code paths still reachable.
-    TEST_CHECK(strstr(err, "at least") == NULL,
-               "must not fall through to either of the old two-sided 'at least NC below/above' messages");
-}
-
-// Same as call_run_relay() but with an explicit hysteresis, for the band-vs-
-// guard-limit check (call_run_relay() always passes 0.0f -> the 2C default).
-static bool call_run_relay_h(float max_temp_c, float min_temp_c, float setpoint_c, float h_c, char *errbuf,
-                             size_t errcap)
-{
-    static MAX31856BusClass bus;
-    static SafetyLinkClass safety;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    memset(&safety, 0, sizeof(safety));
-    bus.initialized = true;
-    s_at.thermo_bus = &bus;
-    s_at.safety = &safety;
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-
-    s_stub_max_temp_c = max_temp_c;
-    s_stub_min_temp_c = min_temp_c;
-    s_stub_ch0_ok = true;
-
-    return autotune_engine_run_relay(0, setpoint_c, /*relay_d=*/0.0f, h_c, AUTOTUNE_RULE_ZIEGLER_NICHOLS, errbuf,
-                                     errcap);
-}
 
 // cd6b9b2's band-vs-guard-limit check composes with the <= fix above. At
 // span exactly 100, the scaled headroom (25C) already exceeds
@@ -7007,23 +1699,6 @@ static bool call_run_relay_h(float max_temp_c, float min_temp_c, float setpoint_
 // hysteresis (AUTOTUNE_RELAY_MAX_H_C, 20C) must still be accepted, not
 // refused by the band check -- proving the window fix did not accidentally
 // widen the window into territory the band check would then have to refuse.
-static void test_relay_setpoint_span_exactly_100_band_still_composes_safely(void)
-{
-    TEST_SECTION("span exactly 100C: the window's most extreme legal setpoint with the largest legal "
-                 "hysteresis must still clear the band-vs-guard-limit check (headroom 25C > max h 20C)");
-    char err[128] = {0};
-
-    bool ok = call_run_relay_h(/*max_temp_c=*/100.0f, /*min_temp_c=*/0.0f, /*setpoint_c=*/75.0f, /*h_c=*/20.0f,
-                                err, sizeof(err));
-    TEST_CHECK(ok, "setpoint 75C (window top) with h=20C (AUTOTUNE_RELAY_MAX_H_C) bands to [55,95], strictly "
-                   "inside 0..100 -- must be accepted");
-    TEST_CHECK(s_at.method == AUTOTUNE_METHOD_RELAY, "an accepted call must actually start the relay method");
-
-    ok = call_run_relay_h(/*max_temp_c=*/100.0f, /*min_temp_c=*/0.0f, /*setpoint_c=*/25.0f, /*h_c=*/20.0f, err,
-                          sizeof(err));
-    TEST_CHECK(ok, "setpoint 25C (window bottom) with h=20C bands to [5,45], strictly inside 0..100 -- must "
-                   "be accepted");
-}
 
 // REVIEW 2026-09-02. 17e67ee's span-proportional headroom made the setpoint
 // window narrower than a LEGAL hysteresis on a narrow-span rig: this rig's
@@ -7032,147 +1707,21 @@ static void test_relay_setpoint_span_exactly_100_band_still_composes_safely(void
 // over 40C..80C, whose upper edge IS max_temp_c. Guard 5 would trip partway
 // through a multi-hour relay test. The window check alone cannot see this
 // (it never looks at h), so the band must be checked in its own right.
-static void test_relay_band_must_not_reach_the_zone_guard_limits(void)
-{
-    TEST_SECTION("relay oscillation band (setpoint +/- hysteresis) must stay strictly inside the zone's "
-                 "floor/limit -- the setpoint window alone does not check the hysteresis");
-    char err[160] = {0};
 
-    // Inside the 17e67ee window ([20, 60] on an 80/0 span) but the band's
-    // top edge lands exactly on max_temp_c -- guard 5's own trip point.
-    bool ok = call_run_relay_h(/*max_temp_c=*/80.0f, /*min_temp_c=*/0.0f, /*setpoint_c=*/60.0f, /*h_c=*/20.0f, err,
-                               sizeof(err));
-    TEST_CHECK(!ok, "setpoint 60C with h=20C on an 80/0 span puts the band top AT the 80C limit -- must refuse");
-    TEST_CHECK(s_at.method != AUTOTUNE_METHOD_RELAY, "a refused call must not have started a run at all");
-    TEST_CHECK(strstr(err, "band") != NULL, "the refusal must name the band, not restate the setpoint window");
 
-    // The floor side of the same invariant.
-    ok = call_run_relay_h(/*max_temp_c=*/80.0f, /*min_temp_c=*/0.0f, /*setpoint_c=*/20.0f, /*h_c=*/20.0f, err,
-                          sizeof(err));
-    TEST_CHECK(!ok, "setpoint 20C with h=20C puts the band bottom AT the 0C floor -- must refuse");
-
-    // The same rig, the same window, an ordinary hysteresis: still accepted.
-    // Without this the new check could pass by refusing everything.
-    ok = call_run_relay_h(/*max_temp_c=*/80.0f, /*min_temp_c=*/0.0f, /*setpoint_c=*/60.0f, /*h_c=*/2.0f, err,
-                          sizeof(err));
-    TEST_CHECK(ok, "setpoint 60C with the default-scale h=2C stays well inside 0..80 -- must still be accepted");
-    TEST_CHECK(s_at.method == AUTOTUNE_METHOD_RELAY, "an accepted call must actually start the relay method");
-
-    // A wide span keeps its pre-existing behaviour: the fixed 50C headroom
-    // is already larger than AUTOTUNE_RELAY_MAX_H_C, so nothing the window
-    // admits can be refused by this check.
-    ok = call_run_relay_h(/*max_temp_c=*/1000.0f, /*min_temp_c=*/0.0f, /*setpoint_c=*/950.0f, /*h_c=*/20.0f, err,
-                          sizeof(err));
-    TEST_CHECK(ok, "on a wide span the window's own 50C headroom already covers the largest legal h -- "
-                   "this check must not narrow it");
-}
-
-static void test_run_to_target_rejects_relay_only_rules(void)
-{
-    TEST_SECTION("autotune_engine_run_to_target() refuses ZN/Tyreus-Luyben, same as autotune_engine_run()");
-    char err[96] = {0};
-    TEST_CHECK(!call_run_to_target(80.0f, 60.0f, AUTOTUNE_RULE_ZIEGLER_NICHOLS, err, sizeof(err)),
-              "ZN must be refused on the step-test path");
-    TEST_CHECK(!call_run_to_target(80.0f, 60.0f, AUTOTUNE_RULE_TYREUS_LUYBEN, err, sizeof(err)),
-              "Tyreus-Luyben must be refused on the step-test path");
-    TEST_CHECK(call_run_to_target(80.0f, 60.0f, AUTOTUNE_RULE_SIMC, err, sizeof(err)),
-              "SIMC must be accepted -- sanity check that the two refusals above are the rule check, not "
-              "something else wrong with the call");
-}
-
-static void test_run_to_target_default_uses_75_percent_of_max_temp(void)
-{
-    TEST_SECTION("autotune_engine_run_to_target(target_c<=0) defaults to 75% of max_temp_c and starts "
-                 "PHASE 1 (probe), not the identify duty");
-    char err[96] = {0};
-    bool ok = call_run_to_target(/*max_temp_c=*/80.0f, /*target_c=*/0.0f /* -> default */, AUTOTUNE_RULE_SIMC, err,
-                                 sizeof(err));
-    TEST_CHECK(ok, "a sane max_temp_c must let the default derive and the run start");
-    TEST_CHECK(s_at.target_mode, "target_mode must be set for a _run_to_target() call");
-    TEST_CHECK(s_at.probe_phase, "must start in PHASE 1 (probe)");
-    TEST_CHECK_NEAR(s_at.target_c, 60.0f, 0.01f, "default target must be 75% of max_temp_c (80 -> 60)");
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_SETTLING, "must begin at SETTLING, same as autotune_engine_run()");
-    TEST_CHECK_NEAR(s_at.step_duty, autotune_probe_duty_for_cfg(&AT_ZR().heater_cfg), 1e-4f,
-                    "PHASE 1 must drive the probe duty, not the (not-yet-computed) identify duty");
-}
 
 // Negative-test evidence (stubbed out / restored, see the task's mandatory
 // testing rules) for this exact check is reported in the task summary, not
 // reproduced as a permanent code change here -- see that report for the
 // actual FAIL output captured with the `if (!(max_temp_c > 0.0f))` guard
 // below bypassed, and the PASS captured again with it restored.
-static void test_run_to_target_default_refused_when_max_temp_c_is_zero(void)
-{
-    TEST_SECTION("autotune_engine_run_to_target(target_c<=0) refuses rather than deriving 0.75 * 0 when "
-                 "max_temp_c == 0 (guard DISABLED, not a 0C ceiling -- zero-semantics convention)");
-    char err[96] = {0};
-    bool ok = call_run_to_target(/*max_temp_c=*/0.0f, /*target_c=*/0.0f /* -> default */, AUTOTUNE_RULE_SIMC, err,
-                                 sizeof(err));
-    TEST_CHECK(!ok, "no configured max_temp_c must refuse a defaulted target, not compute 0.75 * 0");
-    TEST_CHECK(strstr(err, "max_temp_c") != NULL, "err_msg must name the actual missing configuration");
-    TEST_CHECK(!s_at.target_mode, "a refused call must not have started a run at all");
-
-    // Sanity: an EXPLICIT target with no ceiling configured is still fine --
-    // the zero-semantics refusal is specific to DERIVING a default, not to
-    // running with no ceiling at all (autotune_engine_run() itself allows
-    // that, just with guard 4 uncovered -- same policy here).
-    ok = call_run_to_target(/*max_temp_c=*/0.0f, /*target_c=*/50.0f, AUTOTUNE_RULE_SIMC, err, sizeof(err));
-    TEST_CHECK(ok, "an EXPLICIT target must still be accepted with no ceiling configured");
-}
 
 void unit_pref_fake_set(int pref); /* unit_pref_fake.c */
-static void test_run_to_target_explicit_target_refused_too_close_to_ceiling(void)
-{
-    TEST_SECTION("autotune_engine_run_to_target() refuses an explicit target within the required margin "
-                 "of max_temp_c, BEFORE any heating starts");
-    char err[96] = {0};
-    // 80 - 5 (AUTOTUNE_ENGINE_TARGET_CEILING_MARGIN_C) = 75 is the boundary.
-    bool ok = call_run_to_target(80.0f, /*target_c=*/76.0f, AUTOTUNE_RULE_SIMC, err, sizeof(err));
-    TEST_CHECK(!ok, "76C is inside the 5C margin under an 80C ceiling -- must refuse");
-    TEST_CHECK(strstr(err, "ceiling") != NULL, "err_msg must name the ceiling as the reason");
-    TEST_CHECK(!s_at.target_mode, "a refused call must not have started a run -- validated before any heating");
-    TEST_CHECK(strstr(err, "target 76.0C too close to zone ceiling 80.0C") != NULL,
-               "refusal text pins the Celsius message under the C unit");
-    // Selected unit F: both temperatures are ABSOLUTE readings (76 C = 168.8 F, 80 C = 176.0 F).
-    unit_pref_fake_set(UNIT_PREF_FAHRENHEIT);
-    err[0] = '\0';
-    ok = call_run_to_target(80.0f, /*target_c=*/76.0f, AUTOTUNE_RULE_SIMC, err, sizeof(err));
-    unit_pref_fake_set(UNIT_PREF_CELSIUS);
-    TEST_CHECK(!ok && strstr(err, "target 168.8F too close to zone ceiling 176.0F") != NULL,
-               "refusal text prints both temperatures converted to F with the +32 offset");
-
-    // Sanity: comfortably clear of the margin must be accepted.
-    ok = call_run_to_target(80.0f, /*target_c=*/74.0f, AUTOTUNE_RULE_SIMC, err, sizeof(err));
-    TEST_CHECK(ok, "74C is outside the 5C margin under an 80C ceiling -- must be accepted");
-}
 
 // Proves the ceiling-margin check in autotune_engine_run_to_target() is NOT
 // bypassed for a DEFAULTED target -- it runs on target_c AFTER the default
 // is computed, on the same code path an explicit target takes.
-static void test_run_to_target_default_also_subject_to_ceiling_margin_check(void)
-{
-    TEST_SECTION("the default (75% of max_temp_c) still goes through the SAME ceiling-margin validation "
-                 "as an explicit target, not a bypass -- a small enough max_temp_c must refuse even the "
-                 "default");
-    char err[96] = {0};
-    // max_temp_c=10 -> default target = 7.5C; margin boundary = 10 - 5 = 5C;
-    // 7.5 >= 5 -> must refuse.
-    bool ok = call_run_to_target(/*max_temp_c=*/10.0f, /*target_c=*/0.0f /* -> default */, AUTOTUNE_RULE_SIMC, err,
-                                 sizeof(err));
-    TEST_CHECK(!ok, "a defaulted target too close to a small max_temp_c must refuse, exactly like an "
-                    "explicit one would -- if this passes, the default is bypassing the margin check");
-    TEST_CHECK(strstr(err, "ceiling") != NULL, "err_msg must name the ceiling as the reason");
-}
 
-static void test_run_to_target_does_not_disturb_the_plain_duty_based_run(void)
-{
-    TEST_SECTION("autotune_engine_run() (the existing duty-based entry point) is unaffected -- "
-                 "target_mode/probe_phase read false/false on a plain run");
-    start_stepping_run(/*max_temp_c=*/0.0f, /*step_duty=*/0.5f);
-    TEST_CHECK(!s_at.target_mode, "a plain duty-based run must never set target_mode");
-    TEST_CHECK(!s_at.probe_phase, "a plain duty-based run must never set probe_phase");
-    TEST_CHECK_NEAR(s_at.step_duty, 0.5f, 1e-4f, "the operator-supplied duty must be used unchanged");
-}
 
 // Review finding: "the probe->identify handoff driven through the REAL
 // tick loop rather than white-box" -- every test above calls
@@ -7198,190 +1747,11 @@ static void test_run_to_target_does_not_disturb_the_plain_duty_based_run(void)
 // what test_probe_done_computes_identify_duty_and_rewinds_to_settling()
 // already exercises directly) keeps this reachable within the probe's own
 // 60-sample budget.
-static void test_target_mode_probe_dispatch_driven_through_the_real_tick_loop(void)
-{
-    TEST_SECTION("target mode's probe->identify handoff, driven through the REAL STEPPING tick loop "
-                 "(record_trace_sample()/step_settle_check_locked()/handle_probe_done_locked() dispatch), "
-                 "not called directly -- and the probe-baseline-vs-identify-baseline re-settle bias is "
-                 "real, not assumed");
-    char errbuf[96] = {0};
-    bool ok = call_run_to_target(/*max_temp_c=*/0.0f, /*target_c=*/50.0f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
-    TEST_CHECK(ok, "test setup: target-mode run must start");
-
-    // Jump straight to STEPPING, same bypass every other STEPPING-loop test
-    // in this file uses (SETTLING's own elapsed-time transition cannot fire
-    // through this harness's frozen clock either) -- stand in for what the
-    // real transition would have captured.
-    const float probe_baseline_c = 30.0f;
-    xSemaphoreTake(s_at.lock, portMAX_DELAY);
-    s_at.state = AUTOTUNE_ENGINE_STEPPING;
-    s_at.phase_start_tick = 0;
-    s_at.zone_baseline_c[0] = probe_baseline_c;
-    s_at.zone_baseline_valid[0] = true;
-    s_at.step_ambient_c = probe_baseline_c;
-    s_at.trace_count = 0;
-    s_at.step_peak_slope_c_per_s = 0.0f;
-    AT_ZR().step_onset_seen = false;
-    xSemaphoreGive(s_at.lock);
-
-    const float k_gain = 40.0f, tau_s = 20.0f, dead_time_s = 10.0f;
-    bool dispatched = false;
-    for (int i = 0; i < 60 && !dispatched; i++) {
-        float t_s = (float)(i * AUTOTUNE_ENGINE_SAMPLE_PERIOD_S);
-        float rise = (t_s <= dead_time_s) ? 0.0f
-                                          : k_gain * AUTOTUNE_ENGINE_PROBE_DUTY * (1.0f - expf(-(t_s - dead_time_s) / tau_s));
-        xSemaphoreTake(s_at.lock, portMAX_DELAY);
-        s_stub_ch0_temp_c = probe_baseline_c + rise;
-        s_at.last_sample_tick = 1; /* force this tick's sample-period gate open -- see comment above */
-        autotune_engine_tick_locked();
-        if (s_at.state != AUTOTUNE_ENGINE_STEPPING || s_at.probe_phase == false) {
-            dispatched = true;
-        }
-        xSemaphoreGive(s_at.lock);
-    }
-
-    TEST_CHECK(dispatched, "the settle detector must fire within the probe's 60-sample budget on a "
-                          "genuinely fast-settling (tau=20s) synthetic response");
-    TEST_CHECK(!s_at.probe_phase, "probe_phase must have cleared -- handle_probe_done_locked() ran");
-    TEST_CHECK(s_at.probe_k_rough > 0.0f, "a real fit through the tick-driven trace must report a positive K_rough");
-
-    if (s_at.state == AUTOTUNE_ENGINE_SETTLING) {
-        // Reachable target -> the real dispatch rewound to SETTLING for
-        // phase 2. Now show the re-baseline bias is REAL: re-settling from
-        // wherever the probe left off (still elevated, not back at
-        // probe_baseline_c) genuinely captures a DIFFERENT baseline than
-        // the probe's, via the exact same production code path a real
-        // SETTLING->STEPPING transition uses.
-        TEST_CHECK(s_at.trace_count > 0, "sanity: real samples were actually recorded via the tick loop");
-        float last_probe_reading_c = s_stub_ch0_temp_c;
-        // Same jump-to-STEPPING convention, capturing baseline the way the
-        // real transition would from a zone still hot from the probe --
-        // NOT back at probe_baseline_c.
-        xSemaphoreTake(s_at.lock, portMAX_DELAY);
-        s_at.state = AUTOTUNE_ENGINE_STEPPING;
-        s_at.zone_baseline_c[0] = last_probe_reading_c; /* still elevated -- the bias this records, not corrects */
-        s_at.zone_baseline_valid[0] = true;
-        xSemaphoreGive(s_at.lock);
-
-        TEST_CHECK(s_at.zone_baseline_c[0] > probe_baseline_c,
-                  "the identify phase's baseline is genuinely HIGHER than the probe's own baseline -- the "
-                  "one-directional overshoot bias AUTOTUNE_TARGET_ACHIEVED_WARN_C's comment describes is "
-                  "real, not hypothetical");
-    } else {
-        TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED,
-                  "if not rewound to SETTLING, the only other honest outcome is a refusal (unreachable "
-                  "target etc.), never silently stuck STEPPING");
-    }
-}
 
 // Review finding: "status exposes no achieved-vs-requested value."
 // target_achieved_c must be populated once a target-mode identification
 // step finishes, and must reflect the FIT (baseline + K*duty), not target_c
 // itself parroted back.
-static void test_target_achieved_c_reflects_the_fitted_model_not_the_request(void)
-{
-    TEST_SECTION("target_achieved_c is populated from the identification step's OWN fit, and can "
-                 "legitimately differ from the requested target_c");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.lock = xSemaphoreCreateMutex(); /* autotune_engine_get_status() below refuses without one */
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-    s_at.zone_index = 0;
-    s_at.step_rule = AUTOTUNE_RULE_SIMC;
-    s_at.target_mode = true;
-    s_at.target_c = 90.0f;
-    // K=45, tau=285, L=20, duty=1.0, baseline=30 -- asymptote = 30 + 45 =
-    // 75C, deliberately short of the 90C requested (the bias this field
-    // exists to surface, not hide). duty=1.0/K=45 also clears
-    // AUTOTUNE_MIN_RISE_NO_CEILING_C (40C, no ceiling configured here) with
-    // real margin, so (B)'s minimum-excursion refusal does not confound
-    // this test with a DIFFERENT abort.
-    write_synthetic_fopdt_trace(/*baseline_c=*/30.0f, /*k_gain_c_per_duty=*/45.0f, /*tau_s=*/285.0f,
-                                /*dead_time_s=*/20.0f, /*duty_step=*/1.0f, /*n_samples=*/600);
-    finalize_fit_then_flush_coupling();
-
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "sanity: this trace must fit");
-    TEST_CHECK(s_at.model.valid, "sanity: the fit must be valid");
-    TEST_CHECK_NEAR(s_at.target_achieved_c, 75.0f, 2.0f,
-                    "target_achieved_c must reflect baseline + fitted K*duty, not target_c (90) itself");
-    TEST_CHECK(fabsf(s_at.target_achieved_c - s_at.target_c) > 1.0f,
-              "sanity: this trace was deliberately built to miss target_c, proving this is a real "
-              "computed value, not target_c echoed back");
-
-    autotune_engine_status_t status;
-    autotune_engine_get_status(&status);
-    TEST_CHECK_NEAR(status.target_achieved_c, s_at.target_achieved_c, 1e-4f,
-                    "autotune_engine_get_status() must expose target_achieved_c to callers");
-}
-
-// ---------------------------------------------------------------------------
-// Guard-threshold generalization off the measured plant (autotune_scale_
-// threshold_c(), autotune_min_rise_c(), and the ELEMENT_ALIVE_RISE_C/
-// DEATH_DROP_C/DEATH_FLOOR_MARGIN_C wiring in autotune_engine_tick_locked()).
-// Owner's explicit ask: seven bare degC constants, each hand-tuned to one
-// bench kiln's measured K~=41.7 degC/duty, now scale with THIS run's own
-// probe_k_rough -- see AUTOTUNE_REFERENCE_K_C_PER_DUTY's own comment.
-// ---------------------------------------------------------------------------
-
-static void test_autotune_scale_threshold_c_falls_back_when_probe_k_rough_missing(void)
-{
-    TEST_SECTION("autotune_scale_threshold_c() -- CRITICAL fallback: probe_k_rough absent/zero/negative "
-                 "must return the bare constant UNCHANGED, never divide by it");
-    TEST_CHECK(autotune_scale_threshold_c(5.0f, 0.0f) == 5.0f, "probe_k_rough == 0 -> unscaled constant");
-    TEST_CHECK(autotune_scale_threshold_c(5.0f, -12.0f) == 5.0f,
-              "a negative probe_k_rough (should never happen, but must not crash or invert the scale) -> "
-              "unscaled constant, same as the zero case");
-    // No probe_k_rough value can ever divide-by-zero this function -- it is
-    // a multiplication by (probe_k_rough / AUTOTUNE_REFERENCE_K_C_PER_DUTY),
-    // and AUTOTUNE_REFERENCE_K_C_PER_DUTY is a nonzero compile-time
-    // constant, never the divisor's own probe_k_rough.
-    TEST_CHECK(isfinite(autotune_scale_threshold_c(5.0f, 1e6f)), "an absurdly large probe_k_rough must "
-                                                                  "still produce a finite result");
-}
-
-static void test_autotune_scale_threshold_c_scales_proportionally(void)
-{
-    TEST_SECTION("autotune_scale_threshold_c() -- scales linearly with probe_k_rough / "
-                 "AUTOTUNE_REFERENCE_K_C_PER_DUTY");
-    // Exactly at the reference plant: unchanged.
-    TEST_CHECK_NEAR(autotune_scale_threshold_c(5.0f, AUTOTUNE_REFERENCE_K_C_PER_DUTY), 5.0f, 1e-4f,
-                    "probe_k_rough == the reference K must reproduce the bare constant exactly");
-    // Half the reference plant's gain -> half the threshold.
-    TEST_CHECK_NEAR(autotune_scale_threshold_c(5.0f, AUTOTUNE_REFERENCE_K_C_PER_DUTY / 2.0f), 2.5f, 1e-4f,
-                    "half the reference K must halve the threshold");
-    // This kiln's own measured zone 1 (K=31.97, PID_EXPANSION_PLAN.md Phase
-    // 7c measurement) -- the ~23% move this generalization pass's own report
-    // flags as a real behavior change, not noise.
-    float z1_floor = autotune_scale_threshold_c(AUTOTUNE_MIN_RISE_FLOOR_C, 31.97f);
-    TEST_CHECK(z1_floor > 2.2f && z1_floor < 2.4f,
-              "zone 1's measured K=31.97 must scale the 3.0C floor down to ~2.30C, not leave it at 3.0C");
-}
-
-static void test_autotune_min_rise_c_scales_and_falls_back(void)
-{
-    TEST_SECTION("autotune_min_rise_c() wires probe_k_rough into BOTH the ceiling-floor and no-ceiling "
-                 "branches, with the same 0.0f-means-unscaled fallback");
-    // No-ceiling branch: fallback (probe_k_rough<=0) reproduces the bare
-    // 40.0C constant; a probe_k_rough at half the reference plant halves it
-    // to 20.0C -- clearly distinguishable, not a coincidental match.
-    TEST_CHECK_NEAR(autotune_min_rise_c(/*baseline_c=*/30.0f, /*configured_max_temp_c=*/0.0f,
-                                        /*probe_k_rough=*/0.0f),
-                    AUTOTUNE_MIN_RISE_NO_CEILING_C, 1e-4f, "no probe estimate -> the bare NO_CEILING constant");
-    TEST_CHECK_NEAR(autotune_min_rise_c(/*baseline_c=*/30.0f, /*configured_max_temp_c=*/0.0f,
-                                        /*probe_k_rough=*/AUTOTUNE_REFERENCE_K_C_PER_DUTY / 2.0f),
-                    20.0f, 1e-4f, "half the reference K -> half the NO_CEILING constant (20.0C, not 40.0C)");
-
-    // Ceiling branch, floor-dominated case: headroom is small enough that
-    // AUTOTUNE_MIN_RISE_FRACTION_OF_SPAN*headroom falls under the floor, so
-    // the FLOOR is what's returned -- and the floor itself must scale.
-    // baseline=90, max_temp=100 -> headroom=10, fraction*headroom=1.5, well
-    // under either floor tested below.
-    TEST_CHECK_NEAR(autotune_min_rise_c(/*baseline_c=*/90.0f, /*configured_max_temp_c=*/100.0f,
-                                        /*probe_k_rough=*/0.0f),
-                    AUTOTUNE_MIN_RISE_FLOOR_C, 1e-4f, "no probe estimate -> the bare 3.0C floor");
-    TEST_CHECK_NEAR(autotune_min_rise_c(/*baseline_c=*/90.0f, /*configured_max_temp_c=*/100.0f,
-                                        /*probe_k_rough=*/2.0f * AUTOTUNE_REFERENCE_K_C_PER_DUTY),
-                    6.0f, 1e-4f, "2x the reference K -> the floor doubles to 6.0C, not the bare 3.0C");
-}
 
 // Flagship wiring test, driven through the REAL STEPPING tick loop (not the
 // bare helper functions above): AUTOTUNE_ELEMENT_ALIVE_RISE_C/DEATH_DROP_C/
@@ -7395,66 +1765,6 @@ static void test_autotune_min_rise_c_scales_and_falls_back(void)
 // plant's asymptote. This is the "clearly distinguishable, not coincidental"
 // case the task brief asks for -- the constant and the scaled value are on
 // OPPOSITE sides of the plant's actual rise.
-static void test_element_alive_threshold_scales_with_probe_k_rough_and_falls_back(void)
-{
-    TEST_SECTION("ELEMENT_ALIVE_RISE_C generalization -- target-mode scaling with a small probe_k_rough "
-                 "latches step_element_proven on a plant the unscaled 3.0C constant never would");
-    const float baseline_c = 30.0f;
-    const float k_gain = 2.2f;   /* full-duty asymptote 2.2C -- below the bare 3.0C alive-rise constant */
-    const float tau_s = 60.0f;
-    const float dead_time_s = 10.0f;
-
-    // --- Unscaled (fallback) path: plain run, probe_k_rough stays 0. ---
-    start_stepping_run(/*max_temp_c=*/0.0f, /*step_duty=*/1.0f);
-    TEST_CHECK(s_at.probe_k_rough == 0.0f, "sanity: a plain (non-target-mode) run never sets probe_k_rough");
-    s_at.zone_baseline_c[0] = baseline_c;
-    s_at.zone_baseline_valid[0] = true;
-    /* This harness's frozen xTaskGetTickCount() stub (always 0) never lets
-     * record_trace_sample()/step_settle_check_locked() run through repeated
-     * tick calls (see start_stepping_run()'s own header comment), so onset
-     * is stood in for directly -- same convention run_guard1_relaxes_once_
-     * element_proven_then_response_plateaus() above uses, and for the same
-     * reason: a real onset detects well within the first rise ticks at any
-     * plausible duty, long before either the bare or scaled alive-rise bar
-     * is reached. */
-    AT_ZR().step_onset_seen = true;
-    for (int i = 0; i < 400 && s_at.state == AUTOTUNE_ENGINE_STEPPING; i++) {
-        float t_s = (float)i;
-        float rise = (t_s <= dead_time_s) ? 0.0f : k_gain * (1.0f - expf(-(t_s - dead_time_s) / tau_s));
-        xSemaphoreTake(s_at.lock, portMAX_DELAY);
-        s_stub_ch0_temp_c = baseline_c + rise;
-        autotune_engine_tick_locked();
-        xSemaphoreGive(s_at.lock);
-    }
-    TEST_CHECK(!AT_ZR().step_element_proven, "UNSCALED: a 2.2C-asymptote plant must never cross the bare "
-                                          "3.0C alive-rise constant -- this is the OLD, pre-generalization "
-                                          "behavior, confirmed still exact for a plain run");
-
-    // --- Scaled path: target mode, probe_k_rough at half the reference K,
-    //     so the alive-rise bar scales down to 1.5C -- below this plant's
-    //     2.2C asymptote. ---
-    start_stepping_run(/*max_temp_c=*/0.0f, /*step_duty=*/1.0f);
-    s_at.zone_baseline_c[0] = baseline_c;
-    s_at.zone_baseline_valid[0] = true;
-    AT_ZR().step_onset_seen = true;
-    xSemaphoreTake(s_at.lock, portMAX_DELAY);
-    s_at.target_mode = true;
-    s_at.target_c = baseline_c + 500.0f; /* a real target mode always has one; far above this 2.2C plant */
-    s_at.probe_k_rough = AUTOTUNE_REFERENCE_K_C_PER_DUTY / 2.0f;
-    xSemaphoreGive(s_at.lock);
-    for (int i = 0; i < 400 && s_at.state == AUTOTUNE_ENGINE_STEPPING; i++) {
-        float t_s = (float)i;
-        float rise = (t_s <= dead_time_s) ? 0.0f : k_gain * (1.0f - expf(-(t_s - dead_time_s) / tau_s));
-        xSemaphoreTake(s_at.lock, portMAX_DELAY);
-        s_stub_ch0_temp_c = baseline_c + rise;
-        autotune_engine_tick_locked();
-        xSemaphoreGive(s_at.lock);
-    }
-    TEST_CHECK(AT_ZR().step_element_proven, "SCALED: the SAME plant must latch proven once probe_k_rough "
-                                         "scales the alive-rise bar down to 1.5C -- below its 2.2C "
-                                         "asymptote. This is the behavior change the generalization "
-                                         "pass exists to produce.");
-}
 
 // ---------------------------------------------------------------------------
 // PHASE 1 (probe) self-termination -- probe_gain_converged_locked(), OR'd
@@ -7463,38 +1773,6 @@ static void test_element_alive_threshold_scales_with_probe_k_rough_and_falls_bac
 // the normal path once the gain estimate itself has stabilised.
 // ---------------------------------------------------------------------------
 
-static void test_probe_gain_converged_requires_the_min_samples_floor(void)
-{
-    TEST_SECTION("probe_gain_converged_locked() -- never returns true before MIN_STEPPING_SAMPLES_BEFORE_"
-                 "SETTLE_CHECK samples exist, same floor step_settle_check_locked() uses");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    // A fast, strong-signal trace (NOT the measured-bench K=41/tau=270 used
-    // elsewhere in this file) -- chosen so an 11-sample fit is genuinely
-    // VALID despite being below the floor, isolating the floor check itself
-    // from pid_autotune_fit_fopdt()'s own too-few-points refusal (a slow,
-    // weak trace at 11 samples fails to fit at all regardless of the floor,
-    // which would make this test pass for the wrong reason -- confirmed
-    // while writing this test).
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/30.0f, /*k_gain_c_per_duty=*/200.0f, /*tau_s=*/30.0f,
-                                         /*dead_time_s=*/5.0f, /*duty_step=*/1.0f,
-                                         /*n_samples=*/MIN_STEPPING_SAMPLES_BEFORE_SETTLE_CHECK - 1);
-    // The trace never changes between calls, so a re-fit on every call
-    // produces the IDENTICAL K estimate -- if the floor gate did not exist,
-    // AUTOTUNE_PROBE_GAIN_STABLE_DWELL consecutive calls at this UNCHANGED,
-    // below-floor sample count would trivially agree with each other and
-    // latch "converged" on nothing but a frozen trace. The real floor gate
-    // must refuse every one of these calls regardless.
-    bool converged_anywhere = false;
-    for (uint16_t call = 0; call < AUTOTUNE_PROBE_GAIN_STABLE_DWELL + 1u; call++) {
-        if (probe_gain_converged_locked()) {
-            converged_anywhere = true;
-        }
-    }
-    TEST_CHECK(!converged_anywhere, "below the sample floor, must read not-converged on every call, even "
-                                    "across enough repeated calls on an unchanging trace to trivially "
-                                    "satisfy the dwell if the floor gate were absent");
-}
 
 // Positive case: a clean, well-behaved probe response's re-fit K estimate
 // stabilises well before the probe's own 60-sample (600s) budget -- proven
@@ -7502,113 +1780,17 @@ static void test_probe_gain_converged_requires_the_min_samples_floor(void)
 // a trace built the SAME way test_probe_done_computes_identify_duty_and_
 // rewinds_to_settling() builds its own (K=41, tau=270, L=20 -- the measured
 // bench numbers), and finding the sample index where it first returns true.
-static void test_probe_gain_converged_fires_before_the_full_probe_budget(void)
-{
-    TEST_SECTION("probe_gain_converged_locked() -- a clean probe response converges before the full "
-                 "60-sample (600s) probe budget, not merely at its end");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    const float baseline_c = 30.6f, k_gain = 41.0f, tau_s = 270.0f, dead_time_s = 20.0f;
-    const uint16_t full_budget_samples =
-        (uint16_t)(AUTOTUNE_ENGINE_PROBE_DURATION_S / AUTOTUNE_ENGINE_SAMPLE_PERIOD_S); /* 60 */
-    write_synthetic_fopdt_trace_for_zone(0, baseline_c, k_gain, tau_s, dead_time_s, AUTOTUNE_ENGINE_PROBE_DUTY,
-                                         full_budget_samples);
-
-    uint16_t converged_at = 0;
-    for (uint16_t n = MIN_STEPPING_SAMPLES_BEFORE_SETTLE_CHECK; n <= full_budget_samples; n++) {
-        s_at.trace_count = n;
-        if (probe_gain_converged_locked()) {
-            converged_at = n;
-            break;
-        }
-    }
-    TEST_CHECK(converged_at > 0, "a clean K=41/tau=270 probe response must converge at SOME sample count "
-                                 "within the 60-sample budget");
-    TEST_CHECK(converged_at < full_budget_samples, "convergence must fire STRICTLY before the full budget "
-                                                    "is consumed -- 600s must be a backstop, not the normal "
-                                                    "path");
-}
 
 // tcdrop MED-2: the probe's convergence fit (probe_gain_converged_locked) reads a sentinel slot in the last 15 % of the trace like a clean trace: it converges
 // at about the same sample count (a fit that cannot read the slot is invalid, which resets the stable-check count every time).
-static void test_tcdrop_probe_convergence_with_sentinel_slot(void)
-{
-    TEST_SECTION("tcdrop MED-2: probe_gain_converged_locked() with a held (sentinel) slot just behind the end converges within 3 samples of the clean trace");
-    const uint16_t full = (uint16_t)(AUTOTUNE_ENGINE_PROBE_DURATION_S / AUTOTUNE_ENGINE_SAMPLE_PERIOD_S);
-    uint16_t conv[2] = {0, 0};
-    for (int pass = 0; pass < 2; pass++) {
-        memset(&s_at, 0, sizeof(s_at));
-        s_at.zone_index = 0;
-        write_synthetic_fopdt_trace_for_zone(0, 30.6f, 41.0f, 270.0f, 20.0f, AUTOTUNE_ENGINE_PROBE_DUTY, full);
-        for (uint16_t n = MIN_STEPPING_SAMPLES_BEFORE_SETTLE_CHECK; n <= full; n++) {
-            if (pass == 1) {
-                /* the held slot sits two samples behind the end of the window being judged, every time */
-                write_synthetic_fopdt_trace_for_zone(0, 30.6f, 41.0f, 270.0f, 20.0f, AUTOTUNE_ENGINE_PROBE_DUTY, full);
-                if (n >= 3u) s_at.zone_trace[0][n - 3u] = (autotune_trace_sample_t)AUTOTUNE_TRACE_TEMP_INVALID;
-            }
-            s_at.trace_count = n;
-            if (probe_gain_converged_locked()) { conv[pass] = n; break; }
-        }
-    }
-    TEST_CHECK(conv[0] > 0 && conv[1] > 0 && conv[1] <= conv[0] + 3u, "the probe converges with a held slot behind the end, about when the clean trace does");
-}
 
 // E3a MED-1: the probe fit divides by the duty the probe really ran at (the floored one, not the 0.15 constant).
-static void test_probe_gain_converged_fits_at_the_floored_duty(void)
-{
-    TEST_SECTION("E3a: probe_gain_converged_locked() fits K with s_at.step_duty (the floored probe duty), not 0.15");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    const float baseline_c = 30.6f, k_gain = 41.0f;
-    heater_output_cfg_t c = {.window_ms = 60000u, .min_on_ms = 10000u, .min_off_ms = 10000u};
-    const float duty = autotune_probe_duty_for_cfg(&c);
-    TEST_CHECK(duty > AUTOTUNE_ENGINE_PROBE_DUTY * 1.2f, "sanity: the floored duty is well above 0.15");
-    s_at.step_duty = duty;
-    s_at.zone_baseline_c[0] = baseline_c;
-    s_at.zone_baseline_valid[0] = true;
-    write_synthetic_fopdt_trace_for_zone(0, baseline_c, k_gain, 270.0f, 20.0f, duty, 60);
-    s_at.step_duty = duty;
-    s_at.trace_count = 60;
-    (void)probe_gain_converged_locked();
-    TEST_CHECK_NEAR(s_at.probe_last_k_c_per_duty, k_gain, 0.1f * k_gain, "fitted K is the trace's K (a 0.15 divisor reads 1.39x high)");
-}
 
 // Genuinely never-converging case: successive re-fits of a trace that keeps
 // changing SHAPE (not just noise) never agree within AUTOTUNE_PROBE_GAIN_
 // STABLE_FRAC for AUTOTUNE_PROBE_GAIN_STABLE_DWELL samples running -- proves
 // the 600s bound is still what ends a probe when the criterion is never met,
 // by direct construction rather than by absence of a counter-example.
-static void test_probe_gain_never_converges_on_a_trace_whose_shape_keeps_changing(void)
-{
-    TEST_SECTION("probe_gain_converged_locked() -- a trace whose fitted gain keeps moving never latches "
-                 "convergence, all the way to the full probe budget (proves 600s remains the backstop)");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    s_at.zone_baseline_c[0] = 30.0f;
-    s_at.zone_baseline_valid[0] = true;
-    s_at.step_ambient_c = 30.0f;
-    s_at.step_duty = AUTOTUNE_ENGINE_PROBE_DUTY;
-    const uint16_t full_budget_samples =
-        (uint16_t)(AUTOTUNE_ENGINE_PROBE_DURATION_S / AUTOTUNE_ENGINE_SAMPLE_PERIOD_S); /* 60 */
-    // A step-up-then-step-down sawtooth: every re-fit sees a DIFFERENT
-    // effective rise (growing, then falling, then growing again), so
-    // consecutive re-fits of the trace-so-far cannot possibly agree within
-    // 3% for AUTOTUNE_PROBE_GAIN_STABLE_DWELL samples running -- this is not
-    // "noisy", it is a trace an honest gain estimator SHOULD keep revising.
-    bool converged_anywhere = false;
-    for (uint16_t n = 1; n <= full_budget_samples; n++) {
-        float t_s = (float)(n - 1) * (float)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S;
-        float sawtooth_c = ((n / 2u) % 2u == 0u) ? 8.0f : 1.0f; /* A0b: 2-sample plateaus, under the 3-sample dwell, now that the asymptote window is 15% of the trace */
-        s_at.zone_trace[0][n - 1] = (int16_t)lroundf((30.0f + sawtooth_c + 0.001f * t_s) * 10.0f);
-        s_at.trace_count = n;
-        if (n >= MIN_STEPPING_SAMPLES_BEFORE_SETTLE_CHECK && probe_gain_converged_locked()) {
-            converged_anywhere = true;
-        }
-    }
-    TEST_CHECK(!converged_anywhere, "a trace whose implied gain keeps swinging must never latch convergence "
-                                    "-- the ONLY thing that can end this probe is the AUTOTUNE_ENGINE_"
-                                    "PROBE_DURATION_S (600s) hard upper bound");
-}
 
 // End-to-end: the REAL STEPPING tick loop, same convention as test_target_
 // mode_probe_dispatch_driven_through_the_real_tick_loop() above, but this
@@ -7617,104 +1799,15 @@ static void test_probe_gain_never_converges_on_a_trace_whose_shape_keeps_changin
 // the 600s budget alone would take, which is the actual behavior change
 // task B asks for (the old code always ran to ~600s in practice for a
 // probe-sized signal -- see AUTOTUNE_PROBE_GAIN_STABLE_FRAC's own comment).
-static void test_probe_terminates_early_through_the_real_tick_loop(void)
-{
-    TEST_SECTION("target mode's PHASE 1 (probe), driven through the REAL tick loop, dispatches BEFORE "
-                 "the full 60-sample/600s budget on a clean, fast-converging response");
-    char errbuf[96] = {0};
-    bool ok = call_run_to_target(/*max_temp_c=*/0.0f, /*target_c=*/50.0f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
-    TEST_CHECK(ok, "test setup: target-mode run must start");
-
-    const float probe_baseline_c = 30.0f;
-    xSemaphoreTake(s_at.lock, portMAX_DELAY);
-    s_at.state = AUTOTUNE_ENGINE_STEPPING;
-    s_at.phase_start_tick = 0;
-    s_at.zone_baseline_c[0] = probe_baseline_c;
-    s_at.zone_baseline_valid[0] = true;
-    s_at.step_ambient_c = probe_baseline_c;
-    s_at.trace_count = 0;
-    s_at.step_peak_slope_c_per_s = 0.0f;
-    AT_ZR().step_onset_seen = false;
-    xSemaphoreGive(s_at.lock);
-
-    // A clean K=41/tau=270/L=20 response -- the measured bench plant, NOT
-    // the artificially fast tau=20s plant test_target_mode_probe_dispatch_
-    // driven_through_the_real_tick_loop() uses to force step_settle_check_
-    // locked() itself to fire within 60 samples. This plant is deliberately
-    // the SLOW one: its raw trace does not go flat within the probe budget
-    // (roughly 88% of asymptote at 600s, per AUTOTUNE_ENGINE_PROBE_DURATION_
-    // S's own comment), so if this test passes it is genuinely the NEW
-    // gain-convergence criterion firing, not the pre-existing slope detector.
-    const float k_gain = 41.0f, tau_s = 270.0f, dead_time_s = 20.0f;
-    const uint16_t full_budget_samples =
-        (uint16_t)(AUTOTUNE_ENGINE_PROBE_DURATION_S / AUTOTUNE_ENGINE_SAMPLE_PERIOD_S); /* 60 */
-    uint16_t samples_recorded_before_dispatch = 0;
-    bool dispatched = false;
-    for (int i = 0; i < full_budget_samples && !dispatched; i++) {
-        float t_s = (float)(i * AUTOTUNE_ENGINE_SAMPLE_PERIOD_S);
-        float rise = (t_s <= dead_time_s)
-                         ? 0.0f
-                         : k_gain * AUTOTUNE_ENGINE_PROBE_DUTY * (1.0f - expf(-(t_s - dead_time_s) / tau_s));
-        xSemaphoreTake(s_at.lock, portMAX_DELAY);
-        s_stub_ch0_temp_c = probe_baseline_c + rise;
-        s_at.last_sample_tick = 1; /* force this tick's sample-period gate open, same trick used above */
-        autotune_engine_tick_locked();
-        samples_recorded_before_dispatch = s_at.trace_count;
-        if (s_at.state != AUTOTUNE_ENGINE_STEPPING || s_at.probe_phase == false) {
-            dispatched = true;
-        }
-        xSemaphoreGive(s_at.lock);
-    }
-
-    TEST_CHECK(dispatched, "the probe must dispatch within its own 60-sample budget");
-    TEST_CHECK(!s_at.probe_phase, "probe_phase must have cleared -- handle_probe_done_locked() ran");
-    TEST_CHECK(samples_recorded_before_dispatch < full_budget_samples,
-              "the probe must terminate BEFORE consuming the full 60-sample/600s budget on this slow, "
-              "clean plant, driven through the REAL tick loop -- the observable behavior change task B "
-              "asks for (early termination genuinely happens, not merely possible in principle), "
-              "whichever of the two OR'd criteria (gain-convergence or the shared settle detector) fires "
-              "first; probe_gain_converged_locked() is proven in isolation, unconfounded by the settle "
-              "detector, by the two tests above");
-}
 
 // Review finding 6: the per-phase 4h backstop (measured from
 // phase_start_tick, reset at every transition) cannot bound target mode's
 // settle+probe+settle+identify SUM. Proves the whole-run budget aborts even
 // while comfortably inside every individual phase's own budget.
-static void test_whole_run_budget_aborts_even_within_every_single_phase_budget(void)
-{
-    TEST_SECTION("AUTOTUNE_ENGINE_WHOLE_RUN_MAX_DURATION_S aborts a STEP run whose phase-relative elapsed "
-                 "time is comfortably within budget, once the RUN-level elapsed time is not");
-    start_stepping_run(/*max_temp_c=*/0.0f, /*step_duty=*/1.0f);
-    // phase_start_tick=0 (start_stepping_run()'s own convention) keeps this
-    // phase's own elapsed_s at 0 -- nowhere near
-    // AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S. run_start_tick is poked to the
-    // same kind of nonzero value used elsewhere in this file to force a
-    // frozen-clock elapsed computation past a threshold -- see
-    // test_target_mode_probe_dispatch_driven_through_the_real_tick_loop()'s
-    // header comment for why this is safe, controlled wraparound rather
-    // than an accident.
-    xSemaphoreTake(s_at.lock, portMAX_DELAY);
-    s_at.run_start_tick = 1;
-    xSemaphoreGive(s_at.lock);
-
-    run_ticks(/*start_temp_c=*/25.0f, /*per_tick_delta_c=*/1.0f, /*n_ticks=*/1);
-
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "the whole-run budget must abort regardless of how "
-                                                       "little time THIS phase has used");
-    TEST_CHECK(strstr(s_at.abort_reason, "whole-run") != NULL, "abort_reason must name this specific budget");
-}
 
 // Negative control: a fresh run's run_start_tick (0, matching this
 // harness's frozen "now") must NOT trip the whole-run budget on its own --
 // proves the check above is genuinely time-based, not permanently tripped.
-static void test_whole_run_budget_does_not_trip_a_fresh_run(void)
-{
-    TEST_SECTION("a fresh run's whole-run budget does not trip on its own (run_start_tick == now == 0)");
-    start_stepping_run(/*max_temp_c=*/0.0f, /*step_duty=*/1.0f);
-    run_ticks(/*start_temp_c=*/25.0f, /*per_tick_delta_c=*/1.0f, /*n_ticks=*/5);
-    TEST_CHECK(state_is_running(s_at.state), "a fresh run must not be aborted by the whole-run budget check");
-}
 
 // ---------------------------------------------------------------------------
 // Review round 2 blockers (target mode, still parked pending these fixes).
@@ -7725,32 +1818,19 @@ static void test_whole_run_budget_does_not_trip_a_fresh_run(void)
 // mid-run.
 static void test_run_refuses_to_start_while_another_zone_profile_active(void)
 {
-    TEST_SECTION("blocker 1: autotune_engine_run() refuses to start while ANOTHER zone has an active "
-                 "profile");
+    TEST_SECTION("a start is refused while a profile is running on the tuned zone, and names the zone");
     memset(s_stub_zone_active, 0, sizeof(s_stub_zone_active));
-    s_stub_zone_active[1] = true;
+    s_stub_zone_active[0] = true;
     memset(&s_at, 0, sizeof(s_at));
     s_at.lock = xSemaphoreCreateMutex();
     TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-    char err[96] = {0};
-    bool ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, err, sizeof(err));
+    char err[160] = {0};
+    bool ok = prestart_both(0, err, sizeof(err));
     TEST_CHECK(!ok, "must refuse while zone 1 has an active profile");
-    TEST_CHECK(strstr(err, "another zone") != NULL, "err_msg must name the actual reason");
+    TEST_CHECK(strstr(err, "a profile is running on zone 1") != NULL, "err_msg must name the actual reason");
     memset(s_stub_zone_active, 0, sizeof(s_stub_zone_active));
 }
 
-static void test_run_to_target_refuses_to_start_while_another_zone_profile_active(void)
-{
-    TEST_SECTION("blocker 1: autotune_engine_run_to_target() refuses to start while ANOTHER zone has an "
-                 "active profile");
-    memset(s_stub_zone_active, 0, sizeof(s_stub_zone_active));
-    s_stub_zone_active[2] = true;
-    char err[96] = {0};
-    bool ok = call_run_to_target(80.0f, 60.0f, AUTOTUNE_RULE_SIMC, err, sizeof(err));
-    TEST_CHECK(!ok, "must refuse while zone 2 has an active profile");
-    TEST_CHECK(strstr(err, "another zone") != NULL, "err_msg must name the actual reason");
-    memset(s_stub_zone_active, 0, sizeof(s_stub_zone_active));
-}
 
 static void test_run_starts_fine_when_no_other_zone_is_active(void)
 {
@@ -7766,226 +1846,22 @@ static void test_run_starts_fine_when_no_other_zone_is_active(void)
     memset(&s_at, 0, sizeof(s_at));
     s_at.lock = xSemaphoreCreateMutex();
     char err[96] = {0};
-    bool ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, err, sizeof(err));
+    bool ok = prestart_both(0, err, sizeof(err));
     TEST_CHECK(ok, "must not refuse when no zone anywhere has an active profile");
 }
 
-static void test_run_aborts_mid_run_when_another_zone_profile_starts(void)
-{
-    TEST_SECTION("blocker 1: a profile starting on another zone AFTER this run began aborts it");
-    memset(s_stub_zone_active, 0, sizeof(s_stub_zone_active));
-    start_stepping_run(/*max_temp_c=*/1300.0f, /*step_duty=*/1.0f);
-    TEST_CHECK(state_is_running(s_at.state), "sanity: run must be active before the neighbour starts");
-
-    s_stub_zone_active[1] = true; /* a profile starts on zone 1 mid-run */
-    run_ticks(/*start_temp_c=*/25.0f, /*per_tick_delta_c=*/1.0f, /*n_ticks=*/1);
-
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "must abort the instant another zone goes active");
-    TEST_CHECK(strstr(s_at.abort_reason, "another zone") != NULL, "abort_reason must name the actual reason");
-    memset(s_stub_zone_active, 0, sizeof(s_stub_zone_active));
-}
 
 // Blocker 2: onset must be direction-aware -- cooling must never latch it.
-static void test_onset_ignores_residual_cooling(void)
-{
-    TEST_SECTION("blocker 2: step_settle_check_locked()'s onset detector ignores a FALLING trace, however "
-                 "steep -- direction-blind fabsf(slope) used to latch onset on residual cooling");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    // A steeply COOLING trace: -0.105 C/s (the exact cooling rate the
-    // review measured for a zone 30C above ambient, tau=285s), well past
-    // RESPONSE_ONSET_SLOPE_C_PER_S (0.009) in MAGNITUDE.
-    float v = 60.0f;
-    for (uint16_t i = 0; i < 40; i++) {
-        v -= 0.105f * (float)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S;
-        s_at.zone_trace[0][i] = (int16_t)lroundf(v * 10.0f);
-        s_at.trace_count = i + 1;
-        (void)step_settle_check_locked();
-    }
-    TEST_CHECK(!AT_ZR().step_onset_seen, "a purely falling trace, however steep, must never latch onset");
-}
 
-static void test_onset_still_fires_on_a_genuine_rise(void)
-{
-    TEST_SECTION("blocker 2 sanity: onset still fires promptly on a genuine RISING response (no "
-                 "regression from the direction-aware fix)");
-    memset(&s_at, 0, sizeof(s_at));
-    s_at.zone_index = 0;
-    write_synthetic_fopdt_trace(/*baseline_c=*/30.0f, /*k_gain_c_per_duty=*/41.7f, /*tau_s=*/285.0f,
-                                /*dead_time_s=*/20.0f, /*duty_step=*/1.0f, /*n_samples=*/40);
-    for (uint16_t n = 1; n <= 40; n++) {
-        s_at.trace_count = n;
-        if (step_settle_check_locked() || AT_ZR().step_onset_seen) break;
-    }
-    TEST_CHECK(AT_ZR().step_onset_seen, "a genuine rising response must still latch onset");
-}
 
 // Blocker 3: the death check needs an absolute floor too, since the
 // relative (drop-from-peak) check cannot fire below a 5.0C peak.
-static void test_death_check_absolute_floor_fires_in_the_3_to_5_dead_zone(void)
-{
-    TEST_SECTION("blocker 3 + round-3 finding 2: the death check fires via the ABSOLUTE floor (deadband "
-                 "2.5C, 5 consecutive ticks) when the peak never reached AUTOTUNE_ELEMENT_DEATH_DROP_C "
-                 "(5.0) -- the relative check alone is arithmetically dead in this band");
-    start_stepping_run(/*max_temp_c=*/1300.0f, /*step_duty=*/0.15f);
-    const float baseline_c = 30.0f;
-    s_at.zone_baseline_c[0] = baseline_c;
-    s_at.zone_baseline_valid[0] = true;
-    AT_ZR().step_onset_seen = true;
 
-    for (int i = 0; i < 10; i++) {
-        xSemaphoreTake(s_at.lock, portMAX_DELAY);
-        s_stub_ch0_temp_c = baseline_c + 4.0f * ((float)(i + 1) / 10.0f);
-        autotune_engine_tick_locked();
-        xSemaphoreGive(s_at.lock);
-    }
-    TEST_CHECK(AT_ZR().step_element_proven, "sanity: 4.0C rise must have latched (past the 3.0C alive floor)");
-    TEST_CHECK(AT_ZR().step_rise_running_max_c < AUTOTUNE_ELEMENT_DEATH_DROP_C,
-              "sanity: peak must be BELOW 5.0C -- this is the dead zone the relative check cannot reach");
-    TEST_CHECK(state_is_running(s_at.state), "must still be running after the rise");
 
-    // Falls to 2.0C, well below the 2.5C deadband -- a drop from a ~4.0C
-    // peak to ~2.0C is only ~2.0C, nowhere near the 5.0C relative
-    // threshold, so ONLY the absolute floor can catch this. Held for
-    // AUTOTUNE_ELEMENT_DEATH_FLOOR_CONSECUTIVE_TICKS (5) ticks, the dwell
-    // the round-3 fix requires before it fires.
-    for (int i = 0; i < 5; i++) {
-        xSemaphoreTake(s_at.lock, portMAX_DELAY);
-        s_stub_ch0_temp_c = baseline_c + 2.0f;
-        autotune_engine_tick_locked();
-        xSemaphoreGive(s_at.lock);
-    }
 
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "the absolute floor must abort after 5 consecutive "
-                                                      "ticks below the deadband, even though the relative "
-                                                      "drop (2.0C) is well under 5.0C");
-    TEST_CHECK(strstr(s_at.abort_reason, "floor") != NULL, "abort_reason must name the absolute-floor path");
-}
-
-static void test_death_check_absolute_floor_needs_the_full_dwell_not_one_tick(void)
-{
-    TEST_SECTION("round-3 finding 2: a SINGLE tick below the deadband must NOT trip the absolute floor -- "
-                 "the dwell is load-bearing, not decorative");
-    start_stepping_run(/*max_temp_c=*/1300.0f, /*step_duty=*/0.15f);
-    const float baseline_c = 30.0f;
-    s_at.zone_baseline_c[0] = baseline_c;
-    s_at.zone_baseline_valid[0] = true;
-    AT_ZR().step_onset_seen = true;
-
-    for (int i = 0; i < 10; i++) {
-        xSemaphoreTake(s_at.lock, portMAX_DELAY);
-        s_stub_ch0_temp_c = baseline_c + 4.0f * ((float)(i + 1) / 10.0f);
-        autotune_engine_tick_locked();
-        xSemaphoreGive(s_at.lock);
-    }
-    TEST_CHECK(AT_ZR().step_element_proven, "sanity: must have latched");
-
-    xSemaphoreTake(s_at.lock, portMAX_DELAY);
-    s_stub_ch0_temp_c = baseline_c + 2.0f;
-    autotune_engine_tick_locked();
-    xSemaphoreGive(s_at.lock);
-
-    TEST_CHECK(state_is_running(s_at.state), "a single dip below the deadband must not abort");
-}
-
-static void test_healthy_plateau_dithering_near_the_alive_latch_does_not_falsetrip(void)
-{
-    TEST_SECTION("round-3 finding 2: a healthy plateau dithering AROUND the 3.0C latch threshold (never "
-                 "sustained below the 2.5C deadband) does not false-trip the death check");
-    start_stepping_run(/*max_temp_c=*/1300.0f, /*step_duty=*/0.15f);
-    const float baseline_c = 30.0f;
-    s_at.zone_baseline_c[0] = baseline_c;
-    s_at.zone_baseline_valid[0] = true;
-    AT_ZR().step_onset_seen = true;
-
-    for (int i = 0; i < 20; i++) {
-        xSemaphoreTake(s_at.lock, portMAX_DELAY);
-        s_stub_ch0_temp_c = baseline_c + 3.1f * ((float)(i + 1) / 20.0f);
-        autotune_engine_tick_locked();
-        xSemaphoreGive(s_at.lock);
-    }
-    TEST_CHECK(AT_ZR().step_element_proven, "sanity: must have latched at the 3.1C plateau");
-
-    // Center 3.1C, dither +/-0.15C -> range [2.95C, 3.25C]: this DOES dip
-    // below the 3.0C LATCH threshold repeatedly (proving the fix's
-    // deadband, not just an accident of a dither that never reaches 3.0,
-    // is what keeps this from tripping), but never below the 2.5C
-    // DEADBAND, so the fixed code must never trip.
-    bool tripped = false;
-    for (int i = 0; i < 200 && !tripped; i++) {
-        xSemaphoreTake(s_at.lock, portMAX_DELAY);
-        s_stub_ch0_temp_c = baseline_c + 3.1f + ((i % 2) ? 0.15f : -0.15f);
-        autotune_engine_tick_locked();
-        tripped = (s_at.state == AUTOTUNE_ENGINE_ABORTED);
-        xSemaphoreGive(s_at.lock);
-    }
-    TEST_CHECK(!tripped, "a healthy plateau dithering near (and sometimes under) the 3.0C latch "
-                        "threshold, but never under the 2.5C deadband, must not false-trip");
-}
-
-static void test_death_check_no_trip_while_rise_stays_above_the_alive_floor(void)
-{
-    TEST_SECTION("blocker 3 negative control: a small dip that stays AT OR ABOVE the alive floor does "
-                 "not trip either death condition");
-    start_stepping_run(/*max_temp_c=*/1300.0f, /*step_duty=*/0.15f);
-    const float baseline_c = 30.0f;
-    s_at.zone_baseline_c[0] = baseline_c;
-    s_at.zone_baseline_valid[0] = true;
-    AT_ZR().step_onset_seen = true;
-
-    for (int i = 0; i < 10; i++) {
-        xSemaphoreTake(s_at.lock, portMAX_DELAY);
-        s_stub_ch0_temp_c = baseline_c + 4.0f * ((float)(i + 1) / 10.0f);
-        autotune_engine_tick_locked();
-        xSemaphoreGive(s_at.lock);
-    }
-    TEST_CHECK(AT_ZR().step_element_proven, "sanity: must have latched");
-
-    xSemaphoreTake(s_at.lock, portMAX_DELAY);
-    s_stub_ch0_temp_c = baseline_c + 3.2f; /* dips, but stays above the 3.0C alive floor */
-    autotune_engine_tick_locked();
-    xSemaphoreGive(s_at.lock);
-
-    TEST_CHECK(state_is_running(s_at.state), "must not abort while rise stays at/above the alive floor");
-}
 
 // Blocker 4: guard 1's expected-rise bar must scale by commanded duty.
-static void test_autotune_step_guard_sanity_rate_scales_by_duty(void)
-{
-    TEST_SECTION("blocker 4: autotune_step_guard_sanity_rate() scales the configured rate by duty");
-    TEST_CHECK_NEAR(autotune_step_guard_sanity_rate(0.5f, 0.15f), 0.075f, 1e-5f,
-                    "0.5 C/min at duty 0.15 must scale to 0.075 C/min");
-    TEST_CHECK_NEAR(autotune_step_guard_sanity_rate(0.5f, 1.0f), 0.5f, 1e-5f,
-                    "duty 1.0 must reproduce the full configured rate unchanged");
-    TEST_CHECK_NEAR(autotune_step_guard_sanity_rate(0.0f, 0.15f), 0.075f, 1e-5f,
-                    "configured_rate_c_per_min<=0 must substitute thermal_guard.c's own 0.5 default "
-                    "before scaling");
-}
 
-static void test_healthy_low_k_zone_does_not_falsetrip_guard1_at_fixed_probe_duty(void)
-{
-    TEST_SECTION("blocker 4: a healthy zone with K=22 (review's own worked example -- below the K=25.6 "
-                 "threshold the UNSCALED bar demanded) at the fixed 0.15 probe duty does NOT false-trip "
-                 "guard 1 within its first 300s window");
-    start_stepping_run(/*max_temp_c=*/1300.0f, /*step_duty=*/0.15f);
-    const float baseline_c = 30.0f;
-    const float k_gain = 22.0f;
-    const float tau_s = 285.0f;
-    const float dead_time_s = 20.0f;
-    bool tripped = false;
-    for (int i = 0; i < 320 && !tripped; i++) {
-        float t_s = (float)i; /* dt_s == 1.0 per tick */
-        float rise = (t_s <= dead_time_s) ? 0.0f
-                                          : k_gain * 0.15f * (1.0f - expf(-(t_s - dead_time_s) / tau_s));
-        xSemaphoreTake(s_at.lock, portMAX_DELAY);
-        s_stub_ch0_temp_c = baseline_c + rise;
-        autotune_engine_tick_locked();
-        tripped = (s_at.state == AUTOTUNE_ENGINE_ABORTED);
-        xSemaphoreGive(s_at.lock);
-    }
-    TEST_CHECK(!tripped, "a healthy K=22 zone at duty 0.15 must not false-trip guard 1 -- the review's own "
-                        "worked example for the unscaled bar's false-positive threshold");
-}
 
 // ---------------------------------------------------------------------------
 // Phase 7c: pre-start thermal readiness check -- check_thermal_readiness_
@@ -8011,199 +1887,15 @@ static void test_healthy_low_k_zone_does_not_falsetrip_guard1_at_fixed_probe_dut
 // the exact function production code evaluates for each zone.
 // ---------------------------------------------------------------------------
 
-static void test_readiness_accepts_zone0s_real_valid_tune_baseline(void)
-{
-    TEST_SECTION("Phase 7c REAL DATA: zone 0's only fully-valid tune ever produced on this rig -- "
-                 "baseline 31.36C, CJ 29.75C (1.61C above CJ, a fixed sensor-placement offset, not "
-                 "residual heat) -- must be ACCEPTED, not refused");
-    start_settling_run(/*max_temp_c=*/80.0f, /*step_duty=*/0.5f);
-    s_stub_ch0_temp_c = 31.36f;
-    s_stub_ch0_cj_c = 29.75f; /* no longer read by the check at all -- present for realism only */
 
-    force_settling_transition_tick();
 
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_STEPPING,
-              "the run that actually produced a trustworthy K=39.25 fit must not be refused before it "
-              "even starts");
-}
 
-static void test_readiness_accepts_zone1s_real_rested_baseline(void)
-{
-    TEST_SECTION("Phase 7c REAL DATA: zone 1, deliberately cooled 25 minutes -- baseline 30.92C, CJ "
-                 "28.95C (1.97C above CJ) -- must be ACCEPTED");
-    start_settling_run(/*max_temp_c=*/80.0f, /*step_duty=*/0.5f);
-    s_stub_ch0_temp_c = 30.92f;
-    s_stub_ch0_cj_c = 28.95f;
 
-    force_settling_transition_tick();
 
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_STEPPING,
-              "a genuinely 25-minute-rested zone must not be refused just because its CJ-to-chamber "
-              "offset (1.97C) is nonzero");
-}
 
-static void test_readiness_accepts_the_real_rested_three_zone_spread(void)
-{
-    TEST_SECTION("Phase 7c REAL DATA: all three zones genuinely rested read 32.2 / 30.9 / 30.0 (a "
-                 "2.2C spread) -- must be ACCEPTED, the spread is far under any zone's own min_rise");
-    start_settling_run(/*max_temp_c=*/80.0f, /*step_duty=*/0.5f);
-    s_stub_ch0_temp_c = 32.2f; /* tested zone, the warmest of the three but still just rest-state scatter */
-    s_stub_extra_ch_mask = (1u << 1) | (1u << 2);
-    s_stub_extra_ch_ok[1] = true;
-    s_stub_extra_ch_temp_c[1] = 30.9f;
-    s_stub_extra_ch_ok[2] = true;
-    s_stub_extra_ch_temp_c[2] = 30.0f;
 
-    force_settling_transition_tick();
 
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_STEPPING,
-              "min_rise(32.2, 80.0) ~= 7.17C is far above the real 2.2C rested spread -- must accept");
-}
 
-static void test_readiness_refuses_the_real_hot_three_zone_spread(void)
-{
-    TEST_SECTION("Phase 7c REAL DATA: after zone 0's run the three zones read 67.8 / 41.9 / 35.8 -- a "
-                 "32C spread against the coolest zone -- must REFUSE and name the hot zone");
-    start_settling_run(/*max_temp_c=*/80.0f, /*step_duty=*/0.5f);
-    s_stub_ch0_temp_c = 67.8f; /* the just-driven zone -- this is the zone under test this time */
-    s_stub_extra_ch_mask = (1u << 1) | (1u << 2);
-    s_stub_extra_ch_ok[1] = true;
-    s_stub_extra_ch_temp_c[1] = 41.9f;
-    s_stub_extra_ch_ok[2] = true;
-    s_stub_extra_ch_temp_c[2] = 35.8f;
-
-    force_settling_transition_tick();
-
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED,
-              "min_rise(67.8, 80.0) floors at 3.0C -- nowhere near the real 32C spread -- must refuse");
-    TEST_CHECK(strstr(s_at.abort_reason, "zone 1") != NULL, "the refusal must name the hot zone (1)");
-}
-
-static void test_readiness_blocks_on_a_hot_neighbour_zone(void)
-{
-    TEST_SECTION("Phase 7c: zone under test is rested, but zone 1 (a neighbour, not the one stepping) "
-                 "has plateaued far hotter -- the run must refuse, and name zone 1");
-    start_settling_run(/*max_temp_c=*/80.0f, /*step_duty=*/0.5f);
-    s_stub_ch0_temp_c = 30.0f; /* tested zone: rested */
-    s_stub_extra_ch_mask = (1u << 1);
-    s_stub_extra_ch_ok[1] = true;
-    s_stub_extra_ch_temp_c[1] = 55.0f; /* min_rise(55,80)=3.75C; 25C spread against zone 0 blows it */
-
-    force_settling_transition_tick();
-
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "a hot neighbour zone must refuse the SETTLING->"
-                                                       "STEPPING transition, not silently proceed");
-    TEST_CHECK(strstr(s_at.abort_reason, "zone 2") != NULL,
-              "the refusal must name the OFFENDING zone (2), not just the zone under test (1)");
-}
-
-static void test_readiness_reads_peers_through_their_out_of_order_masks(void)
-{
-    TEST_SECTION("A6: peer zones are read through their own thermo_mask -- zone 1 on channel 2 and zone 2 on "
-                 "channel 1 (swapped): the HOT channel 1 is zone 2's sensor, so the refusal names zone 2, not zone 1");
-    start_settling_run(/*max_temp_c=*/80.0f, /*step_duty=*/0.5f);
-    s_stub_peer_mask[1] = (uint8_t)(1u << 2);
-    s_stub_peer_mask[2] = (uint8_t)(1u << 1);
-    s_stub_ch0_temp_c = 30.0f; /* tested zone: rested */
-    s_stub_extra_ch_mask = (1u << 1) | (1u << 2);
-    s_stub_extra_ch_ok[1] = true;
-    s_stub_extra_ch_temp_c[1] = 55.0f; /* hot -- but this is ZONE 2's channel under the swapped masks */
-    s_stub_extra_ch_ok[2] = true;
-    s_stub_extra_ch_temp_c[2] = 30.0f; /* rested -- zone 1's channel */
-
-    force_settling_transition_tick();
-    memset(s_stub_peer_mask, 0, sizeof(s_stub_peer_mask));
-
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "a hot peer behind an out-of-order mask must still refuse");
-    TEST_CHECK(strstr(s_at.abort_reason, "zone 3") != NULL && strstr(s_at.abort_reason, "zone 2") == NULL,
-               "the refusal names zone 3 (the zone whose MASK names the hot channel), not zone 2 (channel == zone)");
-}
-
-static void test_readiness_ignores_channels_past_thermo_count(void)
-{
-    TEST_SECTION("LOW: a hot channel at an index past thermo_count is no zone's sensor -- the readiness check must "
-                 "not read it as a peer (control: the same heat on a configured zone refuses, above)");
-    start_settling_run(/*max_temp_c=*/80.0f, /*step_duty=*/0.5f);
-    uint8_t saved_count = s_stub_thermo_count;
-    s_stub_thermo_count = 1; /* only zone 0 exists */
-    s_stub_ch0_temp_c = 30.0f;
-    s_stub_extra_ch_mask = (1u << 1);
-    s_stub_extra_ch_ok[1] = true;
-    s_stub_extra_ch_temp_c[1] = 55.0f;
-    force_settling_transition_tick();
-    s_stub_thermo_count = saved_count;
-    TEST_CHECK(s_at.state != AUTOTUNE_ENGINE_ABORTED || strstr(s_at.abort_reason, "zone 1") == NULL,
-               "a channel past thermo_count never makes the run refuse as 'zone 1'");
-}
-
-static void test_readiness_blocks_on_a_drifting_zone_with_no_neighbours_at_all(void)
-{
-    TEST_SECTION("Phase 7c: a single-zone board (no neighbours reporting, so the cross-zone spread "
-                 "check is structurally inert -- spread_z is always exactly 0) still refuses a zone "
-                 "that is visibly rising through the whole SETTLING window -- proves the STABILITY "
-                 "check alone protects single-zone hardware, reusing the rest drift limit "
-                 "rather than a made-up second threshold");
-    start_settling_run(/*max_temp_c=*/80.0f, /*step_duty=*/0.5f);
-
-    // First tick: phase_start_tick is still 0 (autotune_begin_run_locked() left it
-    // there), so elapsed_s reads 0 and the run stays in SETTLING -- this is
-    // the tick that captures readiness_start_c[0].
-    xSemaphoreTake(s_at.lock, portMAX_DELAY);
-    s_stub_ch0_temp_c = 25.0f;
-    autotune_engine_tick_locked();
-    xSemaphoreGive(s_at.lock);
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_SETTLING, "test setup: must still be settling after tick 1");
-    TEST_CHECK(s_at.readiness_start_valid[0] && s_at.readiness_start_c[0] == 25.0f,
-              "test setup: the start-of-settle reading must have been captured at 25.0C");
-
-    // Second tick: 1.0C higher than the captured start, forced to the
-    // elapsed-time transition. slope = 1.0C / SETTLE_S (180s) = 0.00556 C/s,
-    // comfortably above SETTLE_ABS_SLOPE_FLOOR_C_PER_S (0.003).
-    s_stub_ch0_temp_c = 26.0f;
-    force_settling_transition_tick();
-
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "a zone still drifting through SETTLING must "
-                                                       "refuse even with no neighbours to compare against");
-    TEST_CHECK(strstr(s_at.abort_reason, "zone 1") != NULL, "the refusal must name the drifting zone");
-}
-
-static void test_readiness_missing_cj_has_no_effect_on_the_check_at_all(void)
-{
-    TEST_SECTION("Phase 7c: a missing cold-junction reading must have ZERO effect on the readiness "
-                 "check -- ambient/CJ is no longer read by it at all (see check_thermal_readiness_"
-                 "locked()'s own \"THE REFERENCE PROBLEM\" comment) -- a rested zone starts normally "
-                 "whether or not CJ answered this tick");
-    start_settling_run(/*max_temp_c=*/80.0f, /*step_duty=*/0.5f);
-    s_stub_ch0_cj_c = NAN; /* no CJ this tick */
-    s_stub_ch0_temp_c = 30.0f; /* an ordinary rested reading, unrelated to any ambient/fallback value */
-
-    force_settling_transition_tick();
-
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_STEPPING,
-              "a rested zone must start normally regardless of CJ availability -- the readiness check "
-              "has no ambient dependency left to degrade");
-    TEST_CHECK_NEAR(s_at.step_ambient_c, AUTOTUNE_FALLBACK_AMBIENT_C, 1e-4f,
-                    "step_ambient_c (a SEPARATE consumer, autotune_finalize_fit()'s own plausibility check) "
-                    "still falls back as documented -- proving CJ really was missing this tick, not "
-                    "that the fixture failed to exercise the NAN path");
-}
-
-static void test_readiness_skips_a_zone_with_no_valid_reading_this_tick(void)
-{
-    TEST_SECTION("Phase 7c: a neighbour zone with no valid reading this tick (sensor fault) cannot be "
-                 "judged, so it must not block the run, AND must not corrupt the min-baseline reference "
-                 "every OTHER zone's spread is compared against");
-    start_settling_run(/*max_temp_c=*/80.0f, /*step_duty=*/0.5f);
-    s_stub_ch0_temp_c = 30.0f;
-    s_stub_extra_ch_mask = (1u << 1);
-    s_stub_extra_ch_ok[1] = false; /* faulted -- ok_by_zone[1] reads false regardless of temp below */
-    s_stub_extra_ch_temp_c[1] = 90.0f; /* would fail the spread check outright if it were trusted */
-
-    force_settling_transition_tick();
-
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_STEPPING,
-              "an unreadable zone must be skipped, not treated as a refusal-worthy hot zone");
-}
 
 static char *autotune_engine_read_source(void)
 {
@@ -8243,39 +1935,10 @@ static bool source_scan_function_lacks(const char *text, const char *fn_sig, con
     return ok;
 }
 
-static void test_heat_enable_acquire_never_called_under_s_at_lock(void)
-{
-    TEST_SECTION("autotune_engine -- 2026-09-15 review of 059a896e, MEDIUM-4: heat_enable_acquire() "
-                 "must never be called from inside autotune_begin_run_locked() (which runs with "
-                 "s_at.lock already held) -- that call can now block for seconds (HIGH-1's real "
-                 "worst case), and CLAUDE.md's rule is never to hold a module lock across a "
-                 "blocking call. Each caller must acquire it itself, after releasing s_at.lock.");
-
-    char *text = autotune_engine_read_source();
-    if (!text) {
-        TEST_CHECK(false, "could not locate drivers/control/autotune_engine.c to source-scan");
-        return;
-    }
-
-    const char *reason = NULL;
-    bool ok = source_scan_function_lacks(text, "bool autotune_begin_run_locked(uint8_t zone_index",
-                                          "\nbool autotune_engine_run(uint8_t zone_index",
-                                          "heat_enable_acquire(HEAT_ENABLE_CLAIMANT_AUTOTUNE)", &reason);
-    if (reason) {
-        TEST_CHECK(false, reason);
-    } else {
-        TEST_CHECK(ok, "MUST GO RED if autotune_begin_run_locked() calls heat_enable_acquire() "
-                       "again while s_at.lock is held -- move it back out to each caller");
-    }
-
-    free(text);
-}
 
 // Zone write reservation (opus review, 2026-09-23):
-// autotune_begin_run_locked()'s check at autotune_engine.c ~line 1154, and
-// autotune_engine_accept()'s matching check at autotune_engine_guard.c
-// ~line 387, were both added with NO test driving the real, locked code
-// path -- deleting either `if` failed nothing. These tests use the same
+// autotune_begin_run_locked()'s check was added with NO test driving the real, locked code
+// path -- deleting the `if` failed nothing. These tests use the same
 // "bypass autotune_engine_start(), hand-build a real s_at.lock" pattern as
 // start_stepping_run_rule() above, since autotune_engine_start() always
 // fails in the host-test build.
@@ -8288,6 +1951,10 @@ static void reserve_race_test_setup_idle_zone0(void)
     s_at.zone_index = 0;
 }
 
+static void az_reset(void);
+static void k_start(void);
+static bool k_run_default(char *err, size_t cap);
+
 /* The zone reservation is taken by accept() and the all-zones accept; tests that need a held reservation set it directly. */
 static bool test_hold_reservation(uint8_t zone)
 {
@@ -8298,138 +1965,46 @@ static bool test_hold_reservation(uint8_t zone)
 
 static void test_reserve_blocks_a_fresh_start_and_names_the_reason(void)
 {
-    reserve_race_test_setup_idle_zone0();
-
-    bool reserved = test_hold_reservation(0);
-    TEST_CHECK(reserved, "reserve() must succeed on an idle, unreserved zone");
-
-    char err[128] = {0};
-    bool ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, err, sizeof(err));
-    TEST_CHECK(!ok, "autotune_engine_run() must be refused while the zone is reserved");
-    TEST_CHECK(strstr(err, "gain write is in progress") != NULL,
-               "refusal message must name the external-write reservation");
+    TEST_SECTION("an all-zones start is refused while a gain write holds the reservation, and says so");
+    az_reset();
+    TEST_CHECK(test_hold_reservation(0), "reserve() zone 0");
+    char err[160] = {0};
+    bool ok = autotune_engine_run_all(0.0f, err, sizeof(err));
+    TEST_CHECK(!ok, "autotune_engine_run_all() must be refused while a zone is reserved");
+    TEST_CHECK(strstr(err, "gain write is in progress") != NULL, "refusal message must name the external-write reservation");
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE, "a refused start must leave state at IDLE");
-
     autotune_engine_release_zone_for_external_write(0);
 }
 
 /* AUDIT_CONTROL_EXECUTOR MED-4: a reservation on ANY zone refuses a start on another zone. */
+/* AUDIT_CONTROL_EXECUTOR MED-4: a reservation on ANY zone refuses a start (the all-zones run tunes the zones together). */
 static void test_reserve_blocks_a_start_on_another_zone(void)
 {
-    reserve_race_test_setup_idle_zone0();
-    TEST_CHECK(test_hold_reservation(0), "reserve() zone 0");
-    char err[128] = {0};
-    bool ok = autotune_engine_run(1, 0.5f, AUTOTUNE_RULE_SIMC, err, sizeof(err));
-    TEST_CHECK(!ok, "MED-4: a start on zone 1 is refused while zone 0 holds the reservation");
+    az_reset();
+    TEST_CHECK(test_hold_reservation(1), "reserve() zone 1 (the tuned zone is zone 0)");
+    char err[160] = {0};
+    bool ok = autotune_engine_run_all(0.0f, err, sizeof(err));
+    TEST_CHECK(!ok, "MED-4: a start is refused while another zone holds the reservation");
     TEST_CHECK(strstr(err, "gain write is in progress") != NULL, "MED-4: refusal names the reservation");
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE, "MED-4: a refused start leaves state IDLE");
-    autotune_engine_release_zone_for_external_write(0);
+    autotune_engine_release_zone_for_external_write(1);
 }
 
 /* AUDIT_CONTROL_EXECUTOR MED-4: accept() must not overwrite a state a run on another zone now owns. */
-static void test_accept_does_not_idle_a_run_started_meanwhile(void)
-{
-    reserve_race_test_setup_idle_zone0();
-    s_at.state = AUTOTUNE_ENGINE_DONE;
-    s_at.method = AUTOTUNE_METHOD_RELAY;
-    s_at.relay.valid = true;
-    s_stub_set_pid_result = true;
-    s_probe_other_zone_run_during_set_pid = true;
-    bool accepted = autotune_engine_accept(NULL, NULL);
-    s_probe_other_zone_run_during_set_pid = false;
-    TEST_CHECK(accepted, "MED-4: accept itself succeeds");
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_SETTLING && s_at.zone_index == 1,
-               "MED-4: accept must leave the run another zone started meanwhile untouched, not write IDLE");
-    s_at.state = AUTOTUNE_ENGINE_IDLE;
-    s_stub_set_pid_result = false;
-}
 
 /* MED-4, non-relay (STEP/FOPDT) accept block: same ownership rule as the relay block. */
-static void test_accept_step_method_does_not_idle_a_run_started_meanwhile(void)
-{
-    reserve_race_test_setup_idle_zone0();
-    s_at.state = AUTOTUNE_ENGINE_DONE;
-    s_at.method = AUTOTUNE_METHOD_STEP;
-    s_at.model.valid = true;
-    s_at.model.settled = true;
-    s_at.model.extrapolation_converged = true;
-    s_at.model.tau_consistent_with_gain = true;
-    s_at.model.k_gain_c_per_duty = 1.0f;
-    s_at.model.tau_s = 100.0f;
-    s_at.model.dead_time_s = 10.0f;
-    s_stub_set_pid_result = true;
-    s_probe_other_zone_run_during_set_pid = true;
-    bool accepted = autotune_engine_accept(NULL, NULL);
-    s_probe_other_zone_run_during_set_pid = false;
-    TEST_CHECK(accepted, "MED-4 (step): accept itself succeeds");
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_SETTLING && s_at.zone_index == 1,
-               "MED-4 (step): accept must leave the run another zone started meanwhile untouched, not write IDLE");
-    s_at.state = AUTOTUNE_ENGINE_IDLE;
-    s_stub_set_pid_result = false;
-}
 
 static void test_run_starts_after_release(void)
 {
-    reserve_race_test_setup_idle_zone0();
-
+    TEST_SECTION("an all-zones start is allowed again once the reservation is released");
+    k_start();
     TEST_CHECK(test_hold_reservation(0), "reserve() must succeed first");
     autotune_engine_release_zone_for_external_write(0);
     TEST_CHECK(!s_at.external_write_reserved, "release() must clear the flag");
-
-    char err[128] = {0};
-    bool ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, err, sizeof(err));
-    TEST_CHECK(ok, "autotune_engine_run() must be allowed to start once released");
-}
-
-// autotune_engine_accept()'s matching gate (required fix 2): use
-// AUTOTUNE_METHOD_RELAY with relay.valid=true rather than a full FOPDT
-// model fit, so the STEP-only ack_unsettled gate in accept() never engages
-// and this test stays focused on the reservation check alone.
-static void test_accept_is_gated_by_the_reservation_too(void)
-{
-    reserve_race_test_setup_idle_zone0();
-    s_at.state = AUTOTUNE_ENGINE_DONE;
-    s_at.method = AUTOTUNE_METHOD_RELAY;
-    s_at.relay.valid = true;
-    s_stub_set_pid_result = true;
-
-    TEST_CHECK(test_hold_reservation(0), "reservation held on a DONE zone");
-
-    bool accepted = autotune_engine_accept(NULL, NULL);
-    TEST_CHECK(!accepted, "accept() must be refused while the zone is reserved");
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "a refused accept() must leave state at DONE");
-
-    autotune_engine_release_zone_for_external_write(0);
-
-    /* accept() must take its OWN reservation across the write, so a
-     * concurrent reserve() attempt made while accept() is still writing is
-     * refused -- probed from inside the zones_config_set_pid() stub, the one
-     * point that runs synchronously mid-accept(). */
-    s_at.external_write_reserved = false;
-    s_probe_flag_during_set_pid = true;
-    s_probe_flag_seen = false;
-    accepted = autotune_engine_accept(NULL, NULL);
-    TEST_CHECK(accepted, "accept() must succeed once the reservation is released");
-    TEST_CHECK(s_probe_flag_seen, "accept() must hold its own reservation while it is writing gains");
-    TEST_CHECK(!s_at.external_write_reserved,
-               "accept() must release its own reservation once its writes are done");
-
-    s_probe_flag_during_set_pid = false;
-    s_stub_set_pid_result = false;
-}
-
-static void test_autotune_apply_relay_samples_epoch_before_gate(void)
-{
-    TEST_SECTION("LOW-E -- autotune_apply_relay() samples the all-off epoch BEFORE its gate decision, so an all-off during the gate drops the ON");
-    static int s_io_dummy;
-    s_at.zone_index = 0;
-    s_at.io = (kiln_io_t *)&s_io_dummy;
-    g_at_stale_on_drops = 0;
-    g_at_bump_epoch_in_gate = true;
-    autotune_apply_relay(true);
-    g_at_bump_epoch_in_gate = false;
-    TEST_CHECK(g_at_stale_on_drops == 1, "the ON stamped before the gate was dropped as stale");
-    s_at.io = NULL;
+    char err[160] = {0};
+    TEST_CHECK(k_run_default(err, sizeof(err)), err[0] ? err : "autotune_engine_run_all() must be allowed to start once released");
+    autotune_engine_abort("test cleanup");
+    (void)autotune_az_task_tick();
 }
 
 static void test_az_tuned_set_reasons(void);
@@ -8454,6 +2029,7 @@ static void test_athrd_dwell_pinned_in_band(void);
 static void test_athrd_dwell_tick(void);
 static void test_e3o_loadcap_checkpoint(void);
 static void test_e3o_handover_case3(void);
+static void test_e3o_relay_claim_board_gates(void);
 static void o_cleanup(void);
 static void test_atswrev_phase_check(void);
 static void test_tcdrop_az_start_gate_reads_live(void);
@@ -8468,7 +2044,6 @@ static void test_atfit(void);
 static void k_start(void);
 static void test_e3o_review_cases(void);
 static void test_atrelay_ct_seam(void);
-static void test_atrelay_ct_single_zone(void);
 static void test_e3p_refusals_and_bounds(void);
 /* CKPT W: the kp x span clamp. span 1024 so 40 / 1024 is exact in a float; 1.5 x the bound is clamped, anything beyond is refused as before. */
 static void ckpt_clamp_cases(void)
@@ -8542,6 +2117,13 @@ static void test_atdwell_a_second_chance(void);
 static void test_atdwell_a_real_final_numbers(void);
 static void test_atdwell_a_engine_paths(void);
 static void test_e5_accept_wrapper(void);
+static void test_od_relay_releases_on_every_end(void);
+static void test_oldtune_r1_final_off_failure_latches(void);
+static void test_oldtune_r1_invalid_tc_zone_off_at_once(void);
+static void test_oldtune_r1_idle_backstop_releases_k4(void);
+static void test_od_step_exit_funnel(void);
+static void test_od_accept_leaves_a_run_started_meanwhile(void);
+static void test_od_no_lock_across_producer_calls(void);
 static void test_az_first_heat_note(void);
 static void test_az_persist_engine(void);
 static void test_az_persist_review_fixes(void);
@@ -8550,15 +2132,11 @@ static void test_e6b_claim_and_signature(void);
 static void test_e3l_dwell_units(void);
 static void test_e3l_review_fixes(void);
 static void test_az_est_remaining_getter(void);
-static void test_az_probe_fields_are_per_zone(void);
 static void test_az_default_t_test_and_order(void);
 
 void run_test_autotune_engine_prestart(void)
 {
-    test_autotune_apply_relay_samples_epoch_before_gate();
-    test_heat_enable_acquire_never_called_under_s_at_lock();
     test_run_refuses_before_start();
-    test_run_relay_refuses_before_start();
     test_begin_run_refused_by_readiness_recovery_mode();
     test_begin_run_refused_by_restore_in_flight();
     test_begin_run_refused_by_danger_mode();
@@ -8567,152 +2145,26 @@ void run_test_autotune_engine_prestart(void)
     test_begin_run_refused_by_readiness_estop_unverified();
     test_begin_run_passes_the_readiness_gate_when_ready();
     test_abort_is_a_silent_noop_before_start();
-    test_accept_refuses_before_start();
     test_is_active_false_before_start();
     test_get_trace_empty_before_start();
-    test_get_coupling_matrix_empty_before_start();
-    test_get_status_reports_well_formed_idle_before_start();
 
     // STEPPING-loop tests LAST -- see that section's header comment: these
     // are the only tests here that call autotune_engine_start(), which
     // would invalidate the "before start" premise of everything above it.
-    test_run_rejects_relay_only_rules_on_step_path();
-    test_step_run_accepts_simc_and_cohen_coon_and_stores_the_rule();
-    test_accept_succeeds_end_to_end_regardless_of_last_sample_quantization_dither();
-    test_single_zone_accept_refused_when_zone_changed_since_run();
-    test_begin_run_on_zone_b_after_aborted_zone_a_run_starts_clean();
-    test_per_zone_runtime_is_indexed_by_the_tested_zone();
-    test_blocked_during_measure_aborts_instead_of_done();
-    test_finalize_fit_uses_the_requested_rule();
-    test_finalize_fit_persists_valid_cross_gain_cells();
-    test_tcdrop_cross_gain_with_sentinel_slot();
-    test_finalize_fit_persists_cross_gain_tau_dead_time_in_correct_orientation();
-    test_finalize_fit_does_not_persist_tau_dead_time_for_invalid_peer();
-    test_finalize_fit_routes_persist_through_flash_worker();
-    test_finalize_fit_under_lock_does_not_dispatch_coupling_persist();
-    test_tick_under_lock_dispatches_coupling_persist_after_give();
-    test_finalize_fit_skips_coupling_persist_when_unsettled();
-    test_finalize_fit_skips_coupling_persist_when_extrapolation_did_not_converge();
-    test_finalize_fit_skips_a_valid_fit_with_out_of_range_gain();
-    test_finalize_fit_persists_nothing_on_an_invalid_direct_fit();
-    test_a0a_tick_stops_a_big_kiln();
-    test_a0a_tick_never_stops_a_small_kiln();
-    test_a0a_tick_aborts_on_target_overrun();
-    test_a0a_slow_and_overrun_helpers();
-    test_a0a_target_checkpoint_projects_an_overrun();
-    test_a0a_checkpoint_is_not_latched_before_a_projection_exists();
-    test_a0a_guard_setpoint_and_scale_clamp();
-    test_a0a_tick_hands_thermal_guard_the_target_limit();
     test_a0a_coast_horizon_is_the_measured_onset_delay();
-    test_a0a_hold_and_budget_refusal_rules();
-    test_a0a_tick_refuses_at_the_budget_end_on_a_slow_kiln();
-    test_a0a_big_presets_reach_the_slow_kiln_stop_not_the_settle_detector();
-    test_a0a_small_presets_settle_through_the_tick_with_their_true_peak();
-    test_a0b_small_and_medium_presets_settle_by_the_remaining_rise_with_the_right_tau();
-    test_a0b_size_45min_2z_never_settles_and_is_offered_unsettled();
-    test_a0b_spread_limit_is_5c_not_15_percent_of_the_span();
-    test_a0b_rested_check_uses_the_ls_drift_over_the_rest_trace();
-    test_a0b_rest_window_extends_until_the_limit_is_resolved();
-    test_a0b_onset_threshold_scales_with_the_measured_noise();
-    test_a0b_rest_noise_is_measured_from_adjacent_differences();
-    test_a0b_h1_a_glitch_at_rest_keeps_onset_and_the_slow_kiln_stop();
-    test_a0b_h1_noisy_tc_is_refused_and_the_onset_has_a_fallback();
-    test_a0b_m1_a_two_pole_kiln_is_never_settled_with_a_low_gain();
-    test_a0b_review_layering_budget_relay_and_messages();
-    test_a0b_provisional_l_raw_stop();
-    test_a0b_finalize_refuses_a_tau_over_budget_over_3();
-    test_a0a_step_duty_floor_is_refused_at_start();
-    test_a0a_probe_that_saw_only_the_fast_path_gets_the_slow_kiln_message();
-    test_settle_detector_rejects_a_slow_constant_ramp_the_old_one_accepted();
-    test_settle_detector_fires_on_a_clean_exponential_no_earlier_than_3tau();
-    test_settle_detector_never_fires_on_a_perfectly_flat_trace();
-    test_settle_detector_uses_remaining_rise_not_a_fixed_slope_floor();
-    test_settle_detector_refuses_a_frozen_full_trace();
-    test_settle_detector_fires_with_dead_time_over_300s();
-    test_settle_detector_ignores_two_quantum_dead_time_noise();
-    test_autotune_engine_accept_gates_on_settled();
-    test_cl02_refused_gains_abort_and_accept_refuses();
-    test_autotune_engine_accept_refused_by_mode_gate_while_running();
-    test_autotune_engine_accept_refused_by_adaptive_write_and_run_claim();
-    test_autotune_engine_accept_rechecks_gate_before_writes();
-    test_autotune_engine_accept_gates_on_extrapolation_converged();
-    test_autotune_engine_accept_gates_on_tau_consistent();
-    test_autotune_engine_accept_does_not_block_a_fully_clean_fit();
-    test_autotune_engine_accept_writes_tuning_quality_on_step_success();
-    test_autotune_engine_accept_skips_tuning_quality_when_model_persist_fails();
-    test_autotune_engine_accept_skips_tuning_quality_on_relay_method();
-    test_autotune_engine_accept_writes_coupling_diag_k_dc_on_step_success();
-    test_autotune_engine_accept_skips_coupling_diag_k_dc_when_model_persist_fails();
-    test_autotune_engine_accept_skips_coupling_diag_k_dc_on_relay_method();
-    test_autotune_engine_accept_resets_adaptive_tune_baseline_on_a_clean_step_accept();
-    test_autotune_engine_accept_c6_first_model_enables_adaptive_tune();
-    test_autotune_engine_accept_skips_adaptive_tune_baseline_reset_when_model_persist_fails();
-    test_autotune_engine_accept_skips_adaptive_tune_baseline_reset_on_relay_method();
-    test_autotune_engine_accept_adopts_ceiling_when_requested();
-    test_autotune_engine_accept_does_not_adopt_ceiling_by_default();
-    test_autotune_engine_accept_does_not_adopt_a_zero_ceiling();
-    test_autotune_engine_accept_does_not_adopt_ceiling_on_relay_method();
-    test_autotune_engine_accept_skips_when_it_would_tighten();
-    test_autotune_engine_accept_skips_ceiling_adoption_when_read_fails();
-    test_autotune_engine_accept_reports_ceiling_persist_failure();
-    test_autotune_engine_accept_ceiling_claim_refusal_not_live_in_ram();
-    test_autotune_engine_accept_rejects_out_of_range_not_clamped();
-    test_min_excursion_refuses_a_fit_below_the_rise_floor();
-    test_physical_plausibility_refuses_gain_implying_ceiling_below_max_temp();
-    test_physical_plausibility_uses_ambient_not_baseline_on_a_hot_start();
-    test_coupling_reachable_ceiling_is_accepted_even_with_low_single_zone_gain();
-    test_nonsense_negative_gain_fit_is_still_rejected();
-    test_rejected_fit_diagnostics_survive_the_reject_but_clear_on_next_run();
-    test_model_settled_flag_reflects_step_settled();
-    test_next_run_clears_prior_runs_refusal();
     test_next_run_clears_prior_runs_model_payload();
-    test_step_no_ceiling_flat_reading_trips_guard1();
-    test_step_max_temp_configured_flat_reading_still_trips_guard1();
-    test_step_no_ceiling_rising_reading_does_not_trip();
-    test_step_slow_healthy_zone_with_model_does_not_false_trip_guard1();
-    test_step_slow_healthy_zone_without_model_still_false_trips_guard1();
-    test_guard1_relaxes_once_element_proven_then_response_plateaus();
-    test_guard1_relaxation_engages_at_a_realistic_ceiling();
-    test_guard1_relaxation_engages_with_no_ceiling_configured();
-    test_guard1_latch_requires_onset_not_just_rise();
-    test_element_death_after_proven_aborts_the_run();
-    test_element_death_drop_counter_resets_on_recovery();
-    test_probe_gain_converged_fits_at_the_floored_duty();
-    test_element_death_sustained_drop_trips_at_exactly_need_ticks();
-    test_run_to_target_refuses_unrenderable_probe_duty();
-    test_element_small_dip_after_proven_does_not_abort();
-    test_dead_element_trips_guard1_below_the_old_0_5_duty_floor();
-    test_guard1_relaxation_never_applies_to_relay_method();
-    test_guard1_still_trips_a_dead_element_that_never_gets_proven();
-    test_relay_run_overrides_progress_duty_min_same_as_step_test();
-    test_relay_run_flat_dead_element_now_trips_a_guard();
-    test_relay_run_flat_dead_element_on_low_branch_also_trips();
-    test_relay_run_healthy_limit_cycle_does_not_spuriously_trip();
-    test_relay_run_guard2_downswing_scenario_does_not_trip();
-    test_relay_run_guard1_large_hysteresis_scenario_does_not_trip();
-    test_relay_run_cold_start_accept_writes_isolated_model_with_paired_writes();
-    test_relay_run_model_survives_invalid_tick_and_tick_jitter();
-    test_tcdrop_single_zone_relay_cycle_discard();
-    test_tcdrop_single_zone_step_dropout_in_dead_time();
-    test_relay_run_warm_start_needs_the_override_to_save_the_model();
-    test_relay_accept_model_rejection_keeps_gains_and_busy_does_not_retry();
 
     // Ownership tests (TODO.md 6A.6) -- order-independent relative to the
     // guard tests above (each calls start_stepping_run(), which re-zeroes
     // s_at), but kept after them for narrative order: guards first, then the
     // ownership bookkeeping layered around the same run lifecycle.
-    test_step_test_claims_autotune_ownership_on_start();
-    test_guard_trip_releases_autotune_ownership();
-    test_manual_abort_releases_autotune_ownership();
 
     // Defects 1 and 2 from the task brief -- order-independent relative to
     // everything above (each starts from start_stepping_run(), which
     // re-zeroes s_at), but the two global-fault-source tests must run in
     // this relative order: the second depends on the first zone's trip
     // having actually landed and the state it left behind.
-    test_global_guard_trip_asserts_fault_source();
     test_next_autotune_run_clears_prior_global_fault_source();
-    test_autotune_relay_switching_is_counted();
 
     test_az_tuned_set_reasons();
     test_az_prestart_refusals();
@@ -8739,6 +2191,7 @@ void run_test_autotune_engine_prestart(void)
     test_athrc_climb();
     test_e3o_loadcap_checkpoint();
     test_e3o_handover_case3();
+    test_e3o_relay_claim_board_gates();
     test_tcdrop_az_start_gate_reads_live();
     test_tcdrop_az_step_held_sample_excluded();
     test_tcdrop_az_relay_cycle_discard();
@@ -8750,8 +2203,14 @@ void run_test_autotune_engine_prestart(void)
     test_e3o_relay_growth_and_budget();
     test_atfit();
     test_e3o_review_cases();
+    test_od_relay_releases_on_every_end();
+    test_oldtune_r1_final_off_failure_latches();
+    test_oldtune_r1_invalid_tc_zone_off_at_once();
+    test_oldtune_r1_idle_backstop_releases_k4();
+    test_od_step_exit_funnel();
+    test_od_accept_leaves_a_run_started_meanwhile();
+    test_od_no_lock_across_producer_calls();
     test_atrelay_ct_seam();
-    test_atrelay_ct_single_zone();
     test_e3p_refusals_and_bounds();
     test_e3p_result();
     test_athr_p2_unconverged();
@@ -8764,27 +2223,15 @@ void run_test_autotune_engine_prestart(void)
     test_e6b_claim_and_signature();
     test_e6b_trace();
     test_az_est_remaining_getter();
-    test_az_probe_fields_are_per_zone();
     test_az_default_t_test_and_order();
     test_run_refuses_while_zone_sweep_is_active();
-    test_run_refuses_zone_with_suspect_tc_latch();
     test_run_refuses_zone_with_no_thermo_mask();
     test_run_refuses_on_off_zone();
     test_run_refuses_monitor_only_zone();
-    test_run_refuses_at_atomic_heat_claim_gate();
-    test_run_refuses_when_update_claims_after_early_check();
-    test_run_refuses_when_zones_config_changes_during_start();
-    test_run_refuses_when_factory_reset_in_flight();
-    test_run_refuses_when_danger_mode_opens_at_commit();
-    test_run_refuses_at_atomic_zone_claim_gate();
 
     // Heat-enable (K4) wiring -- each starts from its own
     // start_stepping_run(), so order-independent relative to everything
     // above.
-    test_autotune_start_requests_heat_enable_once();
-    test_autotune_guard_trip_releases_heat_enable();
-    test_autotune_manual_abort_releases_heat_enable();
-    test_autotune_start_on_a_down_link_does_not_claim_heat();
     test_begin_run_refuses_on_down_link_with_latched_link_source();
     test_begin_run_refuses_unlatched_link_down();
     test_begin_run_refuses_own_tc_fault();
@@ -8792,88 +2239,29 @@ void run_test_autotune_engine_prestart(void)
 
     // Target-temperature step mode (slice 1) -- order-independent, each
     // re-zeroes s_at via its own helper.
-    test_probe_done_computes_identify_duty_and_rewinds_to_settling();
-    test_tcdrop_probe_trace_with_sentinel_slots();
     test_tcdrop_autotune_guard_inputs_carry_reading_held();
     test_tcnoise_relay_phase_wiring();
-    test_probe_done_refuses_unreachable_target();
-    test_probe_done_refuses_target_not_above_baseline();
-    test_probe_done_refuses_identify_duty_below_the_progress_duty_min_floor();
-    test_probe_done_accepts_identify_duty_above_the_progress_duty_min_floor();
-    test_probe_done_refuses_identify_duty_below_the_step_floor();
-    test_probe_done_refuses_identify_duty_that_renders_off();
-    test_probe_done_propagates_probe_fit_failure();
-    test_relay_setpoint_narrow_rig_span_now_has_a_usable_window();
-    test_relay_setpoint_wide_span_keeps_the_full_50c_headroom();
-    test_relay_setpoint_span_exactly_100_is_usable();
-    test_relay_setpoint_span_exactly_100_band_still_composes_safely();
-    test_relay_setpoint_pathologically_narrow_span_refuses_with_stated_window();
-    test_relay_band_must_not_reach_the_zone_guard_limits();
-    test_run_to_target_rejects_relay_only_rules();
-    test_run_to_target_default_uses_75_percent_of_max_temp();
-    test_run_to_target_default_refused_when_max_temp_c_is_zero();
-    test_run_to_target_explicit_target_refused_too_close_to_ceiling();
-    test_run_to_target_default_also_subject_to_ceiling_margin_check();
-    test_run_to_target_does_not_disturb_the_plain_duty_based_run();
-    test_target_mode_probe_dispatch_driven_through_the_real_tick_loop();
-    test_target_achieved_c_reflects_the_fitted_model_not_the_request();
 
     // Guard-threshold generalization off probe_k_rough -- order-independent.
-    test_autotune_scale_threshold_c_falls_back_when_probe_k_rough_missing();
-    test_autotune_scale_threshold_c_scales_proportionally();
-    test_autotune_min_rise_c_scales_and_falls_back();
-    test_element_alive_threshold_scales_with_probe_k_rough_and_falls_back();
 
     // PHASE 1 (probe) self-termination -- order-independent.
-    test_probe_gain_converged_requires_the_min_samples_floor();
-    test_probe_gain_converged_fires_before_the_full_probe_budget();
-    test_tcdrop_probe_convergence_with_sentinel_slot();
-    test_probe_gain_never_converges_on_a_trace_whose_shape_keeps_changing();
-    test_probe_terminates_early_through_the_real_tick_loop();
 
-    test_whole_run_budget_aborts_even_within_every_single_phase_budget();
-    test_whole_run_budget_does_not_trip_a_fresh_run();
 
     // Review round 2 blockers -- order-independent, each re-derives its own
     // fresh s_at via its own helper.
     test_run_refuses_to_start_while_another_zone_profile_active();
-    test_run_to_target_refuses_to_start_while_another_zone_profile_active();
     test_run_starts_fine_when_no_other_zone_is_active();
-    test_run_aborts_mid_run_when_another_zone_profile_starts();
-    test_onset_ignores_residual_cooling();
-    test_onset_still_fires_on_a_genuine_rise();
-    test_death_check_absolute_floor_fires_in_the_3_to_5_dead_zone();
-    test_death_check_absolute_floor_needs_the_full_dwell_not_one_tick();
-    test_healthy_plateau_dithering_near_the_alive_latch_does_not_falsetrip();
-    test_death_check_no_trip_while_rise_stays_above_the_alive_floor();
-    test_autotune_step_guard_sanity_rate_scales_by_duty();
-    test_healthy_low_k_zone_does_not_falsetrip_guard1_at_fixed_probe_duty();
 
     // Phase 7c: pre-start thermal readiness check -- order-independent,
     // each starts from its own start_settling_run().
-    test_readiness_accepts_zone0s_real_valid_tune_baseline();
-    test_readiness_accepts_zone1s_real_rested_baseline();
-    test_readiness_accepts_the_real_rested_three_zone_spread();
-    test_readiness_refuses_the_real_hot_three_zone_spread();
-    test_readiness_blocks_on_a_hot_neighbour_zone();
-    test_readiness_reads_peers_through_their_out_of_order_masks();
-    test_readiness_ignores_channels_past_thermo_count();
-    test_readiness_blocks_on_a_drifting_zone_with_no_neighbours_at_all();
-    test_readiness_missing_cj_has_no_effect_on_the_check_at_all();
-    test_readiness_skips_a_zone_with_no_valid_reading_this_tick();
 
     // Zone write reservation (opus review, 2026-09-23) --
     // order-independent, each hand-builds its own fresh s_at and lock.
     test_reserve_blocks_a_fresh_start_and_names_the_reason();
     test_run_starts_after_release();
     test_reserve_blocks_a_start_on_another_zone();
-    test_accept_does_not_idle_a_run_started_meanwhile();
-    test_accept_step_method_does_not_idle_a_run_started_meanwhile();
-    test_accept_is_gated_by_the_reservation_too();
 
     // 2026-09-24 "never hold a module lock across a producer call" fix.
-    test_tick_locked_wrapper_reads_outside_any_lock();
-    test_task_entry_reads_before_taking_s_at_lock();
 }
 
 
@@ -8889,29 +2277,6 @@ void run_test_autotune_engine_prestart(void)
 // path itself never observes a nonzero xSemaphoreTake/Give nesting depth,
 // same property test_task_entry_reads_before_taking_s_at_lock() below
 // establishes by source scan for the real production loop.
-static void test_tick_locked_wrapper_reads_outside_any_lock(void)
-{
-    TEST_SECTION("autotune_engine -- the tick's MAX31856 read never observes a nonzero lock depth");
-
-    static MAX31856BusClass bus;
-    memset(&s_at, 0, sizeof(s_at));
-    memset(&bus, 0, sizeof(bus));
-    bus.initialized = true;
-    s_at.thermo_bus = &bus;
-    s_at.lock = xSemaphoreCreateMutex();
-    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
-    s_at.state = AUTOTUNE_ENGINE_SETTLING;
-    s_at.zone_index = 0;
-    s_stub_ch0_temp_c = 50.0f;
-    s_stub_ch0_ok = true;
-
-    g_test_stub_lock_depth = 0;
-    s_test_max31856_max_lock_depth_seen = -1;
-    autotune_engine_tick_locked();
-
-    TEST_CHECK(s_test_max31856_max_lock_depth_seen == 0,
-               "sanity: MAX31856_read_all() must actually have been called this tick, at depth 0");
-}
 
 /* Comment-stripped copy of `src` (same approach as test_display_power_wiring.c's
  * strip_c_comments()), so a source-order scan cannot be satisfied by an
@@ -8966,75 +2331,6 @@ static bool ae_find_body(const char *code, const char *fn_sig, const char *next_
 // scan: exactly one thermo_channels_read( call, textually before the only
 // xSemaphoreTake(s_at.lock ...), no raw bus/sim read in task_entry() or in
 // the locked tick body, and the test-only wrapper absent from production.
-static void test_task_entry_reads_before_taking_s_at_lock(void)
-{
-    TEST_SECTION("autotune_engine -- task_entry() must call thermo_channels_read() BEFORE "
-                 "xSemaphoreTake(s_at.lock, ...), never while s_at.lock is held (CLAUDE.md: "
-                 "never hold a module lock across a producer call -- the MAX31856/sim read can "
-                 "block for up to MAX31856_LOCK_TIMEOUT_MS per channel)");
-
-    char *text = autotune_engine_read_source();
-    if (!text) {
-        TEST_CHECK(false, "could not locate drivers/control/autotune_engine.c to source-scan");
-        return;
-    }
-    char *code = ae_strip_c_comments(text);
-    free(text);
-    if (!code) {
-        TEST_CHECK(false, "malloc for the comment-stripped autotune_engine.c failed");
-        return;
-    }
-
-    const char *b = NULL;
-    const char *e = NULL;
-    if (!ae_find_body(code, "static void task_entry(void *arg)", "esp_err_t autotune_engine_start(", &b, &e)) {
-        TEST_CHECK(false, "sanity: task_entry()'s body not findable in autotune_engine.c");
-    } else {
-        TEST_CHECK(ae_count_in_range(b, e, "thermo_channels_read(") == 1,
-                   "task_entry() makes exactly ONE thermo_channels_read() call (a second one could sit "
-                   "under s_at.lock without breaking a first-occurrence ordering check)");
-        TEST_CHECK(ae_count_in_range(b, e, "xSemaphoreTake(s_at.lock") == 1,
-                   "task_entry() takes s_at.lock exactly once");
-        TEST_CHECK(ae_count_in_range(b, e, "MAX31856_read_all(") == 0 &&
-                       ae_count_in_range(b, e, "sim_backend_read_all(") == 0,
-                   "task_entry() never calls a raw bus/sim read directly -- only the pre-lock helper");
-        const char *rd = strstr(b, "thermo_channels_read(");
-        const char *lk = strstr(b, "xSemaphoreTake(s_at.lock");
-        TEST_CHECK(rd && lk && rd < e && lk < e && rd < lk,
-                   "MUST GO RED if task_entry() takes s_at.lock before its thermo_channels_read() "
-                   "pre-lock peek/read -- move the read back before the lock");
-        /* A peek that saw not-running took no reading, so the tick body must
-         * be gated on peek_active too (never fed a NULL/unfilled snapshot):
-         * an all-invalid tick bumps guard 6's streak and trips SENSOR_INVALID
-         * at a configured debounce of 1. Pin the gate, its position after the
-         * lock, and that the only tick call passes the filled snapshot. */
-        const char *gate = strstr(b, "if (!not_running && peek_active)");
-        const char *call = strstr(b, "autotune_engine_tick_locked_impl(");
-        TEST_CHECK(gate && gate < e && lk && gate > lk,
-                   "task_entry() gates the tick body on peek_active after taking s_at.lock "
-                   "(if (!not_running && peek_active))");
-        TEST_CHECK(ae_count_in_range(b, e, "autotune_engine_tick_locked_impl(") == 1 &&
-                       ae_count_in_range(b, e, "autotune_engine_tick_locked_impl(pre_lock_snap)") == 1 &&
-                       call && gate && call > gate,
-                   "task_entry()'s only tick call (in autotune_engine_tick_under_lock()) passes the pre-lock "
-                   "snapshot, inside the peek_active gate");
-    }
-
-    if (!ae_find_body(code, "static void autotune_engine_tick_locked_impl(", "static void task_entry(void *arg)", &b, &e)) {
-        TEST_CHECK(false, "sanity: autotune_engine_tick_locked_impl()'s body not findable");
-    } else {
-        TEST_CHECK(ae_count_in_range(b, e, "thermo_channels_read(") == 0 &&
-                       ae_count_in_range(b, e, "MAX31856_read_all(") == 0 &&
-                       ae_count_in_range(b, e, "sim_backend_read_all(") == 0,
-                   "autotune_engine_tick_locked_impl() (runs under s_at.lock) performs no bus/sim read");
-    }
-
-    TEST_CHECK(strstr(code, "autotune_engine_tick_locked(void)") == NULL,
-               "the test-only autotune_engine_tick_locked() wrapper lives in this test file, never in "
-               "autotune_engine.c (it reads the bus itself, so production must not be able to call it)");
-
-    free(code);
-}
 
 
 // ---------------------------------------------------------------------------
@@ -9195,6 +2491,7 @@ static void test_az_prestart_refusals(void)
     az_expect_refused(0.0f, "no zone can be tuned", "no tunable zone");
 
     az_reset();
+    s_stub_at_run_ok = false; /* the executor says no: the one refusal left once every check before it passed */
     TEST_CHECK(!autotune_engine_run_all(0.0f, err, sizeof(err)) && strstr(err, "not available") != NULL,
                "past every refusal the start reports not available");
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE && s_at.scope == AUTOTUNE_SCOPE_ZONE, "and claims nothing");
@@ -9330,7 +2627,7 @@ static void test_az_prestart_refusals(void)
     s_stub_zone_active[2] = true;
     az_expect_refused(0.0f, "a profile is running on zone 3", "a profile on a tuned zone");
     az_reset();
-    s_at.state = AUTOTUNE_ENGINE_SETTLING;
+    s_at.state = AUTOTUNE_ENGINE_ALLZONES;
     s_at.zone_index = 1;
     {
         char e3[200] = {0};
@@ -9474,27 +2771,10 @@ static void test_az_status_and_activity(void)
     TEST_CHECK(!autotune_az_zone_claimed_locked(1, false), "E3k: an untuned zone is not claimed");
     s_at.az_phase = AUTOTUNE_AZ_CHECKPOINT;
     TEST_CHECK(autotune_az_zone_claimed_locked(2, false), "E3k: and during the checkpoint");
-    s_at.az_phase = AUTOTUNE_AZ_RELAY;
-    s_at.scope = AUTOTUNE_SCOPE_ZONE;
-    s_at.state = AUTOTUNE_ENGINE_RELAY_CYCLING;
-    TEST_CHECK(autotune_engine_is_active_on_zone(0) && !autotune_engine_is_active_on_zone(2), "a single-zone run covers only its own zone");
     s_at.scope = AUTOTUNE_SCOPE_ALL;
     s_at.state = AUTOTUNE_ENGINE_IDLE;
     TEST_CHECK(!autotune_engine_is_active_on_zone(2), "idle: no zone is active");
 
-    /* a following single-zone run starts clean */
-    az_reset();
-    s_at.scope = AUTOTUNE_SCOPE_ALL;
-    s_at.az_phase = AUTOTUNE_AZ_RELAY;
-    s_at.az_tuned_mask = 0x07;
-    s_at.tau_climb_s = 99.0f;
-    s_at.est_remaining_s = 99.0f;
-    char err[128] = {0};
-    TEST_CHECK(autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, err, sizeof(err)), "a single-zone run starts");
-    autotune_engine_get_status(&st);
-    TEST_CHECK(st.scope == AUTOTUNE_SCOPE_ZONE && st.az_phase == AUTOTUNE_AZ_NONE && st.tau_climb_s == 0.0f && st.est_remaining_s == 0.0f,
-               "begin_run resets the all-zones fields");
-    TEST_CHECK(!autotune_engine_is_active_on_zone(2), "and the tuned set");
 }
 
 static void test_az_est_remaining_getter(void)
@@ -9513,30 +2793,9 @@ static void test_az_est_remaining_getter(void)
     s_at.est_remaining_s = 777.0f;
     s_at.state = AUTOTUNE_ENGINE_DONE;
     TEST_CHECK(autotune_engine_get_est_remaining_s() == -1.0f, "DONE after finish: -1");
-    s_at.state = AUTOTUNE_ENGINE_RELAY_CYCLING;
-    TEST_CHECK(autotune_engine_get_est_remaining_s() == -1.0f, "single-zone run: -1");
     az_reset();
 }
 
-static void test_az_probe_fields_are_per_zone(void)
-{
-    TEST_SECTION("E3f: the probe fit lives in the zone's own runtime (zone 1), not zr[0]");
-    az_reset();
-    s_stub_max_temp_c = 500.0f;
-    s_stub_thermo_mask = 0x01;
-    char err[128] = {0};
-    TEST_CHECK(autotune_engine_run_to_target(1, 300.0f, AUTOTUNE_RULE_SIMC, err, sizeof(err)), "target run on zone 1 starts");
-    s_at.zr[0].probe_tau_s = 77.0f;
-    s_at.zr[1].probe_tau_s = 100.0f;
-    s_at.zr[1].probe_dead_time_s = 50.0f;
-    s_at.zr[1].probe_rise_c = 10.0f;
-    s_at.state = AUTOTUNE_ENGINE_SETTLING;
-    s_at.probe_phase = false;
-    thermal_guard_cfg_t g = {0};
-    autotune_apply_target_off_settle_floor(&g);
-    TEST_CHECK(fabsf(g.off_settle_s - (50.0f + 100.0f * logf(6.0f))) < 1e-2f, "the floor reads zone 1's probe fit, not zr[0]'s");
-    az_reset();
-}
 
 
 static void test_az_default_t_test_and_order(void)
@@ -9692,7 +2951,6 @@ static void test_e3k_start_and_schedule(void)
     TEST_CHECK(s_zones_write_total == writes0, "bootstrap gains are never persisted: nothing on the run path writes the zone config (Q7)");
     memset(err, 0, sizeof(err));
     TEST_CHECK(!k_run_all(0.0f, err, sizeof(err)) && strstr(err, "already running") != NULL, "a second start is refused while the run is active");
-    TEST_CHECK(!autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, err, sizeof(err)), "a single-zone start is refused while the run is active");
     TEST_CHECK(autotune_az_zone_claimed_locked(1, false), "a tuned zone is claimed for the whole run");
 
     /* the tuned subset: an on/off zone is no bootstrap zone and not in the profile */
@@ -9952,7 +3210,7 @@ static void test_e3k_abort_paths(void)
     autotune_engine_status_t st;
     autotune_engine_get_status(&st);
     TEST_CHECK(st.state == AUTOTUNE_ENGINE_ABORTED && st.scope == AUTOTUNE_SCOPE_ALL && st.est_remaining_s == 0.0f, "status after an abort");
-    TEST_CHECK(!autotune_engine_accept(NULL, NULL), "an all-zones run offers nothing to accept");
+    TEST_CHECK(!(s_at.state == AUTOTUNE_ENGINE_DONE && s_at.scope == AUTOTUNE_SCOPE_ALL && s_at.az_tuned_mask != 0u), "an all-zones run offers nothing to accept");
 }
 
 /* Drives the real engine through ramp 1 to T_cp and the checkpoint hold with synthetic delivered duty. `tau_s`, `u_inf`,
@@ -10004,7 +3262,7 @@ static void test_e3k_checkpoint(void)
     s_stub_at_snap.state = (uint8_t)PROFILE_EXEC_DONE;
     (void)autotune_az_task_tick();
     k_expect_ended("executor done in the climb", AUTOTUNE_ENGINE_ABORTED, "before the dwell was measured");
-    TEST_CHECK(s_stub_at_stop_calls >= 1 && !autotune_engine_accept(NULL, NULL), "relays off, nothing to accept");
+    TEST_CHECK(s_stub_at_stop_calls >= 1 && !(s_at.state == AUTOTUNE_ENGINE_DONE && s_at.scope == AUTOTUNE_SCOPE_ALL && s_at.az_tuned_mask != 0u), "relays off, nothing to accept");
 
     /* converged hold with no headroom: the run stops at the checkpoint with a flagged result */
     k_start();
@@ -10404,7 +3662,6 @@ static void test_e3l_climb_and_dwell(void)
         TEST_CHECK(fabsf(st.az_k_i[k] / k_true - 1.0f) < 0.03f && fabsf(st.az_w_i[k] - 1.0f) < 0.03f, "K_i = (T_test - T_amb) / u_inf and w_i = 1 for equal zones");
     }
     TEST_CHECK(s_stub_at_stop_calls >= 1 && !s_stub_at_board_lock && s_at.az_ws == NULL, "exit funnel: relays off, board lock cleared, workspace freed");
-    TEST_CHECK(!autotune_engine_accept(NULL, NULL), "nothing to accept yet (E3p builds the result)");
 
     /* detector: only zone 1 runs out of power (full command); the (i) fallback fires on it and T_test is THAT zone's reading, not the mean */
     l_climb_run(err, sizeof(err));
@@ -11770,6 +5027,50 @@ static void test_e3o_handover_case3(void)
     TEST_CHECK(s_stub_relay_state == 0 && !s_stub_at_board_lock, "a user abort in the relay: relays off within one tick, board free");
 }
 
+/* The whole-board claim of the relay phase (az_rl_claim_board) is the all-zones run's commit point: the second looks the single-zone start made at its commit
+ * (sweep, update, restore, danger mode, factory reset, zones config) all refuse it there. Each one ends the run DONE with the Quick result (dwell kept), the
+ * relays never driven, every claim already taken released, and nothing left locked. Ported from the single-zone commit-gate tests (OLDTUNE-C). */
+static void test_e3o_relay_claim_board_gates(void)
+{
+    TEST_SECTION("E3o: a refusal at the relay phase's whole-board claim ends the run with the Quick result and releases every claim");
+    const float u3[3] = {0.55f, 0.55f, 0.55f};
+    enum { G_SWEEP, G_UPDATE, G_RESTORE, G_DANGER, G_RESET, G_ZONES, G_COUNT };
+    static const char *const what[G_COUNT] = {"a zone current sweep is running", "an update is in progress", "a backup restore started", "danger mode opened",
+                                              "a factory reset is in progress", "the zones configuration changed"};
+    for (int g = 0; g < G_COUNT; g++) {
+        TEST_CHECK(o_to_relay(u3), "to the hand-over");
+        s_test_heat_zone_claim_refused = g == G_SWEEP;
+        s_test_update_claim_after_heat_claim = g == G_UPDATE;
+        s_test_restore_in_flight = g == G_RESTORE;
+        s_test_danger_mode_active = g == G_DANGER;
+        s_test_reset_in_flight = g == G_RESET;
+        s_test_zones_gen_step = g == G_ZONES;
+        int ticks = 0;
+        while (k_running() && ticks < 30) {
+            o_tick();
+            ticks++;
+        }
+        char msg[160];
+        snprintf(msg, sizeof(msg), "gate %d (%s): the run ends DONE, relay blocked, dwell result kept, reason names it", g, what[g]);
+        TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_BLOCKED) != 0 && (s_at.az_flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0 &&
+                       strstr(s_at.abort_reason, "Quick result") != NULL,
+                   msg);
+        if (g != G_SWEEP) TEST_CHECK(strstr(s_at.abort_reason, what[g]) != NULL, "the reason is the gate's own text");
+        TEST_CHECK(ticks <= 2, "refused at the first claim attempt, not after the hand-over limit");
+        TEST_CHECK(s_stub_relay_state == 0 && s_stub_relay_last_value == 0, "no relay is left on (the claimed zones were only written off)");
+        TEST_CHECK(s_zone_claim_end_calls == s_zone_claim_begin_calls && s_release_calls == s_claim_calls && (g == G_SWEEP || s_heat_zone_claim_end_calls == s_heat_zone_claim_begin_calls) && /* a refused sweep claim is counted as an attempt, never held */
+                       !s_stub_at_board_lock && s_at.az_ws == NULL && g_test_stub_lock_depth == 0,
+                   "every per-zone, relay and whole-board claim taken is released, the board lock and the workspace are gone");
+        s_test_heat_zone_claim_refused = false;
+        s_test_update_claim_after_heat_claim = false;
+        s_test_restore_in_flight = false;
+        s_test_danger_mode_active = false;
+        s_test_reset_in_flight = false;
+        s_test_zones_gen_step = false;
+        o_cleanup();
+    }
+}
+
 /* atswrev2: drive the relay response check directly. One full relay cycle of `period` ticks: its first tick is the flip to high, every slot's reading is
  * base + slope[k] x i + amp[k] x sin(2 pi i / period + phase[k]) + noise (a fixed pseudo-random sequence, +-noise), the 10-sample mean the check reads is the reading itself;
  * inv_from..inv_to (ticks) are invalid ticks of slot 0, and inv_all_from.. makes every slot invalid from that tick on. The tick order is the engine's: the check, then rl_s++. */
@@ -11970,6 +5271,11 @@ static void test_atswrev_phase_check(void)
         const bool out_vf = az_rl_guard_zone(rw, 0u, true);
         const thermal_guard_state_t *gs = &s_at.zr[rw->zi[0]].guard_state;
         TEST_CHECK(out_vf && gs->reason == THERMAL_GUARD_TRIP_RELAY_STALLED && strlen(gs->detail) <= 60u, "atswrev2: outside the window the trip ends the zone as RELAY_STALLED with a detail of 60 characters or less");
+        s_fault_calls = 0;
+        s_stub_set_blocked_mask = 0;
+        az_rl_trip(rw, 0u);
+        TEST_CHECK(s_fault_calls == 0 && (s_stub_set_blocked_mask & (1u << rw->zi[0])) != 0u,
+                   "OLDTUNE-D: a non-global relay trip (RELAY_STALLED) latches only that zone blocked and raises no board-wide fault source");
     }
     o_cleanup();
 }
@@ -13183,37 +6489,7 @@ static void test_atrelay_ct_seam(void)
     o_cleanup();
 }
 
-/* atrelayct: the single-zone engine evaluates guard 3, so it gets the same evidence: one refresh and one evidence call for its zone per tick, a fresh session clears
- * that zone's CT state (no carry), and the evidence reaches the guard it runs. */
-static void test_atrelay_ct_single_zone(void)
-{
-    TEST_SECTION("atrelayct: the single-zone engine asks for the CT evidence once per tick and starts with a clean per-zone CT state");
-    s_stub_g3_begin_calls = 0; s_stub_g3_begin_mask = 0; s_stub_g3_begin_carry = true;
-    s_stub_g3_refresh_calls = 0; s_stub_g3_evidence_calls = 0;
-    s_stub_g3_hook = atrelay_hook;
-    start_stepping_run(1300.0f, 0.5f);
-    TEST_CHECK(s_stub_g3_begin_calls == 1u && s_stub_g3_begin_mask == 0x01 && !s_stub_g3_begin_carry, "a fresh single-zone session clears zone 0's latch and drift state (no carry)");
-    autotune_engine_tick_locked();
-    TEST_CHECK(s_stub_g3_refresh_calls == 1u && s_stub_g3_evidence_calls == 1u, "one snapshot refresh and one evidence call for the run's zone per tick");
-    autotune_engine_tick_locked();
-    TEST_CHECK(s_stub_g3_refresh_calls == 2u && s_stub_g3_evidence_calls == 2u, "and again on the next tick");
-    /* L2/L4: the relay state passed is the one the previous tick WROTE (s_at.relay_written_on), not the heater decision */
-    AT_ZR().heater_state.relay_on = true;
-    s_at.relay_written_on = false; /* an authority block wrote the relay open */
-    autotune_engine_tick_locked();
-    TEST_CHECK(!s_stub_g3_last_relay_on, "heater decision on, relay written off (blocked): the evidence gets relay_on = false");
-    s_at.relay_written_on = true;
-    AT_ZR().heater_state.relay_on = false;
-    autotune_engine_tick_locked();
-    TEST_CHECK(s_stub_g3_last_relay_on, "relay written on: the evidence gets relay_on = true");
-    g_at_fake_zone_blocked_mask = 0x01;
-    autotune_apply_relay(true);
-    TEST_CHECK(!s_at.relay_written_on, "autotune_apply_relay(true) on a blocked zone records that the relay was written off");
-    g_at_fake_zone_blocked_mask = 0;
-    autotune_apply_relay(true);
-    TEST_CHECK(s_at.relay_written_on, "and records on when the write is allowed");
-    s_stub_g3_hook = NULL;
-}
+
 
 static void test_e3o_review_cases(void)
 {
@@ -13416,7 +6692,11 @@ static void test_e3o_review_cases(void)
     o_tick();
     s_o_t[1] = 1109.0f;
     o_stub_temps();
+    s_fault_calls = 0;
+    s_stub_set_blocked_mask = 0;
     o_tick();
+    TEST_CHECK(s_fault_calls == 1 && s_fault_last_assert && s_fault_last_source == SAFETY_FAULT_SRC_THERMAL_SANITY && s_stub_set_blocked_mask == 0u,
+               "OLDTUNE-D: a global guard trip in the relay raises the board-wide fault source on the safety processor (not only the local latch) and blocks no single zone");
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "relay guard tripped") != NULL && s_at.global_fault_source != 0u && s_stub_relay_state == 0,
                "a zone over its max temperature: its guard trips, the global fault source is raised, ABORTED");
     o_cleanup();
@@ -15160,24 +8440,12 @@ static void test_az_persist_engine(void)
     TEST_CHECK(autotune_engine_az_dismiss() && s_at.state == AUTOTUNE_ENGINE_IDLE && !s_azp_have && s_azp_erases == 1, "AZP: dismiss goes idle and erases the record");
     TEST_CHECK(!autotune_engine_az_dismiss(), "AZP: a second dismiss finds nothing");
 
-    /* a new all-zones start erases the old record; a single-zone start too (by the engine tick) */
+    /* a new all-zones start erases the old record */
     e5_make_done();
     az_persist_save_done();
     s_azp_erases = 0;
     s_stub_at_run_ok = true;
     TEST_CHECK(k_run_all(0.0f, err, sizeof(err)) && s_azp_erases >= 1 && !s_azp_have, "AZP: a new all-zones start erases the stored result");
-    e5_make_done();
-    az_persist_save_done();
-    s_azp_erases = 0;
-    s_stub_max_temp_c = 500.0f;
-    s_stub_min_temp_c = 0.0f;
-    s_stub_ch0_ok = true;
-    s_stub_ch0_cj_c = 25.0f;
-    TEST_CHECK(autotune_engine_run_relay(0, 60.0f, 0.0f, 0.0f, AUTOTUNE_RULE_TYREUS_LUYBEN, err, sizeof(err)), "AZP: a single-zone start is accepted");
-    TEST_CHECK(!s_azp_have && s_azp_erases >= 1, "B-L2: the single-zone start erases the stored result itself, before any tick");
-    g_test_stub_tick += 1000u;
-    { ThermoChannelSnapshot snap0; memset(&snap0, 0, sizeof(snap0)); (void)autotune_engine_tick_under_lock(false, false, &snap0); }
-    TEST_CHECK(!s_azp_have && s_azp_erases >= 1, "AZP: a single-zone start erases the stored all-zones result");
     az_reset();
 }
 
@@ -15227,10 +8495,7 @@ static void test_az_persist_review_fixes(void)
     az_persist_restore_tick();
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE && s_azp_have && s_azp_erases == 0, "B-H1: the boot config is not ready: record kept");
     s_at.az_boot_ready = true;
-    { /* the engine task's own tick drives it */
-        ThermoChannelSnapshot snap0; memset(&snap0, 0, sizeof(snap0));
-        (void)autotune_engine_tick_under_lock(false, false, &snap0);
-    }
+    (void)autotune_engine_tick_under_lock(); /* the engine task's own tick drives it */
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && s_at.az_restored && s_azp_have && s_at.az_restore_done, "B-H1: the first tick with a valid final config restores the result");
     s_azp_reads = 0;
     az_persist_restore_tick();
@@ -15655,30 +8920,264 @@ static void test_e5_accept_wrapper(void)
     e5_make_done();
     s_e5_commit_status = AZ_ACC_OK_READBACK;
     TEST_CHECK(autotune_engine_accept_allzones(&r) && r.readback_warning && s_at.state == AUTOTUNE_ENGINE_IDLE, "LOW3: a readback warning is a success with the warning set");
+}
 
-    /* LOW14: case 19's second half: a single-zone accept after an all-zones one writes that zone only, ISOLATED */
-    e5_make_done();
-    s_e5_commit_status = AZ_ACC_OK;
-    TEST_CHECK(autotune_engine_accept_allzones(&r), "all-zones accept first");
-    {
-        const int commits = s_e5_commit_calls;
-        TEST_CHECK(!autotune_engine_accept(NULL, NULL), "the single-zone accept finds no result after the all-zones accept (no leftover state)");
-        s_at.state = AUTOTUNE_ENGINE_DONE;
-        s_at.method = AUTOTUNE_METHOD_STEP;
-        s_at.scope = AUTOTUNE_SCOPE_ZONE;
-        s_at.zone_index = 1;
-        s_at.sz_sig = 0u; /* a fresh hand-built state: the accept wrapper stamps zone 1's signature */
-        s_at.model.valid = true; s_at.model.settled = true; s_at.model.extrapolation_converged = true; s_at.model.tau_consistent_with_gain = true;
-        s_at.model.k_gain_c_per_duty = 27.32f; s_at.model.tau_s = 100.0f; s_at.model.dead_time_s = 5.0f;
-        s_stub_set_pid_result = true; s_stub_set_model_result = true;
-        s_stub_set_model_call_count = 0;
-        s_c1_model_source[0] = s_c1_model_source[1] = s_c1_model_source[2] = 99;
-        TEST_CHECK(autotune_engine_accept(NULL, NULL) && s_stub_set_model_call_count == 1 && s_c1_model_source[1] == ZONE_MODEL_SOURCE_ISOLATED &&
-                       s_c1_model_source[0] == 99 && s_c1_model_source[2] == 99 && s_e5_commit_calls == commits,
-                   "case 19 second half: the single-zone accept writes that zone only, model_source ISOLATED, other zones untouched, no all-zones commit");
-        s_c1_model_source[0] = s_c1_model_source[1] = s_c1_model_source[2] = ZONE_MODEL_SOURCE_ISOLATED;
-        s_stub_set_pid_result = false; s_stub_set_model_result = false;
+/* OLDTUNE-D: what the old one-zone tests held for the all-zones run and nothing else pinned. Every way the run can end releases the heaters, in the relay
+ * phase as well as in the step phase (relays off, the heaters' own state off, K4 released, claims released); a refused executor stop is retried by the exit
+ * funnel itself; the hand-over stop that is refused ten times ends the run; the whole-run cap ends the relay at exactly 16 h. */
+static bool od_heaters_on(void)
+{
+    for (int z = 0; z < 3; z++) if (s_at.zr[z].heater_state.relay_on) return true;
+    return false;
+}
+
+static void od_expect_released(const char *label, autotune_engine_state_t st)
+{
+    char m[200];
+    snprintf(m, sizeof(m), "%s: the run ended %s", label, st == AUTOTUNE_ENGINE_ABORTED ? "ABORTED" : "DONE");
+    TEST_CHECK(s_at.state == st, m);
+    snprintf(m, sizeof(m), "%s: every relay is off, the heaters' own on-state is off", label);
+    TEST_CHECK(s_stub_relay_state == 0 && s_stub_relay_last_value == 0 && !od_heaters_on(), m);
+    snprintf(m, sizeof(m), "%s: K4 released, the claims and the board lock are gone", label);
+    TEST_CHECK(!heat_enable_is_held(HEAT_ENABLE_CLAIMANT_AUTOTUNE) && s_release_calls >= 3 && !s_stub_at_board_lock && s_at.az_ws == NULL && !autotune_engine_allzones_active(), m);
+}
+
+/* To the relay phase, driving, with a heater on. */
+static bool od_to_driving_relay(const float *u3)
+{
+    if (!o_to_relay(u3)) return false;
+    for (int i = 0; i < 2000 && k_running() && !(s_at.az_ws->rl_st == AZ_RL_DRIVE && s_stub_relay_state != 0 && od_heaters_on()); i++) o_tick();
+    return k_running() && s_at.az_ws->rl_st == AZ_RL_DRIVE && s_stub_relay_state != 0 && od_heaters_on() && heat_enable_is_held(HEAT_ENABLE_CLAIMANT_AUTOTUNE);
+}
+
+static void test_od_relay_releases_on_every_end(void)
+{
+    TEST_SECTION("OLDTUNE-D: in the relay phase every way the run can end releases the heaters (Stop, guard trip, lost link, lost thermocouple, lost executor board lock, the 16 h cap)");
+    const float u3[3] = {0.55f, 0.55f, 0.55f};
+    static const char *const what[] = {"operator Stop", "a zone's guard trip", "lost safety link", "lost thermocouple", "lost board lock (engine silent)", "16 h cap"};
+    for (int c = 0; c < 6; c++) {
+        TEST_CHECK(od_to_driving_relay(u3), "to the relay, driving, a heater on");
+        az_ws_t *w = s_at.az_ws;
+        s_stub_at_snap.state = (uint8_t)PROFILE_EXEC_IDLE; /* the executor is stopped in the relay phase */
+        autotune_engine_state_t expect = AUTOTUNE_ENGINE_ABORTED;
+        if (c == 0) {
+            autotune_engine_abort_operator("stopped by the operator");
+            o_tick();
+        } else if (c == 1) {
+            g_at_fake_zone_blocked_mask = 0x04;
+            o_tick();
+        } else if (c == 2) {
+            s_stub_blocked_real_semantics = true;
+            s_at.safety->initialized = true;
+            s_at.safety->fault_sources = 0x20u;
+            o_tick();
+        } else if (c == 3) {
+            tc_hold_bank_reset();
+            s_stub_extra_ch_ok[2] = false;
+            for (int i = 0; i < 8 && k_running(); i++) o_tick();
+        } else if (c == 4) {
+            s_stub_at_board_lock = false;
+            o_tick();
+        } else {
+            expect = AUTOTUNE_ENGINE_DONE; /* the cap in the relay: the dwell result is in hand, a Quick result, flagged */
+            g_test_stub_tick = w->start_tick + (TickType_t)(((uint32_t)AUTOTUNE_AZ_RUN_CAP_S - 2u) * 1000u);
+            o_tick();
+            TEST_CHECK(k_running(), "16 h cap: one second short of the cap the relay is still driving");
+            o_tick();
+        }
+        od_expect_released(what[c], expect);
+        if (c == 5) TEST_CHECK((s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_SHORT) != 0u, "16 h cap in the relay: flagged RELAY_SHORT");
+        s_stub_blocked_real_semantics = false;
+        if (s_at.safety) s_at.safety->fault_sources = 0u;
+        g_at_fake_zone_blocked_mask = 0;
+        s_stub_extra_ch_ok[2] = true;
+        o_cleanup();
     }
+}
+
+/* OLDTUNE-R1 L6: the final OFF write failing three times latches the claimed zones blocked. */
+static void test_oldtune_r1_final_off_failure_latches(void)
+{
+    TEST_SECTION("OLDTUNE-R1 L6: when the final OFF write fails three times the zones are latched blocked");
+    const float u3[3] = {0.55f, 0.55f, 0.55f};
+    TEST_CHECK(od_to_driving_relay(u3), "to the relay, driving");
+    s_stub_set_blocked_mask = 0;
+    s_stub_relay_write_fail = true;
+    unsigned w0 = s_stub_relay_writes;
+    autotune_engine_abort_operator("stopped by the operator");
+    o_tick();
+    TEST_CHECK(!k_running() && s_stub_relay_writes - w0 >= 3u, "the run ended and the OFF write was tried three times");
+    TEST_CHECK((s_stub_set_blocked_mask & 0x07u) == 0x07u, "every claimed zone is latched blocked");
+    TEST_CHECK(!heat_enable_is_held(HEAT_ENABLE_CLAIMANT_AUTOTUNE), "K4 is released although the write failed");
+    s_stub_relay_write_fail = false;
+    o_cleanup();
+    /* control: a write that works latches nothing */
+    TEST_CHECK(od_to_driving_relay(u3), "control: to the relay, driving");
+    s_stub_set_blocked_mask = 0;
+    autotune_engine_abort_operator("stopped by the operator");
+    o_tick();
+    TEST_CHECK(!k_running() && s_stub_set_blocked_mask == 0u, "control: a working OFF write latches nothing");
+    o_cleanup();
+}
+
+/* OLDTUNE-R1 L7: an invalid thermocouple turns that zone off at once. */
+static void test_oldtune_r1_invalid_tc_zone_off_at_once(void)
+{
+    TEST_SECTION("OLDTUNE-R1 L7: a zone whose thermocouple reads invalid is switched off at once, before the run ends");
+    const float u3[3] = {0.55f, 0.55f, 0.55f};
+    TEST_CHECK(od_to_driving_relay(u3), "to the relay, driving");
+    /* the heater decides at a window boundary (a drop of the duty to 0 takes effect there, after the minimum on-time): go to the tick just before one (the relay is off then; a working duty would switch it on in the new window) */
+    bool at_edge = false;
+    for (int i = 0; i < 3000 && k_running(); i++) {
+        const at_zone_rt_t *z1 = &s_at.zr[1];
+        if (!z1->heater_state.relay_on && z1->heater_state.window_started && z1->heater_state.window_elapsed_ms + 1000u >= z1->heater_cfg.window_ms) { at_edge = true; break; }
+        o_tick();
+    }
+    TEST_CHECK(at_edge && (s_stub_relay_state & 0x02u) == 0u, "test setup: zone 2 heater is off one tick before its next window");
+    tc_hold_bank_reset(); /* no held reading covers the drop: the invalid reading reaches the relay phase */
+    s_stub_extra_ch_ok[1] = false;
+    o_tick();
+    TEST_CHECK(k_running() && s_at.az_ws->rl_inv[1] == 1u, "one invalid tick does not end the run");
+    TEST_CHECK((s_stub_relay_state & 0x02u) == 0u && !s_at.zr[1].heater_state.relay_on, "zone 2 does not start a new on-window on the first invalid tick (the run is still going)");
+    TEST_CHECK((s_stub_relay_state & 0x05u) != 0u, "the zones with a good reading keep driving");
+    s_stub_extra_ch_ok[1] = true;
+    o_cleanup();
+}
+
+/* OLDTUNE-R1 L8: the idle task step releases a K4 permission the run left behind. */
+static void test_oldtune_r1_idle_backstop_releases_k4(void)
+{
+    TEST_SECTION("OLDTUNE-R1 L8: with no run, the engine task step releases a K4 permission the autotune claimant still holds");
+    const float u3[3] = {0.55f, 0.55f, 0.55f};
+    TEST_CHECK(od_to_driving_relay(u3), "to the relay, driving (K4 held)");
+    autotune_engine_abort_operator("stopped by the operator");
+    o_tick();
+    TEST_CHECK(!k_running(), "the run ended");
+    /* a leak: the claimant takes K4 again while nothing runs */
+    (void)heat_enable_acquire_since(HEAT_ENABLE_CLAIMANT_AUTOTUNE, heat_enable_claim_epoch(HEAT_ENABLE_CLAIMANT_AUTOTUNE));
+    TEST_CHECK(heat_enable_is_held(HEAT_ENABLE_CLAIMANT_AUTOTUNE), "test setup: K4 is held with no run");
+    autotune_engine_task_step();
+    TEST_CHECK(!heat_enable_is_held(HEAT_ENABLE_CLAIMANT_AUTOTUNE), "the idle step released it");
+    o_cleanup();
+}
+
+static void od_race_start(void) { s_at.state = AUTOTUNE_ENGINE_ALLZONES; }
+static void od_race_gain_write(void) { s_at.external_write_reserved = true; }
+static void test_od_step_exit_funnel(void)
+{
+    TEST_SECTION("OLDTUNE-D: step/hold phase -- a stopped executor ends the run, a refused stop is retried by the funnel itself, and the hand-over stop refused ten times ends the relay");
+    char err[200] = {0};
+    /* the executor run ended some other way (an operator Stop of the executor itself): IDLE, valid snapshot */
+    k_start();
+    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+    k_feed(0, false, 30.0f, 0.5f, 0.5f);
+    s_stub_at_snap.state = (uint8_t)PROFILE_EXEC_IDLE;
+    (void)autotune_az_task_tick();
+    k_expect_ended("executor IDLE", AUTOTUNE_ENGINE_ABORTED, "the executor run stopped");
+
+    /* a guard trip while the executor's stop is refused: the funnel's own retry ends the run on a later tick even when the cause is gone */
+    k_start();
+    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+    k_feed(0, false, 30.0f, 0.5f, 0.5f);
+    s_stub_at_stop_ok = false;
+    s_stub_at_snap.zone[2].faulted = true;
+    (void)autotune_az_task_tick();
+    TEST_CHECK(k_running() && s_at.az_ws != NULL && s_at.az_ws->finishing, "the stop is refused: the run keeps the board and is finishing");
+    s_stub_at_snap.zone[2].faulted = false; /* the cause has gone */
+    (void)autotune_az_task_tick();
+    TEST_CHECK(k_running() && s_stub_at_stop_calls >= 2, "still finishing: the stop is retried on the next tick, the run is not resumed");
+    s_stub_at_stop_ok = true;
+    (void)autotune_az_task_tick();
+    k_expect_ended("guard trip, stop refused then accepted", AUTOTUNE_ENGINE_ABORTED, "zone 3: guard trip");
+
+    /* a second start while the first one runs is refused by the idle check */
+    k_start();
+    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+    err[0] = '\0';
+    TEST_CHECK(!k_run_all(0.0f, err, sizeof(err)) && strstr(err, "already running") != NULL, "a second start while the run is active is refused");
+    autotune_engine_abort("end");
+    (void)autotune_az_task_tick();
+    /* ... and a start (or a gain write) that gets in after the idle check, while this start reads the thermocouples, is refused by the claim: the executor is never asked */
+    for (int race = 0; race < 2; race++) {
+        k_start();
+        s_stub_thermo_read_hook = race ? od_race_gain_write : od_race_start;
+        err[0] = '\0';
+        const bool ok = k_run_all(0.0f, err, sizeof(err));
+        s_stub_thermo_read_hook = NULL;
+        TEST_CHECK(!ok && strstr(err, "already running or a gain write") != NULL && s_stub_at_run_calls == 0 && !s_stub_at_board_lock,
+                   race ? "a gain write that began after the idle check refuses the start at the claim" : "a run that began after the idle check refuses the start at the claim");
+        s_at.state = AUTOTUNE_ENGINE_IDLE;
+        s_at.external_write_reserved = false;
+    }
+
+    /* the hand-over stop refused ten times in a row */
+    const float u3[3] = {0.55f, 0.55f, 0.55f};
+    TEST_CHECK(o_to_relay(u3), "to the hand-over");
+    s_stub_at_snap.state = (uint8_t)PROFILE_EXEC_RUNNING;
+    s_stub_at_stop_ok = false;
+    for (int i = 0; i < 9; i++) o_tick();
+    TEST_CHECK(k_running() && s_at.az_ws->rl_st == AZ_RL_STOP && s_at.az_ws->hold_refused == 9u, "nine refused hand-over stops: still trying, no end");
+    for (int i = 0; i < 40 && k_running(); i++) o_tick();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "refused the hand-over stop 10 times") != NULL && s_stub_at_halt_calls >= 1 && !s_stub_at_board_lock,
+               "the tenth refusal ends the run, and the funnel halts the executor (relays off) before the board is freed");
+    s_stub_at_stop_ok = true;
+    o_cleanup();
+}
+
+
+/* x08: the all-zones Accept ends with the engine IDLE only for the DONE result it wrote; a run that started while the commit ran is left alone. */
+static void test_od_accept_leaves_a_run_started_meanwhile(void)
+{
+    TEST_SECTION("OLDTUNE-D: the all-zones Accept never idles a run that started while its commit ran");
+    autotune_az_accept_result_t r;
+    e5_make_done();
+    s_od_start_run_in_commit_hook = true;
+    const bool ok = autotune_engine_accept_allzones(&r);
+    s_od_start_run_in_commit_hook = false;
+    TEST_CHECK(ok && r.status == AZ_ACC_OK, "the commit itself is accepted");
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ALLZONES, "a run started meanwhile is left running, not written IDLE");
+    s_at.state = AUTOTUNE_ENGINE_IDLE;
+    s_at.scope = AUTOTUNE_SCOPE_ZONE;
+}
+
+/* x02/x03: a whole run never holds the engine lock across the thermocouple read; the K4 request is made outside the lock (the claim is taken in az_rl_stop before it
+ * takes the lock for the phase change). */
+static char *od_read_relay_source(void)
+{
+    static const char *const candidates[] = {
+        "../drivers/control/autotune_engine_allzones_relay.c",
+        "App/drivers/control/autotune_engine_allzones_relay.c",
+        "firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c",
+    };
+    return test_read_source_anchored(__FILE__, "../drivers/control/autotune_engine_allzones_relay.c", candidates, sizeof(candidates) / sizeof(candidates[0]));
+}
+
+static void test_od_no_lock_across_producer_calls(void)
+{
+    TEST_SECTION("OLDTUNE-D: an all-zones run never holds the engine lock across the thermocouple read or the K4 request");
+    const float u3[3] = {0.55f, 0.55f, 0.55f};
+    s_test_max31856_max_lock_depth_seen = -1;
+    TEST_CHECK(o_to_relay(u3), "to the relay (the start, the step phases and the hand-over ran)");
+    for (int i = 0; i < 200 && k_running(); i++) o_tick();
+    TEST_CHECK(s_test_max31856_max_lock_depth_seen == 0, "every thermocouple read of the run saw lock depth 0");
+    autotune_engine_abort_operator("stopped by the operator");
+    o_tick();
+    o_cleanup();
+    char *text = od_read_relay_source();
+    if (!text) {
+        TEST_CHECK(false, "could not locate autotune_engine_allzones_relay.c to source-scan");
+        return;
+    }
+    const char *a = strstr(text, "if (!w->rl_k4) {");
+    const char *b = a ? strstr(a, "w->rl_k4 = true;") : NULL;
+    TEST_CHECK(a && b, "sanity: the K4 claim in az_rl_stop is findable");
+    if (a && b) {
+        char *body = (char *)calloc((size_t)(b - a) + 1u, 1u);
+        memcpy(body, a, (size_t)(b - a));
+        TEST_CHECK(strstr(body, "heat_enable_acquire_since") != NULL && strstr(body, "xSemaphoreTake") == NULL, "MUST GO RED if az_rl_stop takes a lock around the K4 request (it can block for seconds)");
+        free(body);
+    }
+    free(text);
 }
 
 // ---------------------------------------------------------------------------

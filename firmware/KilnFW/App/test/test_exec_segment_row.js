@@ -21,11 +21,11 @@ check(/Segment<\/span>.*2 \/ 4 \(ramping\)/.test(firing), 'a firing shows "2 / 4
 check(/3 \/ 4 \(dwelling\)/.test(f({ segment_index: 2, segment_count: 4, dwelling: true, profile_id: 3 })), 'a dwelling firing shows dwelling');
 const atRun = { segment_index: 0, segment_count: 0, dwelling: false, profile_id: 255 };
 check(f(atRun) === '', 'an autotune run with no autotune status shows no row');
-ctx.lastAutotuneStatus = { state: 'settling' };
+ctx.lastAutotuneStatus = { state: 'aborted' };
 let row = f(atRun);
-check(/Autotune phase/.test(row) && /settling/.test(row) && !/Segment/.test(row) && !/ 0 \(/.test(row), 'autotune settling shows its phase, not a segment');
-ctx.lastAutotuneStatus = { state: 'relay_cycling' };
-check(/relay cycling/.test(f(atRun)), 'relay cycling phase');
+check(/Autotune phase/.test(row) && /ABORTED/.test(row) && !/Segment/.test(row) && !/ 0 \(/.test(row), 'an ended autotune shows its phase, not a segment');
+ctx.lastAutotuneStatus = { state: 'allzones' };
+check(f(atRun) === '', 'a running all-zones autotune has no phase label here (the one-zone states settling and relay cycling are gone)');
 ctx.lastAutotuneStatus = { state: 'idle' };
 check(f(atRun) === '', 'an unknown or idle autotune state shows no row');
 check(f({ segment_index: 0, segment_count: 0, dwelling: false, profile_id: 3 }) === '', 'a run with no segments never prints "1 / 0"');

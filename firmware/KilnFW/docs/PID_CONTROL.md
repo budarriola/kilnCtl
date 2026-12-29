@@ -386,7 +386,7 @@ at 1200 °C costs the firing.
 
 `autotune_engine.c` gained the matching on-target path the same day
 (`AUTOTUNE_METHOD_RELAY`: `RELAY_APPROACH -> RELAY_CYCLING`), opt-in only —
-`POST /api/autotune/start` still defaults to the step test. Recording begins
+`POST /api/autotune/start` defaulted to the step test (historical: since 2026-12-28 only `scope=all` is accepted; a one-zone request gets a 400). Recording begins
 at the first relay switch rather than on arrival at setpoint, so the trace
 carries no approach ramp to bias the midline the fitter slices cycles
 against, and the relay law is evaluated every 1 Hz tick rather than per

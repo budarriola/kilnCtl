@@ -341,12 +341,6 @@ void profile_executor_start_refusal_clear(void)
     s_start_refusal_item = NULL;
 }
 
-bool profile_executor_start_gate_tc_suspect(uint8_t zone_mask, char *err_msg, size_t err_cap)
-{
-    if (!tc_suspect_start_refusal(start_usable_zone_mask(zone_mask), err_msg, err_cap)) return false;
-    s_start_refusal_item = "tc_suspect";
-    return true;
-}
 
 /* STACK32: the warm-start plan of profile_executor_run(), out of line so its plan struct is not part of the start frame.
  * Called with s_exec.lock held, exactly where the inline block was; returns the segment to replay (0 = none). */
@@ -667,7 +661,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
         return false;
     }
     /* Refuse at the door when heat authority is already blocked -- the same
-     * check, in the same words, autotune_engine.c's begin_run_locked() makes.
+     * check, in the same words, the all-zones start in autotune_engine.c makes.
      * Without it a start on a board whose safety link is down answered
      * {"ok":true}, entered RUNNING, and was killed ~1s later by the
      * watchdog's "safety processor link silent for >=30000ms, firing
@@ -1765,7 +1759,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
      * in the other direction (their own profile_executor_zone_is_active()
      * peek, made before s_at.lock). relay_authority_zone_claim_begin() is the
      * atomic close: a single spinlock-protected test-and-set against
-     * autotune_begin_run_locked()'s matching call, keyed by this profile's
+     * the all-zones start's matching call, keyed by this profile's
      * zone_mask. Deliberately NOT the RELAY_HEAT_ZONE_CLAIM_* pair used a few
      * lines below -- see relay_authority_zone_claim_begin()'s own doc comment
      * (relay_authority.h) for why that pair is the wrong arbiter for this

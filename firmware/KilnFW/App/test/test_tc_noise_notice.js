@@ -38,7 +38,7 @@ const ctx = {
 vm.createContext(ctx);
 vm.runInContext('function zoneName(zi) { var raw = (zonesCache.zones[zi] && zonesCache.zones[zi].name) || ("Zone " + zi); return window.kcEscapeHtml(raw); }', ctx);
 // the run card section (runCardRender and the notice lines) and the start-warning helpers
-vm.runInContext(slice('// Run card: an autotune', 'function isAutotuneActive(state) {'), ctx);
+vm.runInContext(slice('// Run card: an autotune', '// Client-side multi-zone trace (2026-08-31'), ctx);
 
 const ZONES = [{ name: 'Top' }, { name: 'Bottom' }, {}];
 const TXT = ' thermocouple reading jumps when its heater switches. Check the thermocouple, its tube and wires when the kiln is cold and unplugged.';

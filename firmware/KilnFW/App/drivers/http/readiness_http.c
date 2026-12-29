@@ -537,8 +537,8 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
                      thermo_count);
         }
         size_t before_o = o;
-        o = append_item(json, item_cap, o, first, "autotune", "Autotune run per zone (or gains by hand)", st,
-                        detail, "/settings/zones", &dropped);
+        o = append_item(json, item_cap, o, first, "autotune", "Autotune run (or gains by hand)", st,
+                        detail, "/settings/zones#azAutotuneCard", &dropped);
         if (o != before_o) {
             first = false;
         }

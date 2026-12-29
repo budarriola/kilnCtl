@@ -549,10 +549,6 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap);
 /* Decision 70: after profile_executor_run() returned false, the readiness item key of a refusal the HTTP start answers as 409 ("tc_fault" for a
  * faulted zone thermocouple, "tc_suspect" for the cone latch); NULL for every other refusal. */
 const char *profile_executor_start_refusal_item(void);
-/* The same suspect-thermocouple start gate for a start that does not go through profile_executor_run() (the single-zone autotune): true and
- * err_msg filled (refusal item "tc_suspect") when a considered, enabled zone with a thermocouple is latched. Clear the item first with
- * profile_executor_start_refusal_clear() so a stale item cannot relabel an unrelated refusal. */
-bool profile_executor_start_gate_tc_suspect(uint8_t zone_mask, char *err_msg, size_t err_cap);
 void profile_executor_start_refusal_clear(void);
 
 /* E3g: executor autotune run (AUTOTUNE_ALL_ZONES.md "E3 split"). `prof` is a RAM-only schedule the caller

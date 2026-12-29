@@ -4,10 +4,10 @@
 Runs, in order (each independently skippable with ``--skip-<stage>``):
 
   1. cooldown gate     -- wait for every zone within a spread of ambient
-  2. tune all zones     -- step autotune each zone, accept the fitted gains
-  3. coupling matrix     -- capture /api/autotune/matrix + RGA to a file
-  4. backup round-trip   -- export, save, re-import, diff against the export
-  5. profile tracking    -- run a bounded profile, sample, assert on error
+  2. backup round-trip   -- export, save, re-import, diff against the export
+  3. profile tracking    -- run a bounded profile, sample, assert on error
+
+The zones need their PID gains before this runs (the all-zones autotune on the web page, or ``--commission-zones``).
 
 SAFETY. This script enforces its own hard maximum temperature
 (``--max-temp-c``, default ``pid_validation.DEFAULT_HARD_MAX_TEMP_C``) IN
@@ -26,7 +26,7 @@ USAGE
     python tools/PcTools/scripts/pid_validation_harness.py --host kilnctl.local
     python tools/PcTools/scripts/pid_validation_harness.py --dry-run
     python tools/PcTools/scripts/pid_validation_harness.py --host kilnctl.local \\
-        --skip-tune --skip-backup   # re-run just the tracking test
+        --skip-backup   # re-run just the tracking test
 
 Reports land under ``--report-dir`` (default ``tools/PcTools/logs/
 pid_validation/``) as ``<timestamp>.json`` + ``<timestamp>.txt``.
@@ -57,7 +57,7 @@ from bench_fixture_session import (  # noqa: E402
 )
 
 #: zone_control_mode_t (firmware/KilnFW/App/drivers/http/zones_http.h:695-698):
-#: OFF=0, BANGBANG=1, PID=2, PID_FUZZY=3. autotune_accept() writes gains and
+#: OFF=0, BANGBANG=1, PID=2, PID_FUZZY=3. an accepted autotune writes gains and
 #: the fitted model but does NOT change control_mode -- a zone can come out
 #: of "accept" with a freshly-tuned PID and still be sitting in OFF, in which
 #: case a profile run against it measures nothing. See
@@ -69,10 +69,6 @@ log = logging.getLogger("pid_validation_harness")
 DEFAULT_REPORT_DIR = os.path.join(_HERE, "..", "logs", "pid_validation")
 DEFAULT_BACKUP_PATH = os.path.join(_HERE, "..", "config_presets", "pid_validation_backup.json")
 
-#: 0.4 duty step, per the brief. Kept as a module constant (not just an
-#: argparse default) so tests can reference the same number.
-DEFAULT_TUNE_DUTY = 0.4
-
 #: Cap on stage_profile_tracking's sampled trace. A module-level constant
 #: (not a local inside the function) specifically so a test can
 #: monkeypatch it small and exercise the truncation path without sampling
@@ -83,19 +79,13 @@ MAX_TRACE_ROWS = 200_000
 
 
 # ---------------------------------------------------------------------------
-# Extra HTTP calls bench_fixture_session.BenchSession does not carry: accept
-# and the backup export/import round trip. Attached to the BenchSession
+# Extra HTTP calls bench_fixture_session.BenchSession does not carry: the backup export/import round trip. Attached to the BenchSession
 # CLASS at import time (rather than editing bench_fixture_session.py, which
 # this pass must not touch) so every stage function below can call them as
-# plain session methods -- ``session.autotune_accept()`` etc. -- and a
+# plain session methods -- ``session.backup_export()`` etc. -- and a
 # FakeSession implementing the same three names is a drop-in dry-run
 # substitute with no special-casing in the stage functions themselves.
 # ---------------------------------------------------------------------------
-
-def _bs_autotune_accept(self) -> "tuple[bool, str]":
-    code, text = _http(self.host, "/api/autotune/accept", "")
-    return code == 200, text
-
 
 def _bs_backup_export(self) -> dict:
     code, text = _http(self.host, "/api/backup/export")
@@ -146,7 +136,6 @@ def _bs_ensure_pid_mode(self, zones: "list[int]") -> "dict[int, int]":
     return {z: after_by_index.get(z, {}).get("control_mode") for z in zones}
 
 
-BenchSession.autotune_accept = _bs_autotune_accept
 BenchSession.backup_export = _bs_backup_export
 BenchSession.backup_import = _bs_backup_import
 BenchSession.ensure_pid_mode = _bs_ensure_pid_mode
@@ -264,94 +253,6 @@ def stage_cooldown(session, args) -> pv.StageReport:
                               duration_s=time.monotonic() - t0)
 
 
-def stage_tune_all_zones(session, args) -> pv.StageReport:
-    t0 = time.monotonic()
-    checks: "list[pv.CheckResult]" = []
-    detail: "dict[str, Any]" = {"zones": {}}
-    passed = True
-    for zone in args.zones:
-        _guard(session, args, args.max_temp_c, f"tune zone {zone}")
-        code, body = _retrying(session, args, "tune_all_zones", f"zone{zone}.start_autotune_step",
-                               lambda z=zone: session.start_autotune_step(z, args.tune_duty))
-        if code != 200:
-            checks.append(pv.CheckResult(name=f"zone{zone}.start", passed=False,
-                                         actual=f"{code}: {body[:200]}", threshold="200"))
-            passed = False
-            continue
-        # B3 fix: wait_for_autotune_state is itself a bounded polling loop
-        # (up to args.tune_timeout_s, e.g. 3600s by default). Retrying the
-        # WHOLE call on a transient blip must not hand it a fresh
-        # tune_timeout_s budget each attempt -- worst case that is
-        # (max_retries + 1) x tune_timeout_s of driven heat for one zone.
-        # Instead compute one absolute wall-clock deadline before the first
-        # attempt and pass each retry only the time remaining until it, so
-        # a retry can never extend the total time this zone is allowed to
-        # run past what a single clean attempt would have taken.
-        zone_tune_deadline = time.monotonic() + args.tune_timeout_s
-        status = _retrying(
-            session, args, "tune_all_zones", f"zone{zone}.wait_for_autotune_state",
-            lambda: session.wait_for_autotune_state(
-                ("done", "aborted"), max(0.0, zone_tune_deadline - time.monotonic()),
-                poll_s=args.tune_poll_s))
-        reason = pv.autotune_refusal_reason(status)
-        checks.append(pv.CheckResult(name=f"zone{zone}.refusal", passed=reason is None,
-                                     actual=status.get("refusal"), threshold="ok", detail=reason or ""))
-        model = {k: status.get(k) for k in ("k_gain_c_per_duty", "tau_s", "dead_time_s")}
-        gains = {k: status.get(k) for k in ("proposed_kp", "proposed_ki", "proposed_kd")}
-        detail["zones"][zone] = {"status": status, "model": model, "proposed_gains": gains}
-        if reason is not None:
-            passed = False
-            # Do not accept a refused fit -- accepting is exactly the "a
-            # refused tune looked exactly like a successful one" bug class
-            # this repo has already hit once (see commit 813ad90).
-            continue
-        ok, body = _retrying(session, args, "tune_all_zones", f"zone{zone}.autotune_accept",
-                             session.autotune_accept)
-        checks.append(pv.CheckResult(name=f"zone{zone}.accept", passed=ok,
-                                     actual=body[:200], threshold="ok"))
-        passed = passed and ok
-        # Cool down between zones so the next zone's step starts from a
-        # settled baseline, not this zone's residual heat -- same reasoning
-        # as bench_fixture_session.wait_for_cooldown's own docstring.
-        if zone != args.zones[-1]:
-            try:
-                session.wait_for_cooldown(
-                    target_c=args.cooldown_target_c, tolerance_c=args.cooldown_tolerance_c,
-                    timeout_s=args.cooldown_timeout_s, poll_s=args.cooldown_poll_s)
-            except BenchSessionError as exc:
-                checks.append(pv.CheckResult(name=f"zone{zone}.intertune_cooldown", passed=False,
-                                             actual=str(exc), threshold="reached"))
-                passed = False
-    return pv.StageReport(name="tune_all_zones", passed=passed, checks=checks, detail=detail,
-                          duration_s=time.monotonic() - t0)
-
-
-def stage_coupling_matrix(session, args) -> pv.StageReport:
-    t0 = time.monotonic()
-    try:
-        matrix = _retrying(session, args, "coupling_matrix", "autotune_matrix", session.autotune_matrix)
-    except BenchSessionError as exc:
-        return pv.StageReport(name="coupling_matrix", passed=False, error=str(exc),
-                              duration_s=time.monotonic() - t0)
-    zone_count = matrix.get("zone_count", 0)
-    cells = matrix.get("cells", [])
-    n_valid_rows = 0
-    if zone_count:
-        for i in range(zone_count):
-            row_cells = cells[i * zone_count:(i + 1) * zone_count]
-            if row_cells and all(c.get("valid") for j, c in enumerate(row_cells) if j != i):
-                n_valid_rows += 1
-    check = pv.CheckResult(name="matrix_rows_filled", passed=n_valid_rows == zone_count and zone_count > 0,
-                           actual=n_valid_rows, threshold=zone_count)
-    if args.matrix_path:
-        os.makedirs(os.path.dirname(args.matrix_path) or ".", exist_ok=True)
-        with open(args.matrix_path, "w", encoding="utf-8") as fh:
-            json.dump(matrix, fh, indent=2)
-    return pv.StageReport(name="coupling_matrix", passed=check.passed, checks=[check],
-                          detail={"matrix": matrix, "saved_to": args.matrix_path},
-                          duration_s=time.monotonic() - t0)
-
-
 def stage_backup_roundtrip(session, args) -> pv.StageReport:
     t0 = time.monotonic()
     try:
@@ -461,7 +362,7 @@ def stage_profile_tracking(session, args) -> pv.StageReport:
                               checks=checks, detail=detail, duration_s=time.monotonic() - t0)
 
     try:
-        # autotune_accept() (stage 2) writes gains + model but NOT
+        # an accepted autotune writes gains + model but NOT
         # control_mode -- a zone tuned there can still be sitting in OFF, in
         # which case this whole stage would run a profile against a zone
         # that never actually heats and "pass" on data that measured
@@ -678,8 +579,6 @@ def stage_profile_tracking(session, args) -> pv.StageReport:
 
 STAGES = [
     ("cooldown", stage_cooldown),
-    ("tune", stage_tune_all_zones),
-    ("matrix", stage_coupling_matrix),
     ("backup", stage_backup_roundtrip),
     ("tracking", stage_profile_tracking),
 ]
@@ -703,7 +602,6 @@ class FakeSession:
     def __init__(self) -> None:
         self.host = "dry-run.invalid"
         self._t = 30.0
-        self._matrix_calls = 0
 
     def hottest_channel_c(self) -> float:
         return self._t
@@ -718,32 +616,6 @@ class FakeSession:
         self._t = (target_c if target_c is not None else 33.0)
         return {"reached": True, "hottest_c": self._t, "target_c": self._t,
                 "ambient_c": 30.0, "waited_s": 12.0, "samples": 3, "history": []}
-
-    def start_autotune_step(self, zone_index, step_duty):
-        return 200, "ok"
-
-    def wait_for_autotune_state(self, states, timeout_s, poll_s=2.0):
-        return {
-            "state": "done", "model_valid": True, "refusal": "ok", "refusal_reason": "",
-            "k_gain_c_per_duty": 40.0, "tau_s": 150.0, "dead_time_s": 12.0,
-            "proposed_kp": 1.2, "proposed_ki": 0.02, "proposed_kd": 3.5,
-        }
-
-    def autotune_matrix(self) -> dict:
-        self._matrix_calls += 1
-        cells = []
-        for i in range(3):
-            for j in range(3):
-                if i == j:
-                    cells.append({"valid": False})
-                else:
-                    cells.append({"valid": True, "k": 0.1 + 0.01 * (i + j), "tau_s": 200.0,
-                                  "dead_time_s": 15.0})
-        return {"zone_count": 3, "cells": cells,
-                "rga": {"valid": True, "lambda": [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]}}
-
-    def autotune_accept(self) -> "tuple[bool, str]":
-        return True, '{"ok":true}'
 
     def backup_export(self) -> dict:
         self._backup_doc = getattr(self, "_backup_doc", None) or {
@@ -842,7 +714,7 @@ def _run(session, args) -> pv.RunReport:
     report = pv.RunReport(host=session.host, started_at=pv.now_iso(), dry_run=bool(args.dry_run),
                           hard_max_temp_c=args.max_temp_c)
     skip = {
-        "cooldown": args.skip_cooldown, "tune": args.skip_tune, "matrix": args.skip_matrix,
+        "cooldown": args.skip_cooldown,
         "backup": args.skip_backup, "tracking": args.skip_tracking,
     }
     # Retry/board-health state threaded through every stage via _retrying().
@@ -941,8 +813,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
                    help=f"backoff cap, seconds (default: {pv.DEFAULT_RETRY_BACKOFF_MAX_S})")
 
     p.add_argument("--skip-cooldown", action="store_true")
-    p.add_argument("--skip-tune", action="store_true")
-    p.add_argument("--skip-matrix", action="store_true")
     p.add_argument("--skip-backup", action="store_true")
     p.add_argument("--skip-tracking", action="store_true")
 
@@ -954,16 +824,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
     g.add_argument("--cooldown-timeout-s", type=float, default=2700.0,
                    help="cooldown budget, seconds (default: 2700 = 45 min)")
     g.add_argument("--cooldown-poll-s", type=float, default=20.0)
-
-    g = p.add_argument_group("tuning")
-    g.add_argument("--tune-duty", type=float, default=DEFAULT_TUNE_DUTY,
-                   help=f"step duty for autotune (default: {DEFAULT_TUNE_DUTY})")
-    g.add_argument("--tune-timeout-s", type=float, default=3600.0)
-    g.add_argument("--tune-poll-s", type=float, default=5.0)
-
-    g = p.add_argument_group("coupling matrix")
-    g.add_argument("--matrix-path", default=None,
-                   help="save raw matrix JSON here (default: <report-dir>/coupling_matrix_<ts>.json)")
 
     g = p.add_argument_group("backup")
     g.add_argument("--backup-path", default=DEFAULT_BACKUP_PATH,
@@ -1011,10 +871,6 @@ def main(argv: "Optional[list[str]]" = None) -> int:
     args = build_arg_parser().parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)-7s %(message)s")
-    if args.matrix_path is None:
-        os.makedirs(args.report_dir, exist_ok=True)
-        args.matrix_path = os.path.join(
-            args.report_dir, f"coupling_matrix_{time.strftime('%Y%m%d_%H%M%S')}.json")
 
     if args.dry_run:
         report = run_dry_run(args)

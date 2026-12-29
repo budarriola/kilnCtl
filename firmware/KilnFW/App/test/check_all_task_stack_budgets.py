@@ -738,7 +738,6 @@ TASKS = [
              ("control_handle_message", "uart_bridge_ext_control.c"),
              ("profiles_handle_message", "uart_bridge_ext_control.c"),
              ("autotune_handle_message", "uart_bridge_ext_autotune.c"),
-             ("coupling_persist_job", "autotune_engine_step_identify.c"),
              ("save_kibase_job", "adaptive_tune.c"),
              ("zones_autosave_job", "zones_config_store.c"),
              ("cfg_fs_auto_format_job_run", "cfg_fs_mount.c"),

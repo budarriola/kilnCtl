@@ -1,7 +1,7 @@
 """Client for the firmware's AUTOTUNE task (task 10): PID autotune
 (mirrors ``dashboard_http.c``'s ``/api/autotune`` GET/start/abort/accept).
 
-Not mirrored over UART: ``/api/autotune/matrix`` and the trace/history CSV
+Not mirrored over UART: the trace/history CSV
 dumps -- bulk/table data that doesn't fit a 253-byte frame. Use HTTP for
 those (see docs/UART_PROTOCOL.md).
 """
@@ -17,7 +17,6 @@ from . import devices
 from .devices import AutotuneResponseError, AutotuneStatus
 from .protocol import (
     AUTOTUNE_CMD_ABORT,
-    AUTOTUNE_CMD_ACCEPT,
     AUTOTUNE_CMD_GET_STATUS,
     AUTOTUNE_CMD_START,
     UART_TASK_ID_AUTOTUNE,
@@ -71,17 +70,6 @@ class AutotuneClient:
     def get_status(self, timeout: float = DEFAULT_REPLY_TIMEOUT_S) -> AutotuneStatus:
         return self._query(AUTOTUNE_CMD_GET_STATUS, devices.autotune_get_status(), timeout)  # type: ignore[return-value]
 
-    def start(
-        self, zone: int, method: int, step_duty_or_setpoint_c: float,
-        relay_d: float = -1.0, relay_h_c: float = -1.0, rule: int = 0,
-        timeout: float = DEFAULT_REPLY_TIMEOUT_S,
-    ) -> "tuple[bool, str]":
-        return self._query(
-            AUTOTUNE_CMD_START,
-            devices.autotune_start(zone, method, step_duty_or_setpoint_c, relay_d, relay_h_c, rule),
-            timeout,
-        )  # type: ignore[return-value]
-
     def abort(self, timeout: float = DEFAULT_REPLY_TIMEOUT_S) -> "devices.OkReason":
         """Abort the running autotune, and learn *why* if refused.
 
@@ -91,34 +79,6 @@ class AutotuneClient:
         ``parse_autotune_response()``'s ABORT/ACCEPT branch.
         """
         return self._query(AUTOTUNE_CMD_ABORT, devices.autotune_abort(), timeout)  # type: ignore[return-value]
-
-    def accept(
-        self, *, ack_unsettled: bool = False, timeout: float = DEFAULT_REPLY_TIMEOUT_S
-    ) -> "devices.OkReason":
-        """Accept the finished autotune's proposed gains, and learn *why*
-        if refused (e.g. "no completed autotune result to accept").
-
-        ack_unsettled defaults to False, matching the firmware's own default
-        refusal: a STEP result whose model was never genuinely settled
-        (ended via the 4h max-duration backstop -- check
-        ``get_status().model_settled`` first) is refused unless the caller
-        explicitly passes True here. A caller that wants to accept such a
-        fit anyway must make that a deliberate choice, not this method's
-        default -- see AUTOTUNE_CMD_ACCEPT's firmware-side comment
-        (autotune_engine.h) for the full reasoning.
-
-        Keyword-only (round-3 review note): this method used to be
-        accept(timeout=...); a caller passing a timeout POSITIONALLY --
-        accept(5.0), say -- would now silently bind that 5.0 to
-        ack_unsettled instead (truthy, so "accept anyway"), landing a
-        safety flag exactly where a timeout used to sit. No such caller
-        exists in this codebase today, but the `*` here makes that
-        mistake a TypeError instead of a silent behavior change for any
-        future one.
-        """
-        return self._query(
-            AUTOTUNE_CMD_ACCEPT, devices.autotune_accept(ack_unsettled), timeout
-        )  # type: ignore[return-value]
 
     def _query(self, subcommand: int, payload: bytes, timeout: float) -> object:
         with self._query_lock:

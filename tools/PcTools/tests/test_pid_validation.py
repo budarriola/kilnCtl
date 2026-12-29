@@ -544,7 +544,7 @@ def test_dry_run_exercises_every_stage_and_writes_a_report(harness, tmp_path):
     assert doc["dry_run"] is True
     assert doc["overall_passed"] is False
     stage_names = {s["name"] for s in doc["stages"]}
-    assert {"cooldown", "tune_all_zones", "coupling_matrix", "backup_roundtrip",
+    assert {"cooldown", "backup_roundtrip",
             "profile_tracking", "teardown_force_all_stop"} <= stage_names
     tracking = [s for s in doc["stages"] if s["name"] == "profile_tracking"][0]
     assert not tracking["passed"]
@@ -575,13 +575,13 @@ def test_dry_run_passes_when_thresholds_are_loosened_to_cover_the_synthetic_miss
 def test_dry_run_skip_flags_are_recorded_as_skipped(harness, tmp_path):
     rc = harness.main([
         "--dry-run", "--report-dir", str(tmp_path),
-        "--skip-cooldown", "--skip-matrix", "--skip-backup", "--skip-tune",
+        "--skip-cooldown", "--skip-backup",
         "--steady-state-err-c", "3.0"])
     assert rc == 0
     jsons = sorted(tmp_path.glob("pid_validation_*.json"), key=lambda p: p.stat().st_mtime)
     doc = json.loads(jsons[-1].read_text(encoding="utf-8"))
     skipped = {s["name"] for s in doc["stages"] if s["skipped"]}
-    assert skipped == {"cooldown", "tune", "matrix", "backup"}
+    assert skipped == {"cooldown", "backup"}
 
 
 def test_dry_run_survives_a_transient_error_and_records_the_retry(harness, tmp_path):
@@ -595,12 +595,12 @@ def test_dry_run_survives_a_transient_error_and_records_the_retry(harness, tmp_p
             super().__init__()
             self._matrix_calls_seen = 0
 
-        def autotune_matrix(self):
+        def backup_export(self):
             self._matrix_calls_seen += 1
             if self._matrix_calls_seen == 1:
-                raise RuntimeError("http://kilnctl.local/api/autotune/matrix: "
+                raise RuntimeError("http://kilnctl.local/api/backup/export: "
                                     "<urlopen error timed out>")
-            return super().autotune_matrix()
+            return super().backup_export()
 
     args = harness.build_arg_parser().parse_args([
         "--dry-run", "--report-dir", str(tmp_path),
@@ -611,7 +611,7 @@ def test_dry_run_survives_a_transient_error_and_records_the_retry(harness, tmp_p
     assert report.aborted is False
     assert report.passed is True
     assert len(report.retries) == 1
-    assert report.retries[0].operation == "autotune_matrix"
+    assert report.retries[0].operation == "backup_export"
     assert "timed out" in report.retries[0].error
 
 
@@ -621,7 +621,7 @@ def test_dry_run_aborts_loudly_when_retries_are_exhausted(harness, tmp_path):
     so."""
 
     class AlwaysFlakySession(harness.FakeSession):
-        def autotune_matrix(self):
+        def backup_export(self):
             raise RuntimeError("Connection refused")
 
     args = harness.build_arg_parser().parse_args([
@@ -648,16 +648,16 @@ def test_dry_run_aborts_on_board_restart_detected_after_a_retry(harness, tmp_pat
             self._matrix_calls_seen = 0
             self._reset_reason = "power-on"
 
-        def autotune_matrix(self):
+        def backup_export(self):
             self._matrix_calls_seen += 1
             if self._matrix_calls_seen == 1:
                 # Simulate the panic happening: the NEXT status read must
                 # show a fresh panic reset_reason with a low uptime.
                 self._reset_reason = "panic/exception"
                 self._uptime = 0.0
-                raise RuntimeError("http://kilnctl.local/api/autotune/matrix: "
+                raise RuntimeError("http://kilnctl.local/api/backup/export: "
                                     "<urlopen error timed out>")
-            return super().autotune_matrix()
+            return super().backup_export()
 
     args = harness.build_arg_parser().parse_args([
         "--dry-run", "--report-dir", str(tmp_path),
@@ -686,15 +686,15 @@ def test_dry_run_aborts_on_reset_reason_change_without_uptime_going_backwards(ha
             self._matrix_calls_seen = 0
             self._reset_reason = "power-on"
 
-        def autotune_matrix(self):
+        def backup_export(self):
             self._matrix_calls_seen += 1
             if self._matrix_calls_seen == 1:
                 # ONLY the reset_reason changes; self._uptime is left alone
                 # and keeps climbing via FakeSession.status()'s +1.0 per call.
                 self._reset_reason = "panic/exception"
-                raise RuntimeError("http://kilnctl.local/api/autotune/matrix: "
+                raise RuntimeError("http://kilnctl.local/api/backup/export: "
                                     "<urlopen error timed out>")
-            return super().autotune_matrix()
+            return super().backup_export()
 
     args = harness.build_arg_parser().parse_args([
         "--dry-run", "--report-dir", str(tmp_path),
@@ -710,7 +710,7 @@ def test_dry_run_aborts_on_reset_reason_change_without_uptime_going_backwards(ha
 
 def test_dry_run_aborts_on_silent_reboot_with_no_http_error(harness, tmp_path):
     """B1 regression test. Demonstrated broken behaviour before the fix: a
-    session whose autotune_matrix() reboots (sets uptime_s=0 and
+    session whose backup_export() reboots (sets uptime_s=0 and
     reset_reason='panic/exception') WITHOUT raising produces zero
     exceptions and zero retries -- the old code only checked board health
     inside ``if events:`` (i.e. only after a retry actually fired), so
@@ -719,12 +719,12 @@ def test_dry_run_aborts_on_silent_reboot_with_no_http_error(harness, tmp_path):
     so this must be caught with no retry involved at all."""
 
     class SilentRebootSession(harness.FakeSession):
-        def autotune_matrix(self):
+        def backup_export(self):
             # The board rebooted, but this call itself returns 200/success --
             # no exception, nothing for call_with_retry to ever see.
             self._uptime = 0.0
             self._reset_reason = "panic/exception"
-            return super().autotune_matrix()
+            return super().backup_export()
 
     args = harness.build_arg_parser().parse_args([
         "--dry-run", "--report-dir", str(tmp_path)])
@@ -733,53 +733,6 @@ def test_dry_run_aborts_on_silent_reboot_with_no_http_error(harness, tmp_path):
     assert report.aborted is True, "a mid-run reboot with no HTTP error must still be caught"
     assert len(report.retries) == 0, "this scenario must not have needed any retry to be detected"
     assert any(s.name == "teardown_force_all_stop" for s in report.stages)
-
-
-def test_tune_zone_retry_does_not_reset_the_wait_deadline(harness, tmp_path):
-    """B3 regression test: retrying ``wait_for_autotune_state`` must not
-    hand the retried attempt a fresh ``tune_timeout_s`` budget -- the total
-    wall time across all attempts for one zone must stay bounded near the
-    configured tune_timeout_s, not (max_retries + 1) x tune_timeout_s.
-    Proven here by giving the FIRST attempt a slow real sleep before it
-    fails transiently, then checking the SECOND attempt was handed a
-    shrunk remaining-time budget rather than a fresh full one."""
-    import time as time_mod
-
-    class SlowFirstAttemptSession(harness.FakeSession):
-        def __init__(self):
-            super().__init__()
-            self._wait_calls = 0
-            self.timeouts_seen: "list[float]" = []
-
-        def wait_for_autotune_state(self, states, timeout_s, poll_s=2.0):
-            self._wait_calls += 1
-            self.timeouts_seen.append(timeout_s)
-            if self._wait_calls == 1:
-                # Stand in for a slow first attempt that burned most of its
-                # own budget before failing transiently.
-                time_mod.sleep(0.1)
-                raise RuntimeError("http://kilnctl.local/api/autotune/state: "
-                                    "<urlopen error timed out>")
-            return super().wait_for_autotune_state(states, timeout_s, poll_s=poll_s)
-
-    session = SlowFirstAttemptSession()
-    args = harness.build_arg_parser().parse_args([
-        "--dry-run", "--report-dir", str(tmp_path), "--zones", "0",
-        "--tune-timeout-s", "0.15",
-        "--retry-backoff-s", "0.001", "--retry-backoff-max-s", "0.001"])
-    report = harness._run(session, args)
-    assert session._wait_calls == 2, "expected exactly one retry to have fired"
-    assert session.timeouts_seen[1] <= session.timeouts_seen[0], (
-        "the retried attempt's timeout must never exceed the first attempt's")
-    # The bug this guards against: the retried attempt used to get a FRESH
-    # 0.15s budget regardless of how much of the original deadline the
-    # first attempt already spent. Here the first attempt alone burned
-    # 0.1s of the 0.15s deadline, so the second attempt must see well under
-    # 0.1s remaining -- not another full 0.15s.
-    assert session.timeouts_seen[1] < 0.1, (
-        f"second attempt was handed {session.timeouts_seen[1]:.3f}s -- "
-        "the deadline was not carried across the retry")
-    assert report.aborted is False
 
 
 def test_profile_tracking_sample_response_is_not_retried(harness, tmp_path):
@@ -806,7 +759,7 @@ def test_profile_tracking_sample_response_is_not_retried(harness, tmp_path):
     session = FlakySampleSession()
     args = harness.build_arg_parser().parse_args([
         "--dry-run", "--report-dir", str(tmp_path),
-        "--skip-cooldown", "--skip-tune", "--skip-matrix", "--skip-backup",
+        "--skip-cooldown", "--skip-backup",
         "--retry-backoff-s", "0.001", "--retry-backoff-max-s", "0.001"])
     report = harness._run(session, args)
     assert session.sample_calls == 1, "sample_response must be called exactly once -- never retried"
@@ -867,7 +820,7 @@ def test_profile_tracking_keeps_partial_trace_on_ceiling_breach(harness, tmp_pat
 
     args = harness.build_arg_parser().parse_args([
         "--dry-run", "--report-dir", str(tmp_path),
-        "--skip-cooldown", "--skip-tune", "--skip-matrix", "--skip-backup"])
+        "--skip-cooldown", "--skip-backup"])
     session = BreachingSession()
     report = harness._run(session, args)
 
@@ -930,7 +883,7 @@ def test_profile_tracking_records_posted_segments_before_start_profile_fails(har
 
     args = harness.build_arg_parser().parse_args([
         "--dry-run", "--report-dir", str(tmp_path),
-        "--skip-cooldown", "--skip-tune", "--skip-matrix", "--skip-backup"])
+        "--skip-cooldown", "--skip-backup"])
     report = harness._run(RefusingStartSession(), args)
     tracking = [s for s in report.stages if s.name == "profile_tracking"][0]
     assert not tracking.passed
@@ -1245,8 +1198,8 @@ def test_dry_run_profile_tracking_aborts_locally_when_zone_not_in_pid_mode(harne
     monkeypatch.setattr(harness.FakeSession, "put_profile", _fake_put_profile)
 
     rc = harness.main([
-        "--dry-run", "--report-dir", str(tmp_path), "--skip-cooldown", "--skip-tune",
-        "--skip-matrix", "--skip-backup"])
+        "--dry-run", "--report-dir", str(tmp_path), "--skip-cooldown",
+        "--skip-backup"])
     assert rc != 0
     assert not put_profile_called, "must not start the profile when a zone's PID mode is unconfirmed"
     jsons = sorted(tmp_path.glob("pid_validation_*.json"), key=lambda p: p.stat().st_mtime)
@@ -1279,8 +1232,8 @@ def test_dry_run_profile_tracking_aborts_locally_when_zone_not_commissioned(harn
     monkeypatch.setattr(harness.FakeSession, "put_profile", _fake_put_profile)
 
     rc = harness.main([
-        "--dry-run", "--report-dir", str(tmp_path), "--skip-cooldown", "--skip-tune",
-        "--skip-matrix", "--skip-backup"])
+        "--dry-run", "--report-dir", str(tmp_path), "--skip-cooldown",
+        "--skip-backup"])
     assert rc != 0
     assert not put_profile_called, "must not start the profile against uncommissioned zones"
     jsons = sorted(tmp_path.glob("pid_validation_*.json"), key=lambda p: p.stat().st_mtime)
@@ -1327,8 +1280,8 @@ def test_dry_run_profile_tracking_commission_zones_flag_writes_only_deficient_fi
     monkeypatch.setattr(harness.FakeSession, "commission_zones", _fake_commission_zones)
 
     rc = harness.main([
-        "--dry-run", "--report-dir", str(tmp_path), "--skip-cooldown", "--skip-tune",
-        "--skip-matrix", "--skip-backup", "--zones", "0,1", "--commission-zones"])
+        "--dry-run", "--report-dir", str(tmp_path), "--skip-cooldown",
+        "--skip-backup", "--zones", "0,1", "--commission-zones"])
     assert rc == 0
     assert len(written) == 1
     assert written[0]["index"] == 1
@@ -1356,8 +1309,8 @@ def test_dry_run_profile_tracking_commission_zones_flag_still_refuses_missing_cr
     monkeypatch.setattr(harness.FakeSession, "commission_zones", _fake_commission_zones)
 
     rc = harness.main([
-        "--dry-run", "--report-dir", str(tmp_path), "--skip-cooldown", "--skip-tune",
-        "--skip-matrix", "--skip-backup", "--zones", "0", "--commission-zones"])
+        "--dry-run", "--report-dir", str(tmp_path), "--skip-cooldown",
+        "--skip-backup", "--zones", "0", "--commission-zones"])
     assert rc != 0
     jsons = sorted(tmp_path.glob("pid_validation_*.json"), key=lambda p: p.stat().st_mtime)
     doc = json.loads(jsons[-1].read_text(encoding="utf-8"))
@@ -1591,7 +1544,7 @@ def _many_rows_session_class(harness, n):
 def _run_tracking_only(harness, tmp_path, session):
     args = harness.build_arg_parser().parse_args([
         "--dry-run", "--report-dir", str(tmp_path),
-        "--skip-cooldown", "--skip-tune", "--skip-matrix", "--skip-backup"])
+        "--skip-cooldown", "--skip-backup"])
     report = harness._run(session, args)
     return [s for s in report.stages if s.name == "profile_tracking"][0]
 
@@ -1635,7 +1588,7 @@ def test_profile_tracking_history_truncated_flag_absent_on_a_short_run(harness, 
     FakeSession's ordinary synthetic run -- the everyday case."""
     args = harness.build_arg_parser().parse_args([
         "--dry-run", "--report-dir", str(tmp_path),
-        "--skip-cooldown", "--skip-tune", "--skip-matrix", "--skip-backup"])
+        "--skip-cooldown", "--skip-backup"])
     report = harness._run(harness.FakeSession(), args)
     tracking = [s for s in report.stages if s.name == "profile_tracking"][0]
     assert "history_truncated" not in tracking.detail, (
@@ -1812,7 +1765,7 @@ def test_aborted_partial_report_is_used_by_run_instead_of_an_empty_stub(harness,
     ``Aborted(msg, partial_report=...)`` must have THAT report land in
     ``RunReport.stages``, not a freshly built empty one."""
     carried = pv.StageReport(
-        name="tune", passed=False, error="synthetic abort",
+        name="cooldown", passed=False, error="synthetic abort",
         checks=[pv.CheckResult(name="probe", passed=False, actual=1, threshold=0)],
         detail={"marker": "carried-through"})
 
@@ -1820,7 +1773,7 @@ def test_aborted_partial_report_is_used_by_run_instead_of_an_empty_stub(harness,
         raise harness.Aborted("synthetic abort", partial_report=carried)
 
     real_stages = harness.STAGES
-    harness.STAGES = [("tune", _stage_that_aborts_with_a_report)]
+    harness.STAGES = [("cooldown", _stage_that_aborts_with_a_report)]
     try:
         args = harness.build_arg_parser().parse_args(["--dry-run", "--report-dir", str(tmp_path)])
         report = harness._run(harness.FakeSession(), args)
@@ -1828,7 +1781,7 @@ def test_aborted_partial_report_is_used_by_run_instead_of_an_empty_stub(harness,
         harness.STAGES = real_stages
 
     assert report.aborted is True
-    tune_stage = [s for s in report.stages if s.name == "tune"][0]
+    tune_stage = [s for s in report.stages if s.name == "cooldown"][0]
     assert tune_stage.detail == {"marker": "carried-through"}
     assert tune_stage.checks and tune_stage.checks[0].name == "probe"
 
@@ -1842,7 +1795,7 @@ def test_aborted_without_partial_report_still_falls_back_cleanly(harness, tmp_pa
         raise harness.Aborted("plain abort, no report")
 
     real_stages = harness.STAGES
-    harness.STAGES = [("tune", _stage_that_aborts_plain)]
+    harness.STAGES = [("cooldown", _stage_that_aborts_plain)]
     try:
         args = harness.build_arg_parser().parse_args(["--dry-run", "--report-dir", str(tmp_path)])
         report = harness._run(harness.FakeSession(), args)
@@ -1850,7 +1803,7 @@ def test_aborted_without_partial_report_still_falls_back_cleanly(harness, tmp_pa
         harness.STAGES = real_stages
 
     assert report.aborted is True
-    tune_stage = [s for s in report.stages if s.name == "tune"][0]
+    tune_stage = [s for s in report.stages if s.name == "cooldown"][0]
     assert tune_stage.passed is False
     assert tune_stage.detail == {}
 
@@ -1891,7 +1844,7 @@ def test_ceiling_breach_stops_a_later_stage_regardless_of_stage_ordering(harness
     try:
         args = harness.build_arg_parser().parse_args([
             "--dry-run", "--report-dir", str(tmp_path),
-            "--skip-cooldown", "--skip-tune", "--skip-matrix"])
+            "--skip-cooldown"])
         report = harness._run(BreachingSession(), args)
     finally:
         harness.STAGES = real_stages

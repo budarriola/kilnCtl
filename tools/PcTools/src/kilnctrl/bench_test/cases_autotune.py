@@ -24,9 +24,8 @@ two cases sharing a window) -- so AT-02 starts and aborts its OWN short
 step run early (never AT-01's, which is left alone to reach a full,
 converged fit) and AT-03 ``depends_on`` AT-02 (plan section 5.3: at most
 one dependency, small in scope) and reads back the unsettled state AT-02
-left behind rather than starting or aborting anything itself. AT-05
-``depends_on`` AT-01 for the same reason: it reads
-``GET /api/autotune/matrix`` after AT-01's zone-0 fit has populated it.
+left behind rather than starting or aborting anything itself. (All of AT-01..AT-05
+now report SKIP: the one-zone start and the matrix route were removed.)
 
 Never calls ``autotune_accept(ack_unsettled=True)`` (AT-03's single guarded
 probe always passes the default ``False`` -- plan section 6 rule 3), never
@@ -248,275 +247,25 @@ def _poll_autotune(ctx: dict, timeout_s: float, poll_s: float = 5.0) -> Tuple[An
     return st, max_temp, f"did not reach done/aborted within {timeout_s:.0f}s"
 
 
-def _case_at01(ctx: dict) -> CaseResult:
-    rested, rest_reason = _rest_gate(ctx)
-    if not rested:
-        return CaseResult(Verdict.SKIP, reason=f"rest gate: {rest_reason}")
-    ok, reason = _at_preflight(ctx)
-    if not ok:
-        return CaseResult(Verdict.SKIP, reason=reason)
-    return _with_ramp_assist_off(ctx, _at01_body)
+_AT_SKIP_REASON = (
+    "one-zone autotune start was removed (OLDTUNE, 2026-12-28): the firmware answers "
+    "AUTOTUNE_CMD_START 'not supported'; start the all-zones autotune from the web page"
+)
 
 
-def _at01_body(ctx: dict) -> CaseResult:
-    zone_temps = _zone_temps(ctx)
-    if not zone_temps:
-        return CaseResult(Verdict.FAIL, reason="no valid thermo reading to use as the baseline reference")
-    ambient_ref = min(zone_temps.values())
-    # The harness's own pre-start reading is the baseline: the UART status
-    # carries no baseline field and ``actual_c`` is the CURRENT temperature.
-    baseline_c = zone_temps.get(0)
-    srv = _srv(ctx)
-    try:
-        ok_start, err = srv._autotune.start(zone=0, method=0, step_duty_or_setpoint_c=AT_STEP_DUTY)
-    except Exception as exc:
-        return CaseResult(Verdict.FAIL, reason=f"autotune.start raised {type(exc).__name__}: {exc}")
-    if not ok_start:
-        return CaseResult(Verdict.FAIL, reason=f"autotune.start refused: {err}")
-    try:
-        st, max_temp, timeout_reason = _poll_autotune(ctx, timeout_s=1200.0)
-        ctx["_at01"] = {"status": st, "max_temp_c": max_temp, "ambient_ref": ambient_ref}
-        if st is None:
-            return CaseResult(Verdict.FAIL, reason="autotune_get_status never returned a result")
-        if timeout_reason:
-            return CaseResult(
-                Verdict.FAIL, reason=timeout_reason, observed={"state": st.state_name, "max_temp_c": max_temp}
-            )
-        tripped = False
-        try:
-            diag = srv._safety.get_diag()
-            tripped = bool(getattr(diag, "trip_reason", 0))
-        except Exception:
-            pass
-        exp_kwargs, exp_obs = _expected_model_kwargs(ctx)
-        result = J.judge_autotune_fit(
-            method="step",
-            model_valid=st.model_valid,
-            baseline_c=baseline_c,
-            ambient_ref=ambient_ref,
-            k_gain_c_per_duty=st.model.k_gain_c_per_duty,
-            tau_s=st.model.tau_s,
-            max_temp_c=max_temp,
-            tripped=tripped,
-            **exp_kwargs,
-        )
-        return _with_extra_observed(result, {"final_c": st.actual_c if st.actual_valid else None, **exp_obs})
-    finally:
-        _cleanup_autotune(ctx)
-
-
-def _case_at02(ctx: dict) -> CaseResult:
-    """Starts its own short step run (see module docstring) and aborts it
-    ~30s in, then confirms the abort was immediate: not running (aborted) within 5s, every
-    zone duty 0, heater relays off per ``io_read()``."""
-    rested, rest_reason = _rest_gate(ctx)
-    if not rested:
-        return CaseResult(Verdict.SKIP, reason=f"rest gate: {rest_reason}")
-    ok, reason = _at_preflight(ctx)
-    if not ok:
-        return CaseResult(Verdict.SKIP, reason=reason)
-    return _with_ramp_assist_off(ctx, _at02_body)
-
-
-def _at02_body(ctx: dict) -> CaseResult:
-    srv = _srv(ctx)
-    sleep = ctx.get("_sleep", time.sleep)
-    now = ctx.get("_now", time.monotonic)
-    try:
-        ok_start, err = srv._autotune.start(zone=0, method=0, step_duty_or_setpoint_c=AT_STEP_DUTY)
-    except Exception as exc:
-        return CaseResult(Verdict.FAIL, reason=f"autotune.start raised {type(exc).__name__}: {exc}")
-    if not ok_start:
-        return CaseResult(Verdict.FAIL, reason=f"autotune.start refused: {err}")
-    try:
-        sleep(AT02_ABORT_AFTER_S)
-        abort_result = srv._autotune.abort()
-        if not abort_result:
-            return CaseResult(
-                Verdict.FAIL, reason=f"autotune_abort() refused: {getattr(abort_result, 'reason', '')}"
-            )
-        t0 = now()
-        st = srv._autotune.get_status()
-        while st.state_name not in _NOT_RUNNING_STATES and now() - t0 < AT02_TIMEOUT_S:
-            sleep(0.2)
-            st = srv._autotune.get_status()
-        elapsed = now() - t0
-        relays_off = _relays_off(ctx)
-        ctx["_at02"] = {"status": st}
-        return J.judge_autotune_abort_immediate(
-            state_name=st.state_name, duties=[st.duty], relays_off=relays_off,
-            elapsed_since_abort_s=elapsed, timeout_s=AT02_TIMEOUT_S,
-        )
-    finally:
-        _cleanup_autotune(ctx)
-
-
-def _case_at03(ctx: dict) -> CaseResult:
-    """Reads back the state AT-02 (its declared dependency) left behind:
-    an aborted, unsettled fit. Calls ``autotune_accept()`` with the
-    default ``ack_unsettled=False`` and confirms it is refused and that
-    ``control_get_zones``' gains for zone 0 did not change."""
-    srv = _srv(ctx)
-    try:
-        _count, _mask, zones_before = srv._control.get_zones()
-        gains_before = _zone0_gains(zones_before)
-    except Exception as exc:
-        return CaseResult(Verdict.FAIL, reason=f"control_get_zones raised {type(exc).__name__}: {exc}")
-    try:
-        accept_result = srv._autotune.accept(ack_unsettled=False)
-    except Exception as exc:
-        return CaseResult(Verdict.FAIL, reason=f"autotune.accept raised {type(exc).__name__}: {exc}")
-    try:
-        _count, _mask, zones_after = srv._control.get_zones()
-        gains_after = _zone0_gains(zones_after)
-    except Exception as exc:
-        return CaseResult(Verdict.FAIL, reason=f"control_get_zones raised {type(exc).__name__}: {exc}")
-    return J.judge_autotune_accept_guarded(
-        accept_ok=bool(accept_result), accept_reason=getattr(accept_result, "reason", ""),
-        gains_before=gains_before, gains_after=gains_after,
-    )
-
-
-def _zone0_gains(zones) -> tuple:
-    for z in zones:
-        if getattr(z, "index", None) == 0:
-            return (z.pid_kp, z.pid_ki, z.pid_kd)
-    return ()
-
-
-def _case_at04(ctx: dict) -> CaseResult:
-    """Relay-feedback (Astrom-Hagglund) test, rested 25 min after AT-01
-    (the same ``_rest_gate`` -- the plan's "25 min after AT-01" is the rest
-    gate's own timeout, not a second, separate wait)."""
-    rested, rest_reason = _rest_gate(ctx)
-    if not rested:
-        return CaseResult(Verdict.SKIP, reason=f"rest gate: {rest_reason}")
-    ok, reason = _at_preflight(ctx)
-    if not ok:
-        return CaseResult(Verdict.SKIP, reason=reason)
-    return _with_ramp_assist_off(ctx, _at04_body)
-
-
-def _at04_body(ctx: dict) -> CaseResult:
-    zone_temps = _zone_temps(ctx)
-    if not zone_temps:
-        return CaseResult(Verdict.FAIL, reason="no valid thermo reading to use as the baseline reference",
-                          observed={"swing_pp_c": None, "abort_reason": None})
-    ambient_ref = min(zone_temps.values())
-    baseline_c = zone_temps.get(0)
-    setpoint_c = ambient_ref + AT_RELAY_SETPOINT_OFFSET_C
-    srv = _srv(ctx)
-    try:
-        ok_start, err = srv._autotune.start(
-            zone=0, method=1, step_duty_or_setpoint_c=setpoint_c,
-            relay_d=AT_RELAY_DUTY_AMPLITUDE, relay_h_c=AT_RELAY_HYSTERESIS_C,
-        )
-    except Exception as exc:
-        return CaseResult(Verdict.FAIL, reason=f"autotune.start raised {type(exc).__name__}: {exc}",
-                          observed={"swing_pp_c": None, "abort_reason": None})
-    if not ok_start:
-        return CaseResult(Verdict.FAIL, reason=f"autotune.start refused: {err}",
-                          observed={"swing_pp_c": None, "abort_reason": None})
-    now = ctx.get("_now", time.monotonic)
-    t_start = now()
-    try:
-        st, max_temp, timeout_reason = _poll_autotune(ctx, timeout_s=1200.0)
-        elapsed_s = now() - t_start
-        if st is None:
-            return CaseResult(Verdict.FAIL, reason="autotune_get_status never returned a result",
-                          observed={"swing_pp_c": None, "abort_reason": None})
-        if timeout_reason:
-            return CaseResult(
-                Verdict.FAIL, reason=timeout_reason,
-                observed={
-                    "state": st.state_name, "max_temp_c": max_temp, "swing_pp_c": None,
-                    "abort_reason": getattr(st, "abort_reason", "") or None,
-                },
-            )
-        tripped = False
-        try:
-            diag = srv._safety.get_diag()
-            tripped = bool(getattr(diag, "trip_reason", 0))
-        except Exception:
-            pass
-        exp_kwargs, exp_obs = _expected_model_kwargs(ctx)
-        relay_amplitude_c = st.relay.amplitude_c if st.relay is not None else None
-        abort_reason = getattr(st, "abort_reason", "") or ""
-        swing_pp_c = None
-        if not st.relay_valid and not relay_amplitude_c:
-            # Firmware reports amplitude 0.0 on EVERY aborted relay run, so a
-            # zero is "unknown", never a measurement. The thermal guard's own
-            # abort_reason names the measured PEAK-TO-PEAK swing ("... only
-            # 1.37C swing in 5.0min ..."); the amplitude is half of that.
-            # With no such swing the amplitude stays None (-> FAIL), so a
-            # thermo fault/timeout/operator abort is not read as "fixture
-            # could not sustain the oscillation".
-            m = re.search(r"([0-9.]+)C swing", abort_reason)
-            relay_amplitude_c = None
-            if m:
-                try:
-                    swing_pp_c = float(m.group(1))
-                    relay_amplitude_c = swing_pp_c / 2.0
-                except ValueError:
-                    swing_pp_c = None
-        result = J.judge_autotune_fit(
-            method="relay",
-            model_valid=st.model_valid,
-            baseline_c=baseline_c,
-            ambient_ref=ambient_ref,
-            k_gain_c_per_duty=st.model.k_gain_c_per_duty,
-            tau_s=st.model.tau_s,
-            max_temp_c=max_temp,
-            tripped=tripped,
-            relay_valid=st.relay_valid,
-            relay_amplitude_c=relay_amplitude_c,
-            swing_pp_c=swing_pp_c,
-            **exp_kwargs,
-        )
-        extra = {
-            "final_c": st.actual_c if st.actual_valid else None,
-            "swing_pp_c": swing_pp_c,
-            "abort_reason": abort_reason or None,
-            **exp_obs,
-        }
-        if (result.verdict == Verdict.INCONCLUSIVE and max_temp is not None
-                and (result.reason or "").startswith(J.FIXTURE_AMPLITUDE_REASON)):
-            # Only the judge's fixture-ceiling INCONCLUSIVE (reason starts with
-            # J.FIXTURE_AMPLITUDE_REASON) is annotated; any other INCONCLUSIVE
-            # is left alone. No verdict changes.
-            extra.update({"fixture_peak_c": max_temp, "relay_setpoint_c": setpoint_c, "elapsed_s": elapsed_s})
-            result.reason = (
-                f"{result.reason}; fixture reached {max_temp:.1f} C after {elapsed_s:.0f} s; "
-                f"case needs {setpoint_c:.1f} C (ambient {ambient_ref:.1f} C + "
-                f"{AT_RELAY_SETPOINT_OFFSET_C:.0f} C) to sustain the oscillation; "
-                f"4 W fixture cannot reach it"
-                if max_temp < setpoint_c else
-                f"{result.reason}; fixture peaked at {max_temp:.1f} C after {elapsed_s:.0f} s "
-                f"(setpoint {setpoint_c:.1f} C) but could not sustain the oscillation; 4 W fixture limit"
-            )
-        return _with_extra_observed(result, extra)
-    finally:
-        _cleanup_autotune(ctx)
-
-
-def _case_at05(ctx: dict) -> CaseResult:
-    """Reads back ``GET /api/autotune/matrix`` after AT-01 (its declared
-    dependency) has populated zone 0's row."""
-    host = ctx.get("host")
-    if not host:
-        return CaseResult(Verdict.INCONCLUSIVE, reason="no host in ctx")
-    status, body = _http_get_json(host, "/api/autotune/matrix")
-    if status != 200:
-        return CaseResult(Verdict.FAIL, reason=f"GET /api/autotune/matrix: status={status}", observed={"body": body})
-    return J.judge_autotune_matrix_body(body, zone_row=0)
+def _case_at_removed(ctx: dict) -> CaseResult:
+    """AT-01..AT-05 started or depended on a one-zone step/relay autotune (AT-05 read
+    the coupling matrix that run filled); that start and the matrix route no longer
+    exist, so they report SKIP, never a pass."""
+    return CaseResult(Verdict.SKIP, reason=_AT_SKIP_REASON)
 
 
 _CASE_FUNCS = {
-    "AT-01": _case_at01,
-    "AT-02": _case_at02,
-    "AT-03": _case_at03,
-    "AT-04": _case_at04,
-    "AT-05": _case_at05,
+    "AT-01": _case_at_removed,
+    "AT-02": _case_at_removed,
+    "AT-03": _case_at_removed,
+    "AT-04": _case_at_removed,
+    "AT-05": _case_at_removed,
 }
 for _cid, _fn in _CASE_FUNCS.items():
     get_case(_cid).judge = _fn

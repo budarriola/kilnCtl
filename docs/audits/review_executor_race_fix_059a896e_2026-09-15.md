@@ -167,7 +167,7 @@ The commit moved `heat_enable_acquire()` after `xSemaphoreGive(s_exec.lock)` in
 both `profile_executor_run.c` (~line 949) and `profile_executor_status.c`
 (`profile_executor_resume()`, ~line 237). Good.
 
-But `autotune_engine.c:1348` still calls
+But `autotune_engine.c` still calls
 `heat_enable_acquire(HEAT_ENABLE_CLAIMANT_AUTOTUNE)` inside
 `autotune_begin_run_locked()` (which is documented "Returns with `s_at.lock`
 HELD"), and `task_entry()`'s not-running branch calls `heat_enable_release()`

@@ -435,7 +435,7 @@ ROWS: "dict[str, Row]" = {
                expect_post="/api/zones/current_sweep/abort",
                special="sweep_abort_guarded"),
     "W20": Row("W20", "/settings/zones", "firmware/KilnFW/App/drivers/http/zones_page.html",
-               "atAbortBtn", "id", "click Abort autotune, guarded",
+               "azAbortBtn", "id", "click Abort autotune (all zones), guarded",
                "autotune UI stays/returns to idle",
                "read-only", "GET /api/autotune state remains idle",
                verify_endpoint="/api/autotune", expect_post="/api/autotune/abort",
@@ -2061,8 +2061,7 @@ _AT_NON_RUNNING_STATES = ("idle", "done", "aborted")
 def _run_autotune_abort_guarded(row: Row, host: str, screenshot_dir: str, cookie: str) -> "tuple[bool, str]":
     """W20: refuses unless /api/autotune already reads a non-running state
     (idle, done, or aborted -- see `_AT_NON_RUNNING_STATES` above). Anything
-    else (settling/stepping/relay_approach/relay_cycling, per
-    zones_page.html's `AT_STATE_NAMES`) means a run is actually in flight and
+    else (the all-zones run, "allzones") means a run is actually in flight and
     still counts as busy."""
     return _run_guarded_click(row, host, screenshot_dir, cookie,
                                is_busy=lambda body: body.get("state") not in _AT_NON_RUNNING_STATES,

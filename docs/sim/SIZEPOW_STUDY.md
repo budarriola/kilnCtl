@@ -99,12 +99,12 @@ Closed decisions are cited, not re-opened.
 
 | Fixed value | Where | Existing evidence |
 |---|---|---|
-| Settle 2700 s, dwell 5400 s, relay 3600 s, checkpoint hold 3300 s, climb attain 195 C/h, ramp attain 240 C/h in the start estimate | `autotune_engine_internal.h:1136-1148` | Estimate short by 2.7 h on average, worst 5.9 h (ATLOW_STUDY.md section 3, ATHIGH_STUDY.md); section 4 above. A correct temperature function fixes the mean; the spread needs mass |
-| Candle 80 C/h to 120 C, ramp 150 C/h, 55 min checkpoint hold | `autotune_engine_internal.h:1128-1131` | Same schedule on every kiln. OWNER_REAL_PRESET.md: the ramp time is schedule given. No data on a very large or very small kiln |
+| Settle 2700 s, dwell 5400 s, relay 3600 s, checkpoint hold 3300 s, climb attain 195 C/h, ramp attain 240 C/h in the start estimate | `autotune_engine_internal.h` | Estimate short by 2.7 h on average, worst 5.9 h (ATLOW_STUDY.md section 3, ATHIGH_STUDY.md); section 4 above. A correct temperature function fixes the mean; the spread needs mass |
+| Candle 80 C/h to 120 C, ramp 150 C/h, 55 min checkpoint hold | `autotune_engine_internal.h` | Same schedule on every kiln. OWNER_REAL_PRESET.md: the ramp time is schedule given. No data on a very large or very small kiln |
 | Cold duty cap 0.17, first-heat gate 20 C/min, budget rise 6 C, `120 C min L/kW` | `autotune_boot_pi.h:33`, `:41-45` | The constant is calibrated on ONE kiln (197 L, 10.5 kW, 6 to 7 C/min). WIZSIZE_STUDY.md section 6: size wrong by 2x and 2.6x entry errors leave the owner presets bit-identical; a wrong entry on a slow kiln costs -1.1 to +1.5 h |
 | Slow climb 0.15 C/min at duty 0.95 above 900 C; guard 1 relief duty 0.6 and climb 0.2 C/min | `thermal_guard.h:35-37`, `:42-43` | Closed by the owner (guard relief A+C, 2026-12-17). Tuned on the owner class and the sized presets |
 | Guard 1 window 5 min with a 5 C bar; guard 4 clock 600 s; swing floor 4 C | `thermal_guard.c`; G1SLOW_STUDY.md, CAPG4_STUDY.md, SZFLOOR_STUDY.md | CAPG4: 11 of 59 small kiln changes abort on the over-fast slow-kiln row; ATSWING tapered the swing bar with temperature, not with size. A fixed number of minutes means different things on a 20 min and a 6 h time-constant kiln; the sized presets (`sim_kiln_presets.c`, `size_20min_1z` to `size_6h_3z`) are the ones those studies used |
-| Estimate refusal at 16 h plus slack; AT-FIT 85 % warning | `autotune_engine_internal.h:1145`, AT-FIT text | Cap closed by the owner. The warning reads today's estimate, which never exceeds 11.8 h in the grids, so it never fires |
+| Estimate refusal at 16 h plus slack; AT-FIT 85 % warning | `autotune_engine_internal.h`, AT-FIT text | Cap closed by the owner. The warning reads today's estimate, which never exceeds 11.8 h in the grids, so it never fires |
 
 Only the first row misbehaves on the data we have (it under-predicts by hours on every plant). No study here shows a guard number failing because of size or power alone.
 

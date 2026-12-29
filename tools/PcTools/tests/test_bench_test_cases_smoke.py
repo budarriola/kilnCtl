@@ -244,7 +244,7 @@ class Sp07Test(unittest.TestCase):
         20260924T062123Z_safety): the route answers ok:false with this exact
         reason. Must report that reason, never 'fields missing'."""
         srv = FakeSrv(safety_get_rate_guard=lambda: "max_rate_c_per_min: 33.3")
-        body = {"ok": False, "reason": "no zone has a usable identification yet (run autotune on at least one zone first)"}
+        body = {"ok": False, "reason": "no zone has a usable identification yet (run the all-zones autotune first)"}
         with mock.patch.object(C, "_http_get_json", return_value=(200, body)):
             result = C._case_sp07({"srv": srv, "host": "1.2.3.4"})
         self.assertEqual(result.verdict, Verdict.INCONCLUSIVE)

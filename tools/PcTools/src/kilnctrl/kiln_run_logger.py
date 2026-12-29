@@ -66,7 +66,7 @@ SNAPSHOT_PATHS = {
     "autotune": "/api/autotune",
 }
 #: Extra endpoints read only in the end snapshot.
-END_ONLY_PATHS = {"autotune_matrix": "/api/autotune/matrix"}
+END_ONLY_PATHS: dict = {}
 #: Large text endpoint saved once at the end (autotune trace).
 TRACE_PATHS = {"autotune_trace_csv": "/api/autotune/trace.csv"}
 

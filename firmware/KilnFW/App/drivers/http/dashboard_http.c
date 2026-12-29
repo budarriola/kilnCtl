@@ -937,9 +937,6 @@ esp_err_t dashboard_http_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo_b
     static const httpd_uri_t autotune_status_uri = {
         .uri = "/api/autotune", .method = HTTP_GET, .handler = autotune_status_get_handler,
     };
-    static const httpd_uri_t autotune_matrix_uri = {
-        .uri = "/api/autotune/matrix", .method = HTTP_GET, .handler = autotune_matrix_get_handler,
-    };
     static const httpd_uri_t autotune_start_uri = {
         .uri = "/api/autotune/start", .method = HTTP_POST, .handler = autotune_start_post_handler,
     };
@@ -1036,11 +1033,6 @@ esp_err_t dashboard_http_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo_b
     err = kiln_http_register(server, &autotune_status_uri);
     if (err != ESP_OK) {
         ESP_LOGE(DASH_TAG, "httpd_register_uri_handler(/api/autotune) failed: %s", esp_err_to_name(err));
-        return err;
-    }
-    err = kiln_http_register(server, &autotune_matrix_uri);
-    if (err != ESP_OK) {
-        ESP_LOGE(DASH_TAG, "httpd_register_uri_handler(/api/autotune/matrix) failed: %s", esp_err_to_name(err));
         return err;
     }
     err = kiln_http_register(server, &autotune_start_uri);

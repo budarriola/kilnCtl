@@ -52,7 +52,7 @@ through this one function, which checks (in order) `readiness_gate_refuses_
 start()` (`:184`, itself folding in `boot_guard_is_recovery_mode()` per
 `readiness_gate.c:47` and the safety-trip state per `readiness_gate.c:54-58`),
 the `s_exec.lock == NULL`/recovery check (`:194`), profile/zones validity,
-and `ota_http_heat_blocked_by_update()` (`:286`). `autotune_engine.c:962-978`
+and `ota_http_heat_blocked_by_update()` (`:286`). `autotune_engine.c`
 documents and implements the identical pattern for autotune's three start
 functions. **This is already the shape Phase 6 should generalize** — one
 owning function, one call site per engine, every transport gets the same
@@ -115,7 +115,7 @@ inconsistent in wording.
 | Action | HTTP | UART bridge | LCD | Notes |
 |---|---|---|---|---|
 | Start profile | `dashboard_exec_http.c` → `profile_executor_run()`'s single choke point (2.2): `readiness_gate_refuses_start()` + prestart NULL-lock/recovery + OTA interlock, plus an HTTP-only `recovery_mode_refuses_start()` pre-check for a nicer message | same choke point, via `uart_bridge_ext_control.c`'s `RUN` command | same choke point, via `ui_page_home_actions.c`/`ui_page_profile_detail.c` | Fully gated on all three transports; only the recovery-mode *wording* differs (2.4) |
-| Start autotune | `dashboard_autotune_http.c` → same pattern (`autotune_engine.c:962-978`) | same choke point | same choke point | Mirrors profile start |
+| Start autotune | `dashboard_autotune_http.c` → same pattern (`autotune_engine.c`) | same choke point | same choke point | Mirrors profile start |
 | Zones/config write during a firing | `zones_http.c`/`zones_http_post.c` — **no `PROFILE_EXEC_*`/is-running check found**, only a comment noting the handler keeps its own possibly-stale view | not exposed on the UART bridge today | n/a | Value-bound checks (guard-5) exist; a mode check ("a firing is in progress") does not |
 | Manual relay write (HTTP `/api/relay`, UART `SET_RELAY`/`SET_RELAY_MASK`, LCD manual override) | `kiln_io_owner`'s single choke point (`relay_on_blocked()` family) checks safety-fault + OTA interlock | same choke point | same choke point | **Headline gap (2.5): no `PROFILE_EXEC_RUNNING`/autotune-running check anywhere in this already-unified choke point** |
 | Factory reset | `factory_reset.c`: `ota_http_authenticate_request()` (auth) then `ota_http_check_interlocks()` (OTA interlock only) | not exposed | not exposed | No explicit firing/autotune-running check distinct from the OTA interlock |
@@ -381,8 +381,7 @@ IMPLEMENTER.md discipline before merge; no slice depends on a later one.
 Owner decision: `POST /api/autotune/accept` (and the UART bridge
 `AUTOTUNE_CMD_ACCEPT`, and so the PcTools `autotune_accept` tool) is refused
 while a firing or autotune run is active, because accept writes zone PID gains
-and optionally `max_ramp`. The gate sits in `autotune_engine_accept()`
-(`autotune_engine_guard.c`), the single choke point, using
+and optionally `max_ramp`. The gate sits in the all-zones accept (`autotune_engine_accept_allzones()`, `autotune_engine_allzones_accept.c`; the one-zone `autotune_engine_accept()` was removed 2026-12-28, OLDTUNE-D), the single choke point, using
 `SYS_ACTION_WRITE_ZONES_CONFIG` before any mutation; the result struct carries
 `refused_by_mode_gate`/`mode_reason`, which HTTP maps to the standard 409 via
 `system_mode_gate_http_send_refusal()` and UART returns as the reply reason.
@@ -439,9 +438,4 @@ existing ceiling-match readiness item (`safety_ceiling_match`) blocks a firing u
 together; that save is the one the value check judges. Proposal, not built: none is needed unless the owner wants a
 hot-kiln factory reset to be able to lower the Pico ceiling by itself (see the HOTSAVE row in ROADMAP.md).
 
-Single-zone autotune Accept (`autotune_engine_accept()`): because zone settings can now be edited between a run and its
-Accept, the run records the zone's wiring signature (relay mask, thermocouple mask, control class, thermocouple type,
-calibration offset, zone enabled) at its start (`s_at.sz_sig`, `autotune_sz_zone_sig()`); Accept refuses with 409 when
-it differs (or when none was recorded), exactly as the all-zones Accept already did. Gains, name and maximum
-temperature are not part of the signature. Host tests `test_single_zone_accept_refused_when_zone_changed_since_run`
-(7 variants) and the begin-run assertion in `test_begin_run_on_zone_b_after_aborted_zone_a_run_starts_clean`.
+Single-zone autotune Accept: removed 2026-12-28 (OLDTUNE-D) with the one-zone autotunes; the all-zones Accept records and compares per-zone signatures (`az_sig`).

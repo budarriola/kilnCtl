@@ -31,7 +31,7 @@ Evidence:
   and `:1259-1263` (age advances only on a fresh, non-NaN conversion).
 - `thermo_combine()` (`profile_executor.c:911`) and the guard input
   `.sensor_ok` (`profile_executor.c:1757`) both take `ok` as-is, and so do
-  `autotune_engine.c:855` and `zones_current_sweep_engine.c:905` (the other
+  `autotune_engine.c` and `zones_current_sweep_engine.c:905` (the other
   `thermo_channels_read()` callers).
 - The only user-facing staleness test is the dashboard's
   `age_ms >= KILN_TEMP_STALE_AGE_MS` (10 s, `dashboard_http.c` around line 200-250).

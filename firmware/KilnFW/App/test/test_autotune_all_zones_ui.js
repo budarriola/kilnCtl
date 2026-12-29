@@ -186,7 +186,7 @@ assert(az.body('2600') === null && az.body('-1') === null && az.body('Infinity')
 const u = az.parse(Object.assign({}, st, { az_flag_names: ['future_bit'] }));
 assert(az.flagLine(u) === '' && /future_bit/.test(az.note(u)) && az.flagged(u).length === 0, 'unknown flag name shown neutrally');
 assert(/<td>1<\/td><td>2.7<\/td>/.test(az.html(p, esc)) && /n\/a/.test(az.html(p, esc)) && /K \(.F\/duty\)/.test(az.html(p, esc)), 'results table: K converted as a delta (1.5 C = 2.7 F, no +32) with units in headers');
-assert(/Accepted|accept/.test(Z) && /id="azAcceptBtn"/.test(Z) && /atAcceptBtn/.test(Z), 'accept button present');
+assert(/Accepted|accept/.test(Z) && /id="azAcceptBtn"/.test(Z) && !/atAcceptBtn/.test(Z), 'all-zones accept button present, no one-zone accept button');
 assert(!/Not persisted or used by the controller/.test(Z), 'stale coupling hint removed');
 assert(/id="azTraceLink"[^>]*>\s*<a href="\/api\/autotune\/trace\.csv"/.test(Z) && /azTraceLink'\)\.style\.display = \(p\.state !== 'idle' && s\.sample_count > 0\)/.test(Z), 'trace.csv link shown only when trace data exists');
 // E7 sweep fix: INFO_HTML is built while app.js (defer) has not run yet, so it must not call kgU()/kcUnit at load.
@@ -201,8 +201,9 @@ assert(!!wm && !!pm, 'found wizard functions');
 const rec = new Function(pm[0] + wm[0] + '; return wizardAzRecommend;')();
 const hz = { thermo_mask: 1, relay_mask: 1, zone_type: 0 };
 assert(rec([hz, hz], 2) === true, 'wizard recommends all-zones on 2 heater zones');
-assert(rec([hz], 1) === false, 'wizard does not on 1 zone');
-assert(rec([hz, { thermo_mask: 2, relay_mask: 2, zone_type: 1 }], 2) === false, 'on/off zone does not count');
+assert(rec([hz], 1) === true, 'wizard recommends all-zones on a one-zone kiln too (the only autotune left)');
+assert(rec([], 0) === false, 'wizard does not with no zone');
+assert(rec([{ thermo_mask: 2, relay_mask: 2, zone_type: 1 }], 1) === false, 'an on/off zone alone does not count');
 assert(/Recommended: <a href="\/settings\/zones#azAutotuneCard">/.test(W), 'wizard step 10 shows the recommendation');
 // E3p: the per-zone result table. K and k' are deltas (C per duty -> F per duty x 9/5), Kp is a gain per degree (x 5/9 in F), Ti and tau stay seconds.
 {

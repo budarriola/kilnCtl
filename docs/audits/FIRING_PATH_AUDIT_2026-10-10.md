@@ -77,7 +77,7 @@ All paths below are relative to `firmware/KilnFW/App/drivers/`. Line numbers are
   - This continues until the operator halts or dismisses the run.
 - **Contrast:** `zone_off_pending_retry()` (relay_io.c:520-530) explicitly skips relays held by another owner once the run has ended ("Review F4"). The bulk force-off has no such filter.
 - **Nothing stops another owner taking these relays:**
-  - Autotune refuses a zone only when `profile_executor_zone_is_active()` is true (`autotune_engine.c:1188`), and that is gated to RUNNING/PAUSED (`profile_executor_status.c:640`).
+  - Autotune refuses a zone only when `profile_executor_zone_is_active()` is true (`autotune_engine.c`), and that is gated to RUNNING/PAUSED (`profile_executor_status.c:640`).
   - The manual-relay mode gate keys on `relay_authority_heat_run_active()` (`owners/kiln_io_owner.c:225-230`), which is false once the heat claim is released.
 - **Scenario:**
   1. A firing finishes (DONE) and the operator does not press Stop or dismiss it.

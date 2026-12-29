@@ -347,10 +347,8 @@ static const route_tier_entry_t kRouteTierTable[] = {
     ROUTE_TIER("/api/adaptive_tune/enable", HTTP_POST, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/adaptive_tune/revert", HTTP_POST, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/autotune", HTTP_GET, ROUTE_TIER_ADMIN),
-    ROUTE_TIER("/api/autotune/matrix", HTTP_GET, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/autotune/trace.csv", HTTP_GET, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/adaptive_tune", HTTP_GET, ROUTE_TIER_ADMIN),
-    ROUTE_TIER("/api/tuning_recommendations", HTTP_GET, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/logs/autotune", HTTP_GET, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/logs/firing", HTTP_GET, ROUTE_TIER_ADMIN),
 

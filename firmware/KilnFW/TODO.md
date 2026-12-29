@@ -415,7 +415,7 @@ severity.
       `profile_executor` uses, and nothing else clears an arbitrary source, so
       one autotune trip or one 10-second executor stall blocks all heat
       board-wide until reboot -- and masks any later, different fault. DONE
-      -- `autotune_engine.c:1009-1035` (this was around line 3193 before
+      -- `autotune_engine.c` (this was around line 3193 before
       later edits shifted the file) clears a stale zone/global fault
       source on the next autotune start, and
       `profile_executor_relay_io.c:555-568`'s `clear_this_runs_faults()`

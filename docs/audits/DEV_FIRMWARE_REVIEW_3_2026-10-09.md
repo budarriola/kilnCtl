@@ -44,7 +44,7 @@ closes the race in one direction.
 `ota_http_heat_blocked_by_update()` in both starters, releasing the claim on
 refusal. Use the same publish-then-re-check pairing already used for
 `backup_import_restore_in_flight()` at `profile_executor_run.c:1345` and
-`autotune_engine.c:1264`.
+`autotune_engine.c`.
 
 ### MED-2: a backup cannot be restored if it hides any builtin profile past the eighth
 

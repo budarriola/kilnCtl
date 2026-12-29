@@ -60,6 +60,7 @@ static void reset_extra_channel_stubs(void)
 // now call BEFORE taking their own module lock -- never observes a nonzero
 // depth when called via autotune_engine's path.
 static int s_test_max31856_max_lock_depth_seen = -1;
+static void (*s_stub_thermo_read_hook)(void) = NULL; /* OLDTUNE-D: run once at the next live read, to inject a start that raced the idle check */
 
 // Forward declarations: called from run_test_autotune_engine_prestart()
 // (defined earlier in this file) but defined near the bottom, next to the
@@ -69,6 +70,11 @@ static int s_test_max31856_max_lock_depth_seen = -1;
 esp_err_t MAX31856_read_all(MAX31856BusClass *bus, MAX31856Reading *out, size_t max_readings, size_t *out_count)
 {
     (void)bus;
+    if (s_stub_thermo_read_hook) {
+        void (*hook)(void) = s_stub_thermo_read_hook;
+        s_stub_thermo_read_hook = NULL;
+        hook();
+    }
     if (s_test_max31856_max_lock_depth_seen < g_test_stub_lock_depth) {
         s_test_max31856_max_lock_depth_seen = g_test_stub_lock_depth;
     }
@@ -102,14 +108,17 @@ esp_err_t MAX31856_read_all(MAX31856BusClass *bus, MAX31856Reading *out, size_t 
  * zone's bit must never be in it), the last mask / value and the relays now on. */
 static unsigned s_stub_relay_writes = 0;
 static uint8_t s_stub_relay_mask_ever = 0, s_stub_relay_state = 0, s_stub_relay_last_mask = 0, s_stub_relay_last_value = 0;
+static bool s_stub_relay_write_fail = false; /* OLDTUNE-R1 L6: every write answers ESP_FAIL and changes nothing */
 static void reset_relay_write_recorder(void)
 {
     s_stub_relay_writes = 0;
     s_stub_relay_mask_ever = s_stub_relay_state = s_stub_relay_last_mask = s_stub_relay_last_value = 0;
+    s_stub_relay_write_fail = false;
 }
 esp_err_t kiln_io_owner_command_set_relay_mask_authorized(uint8_t mask, uint8_t value)
 {
     s_stub_relay_writes++;
+    if (s_stub_relay_write_fail) return ESP_FAIL;
     s_stub_relay_mask_ever = (uint8_t)(s_stub_relay_mask_ever | mask);
     s_stub_relay_last_mask = mask;
     s_stub_relay_last_value = value;
@@ -208,17 +217,6 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     (void)profile_id;
     if (err_msg && err_cap) err_msg[0] = '\0';
     return false;
-}
-
-/* Decision 70 (A-L3): the suspect-thermocouple start gate the single-zone autotune start consults (bit z = zone z latched). */
-static uint8_t s_stub_tc_suspect_mask = 0;
-static const char *s_stub_start_refusal_item = NULL;
-bool profile_executor_start_gate_tc_suspect(uint8_t zone_mask, char *err_msg, size_t err_cap)
-{
-    if (!(zone_mask & s_stub_tc_suspect_mask)) return false;
-    if (err_msg && err_cap) snprintf(err_msg, err_cap, "zone thermocouple read far high on the last firing's cones: check it first");
-    s_stub_start_refusal_item = "tc_suspect";
-    return true;
 }
 
 /* E3k: the executor's autotune API, as a programmable stub for the engine's own tests (the engine calls
@@ -632,8 +630,10 @@ esp_err_t safety_link_request_enable(SafetyLinkClass *link, bool enable)
 static void reset_heat_enable_recorder(bool link_up)
 {
     s_req_enable_link_up = link_up;
+    const int depth_before = g_test_stub_lock_depth; /* heat_enable_init() runs a stub take with no matching give: a fixture must not leave that in the process-wide depth */
     heat_enable_init((SafetyLinkClass *)0x1);
     heat_enable_assume_boot_id_seen_for_host_tests();
+    g_test_stub_lock_depth = depth_before;
     s_req_enable_true_calls = 0;
     s_req_enable_false_calls = 0;
 }
@@ -1232,7 +1232,6 @@ static bool s_stub_set_pid_result = false;
  * whether s_at.external_write_reserved is set at the moment accept() writes the gains. Disarmed by default. */
 static bool s_probe_flag_during_set_pid = false;
 static bool s_probe_flag_seen = false;
-static bool s_probe_other_zone_run_during_set_pid = false;
 /* Fake zone gain store + call count: a stand-in for "what zones config now
  * holds", so a refused accept() can be proven to have written nothing. */
 static float s_fake_zone_kp = 0.0f, s_fake_zone_ki = 0.0f, s_fake_zone_kd = 0.0f;
@@ -1247,11 +1246,6 @@ bool zones_config_set_pid(uint8_t zone_index, float kp, float ki, float kd)
     }
     if (s_probe_flag_during_set_pid) {
         s_probe_flag_seen = s_at.external_write_reserved;
-    }
-    if (s_probe_other_zone_run_during_set_pid) {
-        /* AUDIT MED-4: stand in for a start on another zone landing in accept()'s unlocked setter window. */
-        s_at.state = AUTOTUNE_ENGINE_SETTLING;
-        s_at.zone_index = 1;
     }
     return s_stub_set_pid_result;
 }

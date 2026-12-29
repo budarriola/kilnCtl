@@ -330,7 +330,7 @@ def dashboard_public(req):
 READINESS = [("network", "Network configured", "/wifi"), ("thermo_count", "Zones (count and channel assignment)", "/settings/zones"),
              ("relays_assigned", "Relays assigned to zones", "/settings/zones"), ("control_mode", "Control mode chosen per zone", "/settings/zones"),
              ("guard_max_temp", "Guard limits (max_temp_c)", "/settings/zones"), ("profile_saved", "At least one fire profile available", "/profiles"),
-             ("autotune", "Autotune run per zone (or gains by hand)", "/settings/zones"),
+             ("autotune", "Autotune run (or gains by hand)", "/settings/zones#azAutotuneCard"),
              ("hardware", "Hardware present and answering", "/diagnostics"), ("safety_commissioned", "Safety processor commissioned", "/safety/commissioning"),
              ("pico_update", "Safety processor firmware version", "/ota"), ("safety_trip", "Safety processor trip status", "/safety")]
 
@@ -641,12 +641,12 @@ CONES = [["022", 586.1], ["04", 1063.0], ["5", 1186.0], ["6", 1222.0], ["10", 12
 def autotune_get(req):
     a = P.scen.get("autotune")
     n = P.zone_count()
-    base = {"state": "idle", "sub_phase": "", "method": "step", "zone": 0, "elapsed_s": 0, "sample_count": 0, "actual_c": P.zone_temp(0) or 0.0,
+    base = {"state": "idle", "method": "step", "zone": 0, "elapsed_s": 0, "sample_count": 0, "actual_c": P.zone_temp(0) or 0.0,
             "actual_valid": True, "duty": 0.0, "abort_reason": "", "model_valid": False, "model_settled": False, "model_extrapolation_converged": False,
             "model_tau_consistent": False, "k_gain_c_per_duty": 0.0, "tau_s": 0.0, "dead_time_s": 0.0, "baseline_c": 24.0, "final_c": 0.0, "raw_rise_c": 0.0,
             "rise_inf_c": 0.0, "step_ambient_c": 24.0, "proposed_kp": 0.0, "proposed_ki": 0.0, "proposed_kd": 0.0, "rule": "simc", "refusal": "ok",
-            "refusal_reason": "", "predicted_max_ramp_c_per_hr": 0.0, "relay_setpoint_c": 0.0, "relay_d": 0.0, "relay_h_c": 0.0, "relay_cycles_seen": 0,
-            "relay_cycles_target": 0, "relay_valid": False, "relay_ku": 0.0, "relay_tu_s": 0.0, "relay_amplitude_c": 0.0, "relay_cycles_used": 0,
+            "refusal_reason": "", "predicted_max_ramp_c_per_hr": 0.0,
+            "relay_valid": False, "relay_ku": 0.0, "relay_tu_s": 0.0, "relay_amplitude_c": 0.0, "relay_cycles_used": 0,
             "relay_reason": "", "relay_model_ok": False, "relay_model_needs_confirm": False, "relay_model_max_start_c": 600.0, "relay_t0_c": 0.0,
             "external_write_reserved": False, "external_write_reserved_zone": 0, "relay_model_note": "",
             "cones": CONES, "t_test_default_c": 600.0, "t_test_max_c": 1100.0}
@@ -661,8 +661,7 @@ def autotune_get(req):
              az_dwell_s=600 if ph == "holding" else 0, az_dwell_max_left_s=1200 if ph == "holding" else 0, az_relay_need_s=1800 if ph == "relay" else 0,
              az_restored=False, az_saved_at_s=0, az_store_refusal="", az_save_on_request=False, az_flag_names=[],
              est_remaining_s=P.remaining_s() if running else 0, t_test_c=600.0, t_test_stated_c=600.0, t_test_defaulted=True, long_warmup=False,
-             az_tuned_zones=list(range(n)), az_k_i=[0.9] * n, az_w_i=[0.05] * n, az_kprime_dwell=[0.0012] * n, az_l_meas_s=[58.0] * n, az_result=[],
-             relay_setpoint_c=600.0 if running else 0.0, relay_cycles_seen=3 if ph == "relay" else 0, relay_cycles_target=6 if ph == "relay" else 0)
+             az_tuned_zones=list(range(n)), az_k_i=[0.9] * n, az_w_i=[0.05] * n, az_kprime_dwell=[0.0012] * n, az_l_meas_s=[58.0] * n, az_result=[])
     if ph == "result_ready":
         d["az_result"] = [AZ_RES(z, "full", []) for z in range(n)]
         d["az_save_on_request"] = False
@@ -672,6 +671,8 @@ def autotune_get(req):
 
 
 def autotune_start(req):
+    if req.body.get("scope") != "all":  # as the board: no one-zone start any more
+        return err("Autotuning one zone is no longer offered. Start the all-zones autotune instead (scope=all, with a test cone).")
     P.scen["autotune"] = {"phase": "warming_up", "progress": 0.05, "text": "Warming up to the test level", "result": None}
     P.scen["run"] = dict(P.scen["run"], state="autotune", profile="Autotune", segments=0, segment=0)
     P.store.pop("autotune_cleared", None)
@@ -683,13 +684,6 @@ def autotune_end(req):
     P.scen["run"] = dict(P.scen["run"], state="idle", profile=None)
     P.store["autotune_cleared"] = True
     return ok()
-
-
-def autotune_matrix(req):
-    n = P.zone_count()
-    return {"zone_count": n, "cells": [{"i": i, "j": j, "valid": i == j, **({"k": 0.9, "tau_s": 1800.0, "dead_time_s": 60.0} if i == j else {})}
-                                        for i in range(n) for j in range(n)],
-            "rga": {"available": False, "code": 1, "reason": "no coupling measured in the example"}}
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -882,10 +876,6 @@ def rate_guard_auto(req):
     return {"ok": True, "enabled": False}
 
 
-def tuning_recs(req):
-    return {"ok": True, "zones": []}
-
-
 def adaptive_tune(req):
     return {"zones": [{"zone": i, "enabled": False, "observation_count": 0, "observations_lifetime": 0, "has_applied": False, "prior_k_dc": 0.0,
                        "applied_k_dc": 0.0, "delta_pct": 0.0, "last_profile_id": 0, "last_applied_unix_s": 0, "refusal": "none",
@@ -972,8 +962,8 @@ ROUTES = {
     ("GET", "/api/firing_history"): firing_history, ("GET", "/api/firing_trace"): firing_trace,
     ("POST", "/api/autotune/start"): autotune_start, ("POST", "/api/autotune/accept"): autotune_end, ("POST", "/api/autotune/abort"): autotune_end,
     ("POST", "/api/adaptive_tune/enable"): stub_ok, ("POST", "/api/adaptive_tune/revert"): stub_ok,
-    ("GET", "/api/autotune"): autotune_get, ("GET", "/api/autotune/matrix"): autotune_matrix, ("GET", "/api/autotune/trace.csv"): trace_csv,
-    ("GET", "/api/adaptive_tune"): adaptive_tune, ("GET", "/api/tuning_recommendations"): tuning_recs,
+    ("GET", "/api/autotune"): autotune_get, ("GET", "/api/autotune/trace.csv"): trace_csv,
+    ("GET", "/api/adaptive_tune"): adaptive_tune,
     ("GET", "/api/logs/autotune"): logs_text, ("GET", "/api/logs/firing"): logs_text,
     ("POST", "/api/diagnostics/danger/enable"): stub_ok, ("POST", "/api/diagnostics/danger/relay"): stub_ok,
     ("POST", "/api/diagnostics/danger/start"): stub_ok, ("POST", "/api/diagnostics/danger/stop"): stub_ok, ("GET", "/api/diagnostics/danger"): danger,

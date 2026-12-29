@@ -60,7 +60,7 @@ main board's, so the directory moved and the package did not.
 | `safety.py` | `SafetyClient`: owns task 7, the isolated RP2040 link |
 | `control.py` | `ControlClient`: owns task 8, zone PID/plant-model read + narrow writes |
 | `profiles.py` | `ProfilesClient`: owns task 9, fire profile CRUD + execution control |
-| `autotune.py` | `AutotuneClient`: owns task 10, PID autotune status/start/abort/accept |
+| `autotune.py` | `AutotuneClient`: owns task 10, PID autotune status/abort/accept |
 | `wifi_uart.py` | `WifiUartClient`: owns task 11, Wi-Fi status/scan/provision/forget over UART |
 | `probe.py` | `ProbeClient`: owns task 12, raw ESP32 GPIO probe (only on a `CONFIG_KILNCTL_ENABLE_GPIO_PROBE` build, default off) |
 | `pin_overlay.py` | Badge coordinates in `assets/pinout.png` + overlay drawing |
@@ -186,11 +186,10 @@ leaving the GUI to find out on the next poll.
 
 ### Autotune -- task 10 (`manualCtrl -> Autotune (UART)`)
 
-Status (state/method/zone/elapsed/samples/fitted model/proposed gains/
-predicted max ramp), start (step or relay method, with the same
-setpoint/duty/relay-d/relay-h/rule fields the HTTP form exposes), abort and
-accept. The cross-zone coupling matrix and the trace/history CSV dumps stay
-HTTP-only (Open Web Dashboard) -- bulk/table data that doesn't fit one
+Status (state/zone/elapsed/samples/proposed gains), abort and accept. The
+one-zone start was removed (owner decision 2026-12-28); start the all-zones
+autotune from the web page. The trace/history CSV dumps stay
+HTTP-only (the old `/api/autotune/matrix` route was removed with the one-zone runs) (Open Web Dashboard) -- bulk/table data that doesn't fit one
 253-byte frame and has no honest truncated form.
 
 ### Danger Zone -- factory reset (`manualCtrl -> Danger Zone (Factory Reset)`)
@@ -512,28 +511,9 @@ read of the live board, not against the writer's own say-so) and
 with the config that was just confirmed -- the "consumer without a producer"
 defect class caught from outside).
 
-### `tests/test_live_bench_tuning.py`
+### `tests/test_live_bench_tuning.py` (removed)
 
-The **step and PID-tuning** tests, on the same harness. Two things, both
-bounded by the same 80 °C ceiling and the same `finally` teardown (which now
-also POSTs `/api/autotune/abort`, because `profile_executor.c` and
-`autotune_engine.c` are peer heat owners and stopping only one of them is not
-a teardown):
-
-* **Closed-loop step** — a single-segment 45 °C profile on zone 0 at the
-  zone's own 900 °C/h ramp, started through the dashboard's endpoint, with
-  the PV trace sampled every 2 s by `BenchSession.sample_response()` (which
-  asserts the ceiling on *every* sample, not once at the end).
-* **Open-loop step autotune** — `autotune_engine.c`'s `AUTOTUNE_METHOD_STEP`
-  driven end to end through `/api/autotune/start`, followed under a 300 s
-  budget (the engine's own budget is 4 h), with the trace read from
-  `/api/autotune/trace.csv`. Every terminal state is asserted differently:
-  a `done` fit must be *physical* (τ > 0, K > 0, gains finite and
-  non-negative), an `aborted` run must **say why**, and still-running at the
-  budget is reported as inconclusive and aborted rather than passing quietly.
-  **`/api/autotune/accept` is never posted** — accepting writes gains and the
-  FOPDT model to NVS, and a regression test must not retune the bench; the
-  test asserts the gains and model are byte-identical afterwards.
+Removed with the one-zone autotune (owner decision 2026-12-28; the bench fixture is also gone). The all-zones autotune is started from the web page. The notes below are historical.
 
 **Superseded 2026-08-29 — both tests now assert the plant, not just the
 gate.** The 2026-08-28 measurement recorded here (PV flat, autotune aborting
@@ -577,7 +557,7 @@ they are not the same feature, so the file says which it tests and why:
 * **The coupling matrix and its RGA** — `autotune_engine.c`'s
   `autotune_coupling_matrix_t` (K[i][j] = zone j's FOPDT response to a duty
   step on zone i, filled a *row at a time* as autotune runs complete) and
-  `pid_autotune_rga()`, served together at **`GET /api/autotune/matrix`**.
+  `pid_autotune_rga()`, served together at `GET /api/autotune/matrix` (route removed 2026-12-28 with the one-zone runs; historical).
   This is the feature this repo actually built and named, and until now it had
   **never run on real data** — `autotune_engine.h` says so in as many words.
   The test fills two rows with real cold-start autotune runs (zones 0 and 1,
@@ -615,12 +595,6 @@ fraction of the run, **no heat commanded during the down-ramp** while already
 above the descending setpoint, ramp-lock never engaging on a single-zone
 profile, and — at the end — every relay off **and K4 released** by the
 completion path rather than by the test's own teardown.
-
-The **relay-feedback** autotune method is deliberately unreachable from the harness:
-`AUTOTUNE_RELAY_SETPOINT_HEADROOM_C` (50 °C) refuses any setpoint within
-50 °C of `max_temp_c`, which under this fixture's 80 °C ceiling admits only
-setpoints below the bench's own 35 °C ambient. A test for it would be testing
-a parameter refusal, not a tune.
 
 ## Generic button press (MCP)
 

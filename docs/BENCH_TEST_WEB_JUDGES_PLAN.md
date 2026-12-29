@@ -676,17 +676,8 @@ NEEDS OWNER ids: WEB-STIM-02. Owner should also sign off on the plan §6 rule 12
 - **INCONCLUSIVE / NOT_RUN:** NOT_RUN for each part whose AT case did not run. The "Start relay" part is N/A because the relay-test UI was removed (`zones_page.html:4170-4174`).
 - **Fake-board test:** positive: HTML with the 3 ids, plus `{"state":"stepping",...}` with AT-01 running. Negative: `{"state":"idle"}` while AT-01 reports running (must FAIL).
 
-#### WEB-ZONE-07 — GET /api/tuning_recommendations renders a method
-- **Intent:** GET /api/tuning_recommendations yields a method for the page to render.
-- **Class:** READ-ONLY
-- **Observable / route:** `GET /api/tuning_recommendations` serves the embedded artifact, either real or the fallback with `schema_version` 1 and empty `recommendations` (handler `zones_http.c:685-691`, artifact note `:334-346`). Consumers: `zones_page.html:3404` (tuningRecArtifactUsable), `:3417` (pickTuningRecommendation), `:3508` (fetch), `:3517` (render). Tier ADMIN (`route_tier_table.h:335`).
-- **PASS:**
-  - Response is 200 JSON with `schema_version == 1` and `recommendations` a non-empty list.
-  - A Python mirror of pickTuningRecommendation picks a row with a non-empty `method`.
-  - Static ids `tuningRecPanel` (`:452`) and `tuningRecResult` (`:463`) are present.
-- **FAIL:** Non-JSON response, schema_version != 1, `recommendations` missing or not a list, a non-empty list where no row has a method, or static ids missing.
-- **INCONCLUSIVE:** `recommendations == []` (fallback artifact baked in).
-- **Fake-board test:** positive: `{"schema_version":1,"recommendations":[{"method":"simc",...}]}`. Negative: `{"schema_version":2,"recommendations":[]}` (must FAIL).
+#### WEB-ZONE-07 — removed (SKIP)
+- **Intent:** was GET /api/tuning_recommendations; the route, its embedded file and the page panel were removed with the one-zone autotune (OLDTUNE-D). The case returns SKIP.
 
 #### WEB-ZONE-08 — coupling matrix + RGA render after AT-05
 - **Intent:** The coupling matrix and RGA render after AT-05.

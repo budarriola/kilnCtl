@@ -563,8 +563,7 @@ def _profile_or_autotune_running_reason() -> Optional[str]:
     except AutotuneQueryError as exc:
         return f"could not read autotune status ({exc}) -- refusing to guess"
     # AutotuneStatus.STATE_NAMES: 0=idle, 5=done, 6=aborted are the only
-    # non-running states; everything else (settling/stepping/relay_approach/
-    # relay_cycling) is a live run.
+    # non-running states; everything else (the all-zones run, "allzones") is a live run.
     if at.state not in (0, 5, 6):
         return f"autotune is currently {at.state_name!r} on zone {at.zone}"
     return None
