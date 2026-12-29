@@ -58,9 +58,13 @@ $want = @($uiSrc) + @($mine) + @($extra | ForEach-Object { Get-Item $_ }) | ForE
 Get-ChildItem "$uiOut\*.obj" | Where-Object { $_.BaseName -notin $want } | Remove-Item
 $objs = Get-ChildItem "$uiOut\*.obj"
 
+if (Test-Path $exe) {
+    # a running lcd_preview.exe locks the file: the link would fail and the old program would still be there to be reported as built
+    try { Remove-Item -Force $exe -ErrorAction Stop } catch { throw "the old lcd_preview.exe is in use (close the LCD preview window and build again)" }
+}
 Write-Rsp "$uiOut\link.rsp" (@("/nologo", "/OUT:`"$exe`"", "`"$lvLib`"") + ($objs | ForEach-Object { "`"$($_.FullName)`"" }) + @("/SUBSYSTEM:CONSOLE"))
 & link "@$uiOut\link.rsp" 2>&1 | Where-Object { $_ -match "LNK" } | ForEach-Object { $_ -replace '^.*?: ', '' } | Sort-Object -Unique
-if (-not (Test-Path $exe)) { throw "link failed" }
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exe)) { throw "link failed (see the messages above; a running lcd_preview.exe keeps the file locked)" }
 Remove-Item -Force $why -ErrorAction SilentlyContinue
 "built $exe in $([int]$sw.Elapsed.TotalSeconds) s"
 } catch {

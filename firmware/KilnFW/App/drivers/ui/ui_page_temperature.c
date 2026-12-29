@@ -7,6 +7,7 @@
 
 #include "MAX31856.h"
 #include "dashboard_http.h"
+#include "persist_scratch.h" /* the status snapshot of the refresh lives in PSRAM */
 #include "kiln_io.h"
 #include "safety_trip_words.h" /* safety_fault_source_words() -- decode the safety fault-source
                                  * mask instead of showing the operator a bare hex value
@@ -224,8 +225,12 @@ static void refresh_cb(lv_timer_t *timer)
 
     /* Same plain-C getter dashboard_http.c's GET /api/status handler and
      * ui_page_home.c's refresh both call -- TODO.md 10.1a. */
-    dashboard_status_t ds;
-    dashboard_get_status(&ds);
+    /* PSRAM, not this frame: dashboard_status_t is 1136 B and the LVGL task's deepest stack path runs through this callback (check_all_task_stack_budgets). */
+    dashboard_status_t *ds = persist_scratch_alloc(sizeof(*ds));
+    if (ds == NULL) {
+        return; /* out of memory: skip this tick, the next one tries again */
+    }
+    dashboard_get_status(ds);
 
     for (uint8_t zi = 0; zi < s_zone_count; zi++) {
         char buf[24];
@@ -245,9 +250,9 @@ static void refresh_cb(lv_timer_t *timer)
                 }
             }
         }
-        for (size_t i = 0; !no_sensor && i < ds.channel_count; i++) {
-            if (ds.channels[i].channel == want_ch) {
-                ch = &ds.channels[i];
+        for (size_t i = 0; !no_sensor && i < ds->channel_count; i++) {
+            if (ds->channels[i].channel == want_ch) {
+                ch = &ds->channels[i];
                 break;
             }
         }
@@ -258,19 +263,19 @@ static void refresh_cb(lv_timer_t *timer)
         if (zones_config_get_thermo_mask(zi, &zone_tmask) && zones_thermo_mask_is_safety_tc(zone_tmask)) {
             /* A5: this zone's sensor is the safety processor's J7 thermocouple, not channel zi
              * (the legacy zone==channel mapping above would show an unrelated, unused channel). */
-            if (ds.safety_temp_valid) {
+            if (ds->safety_temp_valid) {
                 snprintf(buf, sizeof(buf), "J7 %.1f %s",
-                         (double)unit_pref_convert(ds.safety_temp_c, ds.temp_unit, UNIT_PREF_KIND_ABSOLUTE),
-                         unit_pref_suffix(ds.temp_unit));
+                         (double)unit_pref_convert(ds->safety_temp_c, ds->temp_unit, UNIT_PREF_KIND_ABSOLUTE),
+                         unit_pref_suffix(ds->temp_unit));
             } else {
-                snprintf(buf, sizeof(buf), "J7 -- %s", unit_pref_suffix(ds.temp_unit));
+                snprintf(buf, sizeof(buf), "J7 -- %s", unit_pref_suffix(ds->temp_unit));
             }
         } else if (ch && ch->valid && !ch->stale) {
             snprintf(buf, sizeof(buf), "%.1f %s",
-                     (double)unit_pref_convert(ch->temp_c, ds.temp_unit, UNIT_PREF_KIND_ABSOLUTE),
-                     unit_pref_suffix(ds.temp_unit));
+                     (double)unit_pref_convert(ch->temp_c, ds->temp_unit, UNIT_PREF_KIND_ABSOLUTE),
+                     unit_pref_suffix(ds->temp_unit));
         } else {
-            snprintf(buf, sizeof(buf), "-- %s", unit_pref_suffix(ds.temp_unit));
+            snprintf(buf, sizeof(buf), "-- %s", unit_pref_suffix(ds->temp_unit));
         }
         ui_label_set_text_if_changed(s_zone[zi].temp_label, buf);
         if (s_zone[zi].name_label != NULL) {
@@ -286,13 +291,13 @@ static void refresh_cb(lv_timer_t *timer)
         if (!s_relay_btn[r]) {
             continue;
         }
-        bool on = ds.io_ready && ds.relay_on[r];
+        bool on = ds->io_ready && ds->relay_on[r];
         /* Recomputed every tick -- see relay_is_zone_owned()'s own comment
          * on why this can never be a build-time-only check. */
         bool zone_owned = relay_is_zone_owned((uint8_t)(r + 1));
 
         char label_buf[48];
-        if (!ds.io_ready) {
+        if (!ds->io_ready) {
             snprintf(label_buf, sizeof(label_buf), "Relay %u\nno board", (unsigned)r);
         } else if (zone_owned) {
             /* Legible reason, not a control that silently does nothing --
@@ -344,15 +349,16 @@ static void refresh_cb(lv_timer_t *timer)
      * why that flag means ARMED, not "relay energized"). */
     if (s_safety_label) {
         char safety_buf[24];
-        ui_page_temperature_safety_text(ds.safety_relay_known, ds.safety_relay_energized, safety_buf,
+        ui_page_temperature_safety_text(ds->safety_relay_known, ds->safety_relay_energized, safety_buf,
                                          sizeof(safety_buf));
         ui_label_set_text_if_changed(s_safety_label, safety_buf);
         lv_obj_set_style_text_color(s_safety_label,
-                                     (ds.safety_relay_known && ds.safety_relay_energized)
+                                     (ds->safety_relay_known && ds->safety_relay_energized)
                                          ? UI_THEME_ACCENT_4
                                          : UI_THEME_COLOR_TEXT_SECONDARY,
                                      0);
     }
+    free(ds);
 }
 
 static void relay_toggle_apply(void *user_data)

@@ -1114,7 +1114,7 @@ void adaptive_tune_load_enable_flags(void)
 // this board every time) -- and, same as adaptive_tune_set_enabled() just
 // above, dispatched OUTSIDE the lock.
 //
-// RE-ENTRANCY, not just lock order: autotune_engine_accept() -- this
+// RE-ENTRANCY, not just lock order: the former one-zone accept -- this
 // function's only caller -- can itself already be running ON the flash-safe
 // worker task when reached over the UART bridge (uart_bridge_ext.c's
 // AUTOTUNE_CMD_ACCEPT runs the whole switch body, including this call, on

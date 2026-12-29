@@ -97,7 +97,7 @@ typedef struct {
      * only a large improvement on the ~33% (single-pass) or effectively
      * unbounded (pre-fix) bias that preceded it.
      *
-     * These two flags are now folded into autotune_engine_accept()'s
+     * These two flags are now folded into the former one-zone accept's
      * ack_unsettled gate alongside fopdt_model_t::settled (autotune_
      * engine.c/.h, "2026-09-01 review fix, extended 2026-09-02"): a fit
      * whose STEPPING detector genuinely fired but whose extrapolation

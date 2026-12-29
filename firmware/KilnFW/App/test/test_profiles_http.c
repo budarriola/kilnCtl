@@ -5953,7 +5953,7 @@ static void test_profile_post_strict_floats_hr03(void)
     memset(&s_profiles, 0, sizeof(s_profiles));
     run_profile_post("id=-1&name=StrictRule&zone_mask=1&seg_count=1&seg0_target=100&seg0_ramp=50&seg0_dwell=5&"
                      "rule0_zone=0&rule0_segment=0&rule0_enable=1&rule0_temp_cmp=1&rule0_temp_source=1&rule0_temp_c=12abc");
-    TEST_CHECK(strstr(s_resp_capture, "rule 0: temperature threshold is not a valid number") != NULL && strstr(s_resp_capture, "temp_c") == NULL,
+    TEST_CHECK(strstr(s_resp_capture, "rule 1: temperature threshold is not a valid number") != NULL && strstr(s_resp_capture, "temp_c") == NULL,
                "a malformed rule temp_c is refused by the strict parse (not by a later check)");
 }
 
@@ -6022,8 +6022,8 @@ static void test_profile_range_refusals_follow_the_unit(void)
         char err[224] = "";
         uint8_t rid = 0, rwarn = 0;
         TEST_CHECK(!profiles_http_save(PROFILES_MAX_COUNT, &r, &rid, &rwarn, err, sizeof(err)), "save refuses the rule threshold");
-        TEST_CHECK(strcmp(err, f ? "rule 0: temperature threshold must be between 32 F and 3659 F"
-                                 : "rule 0: temperature threshold must be between 0 C and 2015 C") == 0,
+        TEST_CHECK(strcmp(err, f ? "rule 1: temperature threshold must be between 32 F and 3659 F"
+                                 : "rule 1: temperature threshold must be between 0 C and 2015 C") == 0,
                    f ? "F: rule threshold range reads 32 F and 3659 F" : "C: rule threshold range reads 0 C and 2015 C");
         r.on_off_rules[0].temp_threshold_c = PROFILE_TARGET_C_MAX;
         TEST_CHECK(profiles_http_save(PROFILES_MAX_COUNT, &r, &rid, &rwarn, err, sizeof(err)), "the shown limit itself is accepted");
@@ -6219,7 +6219,7 @@ static void test_aux_rule_checks_hold_on_every_entry_point(void)
         p.on_off_rules[1] = p.on_off_rules[0];
         err[0] = '\0';
         TEST_CHECK(!profiles_validate_candidate(&p, m, warn, sizeof(warn), err, sizeof(err)) &&
-                       strstr(err, "duplicates rule 0"),
+                       strstr(err, "duplicates rule 1"),
                   "a second rule on the same (segment, target) is refused");
         memset(g_stub_aux, 0, sizeof(g_stub_aux));
     }
@@ -6261,7 +6261,7 @@ static void test_aux_rule_checks_hold_on_every_entry_point(void)
         "id=-1&name=AuxPostC&zone_mask=1&seg_count=1&seg0_target=100&seg0_ramp=50&seg0_dwell=5"
         "&rule0_zone=11&rule0_segment=0&rule0_enable=1&rule1_zone=11&rule1_segment=0&rule1_enable=1",
     };
-    const char *want[3] = { "not an enabled aux output", "out of range", "duplicates rule 0" };
+    const char *want[3] = { "not an enabled aux output", "out of range", "duplicates rule 1" };
     for (int i = 0; i < 3; i++) {
         memset(&s_profiles, 0, sizeof(s_profiles));
         g_stub_aux[3].enabled = (i == 2); /* the duplicate case must fail on duplication, not on a disabled aux */

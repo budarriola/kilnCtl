@@ -762,7 +762,9 @@ function ioFieldsHtml(seg) {
       '<p class="hint">Default: forced OFF like every other relay/IO when a run ends. Checking this ' +
       'leaves it energized in its last commanded state instead -- only usable for a non-blocking ' +
       'segment commanding ON, and only honored if the run finishes cleanly (a fault, halt or pause ' +
-      'still forces off). The heating elements on this board are live.</p></div>';
+      'still forces off). The heating elements on this board are live.</p>' +
+      '<p class="hint">A vent or fan wired through a current sensor that draws more than about 2 A stops the firing with ' +
+      'safety trip S3, so wire it past the sensor.</p></div>';
 }
 
 // Enforces the same combination validate_io_segment() enforces server-side

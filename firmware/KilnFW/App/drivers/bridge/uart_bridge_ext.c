@@ -129,7 +129,7 @@ const char *UART_BRIDGE_EXT_TAG = "uart_bridge_ext";
  *     matching the accept path below.
  *   - control_task:  zones_config_set_pid() and zones_config_set_model(),
  *     both of which end in zones_http.c's nvs_save().
- *   - autotune_task: autotune_engine_accept() -- which, since it now also
+ *   - autotune_task: the former one-zone accept -- which, since it now also
  *     calls adaptive_tune_clear_ki_baseline(), is itself a RE-ENTRANT caller
  *     of this same executor once its job is already running on bx_worker_
  *     task; see bx_run_on_internal_stack()'s own comment below for the
@@ -212,7 +212,7 @@ BaseType_t uart_bridge_ext_retry_task_create_pinned(TaskFunction_t task_fn, cons
  * Deliberately whole-message granularity, not per-flash-call: NVS reads trip
  * the same assert as NVS writes, the reachable call sites are numerous
  * (profiles_http_*, zones_config_set_*, profile_executor_*, run_state_*,
- * autotune_engine_accept) and the set will grow. Wrapping individual calls
+ * the former one-zone accept) and the set will grow. Wrapping individual calls
  * means re-auditing on every future edit; wrapping the switch body does not.
  *
  * Serialized by a mutex, so the queue only ever holds one job and a single
@@ -644,7 +644,7 @@ esp_err_t uart_bridge_ext_start_flash_worker(void)
  * call, so the storage stays live.
  *
  * RE-ENTRANCY -- a job already running ON the worker (e.g. autotune_handle_
- * message() -> AUTOTUNE_CMD_ACCEPT -> autotune_engine_accept() ->
+ * message() -> AUTOTUNE_CMD_ACCEPT -> the former one-zone accept ->
  * adaptive_tune_clear_ki_baseline()) can legitimately need to dispatch
  * ANOTHER flash-safe call. Going through the normal path here would deadlock
  * permanently: s_bx_lock is already held by the ORIGINAL caller (e.g.
@@ -921,7 +921,7 @@ esp_err_t uart_bridge_ext_run_on_flash_worker_timeout(void (*fn)(void *arg), voi
  * time. bx_run_on_internal_stack() above now protects every caller of this
  * file's own dispatcher regardless (see its "RE-ENTRANCY" comment), but a
  * caller that KNOWS it can be reached from an already-on-worker context --
- * adaptive_tune_clear_ki_baseline(), reached from autotune_engine_accept()
+ * adaptive_tune_clear_ki_baseline(), reached from the former one-zone accept
  * when that itself runs as part of AUTOTUNE_CMD_ACCEPT on this worker -- is
  * better off skipping the dispatch machinery entirely and just doing the
  * work: cheaper, and it keeps the "one job in flight at a time" invariant

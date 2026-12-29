@@ -359,7 +359,7 @@ typedef enum {
 adaptive_tune_revert_result_t adaptive_tune_revert(uint8_t zone_index, char *reason, size_t reason_cap);
 
 // Dev review 9 L1: true while any zone has a run-end apply (or a revert) writing
-// gains with adaptive_tune_lock released. autotune_engine_accept() refuses (busy)
+// gains with adaptive_tune_lock released. the former one-zone accept refuses (busy)
 // while this is set so Accept cannot interleave with the run-end apply. Takes
 // adaptive_tune_lock briefly; the caller must hold no autotune or zones lock.
 bool adaptive_tune_any_write_in_flight(void);

@@ -4024,19 +4024,37 @@ function redirectToReadinessIfBlocked(errMsg) {
 // worse place to stay silent about an untuned zone than a read-only
 // catalogue browse is.
 var profileFeasCache = {};
+var profileFeasInflight = {}; // one shared request per program: the icon, the limit icon and the elements notice all ask at a pick
 function fetchProfileFeas(id) {
   if (id === undefined || id === null || id === '') return Promise.resolve(null);
   if (Object.prototype.hasOwnProperty.call(profileFeasCache, id)) return Promise.resolve(profileFeasCache[id]);
-  return fetch('/api/profile?id=' + id).then(function (r) {
+  if (Object.prototype.hasOwnProperty.call(profileFeasInflight, id)) return profileFeasInflight[id];
+  var p = fetch('/api/profile?id=' + id).then(function (r) {
     if (!r.ok) throw 0;
     return r.json();
   }).then(function (data) {
-    profileFeasCache[id] = data;
+    if (profileFeasInflight[id] === p) profileFeasCache[id] = data; // a request dropped by a refresh (below) must not bring its old answer back
     return data;
   }).catch(function () {
     return null; // degrade like every other optional endpoint on this page: no icon, no gate, no elements notice. NOT cached: a dashboard stays open for days, and one
                  // failed read (a busy kiln, a program picked while logged out) would hide them until the page is loaded again
+  }).then(function (v) {
+    if (profileFeasInflight[id] === p) delete profileFeasInflight[id];
+    return v;
   });
+  profileFeasInflight[id] = p;
+  return p;
+}
+// A program edited in another tab: when this tab is looked at again, drop the stored answers and read the picked one anew.
+function refreshProfileFeas() {
+  profileFeasCache = {};
+  profileFeasInflight = {};
+  if (typeof updateProfileFeasIcon === 'function') updateProfileFeasIcon();
+  if (typeof updateProfileLimitIcon === 'function') updateProfileLimitIcon();
+}
+if (typeof document !== 'undefined' && document.addEventListener) {
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) refreshProfileFeas(); });
+  if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('focus', refreshProfileFeas);
 }
 
 // Same two verdicts profiles_page.html marks, plus "unknown" -- see the
@@ -5237,7 +5255,7 @@ function offZoneStartLine(zones, profileData) {
 }
 
 function proceedToStart(id, startName) {
-  var offLinePromise = (typeof fetchProfileFeas === 'function' ? fetchProfileFeas(id) : Promise.resolve(null))
+  var offLinePromise = (typeof fetchProfileFeas === 'function' ? startWithin(fetchProfileFeas(id), null, START_ADVICE_TIMEOUT_MS) : Promise.resolve(null))
     .then(function (d) { return offZoneStartLine(zonesCache.zones || [], d); }, function () { return ''; });
   offLinePromise.then(function (offLine) {
   return window.kcConfirm('Start firing "' + startName + '" now? This energises the heaters and will run for hours.' + (offLine ? ' ' + offLine : '')); }).then(function (ok) {

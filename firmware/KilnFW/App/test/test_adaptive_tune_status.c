@@ -925,7 +925,7 @@ static void hook_probe_in_flight(void)
 }
 
 // MUST GO RED if adaptive_tune_any_write_in_flight() stops reporting the apply window: Accept
-// (autotune_engine_accept) keys its 409 refusal on it (dev review 9 L1).
+// (the former one-zone accept) keys its 409 refusal on it (dev review 9 L1).
 static void test_any_write_in_flight_covers_the_apply_window(void)
 {
     reset_module_state();

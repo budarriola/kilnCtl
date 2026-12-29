@@ -1367,28 +1367,28 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_parse_seg_kind_io(const char *s
     double dkind = 0.0, dio = 0.0;
     bool has_kind = false, hv = false;
     if (!backup_json_field_opt_num(se, "seg_kind", 0, 1, &dkind, &has_kind, "seg_kind", NULL, 0, seg_i)) {
-        snprintf(err_msg, err_cap, "profile entry %u, segment %u: seg_kind out of range", (unsigned)entry,
+        snprintf(err_msg, err_cap, "profile entry %u, segment %u: seg_kind out of range", (unsigned)entry + 1u,
                  (unsigned)(seg_i + 1));
         return false;
     }
     sg->seg_kind = has_kind ? (uint8_t)dkind : PROFILE_SEG_KIND_ZONE_RAMP;
     sg->io_target = sg->io_state = sg->io_blocking = sg->io_leave_on_at_end = 0;
     if (!backup_json_field_opt_num(se, "io_target", 0, 255, &dio, &hv, "io_target", NULL, 0, seg_i)) {
-        snprintf(err_msg, err_cap, "profile entry %u, segment %u: io_target out of range", (unsigned)entry,
+        snprintf(err_msg, err_cap, "profile entry %u, segment %u: io_target out of range", (unsigned)entry + 1u,
                  (unsigned)(seg_i + 1));
         return false;
     }
     if (hv) sg->io_target = (uint8_t)dio;
     hv = false;
     if (!backup_json_field_opt_num(se, "io_state", 0, 1, &dio, &hv, "io_state", NULL, 0, seg_i)) {
-        snprintf(err_msg, err_cap, "profile entry %u, segment %u: io_state out of range", (unsigned)entry,
+        snprintf(err_msg, err_cap, "profile entry %u, segment %u: io_state out of range", (unsigned)entry + 1u,
                  (unsigned)(seg_i + 1));
         return false;
     }
     if (hv) sg->io_state = (uint8_t)dio;
     hv = false;
     if (!backup_json_field_opt_num(se, "io_blocking", 0, 1, &dio, &hv, "io_blocking", NULL, 0, seg_i)) {
-        snprintf(err_msg, err_cap, "profile entry %u, segment %u: io_blocking out of range", (unsigned)entry,
+        snprintf(err_msg, err_cap, "profile entry %u, segment %u: io_blocking out of range", (unsigned)entry + 1u,
                  (unsigned)(seg_i + 1));
         return false;
     }
@@ -1397,7 +1397,7 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_parse_seg_kind_io(const char *s
     if (!backup_json_field_opt_num(se, "io_leave_on_at_end", 0, 1, &dio, &hv, "io_leave_on_at_end", NULL, 0,
                                    seg_i)) {
         snprintf(err_msg, err_cap, "profile entry %u, segment %u: io_leave_on_at_end out of range",
-                 (unsigned)entry, (unsigned)(seg_i + 1));
+                 (unsigned)entry + 1u, (unsigned)(seg_i + 1));
         return false;
     }
     if (hv) sg->io_leave_on_at_end = (uint8_t)dio;
@@ -1415,7 +1415,7 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_parse_rule(const char *re, size
     bool hv = false;
     if (!backup_json_field_num(re, "zone", &dz) || dz < 0 || dz > 255 ||
         !backup_json_field_num(re, "segment", &dsg) || dsg < 0 || dsg > 255) {
-        snprintf(err_msg, err_cap, "profile entry %u, rule %u: zone/segment missing or invalid", (unsigned)entry,
+        snprintf(err_msg, err_cap, "profile entry %u, rule %u: zone/segment missing or invalid", (unsigned)entry + 1u,
                  (unsigned)(rule_i + 1));
         return false;
     }
@@ -1426,7 +1426,7 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_parse_rule(const char *re, size
         dst = 0;                                                                                               \
         hv = false;                                                                                            \
         if (!backup_json_field_opt_num(re, key, lo, hi, &dv, &hv, key, NULL, 0, rule_i)) {                     \
-            snprintf(err_msg, err_cap, "profile entry %u, rule %u: " key " out of range", (unsigned)entry,     \
+            snprintf(err_msg, err_cap, "profile entry %u, rule %u: " key " out of range", (unsigned)entry + 1u,     \
                     (unsigned)(rule_i + 1));                                                                   \
             return false;                                                                                      \
         }                                                                                                      \
@@ -1661,7 +1661,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         if (c->has_id) {
             if (did < 0 || did >= PROFILES_MAX_COUNT) {
                 snprintf(err_msg, err_cap, "profile entry %u: id out of range (0-%u)",
-                        (unsigned)entry_ord, (unsigned)(PROFILES_MAX_COUNT - 1));
+                        (unsigned)entry_ord + 1u, (unsigned)(PROFILES_MAX_COUNT - 1));
                 goto profile_damaged;
             }
             c->id = (uint8_t)did;
@@ -1686,7 +1686,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         char name[PROFILE_NAME_MAX_LEN + 2];
         if (backup_json_field_str(pe, "name", name, sizeof(name))) {
             if (strlen(name) > PROFILE_NAME_MAX_LEN) {
-                snprintf(err_msg, err_cap, "profile entry %u: name too long", (unsigned)entry_ord);
+                snprintf(err_msg, err_cap, "profile entry %u: name too long", (unsigned)entry_ord + 1u);
                 goto profile_damaged;
             }
             strncpy(c->p.name, name, PROFILE_NAME_MAX_LEN);
@@ -1694,13 +1694,13 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         } else if (backup_json_obj_find(pe, "name") != NULL) {
             /* K10-01: backup_json_field_str() now FAILS on a present-but-unusable string (over-long for the
              * buffer, unterminated, bad escape) instead of truncating it. */
-            snprintf(err_msg, err_cap, "profile entry %u: name too long or malformed", (unsigned)entry_ord);
+            snprintf(err_msg, err_cap, "profile entry %u: name too long or malformed", (unsigned)entry_ord + 1u);
             goto profile_damaged;
         }
 
         double dmask;
         if (!backup_json_field_num(pe, "zone_mask", &dmask) || dmask < 0 || dmask > 255) {
-            snprintf(err_msg, err_cap, "profile entry %u: zone_mask missing or out of range", (unsigned)entry_ord);
+            snprintf(err_msg, err_cap, "profile entry %u: zone_mask missing or out of range", (unsigned)entry_ord + 1u);
             goto profile_damaged;
         }
         c->p.zone_mask = (uint8_t)dmask;
@@ -1715,7 +1715,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         uint8_t seg_i = 0;
         for (const char *se = backup_json_arr_first(segs_arr); se; se = backup_json_arr_next(se)) {
             if (seg_i >= PROFILE_MAX_SEGMENTS) {
-                snprintf(err_msg, err_cap, "profile entry %u: more than %u segments", (unsigned)entry_ord,
+                snprintf(err_msg, err_cap, "profile entry %u: more than %u segments", (unsigned)entry_ord + 1u,
                         (unsigned)PROFILE_MAX_SEGMENTS);
                 goto profile_damaged;
             }
@@ -1728,13 +1728,13 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             if (kind == PROFILE_SEG_KIND_ZONE_RAMP &&
                 (!backup_json_field_num(se, "target_c", &dt) || dt < bound_target_min || dt > bound_target_max)) {
                 snprintf(err_msg, err_cap, "profile entry %u, segment %u: target temperature is missing or out of range",
-                        (unsigned)entry_ord, (unsigned)(seg_i + 1));
+                        (unsigned)entry_ord + 1u, (unsigned)(seg_i + 1));
                 goto profile_damaged;
             }
             if (kind == PROFILE_SEG_KIND_ZONE_RAMP &&
                 (!backup_json_field_num(se, "ramp_c_per_hr", &dr) || dr < bound_ramp_min || dr > bound_ramp_max)) {
                 snprintf(err_msg, err_cap, "profile entry %u, segment %u: ramp rate is missing or out of range",
-                        (unsigned)entry_ord, (unsigned)(seg_i + 1));
+                        (unsigned)entry_ord + 1u, (unsigned)(seg_i + 1));
                 goto profile_damaged;
             }
             if (kind == PROFILE_SEG_KIND_RELAY_IO) {
@@ -1751,7 +1751,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             }
             if (!backup_json_field_num(se, "dwell_min", &dd) || dd < 0 || dd > bound_dwell_max) {
                 snprintf(err_msg, err_cap, "profile entry %u, segment %u: hold time is missing or out of range",
-                        (unsigned)entry_ord, (unsigned)(seg_i + 1));
+                        (unsigned)entry_ord + 1u, (unsigned)(seg_i + 1));
                 goto profile_damaged;
             }
             c->p.segments[seg_i].target_c = (float)dt;
@@ -1760,12 +1760,12 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             seg_i++;
         }
         if (seg_i == 0) {
-            snprintf(err_msg, err_cap, "profile entry %u: no segments", (unsigned)entry_ord);
+            snprintf(err_msg, err_cap, "profile entry %u: no segments", (unsigned)entry_ord + 1u);
             goto profile_damaged;
         }
         c->p.segment_count = seg_i;
         if (!profile_trims_json_parse(pe, &c->p, err_msg, err_cap)) { /* v5 trims; absent = none (WP5c) */
-            backup_import_prefix_entry(err_msg, err_cap, (unsigned)entry_ord);
+            backup_import_prefix_entry(err_msg, err_cap, (unsigned)entry_ord + 1u);
             goto profile_damaged;
         }
 
@@ -1776,7 +1776,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             uint8_t rule_i = 0;
             for (const char *re = backup_json_arr_first(rules_arr); re; re = backup_json_arr_next(re)) {
                 if (rule_i >= PROFILE_MAX_ON_OFF_RULES) {
-                    snprintf(err_msg, err_cap, "profile entry %u: too many on_off_rules", (unsigned)entry_ord);
+                    snprintf(err_msg, err_cap, "profile entry %u: too many on_off_rules", (unsigned)entry_ord + 1u);
                     goto profile_damaged;
                 }
                 if (!backup_import_parse_rule(re, candidate_count, rule_i, &c->p.on_off_rules[rule_i], err_msg,
@@ -2011,13 +2011,13 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                  * gets inlined/constant-propagated at its callers, which is
                  * what surfaced this previously-quiet truncation risk. */
                 snprintf(err_msg, err_cap, "profile entry %u: duplicate name within this import (%.80s)",
-                        (unsigned)i, coll_err);
+                        (unsigned)i + 1u, coll_err);
                 free(scratch);
                 return false;
             }
             if (live_edit_name_collides_ex(candidates[i].p.name, import_board_name_at, &board_ctx, 0xFF, false,
                                             coll_err, sizeof(scratch->coll_err))) {
-                snprintf(err_msg, err_cap, "profile entry %u: %.80s", (unsigned)i, coll_err);
+                snprintf(err_msg, err_cap, "profile entry %u: %.80s", (unsigned)i + 1u, coll_err);
                 free(scratch);
                 return false;
             }
@@ -2050,7 +2050,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double didx;
         if (!backup_json_field_num(ze, "index", &didx) || didx < 0 || didx >= MAX31856_CHANNEL_COUNT) {
             snprintf(err_msg, err_cap, "zone tuning entry %u: index missing or out of range",
-                    (unsigned)zone_candidate_count);
+                    (unsigned)zone_candidate_count + 1u);
             return false;
         }
         zc->index = (uint8_t)didx;
@@ -2059,7 +2059,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         for (size_t j = 0; j < zone_candidate_count; j++) {
             if (zone_candidates[j].index == zc->index) {
                 snprintf(err_msg, err_cap, "zone tuning entry %u: duplicate index %u",
-                         (unsigned)zone_candidate_count, zc->index);
+                         (unsigned)zone_candidate_count + 1u, zc->index);
                 return false;
             }
         }
@@ -2067,7 +2067,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             snprintf(err_msg, err_cap,
                     "zone tuning entry %u: zone %u is not a configured zone on this board (Thermocouples & "
                     "Zones settings)",
-                    (unsigned)zone_candidate_count, (unsigned)zc->index + 1u);
+                    (unsigned)zone_candidate_count + 1u, (unsigned)zc->index + 1u);
             return false;
         }
 
@@ -2075,7 +2075,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         if (!backup_json_field_num(ze, "pid_kp", &dkp) || !backup_json_field_num(ze, "pid_ki", &dki) ||
             !backup_json_field_num(ze, "pid_kd", &dkd) || dkp < 0 || dki < 0 || dkd < 0) {
             snprintf(err_msg, err_cap, "zone tuning entry %u: pid_kp/pid_ki/pid_kd missing, negative, or malformed",
-                    (unsigned)zone_candidate_count);
+                    (unsigned)zone_candidate_count + 1u);
             return false;
         }
         /* Mirror zones_config_set_pid_no_save(): finite float, <= ZONE_PID_GAIN_MAX, so
@@ -2083,7 +2083,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         if (!isfinite(dkp) || !isfinite(dki) || !isfinite(dkd) || dkp > (double)ZONE_PID_GAIN_MAX ||
             dki > (double)ZONE_PID_GAIN_MAX || dkd > (double)ZONE_PID_GAIN_MAX) {
             snprintf(err_msg, err_cap, "zone tuning entry %u: pid_kp/pid_ki/pid_kd exceed the gain ceiling",
-                    (unsigned)zone_candidate_count);
+                    (unsigned)zone_candidate_count + 1u);
             return false;
         }
         zc->kp = (float)dkp;
@@ -2099,7 +2099,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                 snprintf(err_msg, err_cap,
                         "zone tuning entry %u: model_k_dc/model_tau_s/model_dead_time_s must all be present "
                         "together and non-negative",
-                        (unsigned)zone_candidate_count);
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
             /* Same ceilings zones_config_set_model() enforces at commit time
@@ -2111,7 +2111,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                 snprintf(err_msg, err_cap,
                         "zone tuning entry %u: model_k_dc/model_tau_s/model_dead_time_s exceeds this firmware's "
                         "sanity bounds (K<=%.0f, tau/dead_time<=%.0fs)",
-                        (unsigned)zone_candidate_count, (double)ZONE_MODEL_K_MAX, (double)ZONE_MODEL_TIME_MAX_S);
+                        (unsigned)zone_candidate_count + 1u, (double)ZONE_MODEL_K_MAX, (double)ZONE_MODEL_TIME_MAX_S);
                 return false;
             }
             zc->has_model = true;
@@ -2124,7 +2124,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         if (backup_json_field_num(ze, "tc_type", &dtc)) {
             if (dtc < 0 || dtc > 7) {
                 snprintf(err_msg, err_cap, "zone tuning entry %u: tc_type out of range (0-7)",
-                        (unsigned)zone_candidate_count);
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
             zc->has_tc = true;
@@ -2138,20 +2138,20 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
              * see zc->name's own comment for why the buffer is sized one
              * byte over the limit, which is what makes this reachable. */
             if (strlen(zc->name) > ZONE_NAME_MAX_LEN) {
-                snprintf(err_msg, err_cap, "zone tuning entry %u: name too long", (unsigned)zone_candidate_count);
+                snprintf(err_msg, err_cap, "zone tuning entry %u: name too long", (unsigned)zone_candidate_count + 1u);
                 return false;
             }
             zc->has_name = true;
         } else if (backup_json_obj_find(ze, "name") != NULL) {
             /* K10-01: present-but-unusable name (over-long, unterminated, bad escape) is a rejection. */
             snprintf(err_msg, err_cap, "zone tuning entry %u: name too long or malformed",
-                     (unsigned)zone_candidate_count);
+                     (unsigned)zone_candidate_count + 1u);
             return false;
         }
 
         double drelay;
         if (backup_json_field_opt_num(ze, "relay_mask", 0, 255, &drelay, &zc->has_relay_mask, "relay_mask", err_msg,
-                               err_cap, (unsigned)zone_candidate_count) == false) {
+                               err_cap, (unsigned)zone_candidate_count + 1u) == false) {
             return false;
         }
         if (zc->has_relay_mask) {
@@ -2169,14 +2169,14 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             if ((zc->relay_mask & ~valid_relay_bits) != 0) {
                 snprintf(err_msg, err_cap,
                         "zone tuning entry %u: relay_mask references an unconfigured relay",
-                        (unsigned)zone_candidate_count);
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
         }
 
         double dthermo;
         if (backup_json_field_opt_num(ze, "thermo_mask", 0, 255, &dthermo, &zc->has_thermo_mask, "thermo_mask", err_msg,
-                               err_cap, (unsigned)zone_candidate_count) == false) {
+                               err_cap, (unsigned)zone_candidate_count + 1u) == false) {
             return false;
         }
         if (zc->has_thermo_mask) {
@@ -2190,7 +2190,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
              * live conflict then blocks firing. Stray bits and J7 mixed with channels stay refused. */
             if (!zones_thermo_mask_valid(zc->thermo_mask, thermo_count)) {
                 snprintf(err_msg, err_cap,
-                        "zone tuning entry %u: %s", (unsigned)zone_candidate_count,
+                        "zone tuning entry %u: %s", (unsigned)zone_candidate_count + 1u,
                         zones_thermo_mask_refusal_text(zc->thermo_mask));
                 return false;
             }
@@ -2199,7 +2199,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             bool zt_present = false;
             bool zone_on_off = backup_json_field_opt_num(ze, "zone_type", 0, (double)ZONE_TYPE_ON_OFF, &dzt_probe,
                                                          &zt_present, "zone_type", NULL, 0,
-                                                         (unsigned)zone_candidate_count) &&
+                                                         (unsigned)zone_candidate_count + 1u) &&
                                zt_present && (uint8_t)dzt_probe == (uint8_t)ZONE_TYPE_ON_OFF;
             if (!zones_thermo_mask_valid_single_for_type(zone_on_off, zc->thermo_mask) &&
                 zc->index < KILN_CFG_PLAN_ZONE_WARN_MAX) {
@@ -2209,7 +2209,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
 
         double dct;
         if (backup_json_field_opt_num(ze, "ct_mask", 0, 255, &dct, &zc->has_ct_mask, "ct_mask", err_msg,
-                               err_cap, (unsigned)zone_candidate_count) == false) {
+                               err_cap, (unsigned)zone_candidate_count + 1u) == false) {
             return false;
         }
         if (zc->has_ct_mask) {
@@ -2220,7 +2220,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             if ((zc->ct_mask & ~valid_ct_bits) != 0) {
                 snprintf(err_msg, err_cap,
                         "zone tuning entry %u: ct_mask references an unconfigured current-sense channel",
-                        (unsigned)zone_candidate_count);
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
         }
@@ -2228,7 +2228,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double dcal;
         if (backup_json_field_opt_num(ze, "cal_offset_c", (double)ZONE_CAL_OFFSET_MIN_C, (double)ZONE_CAL_OFFSET_MAX_C,
                                &dcal, &zc->has_cal, "cal_offset_c", err_msg, err_cap,
-                               (unsigned)zone_candidate_count) == false) {
+                               (unsigned)zone_candidate_count + 1u) == false) {
             return false;
         }
         if (zc->has_cal) {
@@ -2257,13 +2257,13 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             if (zc->has_cal && zc->cal_offset_c != 0.0f) {
                 snprintf(err_msg, err_cap,
                         "zone tuning entry %u: cal_offset_c must be 0 on a safety thermocouple (J7) zone (calibrate it on the safety processor)",
-                        (unsigned)zone_candidate_count);
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
             for (size_t j = 0; j < zone_candidate_count; j++) {
                 if (zone_candidates[j].has_thermo_mask && zones_thermo_mask_is_safety_tc(zone_candidates[j].thermo_mask)) {
                     snprintf(err_msg, err_cap, "zone tuning entry %u: only one zone may use the safety thermocouple (J7)",
-                            (unsigned)zone_candidate_count);
+                            (unsigned)zone_candidate_count + 1u);
                     return false;
                 }
             }
@@ -2274,7 +2274,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double dsheath;
         if (backup_json_field_opt_num(ze, "tc_sheath_tau_s", (double)ZONE_TC_SHEATH_TAU_MIN_S,
                                (double)ZONE_TC_SHEATH_TAU_MAX_S, &dsheath, &zc->has_sheath_tau, "tc_sheath_tau_s",
-                               err_msg, err_cap, (unsigned)zone_candidate_count) == false) {
+                               err_msg, err_cap, (unsigned)zone_candidate_count + 1u) == false) {
             return false;
         }
         if (zc->has_sheath_tau) {
@@ -2284,7 +2284,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double dramp;
         if (backup_json_field_opt_num(ze, "max_ramp_c_per_hr", 0, (double)ZONE_MAX_RAMP_C_PER_HR_MAX, &dramp,
                                &zc->has_ramp, "max_ramp_c_per_hr", err_msg, err_cap,
-                               (unsigned)zone_candidate_count) == false) {
+                               (unsigned)zone_candidate_count + 1u) == false) {
             return false;
         }
         if (zc->has_ramp) {
@@ -2294,7 +2294,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double dsanity;
         if (backup_json_field_opt_num(ze, "sanity_rate_c_per_min", 0, (double)ZONE_SANITY_RATE_MAX_C_PER_MIN, &dsanity,
                                &zc->has_sanity, "sanity_rate_c_per_min", err_msg, err_cap,
-                               (unsigned)zone_candidate_count) == false) {
+                               (unsigned)zone_candidate_count + 1u) == false) {
             return false;
         }
         if (zc->has_sanity) {
@@ -2309,7 +2309,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
          * in this file is written against (see this file's own header
          * comment). */
         if (backup_json_field_opt_num(ze, "control_mode", 0, (double)ZONE_CONTROL_MODE_PID_FUZZY, &dmode, &zc->has_mode,
-                               "control_mode", err_msg, err_cap, (unsigned)zone_candidate_count) == false) {
+                               "control_mode", err_msg, err_cap, (unsigned)zone_candidate_count + 1u) == false) {
             return false;
         }
         if (zc->has_mode) {
@@ -2323,13 +2323,13 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             if (!(has_maxt && has_mint)) {
                 snprintf(err_msg, err_cap,
                         "zone tuning entry %u: Max temp and Min temp must both be given",
-                        (unsigned)zone_candidate_count);
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
             if (dmaxt < 0 || dmaxt > (double)ZONE_MAX_TEMP_C_MAX || dmint < (double)ZONE_MIN_TEMP_C_MIN ||
                 dmint > (double)ZONE_MIN_TEMP_C_MAX) {
                 snprintf(err_msg, err_cap, "zone tuning entry %u: Max temp or Min temp is out of range",
-                        (unsigned)zone_candidate_count);
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
             zc->has_temp_limits = true;
@@ -2346,14 +2346,14 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                 snprintf(err_msg, err_cap,
                         "zone tuning entry %u: heater_window_ms/heater_min_on_ms/heater_min_off_ms must all be "
                         "present together",
-                        (unsigned)zone_candidate_count);
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
             if (dwin < 0 || dwin > (double)ZONE_HEATER_WINDOW_MS_LOAD_MAX || don < 0 ||
                 don > (double)ZONE_HEATER_MIN_ON_OFF_MS_MAX || doff < 0 ||
                 doff > (double)ZONE_HEATER_MIN_ON_OFF_MS_MAX) {
                 snprintf(err_msg, err_cap, "zone tuning entry %u: heater timing out of range",
-                        (unsigned)zone_candidate_count);
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
             zc->has_heater_cfg = true;
@@ -2377,7 +2377,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                 if (!(h1 && h2 && h3 && h4 && h5 && h6 && h7 && h8)) {
                     snprintf(err_msg, err_cap,
                             "zone tuning entry %u: all 8 guard threshold overrides must be present together",
-                            (unsigned)zone_candidate_count);
+                            (unsigned)zone_candidate_count + 1u);
                     return false;
                 }
                 if (d1 < 0 || d1 > (double)ZONE_GUARD_TIME_S_MAX || d2 < 0 ||
@@ -2387,7 +2387,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                     d7 < 0 || d7 > (double)ZONE_GUARD_DEBOUNCE_TICKS_MAX || d8 < 0 ||
                     d8 > (double)ZONE_GUARD_TIME_S_MAX) {
                     snprintf(err_msg, err_cap, "zone tuning entry %u: a guard threshold override is out of range",
-                            (unsigned)zone_candidate_count);
+                            (unsigned)zone_candidate_count + 1u);
                     return false;
                 }
                 zc->has_guard = true;
@@ -2405,7 +2405,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double dxzone;
         if (backup_json_field_opt_num(ze, "cross_zone_max_delta_c", 0, (double)ZONE_CROSS_ZONE_DELTA_C_MAX, &dxzone,
                                &zc->has_cross_zone, "cross_zone_max_delta_c", err_msg, err_cap,
-                               (unsigned)zone_candidate_count) == false) {
+                               (unsigned)zone_candidate_count + 1u) == false) {
             return false;
         }
         if (zc->has_cross_zone) {
@@ -2416,7 +2416,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double dfuzzy;
         if (backup_json_field_opt_num(ze, "fuzzy_strength_pct", 0, (double)ZONE_FUZZY_STRENGTH_PCT_MAX, &dfuzzy,
                                &zc->has_fuzzy_strength, "fuzzy_strength_pct", err_msg, err_cap,
-                               (unsigned)zone_candidate_count) == false) {
+                               (unsigned)zone_candidate_count + 1u) == false) {
             return false;
         }
         if (zc->has_fuzzy_strength) {
@@ -2435,7 +2435,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             float max = (j == zc->index) ? 0.0f : (float)ZONE_COUPLING_COEFF_MAX;
             bool has_cell = false;
             if (!backup_json_field_opt_num(ze, ckey, 0, (double)max, &dcell, &has_cell, ckey, err_msg, err_cap,
-                                           (unsigned)zone_candidate_count)) {
+                                           (unsigned)zone_candidate_count + 1u)) {
                 return false;
             }
             if (has_cell) {
@@ -2456,7 +2456,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             float tmax = (j == zc->index) ? 0.0f : ZONE_MODEL_TIME_MAX_S;
             bool has_tau = false;
             if (!backup_json_field_opt_num(ze, ckey, 0, (double)tmax, &dtau, &has_tau, ckey, err_msg, err_cap,
-                                           (unsigned)zone_candidate_count)) {
+                                           (unsigned)zone_candidate_count + 1u)) {
                 return false;
             }
             if (has_tau) {
@@ -2467,7 +2467,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             double ddead;
             bool has_dead = false;
             if (!backup_json_field_opt_num(ze, ckey, 0, (double)tmax, &ddead, &has_dead, ckey, err_msg, err_cap,
-                                           (unsigned)zone_candidate_count)) {
+                                           (unsigned)zone_candidate_count + 1u)) {
                 return false;
             }
             if (has_dead) {
@@ -2483,7 +2483,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double ddiag;
         if (backup_json_field_opt_num(ze, "coupling_diag_k_dc", 0, (double)ZONE_MODEL_K_MAX, &ddiag,
                                &zc->has_coupling_diag_k_dc, "coupling_diag_k_dc", err_msg, err_cap,
-                               (unsigned)zone_candidate_count) == false) {
+                               (unsigned)zone_candidate_count + 1u) == false) {
             return false;
         }
         if (zc->has_coupling_diag_k_dc) {
@@ -2504,13 +2504,13 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             if (!(has_coeff && has_neighbor)) {
                 snprintf(err_msg, err_cap,
                         "zone tuning entry %u: coupling_coeff/coupling_neighbor_zone must both be present together",
-                        (unsigned)zone_candidate_count);
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
             if (dcoeff < 0 || dcoeff > (double)ZONE_COUPLING_COEFF_MAX || dneighbor < 0 ||
                 dneighbor > (double)(MAX31856_CHANNEL_COUNT - 1)) {
                 snprintf(err_msg, err_cap, "zone tuning entry %u: coupling_coeff/coupling_neighbor_zone out of range",
-                        (unsigned)zone_candidate_count);
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
             /* Same "reject a fractional index, never truncate" rule
@@ -2518,7 +2518,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
              * coupling_neighbor_zone is a zone INDEX living in a float. */
             if (dneighbor != floor(dneighbor)) {
                 snprintf(err_msg, err_cap, "zone tuning entry %u: coupling_neighbor_zone must be a whole zone index",
-                        (unsigned)zone_candidate_count);
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
             /* Reject a self-referencing legacy pair HERE, in pass 1, same as
@@ -2535,7 +2535,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             if ((uint8_t)dneighbor == zc->index) {
                 snprintf(err_msg, err_cap,
                         "zone tuning entry %u: coupling_neighbor_zone must not be this zone's own index",
-                        (unsigned)zone_candidate_count);
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
             uint8_t neighbor = (uint8_t)dneighbor;
@@ -2571,23 +2571,23 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                 any_group_key = true;
                 if (dsrc < 0 || dsrc > 255) {
                     snprintf(err_msg, err_cap, "zone tuning entry %u: %s out of range",
-                            (unsigned)zone_candidate_count, key);
+                            (unsigned)zone_candidate_count + 1u, key);
                     return false;
                 }
                 if (dsrc != floor(dsrc)) {
                     snprintf(err_msg, err_cap, "zone tuning entry %u: %s must be a whole zone index",
-                            (unsigned)zone_candidate_count, key);
+                            (unsigned)zone_candidate_count + 1u, key);
                     return false;
                 }
                 uint8_t src_raw = (uint8_t)dsrc;
                 if (src_raw != ZONE_SETTINGS_SOURCE_CUSTOM && src_raw >= MAX31856_CHANNEL_COUNT) {
                     snprintf(err_msg, err_cap, "zone tuning entry %u: %s references a zone that doesn't exist",
-                            (unsigned)zone_candidate_count, key);
+                            (unsigned)zone_candidate_count + 1u, key);
                     return false;
                 }
                 if (src_raw == zc->index) {
                     snprintf(err_msg, err_cap, "zone tuning entry %u: %s cannot point at itself",
-                            (unsigned)zone_candidate_count, key);
+                            (unsigned)zone_candidate_count + 1u, key);
                     return false;
                 }
                 zc->settings_source[g] = backup_import_collapse_closed_link(zc->index, g, src_raw, thermo_count);
@@ -2600,7 +2600,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                 if (backup_json_field_num(ze, "settings_source", &dsrc)) {
                     if (dsrc < 0 || dsrc > 255) {
                         snprintf(err_msg, err_cap, "zone tuning entry %u: settings_source out of range",
-                                (unsigned)zone_candidate_count);
+                                (unsigned)zone_candidate_count + 1u);
                         return false;
                     }
                     /* Same "reject a fractional index, never truncate" rule
@@ -2613,18 +2613,18 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                      * file, with no error. */
                     if (dsrc != floor(dsrc)) {
                         snprintf(err_msg, err_cap, "zone tuning entry %u: settings_source must be a whole zone index",
-                                (unsigned)zone_candidate_count);
+                                (unsigned)zone_candidate_count + 1u);
                         return false;
                     }
                     uint8_t src_raw = (uint8_t)dsrc;
                     if (src_raw != ZONE_SETTINGS_SOURCE_CUSTOM && src_raw >= MAX31856_CHANNEL_COUNT) {
                         snprintf(err_msg, err_cap, "zone tuning entry %u: settings_source references a zone that doesn't exist",
-                                (unsigned)zone_candidate_count);
+                                (unsigned)zone_candidate_count + 1u);
                         return false;
                     }
                     if (src_raw == zc->index) {
                         snprintf(err_msg, err_cap, "zone tuning entry %u: settings_source cannot point at itself",
-                                (unsigned)zone_candidate_count);
+                                (unsigned)zone_candidate_count + 1u);
                         return false;
                     }
                     for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
@@ -2645,7 +2645,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double dease;
         if (!backup_json_field_opt_num(ze, "ease_off_window_mult", 0, (double)ZONE_EASE_OFF_WINDOW_MULT_MAX, &dease,
                                &zc->has_ease_off_window_mult, "ease_off_window_mult", err_msg, err_cap,
-                               (unsigned)zone_candidate_count)) {
+                               (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_ease_off_window_mult) {
@@ -2655,7 +2655,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         if (!backup_json_field_opt_num(ze, "approach_rate_cap_c_per_hr", 0,
                                (double)ZONE_APPROACH_RATE_CAP_C_PER_HR_MAX, &dapproach,
                                &zc->has_approach_rate_cap, "approach_rate_cap_c_per_hr", err_msg, err_cap,
-                               (unsigned)zone_candidate_count)) {
+                               (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_approach_rate_cap) {
@@ -2664,7 +2664,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double derrband;
         if (!backup_json_field_opt_num(ze, "error_band_c", 0, (double)ZONE_ERROR_BAND_C_MAX, &derrband,
                                &zc->has_error_band_c, "error_band_c", err_msg, err_cap,
-                               (unsigned)zone_candidate_count)) {
+                               (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_error_band_c) {
@@ -2673,7 +2673,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double drateband;
         if (!backup_json_field_opt_num(ze, "rate_band_c_per_s", 0, (double)ZONE_RATE_BAND_C_PER_S_MAX, &drateband,
                                &zc->has_rate_band_c_per_s, "rate_band_c_per_s", err_msg, err_cap,
-                               (unsigned)zone_candidate_count)) {
+                               (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_rate_band_c_per_s) {
@@ -2682,7 +2682,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double drelaytype;
         if (!backup_json_field_opt_num(ze, "relay_type", 0, (double)ZONE_RELAY_TYPE_MAX, &drelaytype,
                                &zc->has_relay_type, "relay_type", err_msg, err_cap,
-                               (unsigned)zone_candidate_count)) {
+                               (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_relay_type) {
@@ -2691,7 +2691,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double dprogband;
         if (!backup_json_field_opt_num(ze, "progress_band_c", 0, (double)ZONE_PROGRESS_BAND_C_MAX, &dprogband,
                                &zc->has_progress_band_c, "progress_band_c", err_msg, err_cap,
-                               (unsigned)zone_candidate_count)) {
+                               (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_progress_band_c) {
@@ -2700,7 +2700,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double dzonetype;
         if (!backup_json_field_opt_num(ze, "zone_type", 0, (double)ZONE_TYPE_ON_OFF, &dzonetype,
                                &zc->has_zone_type, "zone_type", err_msg, err_cap,
-                               (unsigned)zone_candidate_count)) {
+                               (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_zone_type) {
@@ -2718,14 +2718,14 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             if (!(has_fittemp && has_fitambient)) {
                 snprintf(err_msg, err_cap,
                         "zone tuning entry %u: the model fit temperature and ambient temperature must both be given",
-                        (unsigned)zone_candidate_count);
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
             if (!isfinite(dfittemp) || !isfinite(dfitambient) || fabs(dfittemp) > 1e6 || fabs(dfitambient) > 1e6 ||
                 !zones_config_model_fit_temp_valid((float)dfittemp) ||
                 !zones_config_model_fit_temp_valid((float)dfitambient)) {
                 snprintf(err_msg, err_cap, "zone tuning entry %u: the model fit temperature or ambient temperature is out of range",
-                        (unsigned)zone_candidate_count);
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
             zc->has_model_fit_context = true;
@@ -2735,7 +2735,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double dcoilpower;
         if (!backup_json_field_opt_num(ze, "coil_power_w", 0, (double)ZONE_COIL_POWER_W_MAX, &dcoilpower,
                                &zc->has_coil_power_w, "coil_power_w", err_msg, err_cap,
-                               (unsigned)zone_candidate_count)) {
+                               (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_coil_power_w) {
@@ -2744,7 +2744,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double dautobase;
         if (!backup_json_field_opt_num(ze, "autotune_baseline_k_dc", 0, (double)ZONE_MODEL_K_MAX, &dautobase,
                                &zc->has_autotune_baseline_k_dc, "autotune_baseline_k_dc", err_msg, err_cap,
-                               (unsigned)zone_candidate_count)) {
+                               (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_autotune_baseline_k_dc) {
@@ -2753,7 +2753,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double dmodelsrc;
         if (!backup_json_field_opt_num(ze, "model_source", 0, (double)ZONE_MODEL_SOURCE_EFFECTIVE, &dmodelsrc,
                                &zc->has_model_source, "model_source", err_msg, err_cap,
-                               (unsigned)zone_candidate_count)) {
+                               (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_model_source) {
@@ -2778,7 +2778,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             if (h1 || h2 || h3 || h4 || h5 || h6) {
                 if (!(h1 && h2 && h3 && h4 && h5 && h6)) {
                     snprintf(err_msg, err_cap, "zone tuning entry %u: the loss_* keys must all be present together",
-                            (unsigned)zone_candidate_count);
+                            (unsigned)zone_candidate_count + 1u);
                     return false;
                 }
                 if (!isfinite(dls) || dls < 0.0 || dls > (double)ZONE_LOSS_SOURCE_MAX || dls != floor(dls) ||
@@ -2786,7 +2786,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                     fabs(dla) > 1e6 || fabs(dlb) > 1e6 || fabs(dlta) > 1e6 || fabs(dltl) > 1e6 || fabs(dlth) > 1e6 ||
                     !zone_loss_params_valid((unsigned)dls, (float)dla, (float)dlb, (float)dlta, (float)dltl, (float)dlth)) {
                     snprintf(err_msg, err_cap, "zone tuning entry %u: loss model out of range",
-                            (unsigned)zone_candidate_count);
+                            (unsigned)zone_candidate_count + 1u);
                     return false;
                 }
                 if ((unsigned)dls != ZONE_LOSS_SOURCE_NONE &&
@@ -2794,7 +2794,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                      !zone_loss_fit_temp_ok((unsigned)dls, (float)dlta, (float)dlth, zc->model_fit_temp_c))) {
                     snprintf(err_msg, err_cap,
                              "zone tuning entry %u: a loss model needs a model_fit_temp_c inside [ambient + 5, loss_t_hi_c]",
-                             (unsigned)zone_candidate_count);
+                             (unsigned)zone_candidate_count + 1u);
                     return false;
                 }
                 zc->has_loss_model = true;
@@ -2810,7 +2810,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double dadaptive;
         if (!backup_json_field_opt_num(ze, "adaptive_tune_enabled", 0, 1, &dadaptive,
                                &zc->has_adaptive_tune_enabled, "adaptive_tune_enabled", err_msg, err_cap,
-                               (unsigned)zone_candidate_count)) {
+                               (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_adaptive_tune_enabled) {
@@ -2840,7 +2840,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                 !backup_json_field_num(ze, "tuning_rise_inf_c", &dtriseinf)) {
                 snprintf(err_msg, err_cap,
                         "zone tuning entry %u: tuning_valid present but one or more tuning_* fields missing",
-                        (unsigned)zone_candidate_count);
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
             if (!(dtmethod >= 0 && dtmethod <= 1) || !(dtrule >= 0 && dtrule <= 3) || fabs(dtbaseline) > 1e6 ||
@@ -2848,7 +2848,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                 !zones_config_tuning_quality_fields_valid((unsigned)dtmethod, (unsigned)dtrule, (float)dtbaseline,
                                                           (float)dtstepamb, (float)dtrawrise, (float)dtriseinf)) {
                 snprintf(err_msg, err_cap, "zone tuning entry %u: tuning_* field out of range",
-                        (unsigned)zone_candidate_count);
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
             zc->has_tuning_quality = true;
@@ -2870,7 +2870,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double dnormal;
         if (!backup_json_field_opt_num(ze, "normal_current_a", 0, 1000.0, &dnormal,
                                &zc->has_normal_current_a, "normal_current_a", err_msg, err_cap,
-                               (unsigned)zone_candidate_count)) {
+                               (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_normal_current_a) {
@@ -2886,7 +2886,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double dsafety_inormal;
         if (!backup_json_field_opt_num(ze, "safety_i_normal_a", 0, 1000.0, &dsafety_inormal,
                                &zc->has_safety_i_normal_a, "safety_i_normal_a", err_msg, err_cap,
-                               (unsigned)zone_candidate_count)) {
+                               (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_safety_i_normal_a) {
@@ -2902,7 +2902,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
          * same as those setters. */
         double dfailsafe;
         if (!backup_json_field_opt_num(ze, "failsafe_state", 0, 1, &dfailsafe, &zc->has_failsafe_state,
-                               "failsafe_state", err_msg, err_cap, (unsigned)zone_candidate_count)) {
+                               "failsafe_state", err_msg, err_cap, (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_failsafe_state) {
@@ -2910,7 +2910,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         }
         double dhyst;
         if (!backup_json_field_opt_num(ze, "hyst_c", 0, (double)ZONE_HYST_C_MAX, &dhyst, &zc->has_hyst_c,
-                               "hyst_c", err_msg, err_cap, (unsigned)zone_candidate_count)) {
+                               "hyst_c", err_msg, err_cap, (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_hyst_c) {
@@ -2918,7 +2918,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         }
         double dminon, dminoff;
         if (!backup_json_field_opt_num(ze, "min_on_s", 0, (double)ZONE_MIN_ON_OFF_S_MAX, &dminon,
-                               &zc->has_min_on_s, "min_on_s", err_msg, err_cap, (unsigned)zone_candidate_count)) {
+                               &zc->has_min_on_s, "min_on_s", err_msg, err_cap, (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_min_on_s) {
@@ -2926,7 +2926,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         }
         if (!backup_json_field_opt_num(ze, "min_off_s", 0, (double)ZONE_MIN_ON_OFF_S_MAX, &dminoff,
                                &zc->has_min_off_s, "min_off_s", err_msg, err_cap,
-                               (unsigned)zone_candidate_count)) {
+                               (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_min_off_s) {
@@ -2940,7 +2940,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double dtprofile;
         if (!backup_json_field_opt_num(ze, "timing_profile", 0, (double)(MAX31856_CHANNEL_COUNT - 1), &dtprofile,
                                &zc->has_timing_profile, "timing_profile", err_msg, err_cap,
-                               (unsigned)zone_candidate_count)) {
+                               (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_timing_profile) {
@@ -3013,12 +3013,12 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             memset(tp, 0, sizeof(*tp));
             if (!backup_json_field_str(tpe, "name", tp->name, sizeof(tp->name))) {
                 snprintf(err_msg, err_cap, "timing profile entry %u: missing/invalid \"name\"",
-                        (unsigned)timing_profile_candidate_count);
+                        (unsigned)timing_profile_candidate_count + 1u);
                 return false;
             }
             if (strlen(tp->name) >= sizeof(tp->name)) {
                 snprintf(err_msg, err_cap, "timing profile entry %u: name too long",
-                        (unsigned)timing_profile_candidate_count);
+                        (unsigned)timing_profile_candidate_count + 1u);
                 return false;
             }
             double dduty, dwindow, ddrift, deps, dcross, dbang, dcoolmargin, dcoolhold, dramplock;
@@ -3032,7 +3032,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                 !backup_json_field_num(tpe, "cooling_limited_hold_s", &dcoolhold) ||
                 !backup_json_field_num(tpe, "ramp_lock_band_c", &dramplock)) {
                 snprintf(err_msg, err_cap, "timing profile entry %u: missing one or more required fields",
-                        (unsigned)timing_profile_candidate_count);
+                        (unsigned)timing_profile_candidate_count + 1u);
                 return false;
             }
             /* Same bounds zones_config_set_timing_profile_raw() itself
@@ -3048,7 +3048,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                 !isfinite(dcoolhold) || dcoolhold < 0.0 || dcoolhold > (double)ZONE_GUARD_TIME_S_MAX ||
                 !isfinite(dramplock) || dramplock < 0.0 || dramplock > (double)ZONE_GUARD_MARGIN_C_MAX) {
                 snprintf(err_msg, err_cap, "timing profile entry %u: a field is out of range",
-                        (unsigned)timing_profile_candidate_count);
+                        (unsigned)timing_profile_candidate_count + 1u);
                 return false;
             }
             /* EA-12: old backups restore instead of refusing: clamp to the effective pair. Lock 0 means
@@ -3069,7 +3069,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                     ESP_LOGW(BACKUP_TAG,
                              "backup import: timing profile entry %u (%s) ramp_lock_band_c %.1f -> %.1f, "
                              "guard_drift_hysteresis_c %.1f -> %.1f (lock must be <= drift - 5; 0 = 25 C default)",
-                             (unsigned)timing_profile_candidate_count, tp->name, dramplock, new_lock, ddrift,
+                             (unsigned)timing_profile_candidate_count + 1u, tp->name, dramplock, new_lock, ddrift,
                              new_drift);
                     dramplock = new_lock;
                     ddrift = new_drift;
@@ -3109,7 +3109,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         if (zc2->has_timing_profile && zc2->timing_profile >= timing_profile_candidate_count) {
             snprintf(err_msg, err_cap,
                     "zone entry %u: timing_profile %u is not one of the %u timing_profiles[] in this backup",
-                    (unsigned)zi2, (unsigned)zc2->timing_profile, (unsigned)timing_profile_candidate_count);
+                    (unsigned)zi2 + 1u, (unsigned)zc2->timing_profile, (unsigned)timing_profile_candidate_count);
             return false;
         }
     }
@@ -3435,7 +3435,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                                                  tp->cooling_limited_margin_c, tp->cooling_limited_hold_s,
                                                  tp->ramp_lock_band_c)) {
             zones_config_restore_snapshot_no_save(&zones_snapshot);
-            snprintf(err_msg, err_cap, "timing profile entry %u rejected at commit", (unsigned)i);
+            snprintf(err_msg, err_cap, "timing profile entry %u rejected at commit", (unsigned)i + 1u);
             return false;
         }
     }

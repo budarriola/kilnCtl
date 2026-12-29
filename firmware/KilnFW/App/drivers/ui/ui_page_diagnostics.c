@@ -23,6 +23,7 @@
 #include "crash_report.h"
 #include "boot_history.h" /* 2026-09-15 MEDIUM fix: LCD acknowledge control, see Crash Report page below */
 #include "dashboard_http.h"
+#include "persist_scratch.h" /* the status snapshot of refresh_cb() lives in PSRAM */
 #include "relay_cycles.h" /* RELAY_LIFE_BUDGET.md -- the Relay Life page below */
 #include "element_watch_state.h" /* AGEFW-2: the one Elements line of the Relay Life page (read only) */
 #include "element_watch_text.h"
@@ -762,8 +763,12 @@ static void refresh_cb(lv_timer_t *timer)
     /* Shared by the Safety Processor block below -- same plain-C getter
      * dashboard_http.c's GET /api/status handler and every other live-data
      * page call (TODO.md 10.1a). */
-    dashboard_status_t ds;
-    dashboard_get_status(&ds);
+    /* PSRAM, not this frame: dashboard_status_t is 1136 B and this callback is the LVGL task's deepest stack path (check_all_task_stack_budgets). */
+    dashboard_status_t *ds = persist_scratch_alloc(sizeof(*ds));
+    if (ds == NULL) {
+        return; /* out of memory: skip this tick, the next one tries again */
+    }
+    dashboard_get_status(ds);
 
     /* Uptime -- Firmware page's one live value. */
     format_uptime(buf, sizeof(buf));
@@ -855,12 +860,12 @@ static void refresh_cb(lv_timer_t *timer)
      * configuration confirmed by a V3-or-newer frame reads as reused; an
      * older Pico that has never confirmed either way still shows the
      * reading. */
-    if (ds.safety_temp_valid && ds.safety_tc_is_separate_sensor) {
+    if (ds->safety_temp_valid && ds->safety_tc_is_separate_sensor) {
         snprintf(buf, sizeof(buf), "Safety temp: %.1f %s",
-                 (double)unit_pref_convert(ds.safety_temp_c, ds.temp_unit, UNIT_PREF_KIND_ABSOLUTE),
-                 unit_pref_suffix(ds.temp_unit));
+                 (double)unit_pref_convert(ds->safety_temp_c, ds->temp_unit, UNIT_PREF_KIND_ABSOLUTE),
+                 unit_pref_suffix(ds->temp_unit));
         ui_label_set_text_if_changed(s_safety_temp_label, buf);
-    } else if (ds.safety_temp_valid) {
+    } else if (ds->safety_temp_valid) {
         ui_label_set_text_if_changed(s_safety_temp_label, "Safety temp: (confirmed borrowed from a zone probe)");
     } else {
         ui_label_set_text_if_changed(s_safety_temp_label, "Safety temp: ---");
@@ -872,9 +877,9 @@ static void refresh_cb(lv_timer_t *timer)
      * (not "No") until safety_build_known is true, same "don't report a
      * stale/zero value as real" rule every other safety_build_* consumer on
      * this page already follows. */
-    if (!ds.safety_build_known) {
+    if (!ds->safety_build_known) {
         ui_label_set_text_if_changed(s_commissioned_label, "Commissioned: unknown (no build reply yet)");
-    } else if (ds.safety_config_crc != 0u) {
+    } else if (ds->safety_config_crc != 0u) {
         ui_label_set_text_if_changed(s_commissioned_label, "Commissioned: Yes");
     } else {
         ui_label_set_text_if_changed(s_commissioned_label, "Commissioned: No (running defaults)");
@@ -902,8 +907,8 @@ static void refresh_cb(lv_timer_t *timer)
     }
     bool ct_summed = s_ct_summed;
     char power_buf[64];
-    if (ds.power_valid) {
-        snprintf(power_buf, sizeof(power_buf), "Power: %.0f W", (double)ds.power_w);
+    if (ds->power_valid) {
+        snprintf(power_buf, sizeof(power_buf), "Power: %.0f W", (double)ds->power_w);
     } else {
         snprintf(power_buf, sizeof(power_buf), "Power: ---");
     }
@@ -914,10 +919,10 @@ static void refresh_cb(lv_timer_t *timer)
          * this compact single-line summary has no room to name individually
          * -- the web dashboard's per-channel card is where that shows. */
         char amps_tail[24];
-        if (isnan(ds.ct_current_a[2])) {
+        if (isnan(ds->ct_current_a[2])) {
             snprintf(amps_tail, sizeof(amps_tail), "  I: ---");
         } else {
-            snprintf(amps_tail, sizeof(amps_tail), "  I: %.2fA", (double)ds.ct_current_a[2]);
+            snprintf(amps_tail, sizeof(amps_tail), "  I: %.2fA", (double)ds->ct_current_a[2]);
         }
         strncat(power_buf, amps_tail, sizeof(power_buf) - strlen(power_buf) - 1);
     }
@@ -928,24 +933,24 @@ static void refresh_cb(lv_timer_t *timer)
      * older side added length without adding an actionable fact) so this
      * sentence stays a single wrapped line even at two-digit protocol
      * versions -- see this file's header comment for the character count. */
-    /* TODO.md:107 -- "link state (up/down)". ds.safety_ready IS
+    /* TODO.md:107 -- "link state (up/down)". ds->safety_ready IS
      * dashboard_safety_ready()'s own staleness-gated answer (this file's
      * header include comment on dashboard_http.h: "must equal link_up,
      * never merely non-NULL") -- the same bit dashboard_http_get_hw_ready()
      * reports, not a re-derivation of it from link_version_known, which only
      * ever latches true/sticky and would show UP forever after one frame. */
-    if (!ds.safety_ready) {
+    if (!ds->safety_ready) {
         ui_label_set_text_if_changed(s_link_version_label, "Link: DOWN");
-    } else if (!ds.link_version_known) {
+    } else if (!ds->link_version_known) {
         ui_label_set_text_if_changed(s_link_version_label, "Link: UP (version unknown)");
-    } else if (ds.link_version_compatible) {
+    } else if (ds->link_version_compatible) {
         snprintf(buf, sizeof(buf), "Link: UP -- ESP%u/Pico%u (OK)",
-                 (unsigned)ds.self_protocol_version, (unsigned)ds.peer_protocol_version);
+                 (unsigned)ds->self_protocol_version, (unsigned)ds->peer_protocol_version);
         ui_label_set_text_if_changed(s_link_version_label, buf);
     } else {
         char vbuf[80];
         snprintf(vbuf, sizeof(vbuf), "Link: UP -- ESP%u/Pico%u INCOMPATIBLE, update ESP",
-                 (unsigned)ds.self_protocol_version, (unsigned)ds.peer_protocol_version);
+                 (unsigned)ds->self_protocol_version, (unsigned)ds->peer_protocol_version);
         ui_label_set_text_if_changed(s_link_version_label, vbuf);
     }
     /* 2026-09-04 consolidation: drops the "last <reason>, <age>s ago" tail
@@ -956,17 +961,17 @@ static void refresh_cb(lv_timer_t *timer)
      * was told to drop, not information unique to this page. What remains
      * is the LIVE state word only, which is this page's own fact. */
     char trip_buf[64];
-    if (!ds.diag_ever_received || ds.diag_age_ms >= SAFETY_LINK_STALE_MS) {
+    if (!ds->diag_ever_received || ds->diag_age_ms >= SAFETY_LINK_STALE_MS) {
         snprintf(trip_buf, sizeof(trip_buf), "State: UNKNOWN (no fresh diagnostics)");
     } else {
-        switch (ds.diag_state) {
+        switch (ds->diag_state) {
         case SAFETY_LINK_DIAG_STATE_INIT:  snprintf(trip_buf, sizeof(trip_buf), "State: starting up"); break;
         case SAFETY_LINK_DIAG_STATE_GRACE: snprintf(trip_buf, sizeof(trip_buf), "State: startup grace"); break;
         case SAFETY_LINK_DIAG_STATE_ARMED: snprintf(trip_buf, sizeof(trip_buf), "State: ARMED"); break;
         case SAFETY_LINK_DIAG_STATE_WARN:  snprintf(trip_buf, sizeof(trip_buf), "State: ARMED (warning)"); break;
         case SAFETY_LINK_DIAG_STATE_TRIPPED:
             snprintf(trip_buf, sizeof(trip_buf), "State: TRIPPED NOW -- %s",
-                     safety_trip_words_short(ds.diag_trip_reason));
+                     safety_trip_words_short(ds->diag_trip_reason));
             break;
         default: snprintf(trip_buf, sizeof(trip_buf), "State: unrecognised"); break;
         }
@@ -982,7 +987,7 @@ static void refresh_cb(lv_timer_t *timer)
      * a TRIP_EVENT frame this boot's cache lifetime -- NOT that nothing is
      * currently tripped; the State row on the Safety & Board Health page is
      * the live truth for that. */
-    if (!ds.trip_event_ever_received) {
+    if (!ds->trip_event_ever_received) {
         ui_label_set_text_if_changed_dots(s_td_reason_label, "Reason: no trip recorded");
         ui_label_set_text_if_changed_dots(s_td_cause_label, "Detected: --");
         ui_label_set_text_if_changed_dots(s_td_remedy_label, "To clear: --");
@@ -996,9 +1001,9 @@ static void refresh_cb(lv_timer_t *timer)
          * ~329px combined -- comfortably one line in this row's ~445px
          * width, so no wrap-budget change is needed here. */
         char age_buf[24];
-        format_trip_age(ds.trip_event_age_ms, age_buf, sizeof(age_buf));
+        format_trip_age(ds->trip_event_age_ms, age_buf, sizeof(age_buf));
         char td_buf[96];
-        snprintf(td_buf, sizeof(td_buf), "Reason: %s (%s)", safety_trip_words_short(ds.trip_reason), age_buf);
+        snprintf(td_buf, sizeof(td_buf), "Reason: %s (%s)", safety_trip_words_short(ds->trip_reason), age_buf);
         ui_label_set_text_if_changed_dots(s_td_reason_label, td_buf);
 
         /* 2026-08-28: numbered cause (safety_trip_words_cause_numbered()) --
@@ -1015,9 +1020,9 @@ static void refresh_cb(lv_timer_t *timer)
         char td_cause_num_buf[320];
         char td_cause_buf[340];
         snprintf(td_cause_buf, sizeof(td_cause_buf), "Detected: %s",
-                 safety_trip_words_cause_numbered(ds.trip_reason, ds.trip_safety_tc_c,
-                                                   ds.trip_deciding_threshold,
-                                                   ds.trip_current_a, ds.trip_context_age_100ms,
+                 safety_trip_words_cause_numbered(ds->trip_reason, ds->trip_safety_tc_c,
+                                                   ds->trip_deciding_threshold,
+                                                   ds->trip_current_a, ds->trip_context_age_100ms,
                                                    td_cause_num_buf, sizeof(td_cause_num_buf)));
         unit_text_render_inplace(td_cause_buf, sizeof(td_cause_buf), unit_pref_get() == UNIT_PREF_FAHRENHEIT); /* AUDIT5 LOW-1 */
         ui_label_set_text_if_changed_dots(s_td_cause_label, td_cause_buf);
@@ -1042,20 +1047,20 @@ static void refresh_cb(lv_timer_t *timer)
          * line reading "not captured". Two adjacent labels contradicting
          * each other is worse than either alone -- an operator acts on the
          * specific one. Gate both on the same condition or neither. */
-        if (ds.trip_reason == 6u && ds.trip_fault_sources_valid &&
-            ds.trip_fault_sources != 0u) {
+        if (ds->trip_reason == 6u && ds->trip_fault_sources_valid &&
+            ds->trip_fault_sources != 0u) {
             /* S6a with a captured source: name the FIRST asserted source's
              * own remedy (safety_fault_source_remedy_one()) rather than the
              * generic "resolve the fault source named below" -- a multi-bit
              * mask still shows the rest via s_td_source_label above; row
              * space here is the LCD no-scroll budget, not a place for a
              * full per-bit list. */
-            uint32_t first_bit = ds.trip_fault_sources & (~(ds.trip_fault_sources - 1u));
+            uint32_t first_bit = ds->trip_fault_sources & (~(ds->trip_fault_sources - 1u));
             snprintf(td_remedy_buf, sizeof(td_remedy_buf), "To clear: %s",
                      safety_fault_source_remedy_one(first_bit));
         } else {
             snprintf(td_remedy_buf, sizeof(td_remedy_buf), "To clear: %s",
-                     safety_trip_words_remedy(ds.trip_reason));
+                     safety_trip_words_remedy(ds->trip_reason));
         }
         ui_label_set_text_if_changed_dots(s_td_remedy_label, td_remedy_buf);
 
@@ -1072,7 +1077,7 @@ static void refresh_cb(lv_timer_t *timer)
          * falling through to safety_fault_source_words()'s "none", which is
          * reserved for the LIVE heat_block_sources rendering elsewhere on
          * this page, where zero genuinely does mean none. */
-        if (ds.trip_reason == 6u) {
+        if (ds->trip_reason == 6u) {
             /* 160, not 80 -- 2026-08-28 audit fix (N6): all six
              * safety_fault_source_words() strings comma-joined are 141
              * bytes; three sources alone is already ~70. No overflow (the
@@ -1081,8 +1086,8 @@ static void refresh_cb(lv_timer_t *timer)
              * sizing generously here is the only guard. */
             char src_words[160];
             char td_src_buf[192];
-            if (ds.trip_fault_sources_valid && ds.trip_fault_sources != 0u) {
-                safety_fault_source_words(ds.trip_fault_sources, src_words, sizeof(src_words));
+            if (ds->trip_fault_sources_valid && ds->trip_fault_sources != 0u) {
+                safety_fault_source_words(ds->trip_fault_sources, src_words, sizeof(src_words));
                 snprintf(td_src_buf, sizeof(td_src_buf), "Fault source (at trip): %s", src_words);
             } else {
                 snprintf(td_src_buf, sizeof(td_src_buf),
@@ -1350,6 +1355,7 @@ static void refresh_cb(lv_timer_t *timer)
             ui_label_set_text_if_changed(s_cr_ack_label, "Acknowledge");
         }
     }
+    free(ds);
 }
 
 static lv_obj_t *build_stat_row(lv_obj_t *parent, const char *name, lv_color_t accent)

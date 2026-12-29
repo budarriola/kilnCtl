@@ -150,7 +150,7 @@
  * converged and tau_consistent_with_gain (fopdt_model_t's own fields,
  * pid_autotune.h) -- genuinely appended after model_settled, itself already
  * after abort_reason's length-prefixed string, same append-only discipline
- * Version 9 established. These fold into autotune_engine_accept()'s
+ * Version 9 established. These fold into the former one-zone accept's
  * ack_unsettled gate alongside settled (autotune_engine.h's own comment on
  * that function), so a PC-side caller needs all three, distinctly, to tell
  * an operator WHICH condition is unmet before they acknowledge it -- not
@@ -1473,7 +1473,7 @@
  * everything zones_config_get_*() already exposes as a getter, and
  * SET_ZONE_PID/SET_ZONE_MODEL write through the two setters zones_http.h
  * already exports publicly (zones_config_set_pid/zones_config_set_model --
- * the same ones autotune_engine_accept() uses). Zone naming, relay
+ * the same ones the former one-zone accept uses). Zone naming, relay
  * assignment, heater window timing and the cross-zone guard threshold remain
  * HTTP-only; use the Thermocouples & Zones page for those.
  *

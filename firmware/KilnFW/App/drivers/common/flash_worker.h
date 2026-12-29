@@ -131,7 +131,7 @@ void uart_bridge_ext_save_reservation_init(void);
  * i.e. iff calling uart_bridge_ext_run_on_flash_worker() right now would be
  * a re-entrant, redundant dispatch onto the job the worker is already
  * running. See adaptive_tune.c's adaptive_tune_clear_ki_baseline() for the
- * caller this exists for (autotune_engine_accept(), reached over the UART
+ * caller this exists for (the former one-zone accept, reached over the UART
  * bridge, runs ON this worker) and uart_bridge_ext.c's own bx_run_on_
  * internal_stack() comment for the deadlock this avoids. */
 bool uart_bridge_ext_is_on_flash_worker(void);

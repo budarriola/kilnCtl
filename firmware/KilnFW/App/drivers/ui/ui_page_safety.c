@@ -140,25 +140,24 @@ static void refresh_cb(lv_timer_t *t)
         return;
     }
 
-    /* On the LVGL task stack (10 KB), like ui_page_home_refresh.c,
-     * ui_page_temperature.c and ui_page_diagnostics.c -- the last holds this
-     * same struct plus ~1 KB of text buffers in one frame, so this frame is
-     * strictly shallower than one the stack already carries. Kept off .bss:
-     * .dram0.bss headroom is the scarcer budget. */
-    dashboard_status_t ds;
+    /* PSRAM, not this frame: dashboard_status_t is 1136 B and the LVGL task's deepest stack path runs through this callback (check_all_task_stack_budgets). */
+    dashboard_status_t *ds = persist_scratch_alloc(sizeof(*ds));
+    if (ds == NULL) {
+        return; /* out of memory: skip this tick, the next one tries again */
+    }
     char *const buf = s_text;
     const size_t buf_len = sizeof(s_text);
-    dashboard_get_status(&ds);
-    const ui_safety_view_t view = ui_safety_view_derive(ds.diag_ever_received, ds.diag_state,
-                                                         ds.diag_age_ms);
+    dashboard_get_status(ds);
+    const ui_safety_view_t view = ui_safety_view_derive(ds->diag_ever_received, ds->diag_state,
+                                                         ds->diag_age_ms);
     s_view = view;
 
     if (view.diag_unknown) {
         snprintf(buf, buf_len, "State: UNKNOWN (no fresh diagnostics)");
     } else if (view.tripped_live) {
-        snprintf(buf, buf_len, "State: TRIPPED NOW -- %s", safety_trip_words_short(ds.diag_trip_reason));
+        snprintf(buf, buf_len, "State: TRIPPED NOW -- %s", safety_trip_words_short(ds->diag_trip_reason));
     } else {
-        switch (ds.diag_state) {
+        switch (ds->diag_state) {
         case SAFETY_LINK_DIAG_STATE_INIT:  snprintf(buf, buf_len, "State: starting up"); break;
         case SAFETY_LINK_DIAG_STATE_GRACE: snprintf(buf, buf_len, "State: startup grace"); break;
         case SAFETY_LINK_DIAG_STATE_ARMED: snprintf(buf, buf_len, "State: ARMED, no trip"); break;
@@ -170,14 +169,14 @@ static void refresh_cb(lv_timer_t *t)
     lv_obj_set_style_border_color(lv_obj_get_parent(s_state_label),
                                   view.tripped_live ? UI_THEME_ACCENT_5 : UI_THEME_ACCENT_4, 0);
 
-    if (!ds.trip_event_ever_received) {
+    if (!ds->trip_event_ever_received) {
         ui_label_set_text_if_changed(s_last_label, "Last trip: none recorded");
         ui_label_set_text_if_changed_dots(s_cause_label, "Detected: --");
         ui_label_set_text_if_changed_dots(s_remedy_label, "To clear: --");
     } else {
         char age[24];
-        ui_safety_format_age(ds.trip_event_age_ms, age, sizeof(age));
-        snprintf(buf, buf_len, "Last trip: %s (%s)", safety_trip_words_short(ds.trip_reason), age);
+        ui_safety_format_age(ds->trip_event_age_ms, age, sizeof(age));
+        snprintf(buf, buf_len, "Last trip: %s (%s)", safety_trip_words_short(ds->trip_reason), age);
         ui_label_set_text_if_changed(s_last_label, buf);
 
         /* Prefix written in place, numbered cause rendered straight after it
@@ -185,11 +184,11 @@ static void refresh_cb(lv_timer_t *t)
          * NUL-terminates within its length), so no second 320-byte buffer. */
         static const char k_detected[] = "Detected: ";
         memcpy(buf, k_detected, sizeof(k_detected) - 1u);
-        (void)safety_trip_words_cause_numbered(ds.trip_reason, ds.trip_safety_tc_c,
-                                               ds.trip_deciding_threshold, ds.trip_current_a,
-                                               ds.trip_context_age_100ms, buf + (sizeof(k_detected) - 1u),
+        (void)safety_trip_words_cause_numbered(ds->trip_reason, ds->trip_safety_tc_c,
+                                               ds->trip_deciding_threshold, ds->trip_current_a,
+                                               ds->trip_context_age_100ms, buf + (sizeof(k_detected) - 1u),
                                                buf_len - (sizeof(k_detected) - 1u));
-        if (view.tripped_live && ds.trip_reason == 6u) {
+        if (view.tripped_live && ds->trip_reason == 6u) {
             /* L1: S6a only says the main controller asked for the stop; the reason is the run fault the executor holds. */
             profile_exec_status_t *st = persist_scratch_alloc(sizeof(*st));
             bool faulted = false;
@@ -205,7 +204,7 @@ static void refresh_cb(lv_timer_t *t)
         unit_text_render_inplace(buf, buf_len, unit_pref_get() == UNIT_PREF_FAHRENHEIT); /* AUDIT5 LOW-1 */
         ui_label_set_text_if_changed_dots(s_cause_label, buf);
 
-        snprintf(buf, buf_len, "To clear: %s", safety_trip_words_remedy(ds.trip_reason));
+        snprintf(buf, buf_len, "To clear: %s", safety_trip_words_remedy(ds->trip_reason));
         ui_label_set_text_if_changed_dots(s_remedy_label, buf);
     }
 
@@ -216,6 +215,7 @@ static void refresh_cb(lv_timer_t *t)
         /* Stale "Cleared"/"Refused" text must not outlive its trip. */
         ui_label_set_text_if_changed(s_feedback_label, "");
     }
+    free(ds);
 }
 
 /* Runs only after the LCD admin gate has passed (or auth is off). Re-checks

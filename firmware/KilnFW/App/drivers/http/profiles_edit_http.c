@@ -250,7 +250,7 @@ bool profiles_parse_profile_fields(const char *body, profile_t *p, const profile
         char *fend = NULL;
         long zone_index = strtol(val, &fend, 10);
         if (fend == val || zone_index < 0 || zone_index > 255) {
-            snprintf(err_msg, err_cap, "rule %u: zone missing or out of range", i);
+            snprintf(err_msg, err_cap, "rule %u: zone missing or out of range", i + 1u);
             return false;
         }
         /* rule%u_zone is the rule TARGET byte: 0..2 = a zone, 8..11 = aux relay
@@ -264,7 +264,7 @@ bool profiles_parse_profile_fields(const char *body, profile_t *p, const profile
         fend = NULL;
         long seg_idx = len > 0 ? strtol(val, &fend, 10) : -1;
         if (len <= 0 || fend == val || seg_idx < 0 || seg_idx > 255) {
-            snprintf(err_msg, err_cap, "rule %u: segment missing or out of range", i);
+            snprintf(err_msg, err_cap, "rule %u: segment missing or out of range", i + 1u);
             return false;
         }
         r->segment_index = (uint8_t)seg_idx;
@@ -312,7 +312,7 @@ bool profiles_parse_profile_fields(const char *body, profile_t *p, const profile
         len = http_form_find_field(body, key, val, sizeof(val));
         r->temp_threshold_c = 0.0f;
         if (len > 0 && !http_form_parse_float(val, len, &r->temp_threshold_c)) {
-            snprintf(err_msg, err_cap, "rule %u: temperature threshold is not a valid number", i);
+            snprintf(err_msg, err_cap, "rule %u: temperature threshold is not a valid number", i + 1u);
             return false;
         }
         /* A dormant threshold (no temperature condition) is never stored. */

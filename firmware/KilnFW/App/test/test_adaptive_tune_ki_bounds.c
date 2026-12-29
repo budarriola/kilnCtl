@@ -229,7 +229,7 @@ static void test_clear_ki_baseline_lets_the_next_refine_relatch_fresh(void)
 // R1 (opus review of commit 7c47683 -- SHIPPING BLOCKER): autotune_engine_
 // accept()'s call to adaptive_tune_clear_ki_baseline() is reachable from the
 // PC-tools UART GUI's Accept button (both step and relay accept paths), and
-// on THAT path autotune_engine_accept() is already running ON the flash-safe
+// on THAT path the former one-zone accept is already running ON the flash-safe
 // worker (uart_bridge_ext.c's AUTOTUNE_CMD_ACCEPT dispatches its whole switch
 // body there). adaptive_tune_clear_ki_baseline() itself dispatches onto that
 // same worker to persist the cleared baseline -- naively doing so a second
@@ -261,7 +261,7 @@ static uint8_t s_accept_like_zone;
 static void accept_like_job_calls_clear_ki_baseline(void *arg)
 {
     (void)arg;
-    // Mirrors autotune_engine_accept() running ON the worker (UART bridge
+    // Mirrors the former one-zone accept running ON the worker (UART bridge
     // accept path) and then calling adaptive_tune_clear_ki_baseline() before
     // returning -- see this function's caller for the outer dispatch that
     // puts us here in the first place.
@@ -285,7 +285,7 @@ static void test_accept_path_clear_ki_baseline_does_not_reenter_worker(void)
     int failures_before = g_test_failures;
 
     // The outer dispatch: models AUTOTUNE_CMD_ACCEPT handing the whole
-    // switch body -- including autotune_engine_accept()'s call into
+    // switch body -- including the former one-zone accept's call into
     // adaptive_tune_clear_ki_baseline() -- to bx_flash_worker.
     esp_err_t err = uart_bridge_ext_run_on_flash_worker(accept_like_job_calls_clear_ki_baseline, NULL);
 
@@ -379,7 +379,7 @@ static void test_halt_path_run_end_does_not_reenter_worker(void)
     TEST_CHECK(g_test_failures == failures_before,
                "S1: adaptive_tune_run_end() must not re-enter the flash worker when the caller is already on "
                "it -- a re-entrant dispatch here is the identical deadlock shape as R1's accept path, just "
-               "reached from profile_executor_halt() instead of autotune_engine_accept()");
+               "reached from profile_executor_halt() instead of the former one-zone accept");
     TEST_CHECK(adaptive_tune_zones[0].ki_baseline_valid,
                "S1: the baseline must still actually be latched and saved -- the fix must not just avoid the "
                "deadlock by skipping the work");

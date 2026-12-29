@@ -2821,7 +2821,7 @@ static bool retarget_plan(uint8_t zone, uint8_t relay, bool zone_has_tc, bool al
             hits++;
             if (r->temp_source > 1) {
                 snprintf(err, err_cap,
-                         "profile slot %u rule %u uses temp_source %u, which an aux output cannot represent", id, i,
+                         "profile slot %u rule %u uses temp_source %u, which an aux output cannot represent", id, i + 1u,
                          r->temp_source);
                 if (counts) *counts = c;
                 return false;
@@ -2830,7 +2830,7 @@ static bool retarget_plan(uint8_t zone, uint8_t relay, bool zone_has_tc, bool al
                 snprintf(err, err_cap,
                          "profile slot %u rule %u has a temperature compare but the aux output would have no "
                          "thermocouple zone",
-                         id, i);
+                         id, i + 1u);
                 if (counts) *counts = c;
                 return false;
             }

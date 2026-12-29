@@ -1085,7 +1085,7 @@ typedef struct {
  * zone_tuning_quality_t's own doc comment. */
 bool zones_config_get_tuning_quality(uint8_t zone_index, zone_tuning_quality_t *out);
 
-/* Setter -- called by autotune_engine.c's autotune_engine_accept() once a
+/* Setter -- called by autotune_engine.c's former one-zone accept once a
  * STEP-method run's gains AND plant model are both already persisted (never
  * before either, and never for a RELAY-method run, which measures no FOPDT
  * model to attach a quality record to). q->valid must be true (a caller

@@ -183,7 +183,7 @@ typedef struct {
      * depends on `method`: a step test yields a FOPDT model, a relay test
      * yields a single frequency-response point (model.valid stays false; C2's Accept-time
      * plant model is the separate relay_model_* fields above). See
-     * autotune_engine_accept() for why that difference reaches all the way
+     * the former one-zone accept for why that difference reaches all the way
      * out to what gets written to NVS. */
     fopdt_model_t    model;            /* step method only */
     relay_model_t    relay;            /* relay method only */
@@ -202,7 +202,7 @@ typedef struct {
                                                     * the plant can sustain from a cold start, which is what a
                                                     * caller checking "can this profile ever start" (profile_
                                                     * executor_run.c, profile_feasibility.c, profiles_edit_http.c)
-                                                    * actually needs. This is the field autotune_engine_accept()
+                                                    * actually needs. This is the field the former one-zone accept
                                                     * (with opts->adopt_ceiling true) adopts into
                                                     * zones_config_set_max_ramp(), never the end-of-step field
                                                     * above. */

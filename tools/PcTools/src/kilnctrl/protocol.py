@@ -122,7 +122,7 @@ DEFAULT_BAUD_RATE = 921600
 #: two MORE trailing bytes (extrapolation_converged, tau_consistent_with_
 #: gain) genuinely appended after model_settled -- same append-only
 #: discipline Version 9 established. See uart_task_ids.h's own Version 10
-#: comment for why these fold into autotune_engine_accept()'s ack_unsettled
+#: comment for why these fold into the former one-zone accept's ack_unsettled
 #: gate and must be surfaced distinctly, not collapsed into settled.
 #:
 #: 2026-08-24, SaftyFW/TODO.md "Shared ids split out of uart_task_ids.h;

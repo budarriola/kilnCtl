@@ -227,7 +227,7 @@ async function boot(o) {
   {
     let mode = 'http', asked = 0;
     const ctx = vm.createContext({ Promise, Object, JSON, fetch: () => { asked++; return mode === 'net' ? Promise.reject(new Error('net')) : Promise.resolve({ ok: mode === 'good', json: () => Promise.resolve(PROG(1280)) }); } });
-    vm.runInContext('var profileFeasCache = {};' + fnText('fetchProfileFeas'), ctx);
+    vm.runInContext('var profileFeasCache = {}; var profileFeasInflight = {};' + fnText('fetchProfileFeas'), ctx);
     assert(await ctx.fetchProfileFeas('7') === null, 'the kiln refuses the program: null');
     mode = 'net';
     assert(await ctx.fetchProfileFeas('7') === null, 'the kiln cannot be reached: null');

@@ -97,7 +97,7 @@ static size_t autotune_build_status(uint8_t *out)
      * fopdt_model_t::extrapolation_converged/::tau_consistent_with_gain
      * distinctly, not collapsed into the settled bit, so a PC-side caller
      * can tell an operator WHICH of the three ack_unsettled-gated
-     * conditions (autotune_engine_accept()'s own comment) is unmet, not
+     * conditions (the former one-zone accept's own comment) is unmet, not
      * just that one is. UART_PROTOCOL_VERSION bumped again (9->10) --
      * this is a second layout change to the same frame. */
     if (o < BRIDGE_REPLY_MAX) {

@@ -160,7 +160,7 @@ bool ota_http_heat_blocked_by_update(char *reason_out, size_t reason_cap)
 }
 
 // Q3: adaptive_tune_clear_ki_baseline() -- autotune_engine.c's accept path
-// now calls this (see autotune_engine_accept()'s own comment) once a
+// now calls this (see the former one-zone accept's own comment) once a
 // result's gains have been committed, so the Ki-diagnosis module's
 // cumulative bound re-latches against the fresh result instead of staying
 // capped forever against a stale one. This file does not link adaptive_
@@ -182,7 +182,7 @@ void adaptive_tune_clear_ki_baseline(uint8_t zone_index)
     g_clear_ki_baseline_last_zone = zone_index;
 }
 
-/* ELEMENT_AGING C6: autotune_engine_accept() switches adaptive tune on for a zone's FIRST accepted STEP
+/* ELEMENT_AGING C6: the former one-zone accept switches adaptive tune on for a zone's FIRST accepted STEP
  * model. Prior-model stub (k_dc 0 = no model) plus enable-flag fakes with a call counter. */
 static float s_stub_prior_model_k_dc = 0.0f;
 static float s_stub_model_dead_s = 5.0f; /* L2: the stored dead time */
@@ -367,7 +367,7 @@ bool profile_executor_zone_is_active(uint8_t zone_index)
     return (zone_index < MAX31856_CHANNEL_COUNT) ? s_stub_zone_active[zone_index] : false;
 }
 
-/* Owner decision 2026-10-08: autotune_engine_accept() consults the system
+/* Owner decision 2026-10-08: the former one-zone accept consults the system
  * mode gate; these let a test pretend a firing/autotune run is active. */
 static bool s_stub_profile_running = false;
 static bool s_stub_autotune_running = false;
@@ -1115,7 +1115,7 @@ bool zones_current_sweep_is_active(void)
 }
 
 /* Configurable (default false, matching this stub's original hardcoded
- * "never persists" behavior) so a test exercising autotune_engine_accept()'s
+ * "never persists" behavior) so a test exercising the former one-zone accept's
  * tuning-quality write can flip it to true -- same convention as
  * s_stub_set_pid_result below. */
 static bool s_stub_set_model_result = false;
@@ -1134,7 +1134,7 @@ bool zones_config_set_model(uint8_t zone_index, float k_dc, float tau_s, float d
 }
 
 /* docs/audits/high_temperature_transfer_analysis_2026-09-08.md item 1:
- * autotune_engine_accept()'s accept path now calls this right after
+ * the former one-zone accept's accept path now calls this right after
  * zones_config_set_model() succeeds, with the fit's measured baseline/
  * ambient. Default true (this run's real behavior for existing tests never
  * asserting on it) plus call-count/last-args capture, same convention as
@@ -1155,7 +1155,7 @@ bool zones_config_set_model_fit_context(uint8_t zone_index, float fit_temp_c, fl
 }
 
 /* docs/audits/adaptive_tune_vs_owner_requirements_2026-09-11.md item 4:
- * autotune_engine_accept()'s accept path now ALSO calls this right after
+ * the former one-zone accept's accept path now ALSO calls this right after
  * zones_config_set_model() succeeds, re-anchoring adaptive_tune_model.c's
  * ratchet-prevention baseline to the fresh model this autotune just wrote --
  * same "configurable result + call-count/last-args capture" convention as
@@ -1182,7 +1182,7 @@ bool zones_config_set_autotune_baseline_k_dc(uint8_t zone_index, float k_dc)
     return s_stub_set_autotune_baseline_k_dc_result;
 }
 
-/* PID_EXPANSION_PLAN.md section 3.2 follow-up: autotune_engine_accept()'s
+/* PID_EXPANSION_PLAN.md section 3.2 follow-up: the former one-zone accept's
  * on-board coupling_diag_k_dc identification pass writes this alongside
  * zones_config_set_model() above, from the SAME fitted gain. Configurable
  * result (default true, so the STEPPING-loop tests that reach a real
@@ -1205,7 +1205,7 @@ bool zones_config_set_coupling_diag_k_dc(uint8_t zone_index, float k_dc)
 }
 
 /* ZONES_CFG_VERSION 12->13 -- captures the LAST call's arguments (zone_index
- * and *q) so a test can assert autotune_engine_accept()'s STEP-success path
+ * and *q) so a test can assert the former one-zone accept's STEP-success path
  * wrote exactly the fields the fit produced, without this file needing its
  * own copy of zones_cfg_t/NVS machinery. s_stub_tuning_quality_call_count
  * lets a test also prove the negative -- that this is NOT called when the
@@ -1229,7 +1229,7 @@ bool zones_config_set_tuning_quality(uint8_t zone_index, const zone_tuning_quali
 /* Configurable (default false, this stub's original hardcoded behavior --
  * same convention as s_stub_max_temp_c/s_test_sweep_active above) so
  * test_autotune_engine_accept_gates_on_settled() below can exercise
- * autotune_engine_accept()'s real success path, not just its early refusals
+ * the former one-zone accept's real success path, not just its early refusals
  * (every other test in this file only reaches the "before start" or
  * "no DONE result" refusals, which never call this stub at all). */
 static bool s_stub_set_pid_result = false;
@@ -1277,7 +1277,7 @@ bool adaptive_tune_any_write_in_flight(void)
     return s_stub_adaptive_write_in_flight;
 }
 
-/* TODO.md 6A.4 -- autotune_engine_accept()'s opt-in ceiling-adopt write.
+/* TODO.md 6A.4 -- the former one-zone accept's opt-in ceiling-adopt write.
  * Call-count/last-args capture, same convention as
  * s_stub_set_coupling_diag_k_dc_* above, so a test can prove both the
  * positive (called with exactly the run's predicted_max_ramp_c_per_hr, only

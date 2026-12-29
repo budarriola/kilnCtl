@@ -222,8 +222,12 @@ void ui_home_refresh_cb(lv_timer_t *timer)
     if (lv_obj_get_screen(s_ui_home_status_label) != lv_screen_active()) {
         return;
     }
-    dashboard_status_t ds;
-    dashboard_get_status(&ds);
+    /* PSRAM, not this frame: dashboard_status_t is 1136 B and the LVGL task's deepest stack path runs through this callback (check_all_task_stack_budgets). */
+    dashboard_status_t *ds = persist_scratch_alloc(sizeof(*ds));
+    if (ds == NULL) {
+        return; /* out of memory: skip this tick, the next one tries again */
+    }
+    dashboard_get_status(ds);
     /* ui_home_refresh_cb runs on the LVGL task's 1 Hz timer and is already
      * that task's deepest known dispatch target against the 4880 B
      * measured ceiling within its 8192 B stack (see this file's own header
@@ -232,6 +236,7 @@ void ui_home_refresh_cb(lv_timer_t *timer)
      * same pattern as safety_cfg_http.c/dashboard_exec_http.c. */
     profile_exec_status_t *st = persist_scratch_alloc(sizeof(*st));
     if (!st) {
+        free(ds);
         return; /* out of memory -- skip this tick's repaint, next 1 Hz tick tries again */
     }
     profile_executor_get_status(st);
@@ -242,7 +247,7 @@ void ui_home_refresh_cb(lv_timer_t *timer)
      * stack frame does not grow -- it is already the lvgl task's deepest
      * known dispatch target against check_all_task_stack_budgets.py's
      * 4880 B ceiling. */
-    ui_home_rail_refresh(&ds, st);
+    ui_home_rail_refresh(ds, st);
 
     /* UI_PLAN.md 6.1 -- same st snapshot, no new producer call. Out-of-line
      * for the same stack-budget reason as ui_home_rail_refresh() above. */
@@ -335,8 +340,8 @@ void ui_home_refresh_cb(lv_timer_t *timer)
     if (s_ui_home_trip_strip != NULL) {
         /* Same live-trip predicate the Safety page uses (one shared derive,
          * ui_page_safety_logic.h) so the strip and the page cannot disagree. */
-        bool safety_tripped = ui_safety_view_derive(ds.diag_ever_received, ds.diag_state,
-                                                     ds.diag_age_ms).tripped_live;
+        bool safety_tripped = ui_safety_view_derive(ds->diag_ever_received, ds->diag_state,
+                                                     ds->diag_age_ms).tripped_live;
         s_ui_home_trip_strip_is_safety = safety_tripped;
         // The BOOT-button OTA-auth bypass banner that used to rank above the
         // safety-trip text here was retired 2026-09-29 along with the
@@ -345,14 +350,14 @@ void ui_home_refresh_cb(lv_timer_t *timer)
         // to suspend. See boot_button.h/.c's deletion in the same change.
         if (safety_tripped) {
             char trip_buf[96];
-            if (ds.diag_trip_reason == 6u) {
+            if (ds->diag_trip_reason == 6u) {
                 /* L1: S6a is "the main controller asked for it"; say why, from the fault the executor holds (the same words as after the trip). */
                 char why[48];
                 (void)ui_safety_s6a_why(st->state == PROFILE_EXEC_FAULTED, st->fault_guard, why, sizeof(why));
                 snprintf(trip_buf, sizeof(trip_buf), "SAFETY TRIP -- %s", why);
             } else {
                 snprintf(trip_buf, sizeof(trip_buf), "SAFETY TRIP -- %s",
-                         safety_trip_words_short(ds.diag_trip_reason));
+                         safety_trip_words_short(ds->diag_trip_reason));
             }
             ui_label_set_text_if_changed_dots(s_ui_home_trip_strip, trip_buf);
             lv_obj_remove_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN);
@@ -468,7 +473,7 @@ void ui_home_refresh_cb(lv_timer_t *timer)
                              (unsigned)mfault.on_disk_version, (unsigned)mfault.fw_version);
                     ui_label_set_text_if_changed_dots(s_ui_home_trip_strip, mfault_buf);
                     lv_obj_remove_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN);
-                } else if (ds.cfg_fs_format_pending) {
+                } else if (ds->cfg_fs_format_pending) {
                     /* cfg_fs ask-first format refusal (docs/CONFIG_FILESYSTEM.md):
                      * lowest priority. While this shows, cfg is unmounted and
                      * every save is refused (owner decision 2026-10-06), so
@@ -579,8 +584,8 @@ void ui_home_refresh_cb(lv_timer_t *timer)
         /* LCDFIX 5: a silent safety processor (no fresh diagnostics, idle or running) is a runtime notice, never a setup item; first setup shows a line only while a Start would be refused for it
          * (zones not configured). An available update is not shown here: the LCD cannot install one. */
         static uint8_t s_silent_ticks;
-        const bool safety_silent = ui_page_home_safety_silent_visible(ui_safety_view_derive(ds.diag_ever_received, ds.diag_state, ds.diag_age_ms).diag_unknown, &s_silent_ticks);
-        const bool setup_text = st->state == PROFILE_EXEC_IDLE && !ds.zones_config_valid && !ds.zones_config_load_fault;
+        const bool safety_silent = ui_page_home_safety_silent_visible(ui_safety_view_derive(ds->diag_ever_received, ds->diag_state, ds->diag_age_ms).diag_unknown, &s_silent_ticks);
+        const bool setup_text = st->state == PROFILE_EXEC_IDLE && !ds->zones_config_valid && !ds->zones_config_load_fault;
         const ui_home_notice_t pick = ui_page_home_notice_pick(s_ui_home_trip_strip != NULL && !lv_obj_has_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN), safety_silent, standing_diverged, pause_text, fs_text, setup_text);
         s_lag_pick = pick;
         if (pick == UI_HOME_NOTICE_HIDDEN_BY_TRIP) {
@@ -1077,6 +1082,7 @@ lag_notice_done:;
         lv_obj_add_flag(s_ui_home_edit_btn, LV_OBJ_FLAG_HIDDEN);
     }
     free(st);
+    free(ds);
 }
 
 /* True iff the persisted live-edit record says a decision is owed. The read

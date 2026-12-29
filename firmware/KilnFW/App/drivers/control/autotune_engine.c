@@ -105,7 +105,7 @@ esp_err_t autotune_engine_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo_
     /* 2026-08-22: PSRAM stack -- audited against uart_bridge_ext.c's
      * cache-disable hazard (see that file's boot-time comment). At the time
      * of this audit task_entry() never touched flash/NVS itself
-     * (autotune_engine_accept()'s zones_http writes run on whichever task
+     * (the former one-zone accept's zones_http writes run on whichever task
      * calls it, not this one) and reached hardware only through
      * thermo_owner_task/kiln_io_owner_task's queues (owner tasks keep their
      * own internal stacks; the caller-owned result struct they write into
