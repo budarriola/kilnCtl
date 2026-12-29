@@ -4917,8 +4917,13 @@ static void atsw_pin_dead_noisy(float noise_c, const char *want_check)
     char m[400];
     snprintf(m, sizeof(m), "atswing2: dead element, reading noise %.1f C, 910 C: ended with no stored result (state %d, flags 0x%X)", (double)noise_c, (int)a->o.state, (unsigned)a->o.flags);
     TEST_CHECK(a->o.state != AUTOTUNE_ENGINE_DONE && (a->o.flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) == 0u, m);
-    snprintf(m, sizeof(m), "atswing2: dead element, reading noise %.1f C, 910 C: ended by the \"%s\" check (reason \"%.90s\")", (double)noise_c, want_check, a->o.reason);
-    TEST_CHECK(strstr(a->o.reason, want_check) != NULL, m);
+    /* the reason carries unit marker bytes (unit_text.h) in front of each C: compare the plain text a log shows */
+    char plain[sizeof(a->o.reason) + 1u];
+    size_t n = 0;
+    for (const char *s = a->o.reason; *s != '\0' && n < sizeof(plain) - 1u; s++) if ((unsigned char)*s >= 0x20u) plain[n++] = *s;
+    plain[n] = '\0';
+    snprintf(m, sizeof(m), "atswing2: dead element, reading noise %.1f C, 910 C: ended by the \"%s\" check (reason \"%.90s\")", (double)noise_c, want_check, plain);
+    TEST_CHECK(strstr(plain, want_check) != NULL, m);
 }
 static void atswing_default_pins(void)
 {

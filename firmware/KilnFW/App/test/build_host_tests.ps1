@@ -1158,6 +1158,7 @@ try {
     $exe3 = Join-Path $outDir "kilnctl_host_tests_safety_cfg_http.exe"
     $cmd3 = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$outDir\\`" /Fe:`"$exe3`" `"$(Join-Path $testDir 'test_safety_cfg_http.c')`" " +
+            "`"$(Join-Path $testDir 'unit_pref_fake.c')`" " +
             "`"$(Join-Path $driversDir 'control/s8_rate_guard_estimate.c')`" " +
             "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" " +
             # 2026-09-15 review (review_divergence_fixes_b2e7017f_2026-09-15.md):
