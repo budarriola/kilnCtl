@@ -3287,9 +3287,47 @@ static int g1_swing_run(float amp_c, float up_s, float period_s, float spike_c, 
     return -1;
 }
 
+/* a thermocouple that slips by `drop_c` in one tick at tick 150 of a healthy 6 C per window climb and comes back up by 60 % of the drop before the close: the rise before the slip must not count. */
+static int g1_slip_run(float drop_c, int ticks)
+{
+    thermal_guard_state_t s;
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .wrong_dir_rate_c_per_min = 0.3f, .progress_window_s = 300.0f};
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    in.dt_s = 1.0f;
+    in.setpoint_c = 1100.0f;
+    in.commanded_duty = 1.0f;
+    in.duty_rail = 1.0f;
+    for (int i = 1; i <= ticks; i++) {
+        in.measurement_c = 1000.0f + 0.02f * (float)i + (i >= 150 ? -drop_c + 0.6f * drop_c * (i < 300 ? (float)(i - 150) / 150.0f : 1.0f) : 0.0f);
+        if (thermal_guard_tick(&s, &cfg, &in)) return i;
+    }
+    return -1;
+}
+
+/* a flat reading (falling 0.011 C per second) whose first sample is 3 C low. */
+static int g1_low_start_run(int ticks)
+{
+    thermal_guard_state_t s;
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 1.0f, .wrong_dir_rate_c_per_min = 0.3f, .progress_window_s = 300.0f};
+    thermal_guard_reset(&s);
+    thermal_guard_input_t in = base_input();
+    in.dt_s = 1.0f;
+    in.setpoint_c = 1100.0f;
+    in.commanded_duty = 1.0f;
+    in.duty_rail = 1.0f;
+    for (int i = 1; i <= ticks; i++) {
+        in.measurement_c = i == 1 ? 997.0f : 1000.0f - 0.011f * (float)i;
+        if (thermal_guard_tick(&s, &cfg, &in)) return i;
+    }
+    return -1;
+}
+
 static void test_g1_swing(void)
 {
     TEST_SECTION("G1FRAME: guard 1 counts the highest 60 s mean of its window as the rise");
+    { const int ts = g1_slip_run(35.0f, 600); TEST_CHECK(ts > 0 && ts <= 310, "a thermocouple that slips 35 C in one tick and recovers a part of it: the rise before the slip does not count, trips at the first close"); }
+    { const int tl = g1_low_start_run(900); TEST_CHECK(tl > 0 && tl <= 310, "a flat reading whose first sample is 3 C low is not a rise: trips at the first close"); }
     TEST_CHECK(g1_swing_run(12.0f, 150.0f, 300.0f, 0.0f, 3000) == -1, "a reading that swings 12 C within every window and closes each window on its trough (net rise 0): no trip, the zone has risen");
     TEST_CHECK(g1_swing_run(12.0f, 100.0f, 300.0f, 0.0f, 3000) == -1, "a fast rise (100 s) and a slow fall: no trip");
     TEST_CHECK(g1_swing_run(1.0f, 150.0f, 300.0f, 0.0f, 900) > 0, "a swing of 1 C (under the 2.5 C bar): trips as a dead element does");
@@ -3306,7 +3344,7 @@ static void test_g1_edge_steps(void)
     TEST_CHECK(g1_edge_run(4.5f, -4.1f, 0, 0.0f, 600) == -1, "a 4.1 C step down: raw rise 0.4 C, the step is taken out of the rise (4.5 C): no trip");
     TEST_CHECK(g1_edge_run(4.5f, -15.0f, 0, 0.0f, 600) == -1, "a 15 C step down (raw rise -10.5 C): the window is judged on the kiln's 4.5 C, and the next window starts on the new level: no trip");
     TEST_CHECK(g1_edge_run(0.5f, -8.0f, 0, 0.0f, 600) == t_stall, "a real stall (0.5 C rise) with an 8 C step down in the window: the step is taken out, the 0.5 C rise still trips at the first close");
-    TEST_CHECK(g1_edge_run(6.0f, -35.0f, 0, 0.0f, 900) == -1, "a 35 C jump (above the edge limit) is NOT taken out, but the 5.8 C the window had risen before it counts (G1FRAME) and this synthetic reading keeps rising 6 C per window after the jump: no guard 1 trip (before G1FRAME the first close tripped; a real pulled thermocouple does not keep rising and is found by guard 4 and the next windows)");
+    TEST_CHECK(g1_edge_run(6.0f, -35.0f, 0, 0.0f, 600) == t_stall, "a 35 C jump (a pulled or detached thermocouple, above the edge limit) is NOT taken out: trips at the first close");
     TEST_CHECK(g1_edge_run(5.0f, -5.0f, 291, -4.4f, 600) == -1, "a 5 C step down and back (net 0) 10 s before the close, lead -4.4 C at the close: the lead earns no credit (raw rise 5 C): no trip");
     {   const int t8 = g1_edge_stall_run(8.0f, 900), t0 = g1_edge_stall_run(0.0f, 900);
         TEST_CHECK(t0 > 0 && t8 > 0 && t8 <= t0 + 300, "a real stall with a heater edge every 40 s (8 C steps) is still found, at most one window after the same stall without steps");
@@ -3651,7 +3689,7 @@ void run_test_thermal_guard(void)
                 tripped = thermal_guard_tick(&s, &cfg, &in);
             }
             if (variant == 0) {
-                TEST_CHECK(!tripped, "control: without a restart the cooled-down window no longer false-trips (G1FRAME: the 25 C risen before the pause count); the restart is still dropped by the check above");
+                TEST_CHECK(tripped, "control: without a restart the cooled-down window false-trips");
             } else if (variant == 1) {
                 TEST_CHECK(!tripped, "MED-1: after a restart the post-pause cooling does not false-trip");
             } else {

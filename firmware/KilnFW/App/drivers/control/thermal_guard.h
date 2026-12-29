@@ -47,6 +47,7 @@
 #define THERMAL_GUARD_G1_PAIR_C          2.5f  /* C per second of tick: a jump this size or more, up and down within the memory, tells heater edges from one drop */
 #define THERMAL_GUARD_G1_EDGE_MEMORY_S   90.0f /* longer than one whole heater window: the window in use is at most 60 s (ZONE_HEATER_WINDOW_MS_USE_MAX); raise it with that limit */
 #define THERMAL_GUARD_G1_EDGE_MAX_C      30.0f
+#define THERMAL_GUARD_G1_SWING_FALL_MAX_C 15.0f /* G1FRAME: a reading that closes the window more than this under the window's highest 60 s mean is a fall (a dead element, a slipped or pulled thermocouple), not the trough of a duty swing (10 C): the mean earns no credit */
 /* finshort (MED-1): a guard 4 end is labelled finished short only for a zone whose reading still climbs. The required climb between the start of the drift clock and the trip is
  * this rate (the guard 1 relief rate, 0.2 C/min = 2 C per 600 s) times the configured drift period, so a period other than 600 s keeps the same rate. A zone at full power whose
  * reading climbs is a weak kiln; one whose reading does not climb is a sensor, element or true-stall case and keeps the fault. */
@@ -327,7 +328,7 @@ typedef struct {
      * NULL means "no on/off zones in this snapshot" -- every peer is treated
      * as comparable, bit-identical to before this field existed. */
     const bool  *peer_is_on_off;
-    /* g1ct gate G-P: each channel's own effective (commanded) setpoint, same indexing as peer_c; NULL or a NaN entry = unknown, no denial. A peer reading
+    /* g1ct gate G-P: each channel's own effective (commanded) setpoint in the frame of peer_c (raw readings: the setpoint minus that zone's calibration offset), same indexing; NULL or a NaN entry = unknown, no denial. A peer reading
      * THERMAL_GUARD_G1CT_PEER_OVER_C or more above ITS setpoint is over-fired: guard 1's current relief is denied (a parked weak zone does not read over its own setpoint). */
     const float *peer_setpoint_c;
     /* True when THIS zone (the one thermal_guard_tick() is being called for)
@@ -557,6 +558,8 @@ typedef struct {
     float progress_window_max_c;
     /* G1FRAME: guard 1's rise within the window: the highest 60 s MEAN of the reading seen in it (a single noisy or spiked sample cannot count), and the running block. A zone that swings with a duty cycle has risen at some moment. */
     float g1_rise_peak_c;
+    float g1_rise_ref_c; /* the start the peak is measured from: the higher of the start reading and the FIRST 60 s mean (one low noisy start sample must not look like a rise); valid once that block is complete */
+    bool  g1_rise_ref_ok;
     float g1_rise_blk_sum;
     float g1_rise_blk_s;
     /* G1QUICK-M4: the below-rail probe tracker (its own window, separate from the progress window) and its output. All zero = idle; reset, restart_windows and probe_clear zero them together. */
