@@ -8,7 +8,7 @@
 #      the allow-list below. Anything else fails and is named.
 #   2. Every allow-listed file must exist (a rename must not silently empty the list).
 #   3. Not vacuous: the module's own files must be seen mentioning it.
-#   4. The wiring is there as CALLS, not only as an #include: the once-per-tick feed, the factory reset delete, the delete for a switched kiln (three places).
+#   4. The wiring is there as CALLS, not only as an #include: the once-per-tick feed, the factory reset delete, the delete for a switched kiln (two places) and around a restore.
 # ALLOW-LIST (add a later package's reader here and nothing else; AGEFW-2 added the three readers below):
 #   persist/element_watch*.c|h            the module
 #   persist/telemetry_log.c               calls the feed once per telemetry tick (the only writer)
@@ -16,7 +16,8 @@
 #   http/dashboard_public_http.c          the "elements" object of GET /api/dashboard_public (read only, every role)
 #   http/dashboard_elements_http.c        POST /api/elements/restart ("Measure again"): posts the restart request, reads nothing
 #   ui/ui_page_diagnostics.c              the one "Elements" line of the LCD's Relay Life page (read only)
-#   persist/kiln_cfg_store.c              a switch to a different kiln (or its backup) calls element_watch_store_erase_for_reset() and nothing else of the module (checked below)
+#   ui/ui_page_profile_detail.c           AGEFW-3: the notice line on the LCD's profile page before a start (read only, display only: Start ignores it)
+#   persist/kiln_cfg_store.c              a switch to a different kiln calls element_watch_store_erase_for_reset(), its backup's restore set_aside() and settle(): nothing else of the module (checked below)
 # Exit 0 PASS, 1 FAIL.
 param([string]$RepoRoot)
 $ErrorActionPreference = "Stop"
@@ -28,6 +29,7 @@ $allow = @(
     "http/dashboard_public_http.c",
     "http/dashboard_elements_http.c",
     "ui/ui_page_diagnostics.c",
+    "ui/ui_page_profile_detail.c",
     "persist/kiln_cfg_store.c"
 )
 $allowPrefix = "persist/element_watch"
@@ -66,17 +68,20 @@ try {
     $calls = @(
         @{ File = "persist/telemetry_log.c";        Call = "element_watch_feed_service";          Min = 1 },
         @{ File = "persist/kiln_scope_cfg_files.c"; Call = "element_watch_store_erase_for_reset"; Min = 1 },
-        @{ File = "persist/kiln_cfg_store.c";       Call = "element_watch_store_erase_for_reset"; Min = 3 }
+        @{ File = "persist/kiln_cfg_store.c";       Call = "element_watch_store_erase_for_reset"; Min = 2 },
+        @{ File = "persist/kiln_cfg_store.c";       Call = "element_watch_store_set_aside";       Min = 1 },
+        @{ File = "persist/kiln_cfg_store.c";       Call = "element_watch_store_settle";          Min = 1 },
+        @{ File = "http/backup_import.c";           Call = "kiln_cfg_store_element_record_settle"; Min = 1 }
     )
     foreach ($c in $calls) {
         $t = Strip-Comments ([System.IO.File]::ReadAllText((Join-Path $app $c.File)))
         $n = [regex]::Matches($t, "\b$($c.Call)\s*\(").Count
         if ($n -lt $c.Min) { throw "$($c.File) calls $($c.Call)() $n time(s), expected at least $($c.Min): the measurement is not wired" }
     }
-    # kiln_cfg_store.c may only delete the record: any other name of the module there would be a reader.
+    # kiln_cfg_store.c may only delete the record (or put its unread copy back): any other name of the module there would be a reader.
     $tc = Strip-Comments ([System.IO.File]::ReadAllText((Join-Path $app "persist/kiln_cfg_store.c")))
     foreach ($m in [regex]::Matches($tc, '(?i)(\belement_watch_\w+|\bew_\w+_t\b|\bEW_\w+)')) {
-        if ($m.Value -notin @("element_watch_store_erase_for_reset", "element_watch_store")) { $bad += "persist/kiln_cfg_store.c uses $($m.Value): it may only call element_watch_store_erase_for_reset()" }
+        if ($m.Value -notin @("element_watch_store_erase_for_reset", "element_watch_store_set_aside", "element_watch_store_settle", "element_watch_store")) { $bad += "persist/kiln_cfg_store.c uses $($m.Value): it may only delete the record or set it aside" }
     }
     if ($bad.Count -gt 0) {
         Write-Host "check_element_watch_isolation FAILED: these files read the element measurement and are not on the allow-list:" -ForegroundColor Red

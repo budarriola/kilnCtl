@@ -143,6 +143,7 @@ bool scenario_load(const char *path)
         str(get(el, "state"), g_sc.el_state, sizeof(g_sc.el_state), "none");
         g_sc.el_zone = (int)num(get(el, "zone"), 0); g_sc.el_percent = (int)num(get(el, "percent"), 0);
         g_sc.el_counted = (int)num(get(el, "counted"), 0); g_sc.el_needed = (int)num(get(el, "needed"), 0); g_sc.el_stage = (int)num(get(el, "stage"), 0);
+        g_sc.el_zones = (int)num(get(el, "zones"), 0); /* bit mask as the kiln sends it; 0 = the one zone */
         str(get(el, "last_use"), g_sc.el_use, sizeof(g_sc.el_use), "used");
     }
     jnode *up = get(root, "update");

@@ -76,6 +76,41 @@ assert(warnOf('zone_weaker') && warnOf('step') && warnOf('wiring') && !warnOf('w
 assert(T(E('measuring', 0, 0, 1, 3)).again === false && T(E('normal')).again === true, 'Measure again is offered except while measuring');
 assert(T(E('step', 0, 40), ['<b>x</b>']).lines.join('').indexOf('<b>x</b>') >= 0 && !/innerHTML/.test(html.match(/function renderElementsCard[\s\S]*?\n}\n/)[0]), 'names are plain text (textContent), never HTML');
 
+// ---- AGEFW-3: the notice next to the program choice (text only; the rule: shown loss 15 percent or more in a zone that heats in the program, top above 75 percent of the stated maximum) ----
+const N = win.kcElementsStartNote;
+const P3 = (topC, limitC, zones) => ({ topC, limitC, zones: zones === undefined ? 7 : zones });
+const SN = (e, top, lim, txt, zones, names) => N(e, P3(top, lim, zones), txt, names || NAMES);
+assert(SN(E('weaker', 0, 20), 1280, 1355, '1280 °C') === 'Your elements are about 20 percent weaker than when measured. This program may not reach 1280 °C, or may take longer.', 'the notice sentence: "may", the program\'s top in the user\'s unit');
+assert(SN(E('weaker', 0, 15), 1230, 1355, '2246 °F').includes('2246 °F') && /its top temperature/.test(SN(E('weaker', 0, 15), 1230, 1355)), 'no top text: "its top temperature"');
+assert(SN(E('weaker', 0, 10), 1300, 1355) === null && SN(E('weaker', 0, 14), 1300, 1355) !== null, 'loss under 15 percent (shown, rounded to 5): no notice; 14 rounds to 15');
+assert(SN(E('weaker', 0, 20), 1000, 1355) === null && SN(E('weaker', 0, 20), 1015, 1355) === null && SN(E('weaker', 0, 20), 1017, 1355) !== null, 'program top at or under 75 percent of the stated maximum: no notice');
+assert(SN(E('weaker', 0, 20), 1300, 0) === null && SN(E('weaker', 0, 20), 0, 1355) === null && SN(E('weaker', 0, 20), NaN, 1355) === null && SN(E('weaker', 0, 20), 1300, 1355, '', 0) === null, 'no top, no stated maximum, no zone that heats: no notice');
+for (const st of ['normal', 'measuring', 'stronger', 'wiring', 'no_result', 'bogus']) assert(SN(E(st, 0, 40, 1, 3), 1300, 1355) === null, 'no notice in the state ' + st);
+assert(SN(null, 1300, 1355) === null && SN({}, 1300, 1355) === null && N(E('weaker', 0, 20), null) === null, 'no result or no program: no notice');
+const T12 = '1222 °C', mayEnd = ' This program may not reach 1222 °C, or may take longer.', deadEnd = ' This program will probably not reach 1222 °C.';
+assert(SN(E('step', 0, 30), 1222, 1355, T12) === 'The elements of the "Top" zone are about 30 percent weaker than before.' + mayEnd, 'a sudden loss in one zone names the zone');
+assert(SN(E('zone_weaker', 2, 30), 1222, 1355, T12) === 'The elements of the "Bottom" zone are about 30 percent weaker than those of the other zones.' + mayEnd, 'one zone weaker');
+assert(SN(E('zone_weaker', 1, 30), 1222, 1355, T12, 3, ['Top', 'Bottom']) === 'The elements of the "Bottom" zone are about 30 percent weaker than those of the other zone.' + mayEnd, 'two zones: "the other zone"');
+assert(SN(E('step', 2, 30), 1222, 1355, T12, 7, ['', '', '']) === 'The elements of zone 3 are about 30 percent weaker than before.' + mayEnd, 'no names: the number');
+assert(SN(EZ('step', 5, 30), 1222, 1355, T12) === 'The elements of the "Top" and "Bottom" zones are up to 30 percent weaker than before.' + mayEnd, 'two zones: the percent is the worst one\'s, so "up to"');
+assert(SN(EZ('step', 7, 30), 1222, 1355, T12) === 'Your elements are up to 30 percent weaker than before.' + mayEnd, 'every zone: "Your elements"');
+assert(SN(E('step', 0, 30), 1222, 1355, T12, 1, ['Kiln']) === 'Your elements are about 30 percent weaker than before.' + mayEnd, 'a one-zone kiln: "Your elements"');
+assert(SN(EZ('step', 3, 30), 1222, 1355, T12, 2) === 'The elements of the "Middle" zone are clearly weaker than before.' + mayEnd, 'the worst zone does not heat in this program: its percent is not told about the other one');
+assert(SN(E('step', 0, 30), 1222, 1355, T12, 6) === null && SN(E('zone_weaker', 0, 30), 1222, 1355, T12, 6) === null && SN(E('step', 0, 100), 1222, 1355, T12, 6) === null, 'the weak zone does not heat in this program: no notice');
+assert(SN(E('step', 0, 30), 1000, 1355) === null && SN(E('zone_weaker', 0, 10), 1300, 1355) === null && SN(E('step', 0, 10), 1300, 1355) === null, 'a cooler program, or under 15 percent: no notice');
+assert(SN(E('step', 1, 100), 1222, 1355, T12) === 'The elements of the "Middle" zone drew no current when they were last measured.' + deadEnd, 'a dead element: "will probably not reach"');
+assert(SN(E('step', 1, 100), 1222, 1355, T12) === SN(E('step', 1, 100), 1222, 0, T12) && SN(E('step', 1, 100), 700, 1355, '700 °C') !== null, 'a dead zone gives no heat: a cool program and an unknown maximum do not hide it');
+assert(SN(Object.assign(EZ('step', 3, 100), { zone: 1 }), 1222, 1355, T12) === 'The elements of the "Middle" zone drew no current when they were last measured.' + deadEnd, 'one dead, one dropped: only the dead one is said to draw nothing');
+assert(SN(E('step', 0, 100), 1222, 1355, T12, 1, ['Kiln']) === 'Your elements drew no current when they were last measured.' + deadEnd, 'a one-zone kiln with a dead element');
+for (const e of [E('weaker', 0, 30), E('step', 1, 30), E('zone_weaker', 1, 30), E('step', 1, 100)]) assert(!/refus|cannot|must|blocked|not allowed|undefined|NaN|\bCT\b|step/i.test(SN(e, 1300, 1355)), 'no refusal, no order, no jargon: ' + e.state + ' ' + e.percent);
+// Display only: neither the Start flow nor the start request names the notice (its code is cut out by function name; each cut must be found, or this check is vacuous)
+const fnText = (name) => { const m = html.match(new RegExp('function ' + name + '\\([\\s\\S]*?\\n}\\n')); return m ? m[0] : null; };
+for (const fn of ['startButtonFlow', 'proceedToStart']) {
+  const t = fnText(fn);
+  assert(t !== null && t.length > 200 && !/StartNote|elementsView|kcElementsStartNote/.test(t), 'the ' + fn + ' code is found and does not read the notice or the elements result');
+}
+assert(html.split('\n').filter((l) => /StartNote/.test(l)).length >= 6 && !/\/api\/profile_exec\/start/.test(fnText('updateElementsStartNote') || '/api/profile_exec/start'), 'the notice code is found and starts nothing');
+
 // ---- the route: a login is needed to change; the read is part of the open public body ----
 const ROUTES = read('route_tier_table.h');
 assert(/ROUTE_TIER\("\/api\/elements\/restart", HTTP_POST, ROUTE_TIER_ADMIN\)/.test(ROUTES), 'Measure again is an ADMIN route (a change needs a login)');
@@ -89,18 +124,30 @@ assert(/<div id="elementsCard" class="card" hidden>/.test(html) && html.indexOf(
 assert(/#elementsCard\.elements-warn \{ border-left: 4px solid var\(--cb-hold\)/.test(html) && !html.split('\n').some((l) => /elements-|#elementsCard/.test(l) && /#[0-9a-fA-F]{3,6}\b|rgb\(/.test(l)), 'the warning look uses the page colour variables, no new colour');
 assert(/@media \(max-width: 480px\) \{ #elementsAgainBtn \{ width: 100%; \} \}/.test(html), 'full-width button on a phone');
 
+// The callers outside bootPage() (program picker, zone list, public view) must see these functions: they ask with typeof, so a function declared inside bootPage() is never called
+// and nothing says so. Function declarations of the script's top level exist in the context even when the script stops at its first use of the page.
+{
+  const { lastInlineScript } = require('./_page_vm.js');
+  const top = vm.createContext({});
+  try { vm.runInContext(lastInlineScript(html), top); } catch (e) { /* no page here: only the declarations count */ }
+  assert(typeof top.updateProfileLimitIcon === 'function' && typeof top.bootPage === 'function', 'the page script was read (its known top-level functions are there)');
+  for (const fn of ['renderElementsCard', 'updateElementsStartNote', 'refreshCtOffNote', 'elementsNames']) assert(typeof top[fn] === 'function', fn + '() is a top-level function: the picker and the zone list can call it');
+}
+
 function mkEl(id) {
   return { id, hidden: true, _t: '', get textContent() { return this._t; }, set textContent(v) { this._t = v; this.children = []; }, disabled: false, children: [], className: '', _cls: {}, listeners: {},
     appendChild(c) { this.children.push(c); }, classList: { toggle(c, on) { this._p._cls[c] = !!on; }, _p: null }, addEventListener(e, f) { this.listeners[e] = f; } };
 }
 async function boot(o) {
   const els = {};
-  for (const id of ['elementsCard', 'elementsText', 'elementsAgainBtn', 'elementsMsg']) { els[id] = mkEl(id); els[id].classList._p = els[id]; }
+  for (const id of ['elementsCard', 'elementsText', 'elementsAgainBtn', 'elementsMsg', 'elementsStartNote']) { els[id] = mkEl(id); els[id].classList._p = els[id]; }
+  els.profileSelect = { value: o.pick === undefined ? '7' : o.pick };
   const calls = [], confirms = [];
   const sb = {
-    window: Object.assign(win, { kcSessionRole: o.role, kcConfirm: (m, opt) => { confirms.push({ m, opt }); return Promise.resolve(o.confirm !== false); }, kcIsAuthCancelled: () => false }),
+    window: Object.assign(win, { kcUnit: { fmt: (c, d) => (c * 9 / 5 + 32).toFixed(d) + ' °F' }, addEventListener: () => {}, kcSessionRole: o.role, kcConfirm: (m, opt) => { confirms.push({ m, opt }); return Promise.resolve(o.confirm !== false); }, kcIsAuthCancelled: () => false }),
     document: { getElementById: (id) => els[id], createElement: () => { const d = mkEl('d'); d.classList._p = d; return d; } },
-    zonesCache: { zones: NAMES.map((n) => ({ name: n })) }, console, Promise, JSON, Array, Object, String, Number, Math,
+    zonesCache: { zones: NAMES.map((n) => ({ name: n })) }, console, // as every login but the administrator's: names only, no maximum (/api/zones is ADMIN)
+    fetchProfileFeas: (id) => o.fetchProg ? o.fetchProg(id) : Promise.resolve(o.prof === undefined ? { zone_mask: 7, heat_zone_mask: 7, heat_zone_max_c: 1355, segments: [{ seg_kind: 0, target_c: 1000 }, { seg_kind: 0, target_c: 1280 }, { seg_kind: 1, target_c: 1999 }] } : o.prof), Promise, JSON, Array, Object, String, Number, Math,
     setTimeout: (f, ms) => { sb.timers.push(ms); }, timers: [], refreshCtOffNote: () => {},
     fetch: (url, init) => { calls.push({ url, init }); return Promise.resolve({ ok: o.status === undefined || o.status < 300, status: o.status || 200, json: () => Promise.resolve(o.reply || { ok: true }) }); },
   };
@@ -137,6 +184,52 @@ async function boot(o) {
   assert(b.els.elementsAgainBtn.disabled === true, 'the kiln still sends the old result: the button stays off, nothing is lost');
   b.sb.renderElementsCard({ zones: [] });
   assert(b.els.elementsCard.hidden === false && /^Measuring your elements: 0 of 6 firings done\./.test(b.els.elementsText.children[0].textContent) && b.els.elementsAgainBtn.hidden === true, 'the kiln has no result any more (no key until the next firing): the card stays and says 0 firings are done');
+
+  // AGEFW-3: the notice under the program choice, from the picked program's own answer (GET /api/profile, USER): its top, its heating zones and their stated maximum
+  const PROG = (top, more) => Object.assign({ zone_mask: 7, heat_zone_mask: 7, heat_zone_max_c: 1355, segments: [{ seg_kind: 0, target_c: top }] }, more || {});
+  const noteOf = async (o, el) => { b = await boot(Object.assign({ role: 'user' }, o)); b.sb.renderElementsCard({ elements: el }); await flush(); const n = b.els.elementsStartNote; return n.hidden ? (n.textContent === '' ? null : 'HIDDEN WITH TEXT') : n.textContent; };
+  assert(await noteOf({}, E('weaker', 0, 20)) === 'Your elements are about 20 percent weaker than when measured. This program may not reach 2336 °F, or may take longer.', 'a user login (can start, has no maximum in the zone list): the notice shows with the program\'s top (1280 C = 2336 F; the relay-only segment 1999 is not a target)');
+  b.sb.renderElementsCard({ elements: E('normal') });
+  await flush();
+  assert(b.els.elementsStartNote.hidden === true && b.els.elementsStartNote.textContent === '', 'normal: the notice goes');
+  assert(await noteOf({ prof: PROG(1000) }, E('weaker', 0, 30)) === null, 'a cooler program shows no notice');
+  assert(await noteOf({ pick: '' }, E('weaker', 0, 30)) === null, 'no program picked: no notice');
+  assert(await noteOf({ prof: null }, E('weaker', 0, 30)) === null, 'a program that could not be read (logged out): no notice, no error');
+  assert(await noteOf({ prof: PROG(1280, { heat_zone_max_c: 0 }) }, E('weaker', 0, 20)) === null, 'no maximum stated for any heating zone: no notice');
+  assert(await noteOf({ prof: PROG(1280, { heat_zone_mask: 6 }) }, E('step', 0, 30)) === null, 'the zone with the loss is switched off or an on/off device: no notice');
+  assert(/^The elements of the "Bottom" zone drew no current/.test(await noteOf({ prof: PROG(1280) }, E('step', 2, 100))), 'a dead zone: the notice, with the zone\'s name');
+  assert(await noteOf({ prof: { zone_mask: 7, heat_zone_mask: 7, heat_zone_max_c: 1355, segments: [{ seg_kind: 1, target_c: 1300 }] } }, E('step', 2, 100)) === null, 'a program without a temperature target: no notice');
+  // another program chosen: the old text is gone at once, not when the new program has arrived; a late answer of the old one changes nothing
+  {
+    const wait = {};
+    b = await boot({ role: 'user', fetchProg: (id) => new Promise((r) => { (wait[id] = wait[id] || []).push(r); }) });
+    const answer = async (id, p) => { (wait[id] || []).splice(0).forEach((r) => r(p)); await flush(); };
+    const nb = b.els.elementsStartNote;
+    b.sb.renderElementsCard({ elements: E('weaker', 0, 20) });
+    await answer('7', PROG(1280));
+    assert(nb.hidden === false && /2336/.test(nb.textContent), 'program 7: the notice');
+    b.sb.updateElementsStartNote(); // the minute refresh, answer still under way
+    assert(nb.hidden === false, 'the same program is read again: the text stays (no flicker)');
+    b.els.profileSelect.value = '8';
+    b.sb.updateElementsStartNote();
+    assert(nb.hidden === true && nb.textContent === '', 'program 8 chosen: the text about program 7 is gone at once');
+    await answer('7', PROG(1280));
+    assert(nb.hidden === true, 'the late answer for program 7 brings nothing back');
+    await answer('8', PROG(1230));
+    assert(nb.hidden === false && /2246/.test(nb.textContent), 'program 8: its own top');
+    // the result changed while the answer was under way
+    b.sb.updateElementsStartNote();
+    b.sb.elementsView = { elements: E('normal') };
+    await answer('8', PROG(1230));
+    assert(nb.hidden === true, 'the program answer arrives after the result went back to normal: no notice from the old result');
+  }
+  // Measure again: the notice goes with the result, at once
+  assert(await noteOf({ role: 'admin' }, E('weaker', 0, 20)) !== null, 'administrator: the notice');
+  await b.sb.elementsMeasureAgain(); await flush();
+  assert(b.calls.length === 1 && b.els.elementsStartNote.hidden === true && b.els.elementsStartNote.textContent === '', 'Measure again accepted: the notice is gone at once');
+  assert(await noteOf({ role: 'admin', status: 409, reply: { ok: false, error: 'x' } }, E('weaker', 0, 20)) !== null, 'administrator: the notice (2)');
+  await b.sb.elementsMeasureAgain(); await flush();
+  assert(b.els.elementsStartNote.hidden === false, 'Measure again refused: the result stands, the notice too');
 
   // a refused or broken answer of the minute refresh leaves the card; only a real answer without the key hides it
   assert(/if \(v && typeof renderElementsCard === 'function'\) renderElementsCard\(v\);/.test(html), 'a failed refresh does not hide the card');

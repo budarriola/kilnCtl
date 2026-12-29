@@ -122,6 +122,54 @@ size_t element_watch_text_lcd(const ew_out_t *o, char *out, size_t cap)
     return (size_t)n;
 }
 
+ew_start_t element_watch_start_note(const ew_out_t *o, uint8_t heat_zones, float top_c, float limit_c, uint8_t *zones)
+{
+    if (zones != NULL) *zones = 0u;
+    if (o == NULL || heat_zones == 0u || !(top_c > 0.0f)) return EW_START_NONE; /* NaN, or a program that heats nothing */
+    uint8_t weak;
+    switch (o->state) {
+    case EW_ST_WEAKER: weak = heat_zones; break;
+    case EW_ST_ZONE_WEAKER:
+    case EW_ST_STEP: weak = (uint8_t)(zone_mask(o) & heat_zones); break;
+    default: return EW_START_NONE;
+    }
+    if (weak == 0u || o->percent < EW_START_MIN_PERCENT) return EW_START_NONE; /* the weak zone does not heat in this program */
+    ew_start_t kind = EW_START_MAY;
+    if (o->state == EW_ST_STEP && o->percent >= 100u && o->zone < 8u && (weak & (1u << o->zone)) != 0u) {
+        kind = EW_START_DEAD; /* the percent is the worst zone's: only that one is known to be dead */
+        weak = (uint8_t)(1u << o->zone);
+    } else if (!(limit_c > 0.0f) || !(top_c * 100.0f > (float)EW_START_TOP_PCT * limit_c)) {
+        return EW_START_NONE; /* unknown maximum, or a program well under it */
+    }
+    if (zones != NULL && weak != heat_zones) *zones = weak;
+    return kind;
+}
+
+size_t element_watch_start_text_lcd(const ew_out_t *o, uint8_t heat_zones, float top_c, float limit_c, char *out, size_t cap)
+{
+    if (out == NULL || cap == 0u) return 0u;
+    out[0] = '\0';
+    uint8_t zones = 0u;
+    const ew_start_t kind = element_watch_start_note(o, heat_zones, top_c, limit_c, &zones);
+    if (kind == EW_START_NONE) return 0u;
+    char zl[8]; /* at most "1+2+3" */
+    bool many = false;
+    if (zone_list(zones, zl, sizeof zl, &many) < 0) return 0u;
+    int n;
+    if (kind == EW_START_DEAD) {
+        n = zones == 0u ? snprintf(out, cap, "No heater current: likely too cool") : snprintf(out, cap, "Zone %s no current: likely too cool", zl);
+    } else if (zones == 0u) {
+        n = snprintf(out, cap, "Elements weak: may fall short");
+    } else {
+        n = snprintf(out, cap, "%s %s weak: may fall short", (zones & (zones - 1u)) != 0u ? "Zones" : "Zone", zl);
+    }
+    if (!wrote(n, cap)) {
+        out[0] = '\0';
+        return 0u;
+    }
+    return (size_t)n;
+}
+
 bool element_watch_text_is_warning(uint8_t state)
 {
     return state == EW_ST_ZONE_WEAKER || state == EW_ST_STEP || state == EW_ST_WIRING;

@@ -2443,6 +2443,8 @@ int zone_normals_invalidate_calls_for_test(void) { return s_normals_invalidate_c
 /* AGEFW-1R3 M1: a different kiln deletes the element measurement (the real one deletes the file and posts the clear). */
 static int s_ew_clear_calls;
 esp_err_t element_watch_store_erase_for_reset(void) { s_ew_clear_calls++; return ESP_OK; }
+void *element_watch_store_set_aside(void) { return NULL; } /* a restore of another kiln; the real pair is tested in test_backup_real_stores.c */
+void element_watch_store_settle(void *aside, bool forget) { (void)aside; if (forget) s_ew_clear_calls++; }
 int element_watch_clear_calls_for_test(void) { return s_ew_clear_calls; }
 bool zone_normals_set(uint8_t zone_index, float amps)
 {

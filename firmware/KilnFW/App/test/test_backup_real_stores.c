@@ -778,6 +778,16 @@ static int self_test(const char *self_arg)
         TEST_CHECK(run(self, "apply rt_a \"Kiln A\" rt_5.txt") == 0 && run(self, "elem rt_a has") != 0, "element record: gone after another kiln was selected and the board restarted at once");
         TEST_CHECK(run(self, "fill rt_u 3 rt_u1.json rt_u1.txt") == 0 && run(self, "elem rt_u put") == 0 && run(self, "import rt_u rt_1.json rt_u2.json rt_u2.txt") == 0, "a board with a record restores another kiln's backup");
         TEST_CHECK(run(self, "elem rt_u has") != 0, "element record: gone after another kiln's backup was restored");
+        /* AGEFW-3 L8: a power cut between the zones' write and the record's deletion kept the other kiln's record for good. The record goes first now. */
+        (void)system("rmdir /s /q rt_u 2>nul");
+        TEST_CHECK(run(self, "fill rt_u 3 rt_u1.json rt_u1.txt") == 0 && run(self, "elem rt_u put") == 0 && run(self, "ewcut rt_u rt_1.json") == 0,
+                   "element record: deleted before the other kiln's zones are written (no power cut can leave both)");
+        TEST_CHECK(run(self, "elem rt_u has") != 0, "element record: and gone at the end of that restore");
+        /* The same restore, but the flash refuses the zones write: this kiln's zones stay, so its own record must stay too. */
+        (void)system("rmdir /s /q rt_u 2>nul");
+        TEST_CHECK(run(self, "fill rt_u 3 rt_u1.json rt_u1.txt") == 0 && run(self, "elem rt_u put") == 0 && run(self, "ewfail rt_u rt_1.json") == 0,
+                   "element record: the other kiln's zones are refused by the flash, the restore says so");
+        TEST_CHECK(run(self, "elem rt_u has") == 0, "element record: this kiln keeps its own record when the restore could not write the zones");
     }
     /* Zones refused, and a file that names no active configuration: the board's own choice and its content must be as the rules say. */
     {
@@ -938,6 +948,29 @@ static int self_test(const char *self_arg)
 /* A write that fails (or the power that goes) at the n-th file write of a restore. */
 static int s_count_during;
 static int s_write_no, s_fail_at, s_fail_kind; /* kind 0: that write fails; 1: it and every later one; 2: power loss */
+/* AGEFW-3 L8: at every file write of a restore, is the element record still there, and are the live zones already the ones on flash? */
+#define EWCUT_MAX 128
+static int s_ewcut_n;
+static bool s_ewcut_has[EWCUT_MAX], s_ewcut_eq[EWCUT_MAX];
+static bool ewcut_hook(void)
+{
+    ew_rec_t r;
+    if (s_ewcut_n < EWCUT_MAX) {
+        s_ewcut_has[s_ewcut_n] = element_watch_store_read(&r) == EWS_READ_OK;
+        s_ewcut_eq[s_ewcut_n] = zones_config_persisted_equals_ram();
+    }
+    s_ewcut_n++;
+    return false;
+}
+/* The one write after the record was put aside is the zones write: that one fails, every other write works. */
+static bool s_ewfail_done;
+static bool ewfail_hook(void)
+{
+    ew_rec_t r;
+    if (s_ewfail_done || zones_config_persisted_equals_ram() || element_watch_store_read(&r) == EWS_READ_OK) return false;
+    s_ewfail_done = true;
+    return true;
+}
 /* CFGOWN: every file write of the restore is a moment in which "another task" (the web page, the LCD, the PC link) tries
  * to change the zones. Each of these must be refused: nothing is changed in RAM and nothing is saved. */
 static int s_race_tries, s_race_accepted;
@@ -1004,6 +1037,22 @@ int main(int argc, char **argv)
         printf("race tries=%d accepted=%d restore_ok=%d writes=%d\n", s_race_tries, s_race_accepted, (int)ok, s_write_no);
         dump_all(argv[6]);
         return 0;
+    }
+    if (!strcmp(m, "ewcut")) { /* dir file: the zones are written at the last write that finds the live zones not yet on flash; the record must be gone by then */
+        cfg_fs_set_write_refuse_hook(ewcut_hook);
+        bool ok = do_import(argv[3]);
+        cfg_fs_set_write_refuse_hook(NULL);
+        int z = -1;
+        for (int i = 0; i < s_ewcut_n && i < EWCUT_MAX; i++) if (!s_ewcut_eq[i]) z = i;
+        printf("ewcut ok=%d writes=%d zones_write=%d record_there=%d\n", (int)ok, s_ewcut_n, z, z >= 0 ? (int)s_ewcut_has[z] : -1);
+        return ok && z >= 0 && !s_ewcut_has[z] ? 0 : 1;
+    }
+    if (!strcmp(m, "ewfail")) { /* dir file: the write of the other kiln's zones is refused by the flash */
+        cfg_fs_set_write_refuse_hook(ewfail_hook);
+        bool ok = do_import(argv[3]);
+        cfg_fs_set_write_refuse_hook(NULL);
+        printf("ewfail ok=%d refused=%d zones_on_flash=%d\n", (int)ok, (int)s_ewfail_done, (int)zones_config_persisted_equals_ram());
+        return !ok && s_ewfail_done && !zones_config_persisted_equals_ram() ? 0 : 1;
     }
     if (!strcmp(m, "relaycount")) { /* dir file n */
         s_fail_at = atoi(argv[4]);

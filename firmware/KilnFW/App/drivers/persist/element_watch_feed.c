@@ -24,6 +24,7 @@ static EXT_RAM_BSS_ATTR bool s_sampled;     /* a current value was taken in this
 static EXT_RAM_BSS_ATTR bool s_no_data;     /* a zone was heating hot enough, but no current value was there to take (safety link) */
 static EXT_RAM_BSS_ATTR bool s_faulted;     /* a fault or a trip in this firing: not used */
 static EXT_RAM_BSS_ATTR bool s_publish;     /* recompute and publish the result */
+static EXT_RAM_BSS_ATTR bool s_elig_any;    /* some zone has a usable current sensor (RAM only: a result of "measuring 0 of 6" costs no flash write) */
 static EXT_RAM_BSS_ATTR bool s_wait;       /* a failed read or write waits EWF_RETRY_MS */
 static EXT_RAM_BSS_ATTR uint8_t s_persist;  /* ewf_persist_t */
 static EXT_RAM_BSS_ATTR uint32_t s_wait_until_ms;
@@ -243,6 +244,11 @@ void element_watch_feed_tick(const ewf_in_t *in)
     if (element_watch_state_take_clear()) clear_record();
     if (!s_loaded && retry_ok(in->now_ms) && !(s_wait && active)) load_file(in->now_ms); /* a second attempt never in a firing */
     sync_zone_hashes(in);
+    {
+        bool any = false; /* AGEFW-3 (L9): with sensors and an empty record the card says "measuring", also after "Measure again" and a reload, with no file written for it */
+        for (uint8_t z = 0; z < EW_MAX_ZONES; z++) any = any || in->zone[z].eligible;
+        if (any != s_elig_any) { s_elig_any = any; s_publish = true; }
+    }
     if (s_loaded) /* a new sensor factor (heater test, corrected calibration): the record keeps its own, later firings are converted to it */
         for (uint8_t z = 0; z < EW_MAX_ZONES; z++)
             if (in->zone[z].eligible && element_watch_set_cal(&s_w, z, in->zone[z].cal) && s_in_firing) { s_tainted = true; s_taint_use = EW_USE_SETUP; } /* its samples are a mix of both factors */
@@ -268,6 +274,12 @@ void element_watch_feed_tick(const ewf_in_t *in)
     if (s_publish && s_loaded) {
         ew_out_t out;
         element_watch_evaluate(&s_w.rec, &out);
+        if (out.state == EW_ST_NONE && s_elig_any) { /* nothing recorded yet but a sensor to record with: the first firings are being counted */
+            out.state = EW_ST_MEASURING;
+            out.counted = 0u;
+            out.needed = (uint8_t)EW_REF_N;
+            out.stage = 0u;
+        }
         element_watch_state_publish(&out);
         s_publish = false;
     }
@@ -289,7 +301,7 @@ void element_watch_feed_reset_for_test(void)
     memset(&s_w, 0, sizeof(s_w));
     element_watch_collect_clear(&s_w);
     s_sampled = s_no_data = false;
-    s_loaded = s_in_firing = s_tainted = s_faulted = s_publish = s_wait = false;
+    s_loaded = s_in_firing = s_tainted = s_faulted = s_publish = s_wait = s_elig_any = false;
     s_taint_use = 0u;
     s_persist = EWF_P_NONE;
     s_wait_until_ms = 0;

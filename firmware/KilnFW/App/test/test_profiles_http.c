@@ -520,6 +520,14 @@ bool zones_config_get_zone_type(uint8_t zone_index, zone_type_t *out_type)
     return zone_index < 8;
 }
 
+// zones_heat_zones.h (GET /api/profile): a zone switched off does not heat. Default PID (on) for every zone.
+static bool g_stub_zone_switched_off[8];
+bool zones_config_get_control_mode(uint8_t zone_index, zone_control_mode_t *out_mode)
+{
+    if (out_mode) *out_mode = (zone_index < 8 && g_stub_zone_switched_off[zone_index]) ? ZONE_CONTROL_MODE_OFF : ZONE_CONTROL_MODE_PID;
+    return zone_index < 8;
+}
+
 // WP5a: validate_trims() (profiles_edit_http.c) asks whether a zone drives the run. on/off follows the zone-type
 // stub above; monitor-only is its own controllable flag (default false, every pre-existing test unchanged).
 static bool g_stub_zone_monitor_only[8];
@@ -579,9 +587,10 @@ uint8_t aux_outputs_cfg_enabled_mask(void)
 // further" choice for every test that isn't specifically about relay
 // ownership.
 static uint8_t g_zone_relay_mask_zone0 = 0x00;
+static uint8_t g_zone_relay_mask_others[8]; /* [0] unused; 0 for every test but the heating-zones one */
 bool zones_config_get_relay_mask(uint8_t zone_index, uint8_t *out_mask)
 {
-    if (out_mask) *out_mask = (zone_index == 0) ? g_zone_relay_mask_zone0 : 0x00;
+    if (out_mask) *out_mask = (zone_index == 0) ? g_zone_relay_mask_zone0 : zone_index < 8 ? g_zone_relay_mask_others[zone_index] : 0x00;
     return true;
 }
 
@@ -3934,9 +3943,61 @@ static void test_profile_detail_json_valid_at_max_capacity(void)
     TEST_CHECK(strstr(s_send_capture, "\"zone_trim_c\":[-24.5,6.5,0],\"trim_seg\":3,") != NULL,
                "WP5b: the detail JSON carries the zone_trim_c array (deg C) and trim_seg");
     size_t len = strlen(s_send_capture);
-    TEST_CHECK(len >= 2 && s_send_capture[len - 1] == '}' && s_send_capture[len - 2] == ']',
-              "the response must end with the closing \"]}\" of on_off_rules/the outer object, "
+    const char *tail = strrchr(s_send_capture, ']');
+    TEST_CHECK(len >= 2 && tail != NULL && strcmp(tail, "],\"heat_zone_mask\":0,\"heat_zone_max_c\":0.0}") == 0,
+              "the response must end with the closing \"]\" of on_off_rules, the heating zones and the outer \"}\", "
               "not be cut off mid-array/mid-object");
+}
+
+/* AGEFW-3: the detail answer names the zones that heat in the program and their highest stated maximum, for every role that can start (GET /api/zones is ADMIN). */
+static const char *heat_tail_of_slot0(uint8_t zone_mask)
+{
+    s_profiles.profiles[0].zone_mask = zone_mask;
+    s_stub_query_str = "id=0";
+    s_send_capture_len = 0;
+    s_send_capture[0] = '\0';
+    s_send_capture_on = true;
+    httpd_req_t req;
+    memset(&req, 0, sizeof(req));
+    const esp_err_t err = profile_detail_get_handler(&req);
+    s_send_capture_on = false;
+    s_stub_query_str = NULL;
+    const char *t = strstr(s_send_capture, "\"heat_zone_mask\":");
+    return err == ESP_OK && json_is_well_formed(s_send_capture) && t != NULL ? t : "no such field";
+}
+
+static void test_profile_detail_heat_zones(void)
+{
+    TEST_SECTION("profile_detail_get_handler -- heat_zone_mask / heat_zone_max_c: only zones that heat count (AGEFW-3)");
+    nvs_stub_reset();
+    memset(&s_profiles, 0, sizeof(s_profiles));
+    memset(g_stub_zone_max_temp_c, 0, sizeof(g_stub_zone_max_temp_c));
+    memset(g_stub_zone_type, 0, sizeof(g_stub_zone_type));
+    strncpy(s_profiles.profiles[0].name, "test", PROFILE_NAME_MAX_LEN);
+    s_profiles.profiles[0].segment_count = 1;
+    s_profiles.profiles[0].segments[0].target_c = 1000.0f;
+    profiles_slot_bitmap_set(&s_profiles.used_bitmap, 0);
+    g_zone_relay_mask_zone0 = 0x01;
+    g_zone_relay_mask_others[1] = 0x02;
+    g_zone_relay_mask_others[2] = 0x04;
+    g_stub_zone_max_temp_c[0] = 1260.0f;
+    g_stub_zone_max_temp_c[1] = 1300.0f;
+    g_stub_zone_max_temp_c[2] = 1355.0f;
+    TEST_CHECK(strcmp(heat_tail_of_slot0(0x07), "\"heat_zone_mask\":7,\"heat_zone_max_c\":1355.0}") == 0, "three heating zones: all of them, the highest maximum");
+    TEST_CHECK(strcmp(heat_tail_of_slot0(0x03), "\"heat_zone_mask\":3,\"heat_zone_max_c\":1300.0}") == 0, "a program for two zones: only theirs");
+    TEST_CHECK(strcmp(heat_tail_of_slot0(0xFF), "\"heat_zone_mask\":7,\"heat_zone_max_c\":1355.0}") == 0, "zones without a relay do not heat");
+    g_stub_zone_switched_off[2] = true;
+    TEST_CHECK(strcmp(heat_tail_of_slot0(0x07), "\"heat_zone_mask\":3,\"heat_zone_max_c\":1300.0}") == 0, "zone 3 switched off: neither the zone nor its maximum counts");
+    g_stub_zone_switched_off[2] = false;
+    g_stub_zone_type[1] = ZONE_TYPE_ON_OFF;
+    g_stub_zone_type[2] = ZONE_TYPE_ON_OFF;
+    TEST_CHECK(strcmp(heat_tail_of_slot0(0x07), "\"heat_zone_mask\":1,\"heat_zone_max_c\":1260.0}") == 0, "zones used for on/off devices do not heat");
+    g_stub_zone_max_temp_c[0] = 0.0f;
+    TEST_CHECK(strcmp(heat_tail_of_slot0(0x07), "\"heat_zone_mask\":1,\"heat_zone_max_c\":0.0}") == 0, "no stated maximum: 0 = unknown");
+    memset(g_stub_zone_max_temp_c, 0, sizeof(g_stub_zone_max_temp_c));
+    memset(g_stub_zone_type, 0, sizeof(g_stub_zone_type));
+    memset(g_zone_relay_mask_others, 0, sizeof(g_zone_relay_mask_others));
+    g_zone_relay_mask_zone0 = 0x00;
 }
 
 static void test_profiles_list_reports_rev_unknown(void)
@@ -7366,6 +7427,7 @@ void run_test_profiles_http(void)
     test_profiles_list_json_valid_with_escape_heavy_names();
     test_profiles_list_floors_unknown_header_covers_free_slots();
     test_profile_detail_json_valid_at_max_capacity();
+    test_profile_detail_heat_zones();
     test_wp5b_profile_post_carries_trims();
     test_profiles_list_carries_last_run_started_unix_s();
     test_profiles_list_reports_rev_unknown();

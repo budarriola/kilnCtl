@@ -15,6 +15,7 @@
 #include "profiles_favorites.h"
 #include "web_encoding.h"
 #include "zones_config_query.h"  /* zones_config_get_thermo_count() -- builtin_effective_zone_mask() */
+#include "zones_heat_zones.h"    /* AGEFW-3: the zones of a program that really heat, and their stated maximum */
 
 /* PROFILE_SLOTS_100.md section 4 item 3 / section 7 task 8: the web
  * "recently fired" group needs a per-profile last-run timestamp, and the
@@ -85,6 +86,12 @@ esp_err_t profiles_page_get_handler(httpd_req_t *req)
  * slots.
  */
 
+#if defined(__GNUC__)
+#define PROFILES_CATALOG_NOINLINE __attribute__((noinline))
+#else
+#define PROFILES_CATALOG_NOINLINE
+#endif
+
 /* Escapes into a caller buffer and returns it, for use inline in a printf
  * argument list. */
 static const char *esc(const char *src, char *buf, size_t cap)
@@ -149,6 +156,19 @@ static uint8_t builtin_effective_zone_mask(void)
 {
     uint8_t n = zones_config_get_thermo_count();
     return (n >= 8) ? 0xFFu : (uint8_t)((1u << n) - 1u);
+}
+
+/* AGEFW-3: the last two fields of a profile's detail: heat_zone_mask (its zones that really heat) and heat_zone_max_c (their highest stated maximum, 0 = none stated).
+ * The dashboard's elements notice needs them for a USER login too: /api/zones is ADMIN and the public body carries no limit by design, so with the maximum read
+ * from the zones cache the person who presses Start without being the administrator never saw the notice. */
+#define PROFILE_HEAT_ZONES_FMT ",\"heat_zone_mask\":%u,\"heat_zone_max_c\":%.1f}"
+static PROFILES_CATALOG_NOINLINE esp_err_t send_builtin_end(httpd_req_t *req, uint8_t zone_mask)
+{
+    char end[72];
+    float max_c = 0.0f;
+    const uint8_t heat = zones_heat_zones(zone_mask, &max_c);
+    const int n = snprintf(end, sizeof(end), "]" PROFILE_HEAT_ZONES_FMT, (unsigned)heat, (double)max_c);
+    return send_chunk_checked(req, end, n, sizeof(end), "builtin end");
 }
 
 /* Appends one builtin entry's summary (no segments) to a chunked response. */
@@ -234,7 +254,7 @@ static esp_err_t send_builtin_full(httpd_req_t *req, uint8_t id, const builtin_p
             return err;
         }
     }
-    return httpd_resp_send_chunk(req, "]}", 2);
+    return send_builtin_end(req, zone_mask);
 }
 
 /* GET /api/profiles/builtin -- the whole catalogue, segments and verdicts
@@ -453,7 +473,7 @@ esp_err_t profile_detail_get_handler(httpd_req_t *req)
      * and on no other path, since every earlier error returns before this
      * allocation; an allocation failure degrades to a clean 500 rather than
      * a stack overflow. */
-#define PROFILE_DETAIL_JSON_CAP (912 + PROFILE_MAX_SEGMENTS * 192 + PROFILE_MAX_ON_OFF_RULES * PROFILE_ON_OFF_RULE_JSON_MAX)
+#define PROFILE_DETAIL_JSON_CAP (976 + PROFILE_MAX_SEGMENTS * 192 + PROFILE_MAX_ON_OFF_RULES * PROFILE_ON_OFF_RULE_JSON_MAX)
     char *json = heap_caps_malloc(PROFILE_DETAIL_JSON_CAP, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!json) {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "out of memory");
@@ -553,7 +573,11 @@ esp_err_t profile_detail_get_handler(httpd_req_t *req)
                r->temp_source, r->temp_cmp, (double)r->temp_threshold_c, r->time_start_s, r->time_stop_s,
                r->invert);
     }
-    APPEND("]}");
+    {
+        float heat_max_c = 0.0f;
+        const uint8_t heat = zones_heat_zones(p->zone_mask, &heat_max_c);
+        APPEND("]" PROFILE_HEAT_ZONES_FMT, (unsigned)heat, (double)heat_max_c);
+    }
 
     httpd_resp_set_type(req, "application/json");
     {

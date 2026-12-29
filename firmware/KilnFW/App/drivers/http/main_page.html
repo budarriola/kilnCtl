@@ -405,6 +405,9 @@
   #profilePickerStatus { font-size: 0.85em; margin: 0.2em 0 0.4em; }
   #profilePickerStatus.status-fault { color: var(--bad); }
   #profilePickerStatus[hidden] { display: none; }
+  /* AGEFW-3: "your elements are weaker, this program may not reach its top" under the program choice; a notice, never a gate */
+  #elementsStartNote { flex: 1 1 100%; min-width: 0; font-size: 0.9em; overflow-wrap: anywhere; border-left: 4px solid var(--cb-hold); padding-left: 0.5em; }
+  #elementsStartNote[hidden] { display: none; }
 </style>
 </head>
 <body>
@@ -531,6 +534,7 @@
   <button id="profileLimitIcon" type="button" hidden aria-label="Configured-limit headroom notice for this profile"></button>
   <button id="relayLifeIcon" type="button" hidden aria-label="Relay contact-life warning" title=""></button>
   <button id="runBtn" type="button" class="run-btn primary">Start</button>
+  <div id="elementsStartNote" role="status" hidden></div><!-- AGEFW-3: display only, filled by updateElementsStartNote() -->
 </div>
 <!-- Kiln config: a named saved snapshot of the WHOLE zones configuration
      (relay wiring, thermocouple assignment, PID gains, guard thresholds,
@@ -4286,6 +4290,7 @@ function openLimitInfoPopup() {
 // stale-response guard as updateProfileFeasIcon() (fetchProfileFeas shares
 // its cache with that function, so this never issues its own extra fetch).
 function updateProfileLimitIcon() {
+  if (typeof updateElementsStartNote === 'function') updateElementsStartNote(); // AGEFW-3: every place that re-reads the picked profile also refreshes the elements notice
   var id = document.getElementById('profileSelect').value;
   var icon = document.getElementById('profileLimitIcon');
   if (id === undefined || id === '') {
@@ -7520,33 +7525,7 @@ window.addEventListener('kc-login', reloadAfterLoginPickers);
 window.addEventListener('kc-logout', hideAuxDash);
 window.addEventListener('kc-logout', loadPublicView); // WEBAT: a session that just ended keeps the monitoring view
 
-/* Deferred: app.js is <script defer>, so window.kc* helpers do not exist while this inline script runs. */
-function bootPage() {
-wgInstallVisibility();
-loadAuxDash();
-loadZones().then(function () {
-  loadProfileList().then(function () {
-    var sel = document.getElementById('profileSelect');
-    if (wasIdle && sel) {
-      var id = pickInitialProfileId(sel, lastExecStatus, loadedProfileList);
-      setActivePlanFor(id);
-      selectProfileInPicker(id);
-    }
-    updateProfileFeasIcon();
-    updateProfileLimitIcon();
-  });
-  loadKilnConfigIndicator();
-  poll();
-});
-setInterval(pollBarRows, 15000);
-setInterval(pollHistory, 15000); // history only gains a new sample every 30s -- no need to poll faster
-pollAutotune();
-// AF-01: the load-time poll above runs before the first session poll resolves the role; poll
-// right away the first time it becomes admin.
-window.addEventListener('kc-admin-role', function () { pollAutotune(); rcPollSweep(); });
-setInterval(function () { if (!rcFastTimer) pollAutotune(); }, 10000); // matches AUTOTUNE_ENGINE_SAMPLE_PERIOD_S -- the trace can't move faster than that
-// WEBAT: while logged out, refresh the public view (names, aux relays, autotune notice) on the same 10 s beat; a signed-in session reads the admin bodies instead.
-setInterval(function () { if (window.kcSessionRole === 'none') loadPublicView(); }, 10000);
+// These functions stand OUTSIDE bootPage(): the program picker, the zone list and the public view call them (typeof ... === 'function' is false for a function inside it, silently).
 // AGEFW-2: the Elements card. The sentences come from app.js kcElementsText (zone names = the user's own, from the zone cache). Re-drawn only when the answer, the names or the
 // role change, so a message under the button is not wiped by the minute refresh. "Measure again" asks first (kcConfirm), posts to /api/elements/restart (ADMIN) and says why when refused.
 // elementsCleared: this page pressed "Measure again" and the kiln accepted. Until the first firing the kiln has nothing to report (no "elements" key), and without this the card
@@ -7555,10 +7534,34 @@ var elementsView = null, elementsKey = '', elementsCleared = false;
 function elementsNames() {
   return ((zonesCache && zonesCache.zones) || []).map(function (z) { return z && typeof z.name === 'string' ? z.name : ''; });
 }
+// AGEFW-3: the notice under the program choice. The measured loss and the program's top (highest ZONE_RAMP target) against the stated maximum of its heating zones decide (app.js
+// kcElementsStartNote); it is text only, the Start button does not look at it. The heating zones and their maximum come with the program itself (GET /api/profile: heat_zone_mask,
+// heat_zone_max_c), not from zonesCache: only an administrator's cache holds the maximum. Another program hides the old text at once, before its own data has arrived.
+var elementsNoteId = null;
+function updateElementsStartNote() {
+  var box = document.getElementById('elementsStartNote'), sel = document.getElementById('profileSelect');
+  if (!box || !sel) return;
+  var el = elementsView && elementsView.elements, id = sel.value;
+  var none = !el || typeof window.kcElementsStartNote !== 'function' || id === undefined || id === '';
+  if (none || id !== elementsNoteId) { box.hidden = true; box.textContent = ''; }
+  elementsNoteId = none ? null : id;
+  if (none) return;
+  fetchProfileFeas(id).then(function (data) {
+    if (sel.value !== id) return;
+    var now = elementsView && elementsView.elements, top = 0; // the result as it is now: an answer that arrives late must not bring an old one back
+    ((data && data.segments) || []).forEach(function (s) { if (s.seg_kind === 0 && s.target_c > top) top = s.target_c; });
+    var prog = { topC: top, limitC: (data && data.heat_zone_max_c) || 0, zones: (data && data.heat_zone_mask) || 0 };
+    var t = window.kcElementsStartNote(now, prog, top > 0 ? window.kcUnit.fmt(top, 0) : '', elementsNames()) || '';
+    if (box.textContent !== t) box.textContent = t; // role="status": the same words are not read out again every minute
+    box.hidden = !t;
+  });
+}
+window.addEventListener('kcunitchange', updateElementsStartNote);
 function renderElementsCard(v) {
   var card = document.getElementById('elementsCard');
   if (!card) return;
   elementsView = v;
+  updateElementsStartNote();
   var names = elementsNames(), role = window.kcSessionRole || '';
   var el = v && v.elements;
   if (!el && elementsCleared) el = { state: 'measuring', zone: 0, percent: 0, counted: 0, needed: 3, stage: 0 };
@@ -7591,7 +7594,7 @@ function elementsMeasureAgain() {
     return fetch('/api/elements/restart', { method: 'POST' }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok && j.ok !== false, j: j }; });
     }).then(function (res) {
-      if (res.ok) { elementsCleared = true; msg.textContent = 'The kiln measures the elements again, starting with the next firing.'; setTimeout(refreshCtOffNote, 2000); return; }
+      if (res.ok) { elementsCleared = true; elementsView = null; updateElementsStartNote(); msg.textContent = 'The kiln measures the elements again, starting with the next firing.'; setTimeout(refreshCtOffNote, 2000); return; }
       btn.disabled = false;
       msg.textContent = res.j && typeof res.j.error === 'string' && res.j.error ? res.j.error : 'The kiln could not start measuring again. Try again later.';
     }).catch(function (err) {
@@ -7609,6 +7612,34 @@ function refreshCtOffNote() {
     if (v && typeof renderElementsCard === 'function') renderElementsCard(v); // AGEFW-2: same body, same minute; a refused answer leaves the card as it is
   }).catch(function () { /* the line keeps its last state */ });
 }
+
+/* Deferred: app.js is <script defer>, so window.kc* helpers do not exist while this inline script runs. */
+function bootPage() {
+wgInstallVisibility();
+loadAuxDash();
+loadZones().then(function () {
+  loadProfileList().then(function () {
+    var sel = document.getElementById('profileSelect');
+    if (wasIdle && sel) {
+      var id = pickInitialProfileId(sel, lastExecStatus, loadedProfileList);
+      setActivePlanFor(id);
+      selectProfileInPicker(id);
+    }
+    updateProfileFeasIcon();
+    updateProfileLimitIcon();
+  });
+  loadKilnConfigIndicator();
+  poll();
+});
+setInterval(pollBarRows, 15000);
+setInterval(pollHistory, 15000); // history only gains a new sample every 30s -- no need to poll faster
+pollAutotune();
+// AF-01: the load-time poll above runs before the first session poll resolves the role; poll
+// right away the first time it becomes admin.
+window.addEventListener('kc-admin-role', function () { pollAutotune(); rcPollSweep(); });
+setInterval(function () { if (!rcFastTimer) pollAutotune(); }, 10000); // matches AUTOTUNE_ENGINE_SAMPLE_PERIOD_S -- the trace can't move faster than that
+// WEBAT: while logged out, refresh the public view (names, aux relays, autotune notice) on the same 10 s beat; a signed-in session reads the admin bodies instead.
+setInterval(function () { if (window.kcSessionRole === 'none') loadPublicView(); }, 10000);
 refreshCtOffNote();
 setInterval(refreshCtOffNote, 60000);
 

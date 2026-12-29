@@ -205,7 +205,8 @@ static void test_cadence(void)
     ew_out_t o;
     TEST_CHECK(!element_watch_get(&o) && o.state == EW_ST_NONE, "nothing published before the first tick");
     tick();
-    TEST_CHECK(element_watch_get(&o) && o.state == EW_ST_NONE, "an empty record publishes 'nothing to say' once the file is found absent");
+    TEST_CHECK(element_watch_get(&o) && o.state == EW_ST_MEASURING && o.counted == 0 && o.needed == EW_REF_N && o.stage == 0,
+               "an empty record with current sensors publishes 'measuring 0 of 3' once the file is found absent (AGEFW-3 L9: also after Measure again and a reload)");
     TEST_CHECK(!file_exists(), "no file is created for an empty record");
     fspec_t s = spec_default();
     fire_range(&s, 0, 600);
@@ -419,6 +420,36 @@ static void test_restart_mid_firing(void)
     TEST_CHECK(rec()->n_post == 2 && got().state == EW_ST_MEASURING, "a power loss with no firing resumed counts nothing and keeps the record");
 }
 
+static void test_empty_record_with_and_without_sensors(void)
+{
+    TEST_SECTION("AGEFW-3 L9: an empty record says 'measuring 0 of 3' only where a current sensor can measure; no file is written for it");
+    mount_fresh();
+    reboot();
+    world_reset();
+    for (int z = 0; z < 3; z++) IN.zone[z].eligible = false; /* a kiln without current sensors */
+    tick();
+    TEST_CHECK(got().state == EW_ST_NONE, "no usable current sensor: nothing to say, no card");
+    IN.zone[1].eligible = true; /* a sensor is commissioned */
+    tick();
+    TEST_CHECK(got().state == EW_ST_MEASURING && got().counted == 0 && got().stage == 0, "the sensor appears: the card shows measuring at once");
+    IN.zone[1].eligible = false;
+    tick();
+    TEST_CHECK(got().state == EW_ST_NONE, "the sensor is gone again: no card");
+    TEST_CHECK(!file_exists(), "no file was written for any of it");
+    setup(); /* with sensors: two firings, then Measure again, then a page reload (a plain read of the published result) */
+    const fspec_t s = spec_default();
+    fire(&s);
+    fire(&s);
+    TEST_CHECK(got().state == EW_ST_MEASURING && got().counted == 2, "two firings counted");
+    element_watch_restart();
+    tick();
+    TEST_CHECK(got().state == EW_ST_MEASURING && got().counted == 0 && got().stage == 0 && got().last_use == EW_USE_NONE, "after Measure again the result is 'measuring 0 of 3', not 'nothing'");
+    TEST_CHECK(!file_exists(), "the file is gone and none is written for the empty record");
+    tick();
+    tick();
+    TEST_CHECK(got().state == EW_ST_MEASURING && got().counted == 0 && !file_exists(), "it stays so for a reload; still no file");
+}
+
 static void test_hash_and_requests(void)
 {
     TEST_SECTION("changed configuration, Measure again, a switch, a factory reset");
@@ -508,7 +539,7 @@ static void test_store_damage(void)
     reboot();
     world_reset();
     tick();
-    TEST_CHECK(rec()->zone[0].n_cand == 0 && got().state == EW_ST_NONE, "a damaged file: start empty");
+    TEST_CHECK(rec()->zone[0].n_cand == 0 && got().state == EW_ST_MEASURING && got().counted == 0, "a damaged file: start empty (measuring from the start)");
     TEST_CHECK(file_exists(), "the damaged file stays until the next write");
     fire(&s);
     TEST_CHECK(element_watch_store_read(&r) == EWS_READ_OK && r.zone[0].n_cand == 1, "the next firing's write replaces it with a good record");
@@ -735,6 +766,7 @@ int main(void)
     test_run_ends();
     test_restart_mid_firing();
     test_last_use();
+    test_empty_record_with_and_without_sensors();
     test_hash_and_requests();
     test_store_damage();
     test_write_retry();

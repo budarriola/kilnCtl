@@ -216,3 +216,35 @@ The old `adaptive_tune*` files and the zone page enable/revert block are removed
 - Not simulated: the kiln configuration change (a hash, by design) and a changed heater window (relay timing is fixed in the executor; the sampler does not depend on it).
 
 AGEFW-2 follow-up (after the second review of the measurement part): the "weaker" and "step" texts also name a changed mains supply or a moved kiln as a possible cause and point to "Measure again" (a step in several zones is named with the zone mask, a dead element reads "drew no current"). Saving the running configuration under a new name keeps the record; switching to a different kiln configuration clears it (no text says otherwise). After a firing that was not used (ended with a fault, too short or not hot enough, sensor settings changed, other) the result carries `last_use` (published as a word in the "elements" object): the card then drops "Elements heat as when they were measured", says an older result comes from an earlier firing and gives one plain sentence why; after a fault with a normal result only that sentence is shown. The LCD line reads "Elements not measured: fault", "Elements not measured: firing too short", "Elements not measured: sensors changed" or "Elements not measured last firing" in place of "Elements OK". When several zones stepped and the worst drew no current, only that zone is said to draw none; the others are named as having dropped. After "Measure again" the kiln has no result until the next firing; the page that pressed the button keeps the card at 0 of 6.
+
+## AGEFW-3 (notice before a start)
+
+Data and scripts: `docs/sim/data/agewatch/agefw3/` (`start_table.py` reads the sim output, `ew_replay.c` replays the sim current logs through the shipped measurement core). Four plants (three-zone owner-like variants 4 and 5, one-zone large, small three-zone) x loss 0/10/15/20/30 percent x cones 04, 6, 10; sudden loss at firing 3 and a gradual set; firings 6 and 7 judged on the state shown before the firing. "Short" = 0.35 cone under, not finished, or more than 10 percent longer than the healthy firings of the same series. About 230 of the planned series finished (the long cone 10 series of the two big plants are partly missing); the numbers below are from those.
+
+Sudden loss, 332 firings judged (hits / false / missed / quiet and fine):
+
+| Rule | hits | false | missed | fine |
+|---|---|---|---|---|
+| plain: shown loss >= 15 and top > 80 percent of stated maximum | 120 | 21 | 111 | 80 |
+| plain: loss >= 15, top > 90 percent | 61 | 8 | 170 | 93 |
+| plain: loss >= 10, top > 80 percent | 146 | 32 | 85 | 69 |
+| model: steady duty at top / (1 - loss) >= 1.00 | 87 | 13 | 144 | 88 |
+| model >= 0.90 | 103 | 14 | 128 | 87 |
+
+The model rule is not better than the plain rule (fewer hits for the same false alarms), so the plain rule is used: shown percent 15 or more, program top above 75 percent of the highest stated maximum of its heating zones (measured with 80; lowered to 75 on 2026-12-29 so that cone 04 at 1060 C on a kiln with a 1355 C maximum is inside: with 15 percent loss nearly all such firings of the owner-like kiln ran short or late; cost: more needless notices on small fast kilns). `start_table.py` counted a sudden loss in every zone (state "step") as "weaker", so the first two rows describe a notice that also shows for a step. 90 percent (the first guess) misses cone 6. No peak-temperature history is stored, so the stated maximum is the only reference. The text says "may". Limits: part of the "short" firings of the owner-like three-zone plant are short even when healthy (the sim plant misses cone 6 and 10), so the second table (loss made the difference) shows more false alarms.
+
+States (review, `start_states_onezone.txt`, 222 series of two cone firings each: firing 1 healthy, firing 2 with the loss; "bad" = 0.35 cone or more under firing 1, more than 10 percent longer, or stopped by a fault):
+
+| Loss | owner-like and large kiln, one zone of three | the same, all zones (also one-zone kilns) | small kiln (one zone or all) |
+|---|---|---|---|
+| 15 percent, cone 6 and 10 | 15 of 18 | 12 of 12 | 0 of 12 |
+| 30 percent, cone 6 and 10 | 18 of 18 | 11 of 11 | 7 of 12 |
+| 15 percent, cone 04 | 8 of 9 | 6 of 6 | 0 of 6 |
+| 30 percent, cone 04 | 9 of 9 | 6 of 6 | 0 of 6 |
+| no current | 27 of 27 (all end with a fault) | 18 of 18 (all fault) | 18 of 18 (all fault) |
+
+One weak zone costs a large kiln as much as three, so the notice also shows for the states "one zone weaker" and "step" with 15 percent or more, when a named zone heats in the program (it exists, is a heater, has a relay and is not switched off). A zone without any current ("step", 100 percent) ends every firing, a cone 04 too, so there the text says "will probably not reach" whatever the program's top. That state is rare: a firing that ended with a fault is not used for the measurement, so it needs an element that fails late in a firing which still finishes. Open: cone 04 is 78 percent of a stated maximum of 1355 C and gets no notice on the owner-like kiln, although it takes 1.1 to 2.9 times as long there; 75 percent would include it, at the price of a needless notice on a small fast kiln.
+
+Shown: dashboard line under the program choice for everybody who is logged in (`GET /api/profile` carries `heat_zone_mask` and `heat_zone_max_c`, because the zone list with the maximum is for administrators only), and one red line on the LCD profile page ("Elements weak: may fall short", "Zone 2 weak: may fall short", "Zone 2 no current: likely too cool"). Display only; no start code reads it. A kiln without current sensors gets no extra card text (it would be shown to every admin on every visit on kilns that have no sensors on purpose, and needs a new public JSON flag; the setup page already says it).
+
+L9: after "Measure again" the published result is "measuring 0 of 6" while a zone is eligible (RAM only, no flash write). L8: a backup restore of another kiln deletes the element record before the zones are saved, and puts it back when that save fails (the old zones are then still on flash).

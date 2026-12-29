@@ -761,9 +761,11 @@ bool kiln_cfg_store_set_active_id_raw(int32_t id, char *reason_out, size_t reaso
  * true when they were cleared. Call on the task that owns the zones batch (the clears are refused otherwise). */
 bool kiln_cfg_store_forget_measurements_if_other_kiln(const void *old_blob, size_t old_len, const void *new_blob,
                                                       size_t new_len);
-/* The same question for a backup restore, after the restored zones were saved: zones_before is the zones_cfg_t from before the restore. Forgets only the
- * element measurement (the backup does not carry it; the measured currents and cone offsets it does carry were just restored). */
-void kiln_cfg_store_forget_element_record_if_zones_changed(const void *zones_before);
+/* The same question for a backup restore, just BEFORE the restored zones are saved: zones_before is the zones_cfg_t from before the restore. Only the element
+ * measurement is concerned (the backup does not carry it; the measured currents and cone offsets it does carry were just restored). True: another kiln, its
+ * record is off the flash and *aside holds a copy (or NULL); the caller ends it with settle(): saved = forgotten for good, not saved = this kiln keeps it. */
+bool kiln_cfg_store_element_record_set_aside(const void *zones_before, void **aside);
+void kiln_cfg_store_element_record_settle(void *aside, bool zones_saved);
 
 /* H6 (docs/audits/kiln_profiles_robustness_2026-09-14.md): this module has
  * one mutex protecting `s_store`, taken internally by every existing

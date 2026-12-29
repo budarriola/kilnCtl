@@ -157,7 +157,7 @@ bool element_watch_get(ew_out_t *out)
     for (unsigned i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
         if (strcmp(g_sc.el_state, map[i].n) != 0) continue;
         out->state = map[i].s; out->zone = (uint8_t)g_sc.el_zone; out->percent = (uint8_t)g_sc.el_percent;
-        out->counted = (uint8_t)g_sc.el_counted; out->needed = (uint8_t)g_sc.el_needed; out->stage = (uint8_t)g_sc.el_stage;
+        out->counted = (uint8_t)g_sc.el_counted; out->needed = (uint8_t)g_sc.el_needed; out->stage = (uint8_t)g_sc.el_stage; out->zones = (uint8_t)g_sc.el_zones;
         out->last_use = !strcmp(g_sc.el_use, "fault") ? EW_USE_FAULT : !strcmp(g_sc.el_use, "short") ? EW_USE_SHORT : !strcmp(g_sc.el_use, "setup") ? EW_USE_SETUP : !strcmp(g_sc.el_use, "other") ? EW_USE_OTHER : !strcmp(g_sc.el_use, "used") ? EW_USE_USED : EW_USE_NONE;
         return true;
     }

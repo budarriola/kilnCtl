@@ -123,12 +123,20 @@ class Routes(unittest.TestCase):
         s.request("POST", "/api/profile_exec/stop", "{}", {"Content-Type": "application/json"})
         self.assertEqual(get(), "done")
 
+    def test_profile_detail_names_the_heating_zones(self):
+        """AGEFW-3: like the kiln, a program's answer carries the zones that heat in it and their highest stated maximum (the elements notice reads both)."""
+        for scen, mask in (("elements_step", 7), ("one_zone_heating", 1)):
+            self.s.request("POST", "/preview/set", json.dumps({"scenario": scen, "logged_in": True}), {"Content-Type": "application/json"})
+            for pid in (0, 100):
+                p = json.loads(self.s.request("GET", "/api/profile?id=%d" % pid)[2])
+                self.assertEqual((p["heat_zone_mask"], p["heat_zone_max_c"]), (mask, 1260.0), (scen, pid))
+
     def test_elements_card_data_and_measure_again(self):
         """AGEFW-2: every elements_* example reports its state in the open dashboard_public body; the others carry no key (no card); Measure again removes the result
         and is refused with the kiln's own sentence while a firing runs."""
         s = self.s
         want = {"elements_measuring": "measuring", "elements_normal": "normal", "elements_weaker": "weaker", "elements_zone_weaker": "zone_weaker",
-                "elements_step": "step", "elements_wiring": "wiring", "elements_stronger": "stronger", "elements_no_result": "no_result", "elements_last_fault": "normal", "elements_last_short": "normal"}
+                "elements_step": "step", "elements_no_current": "step", "elements_wiring": "wiring", "elements_stronger": "stronger", "elements_no_result": "no_result", "elements_last_fault": "normal", "elements_last_short": "normal"}
         for scen, state in want.items():
             s.request("POST", "/preview/set", json.dumps({"scenario": scen, "logged_in": False}), {"Content-Type": "application/json"})
             body = json.loads(s.request("GET", "/api/dashboard_public")[2])
@@ -142,7 +150,8 @@ class Routes(unittest.TestCase):
         s.request("POST", "/preview/set", json.dumps({"scenario": "elements_step", "logged_in": True}), {"Content-Type": "application/json"})
         st, _, b = s.request("POST", "/api/elements/restart", "", {})
         self.assertEqual(st, 200)
-        self.assertNotIn("elements", json.loads(s.request("GET", "/api/dashboard_public")[2]))  # as the kiln: nothing to report until the next firing
+        after = json.loads(s.request("GET", "/api/dashboard_public")[2])["elements"]  # as the kiln (AGEFW-3 L9): "measuring 0 of 3" at once, the card stays after a reload
+        self.assertEqual((after["state"], after["counted"], after["needed"], after["stage"]), ("measuring", 0, 3, 0))
         s.request("POST", "/preview/set", json.dumps({"scenario": "heating"}), {"Content-Type": "application/json"})
         st, _, b = s.request("POST", "/api/elements/restart", "", {})
         self.assertEqual(st, 409)
@@ -168,7 +177,7 @@ class Routes(unittest.TestCase):
 
     def test_scenarios_load_and_have_the_documented_keys(self):
         names = [x["name"] for x in serve.list_scenarios()]
-        self.assertEqual(len(names), 34)
+        self.assertEqual(len(names), 35)
         for n in names:
             with open(os.path.join(PREVIEW, "scenarios", n + ".json"), encoding="utf-8") as fh:
                 d = json.load(fh)

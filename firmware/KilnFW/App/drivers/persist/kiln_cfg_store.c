@@ -2092,17 +2092,25 @@ bool kiln_cfg_store_forget_measurements_if_other_kiln(const void *old_blob, size
 }
 
 /* A restore changed the live zones. The backup carries the measured currents and cone offsets but not the element measurement, so that one is
- * forgotten when the restored zones are another kiln, and kept when a kiln gets its own backup back. Any doubt (no memory) forgets. */
-void kiln_cfg_store_forget_element_record_if_zones_changed(const void *zones_before)
+ * forgotten when the restored zones are another kiln, and kept when a kiln gets its own backup back. Any doubt (no memory) counts as another kiln. */
+bool kiln_cfg_store_element_record_set_aside(const void *zones_before, void **aside)
 {
+    *aside = NULL;
     zones_cfg_t *now = (zones_cfg_t *)persist_scratch_alloc(sizeof(*now));
     if (now) {
         zones_config_get_full_copy(now);
     }
-    if (!now || !kiln_hardware_same((const zones_cfg_t *)zones_before, now)) {
-        (void)element_watch_store_erase_for_reset();
-    }
+    const bool other = !now || !kiln_hardware_same((const zones_cfg_t *)zones_before, now);
     free(now);
+    if (other) {
+        *aside = element_watch_store_set_aside();
+    }
+    return other;
+}
+
+void kiln_cfg_store_element_record_settle(void *aside, bool zones_saved)
+{
+    element_watch_store_settle(aside, zones_saved);
 }
 
 static bool kcfg_apply_tail_body(void *arg);

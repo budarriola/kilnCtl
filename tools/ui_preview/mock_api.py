@@ -339,10 +339,10 @@ def dashboard_public(req):
 
 
 def elements_restart(req):
-    """POST /api/elements/restart (AGEFW-2): like the kiln, refused while a firing or an autotune runs; else the result is gone: the kiln sends no "elements" key until the next firing."""
+    """POST /api/elements/restart (AGEFW-2): like the kiln, refused while a firing or an autotune runs; else the record is empty: the kiln publishes "measuring 0 of 3" at once (AGEFW-3 L9)."""
     if P.state_name() in ("heating", "holding", "paused", "held_back", "autotune"):
         return (409, "application/json", json.dumps({"ok": False, "error": "A firing or an autotune run is under way. Measure again when it has finished."}))
-    P.scen["elements"] = None
+    P.scen["elements"] = {"state": "measuring", "zone": 0, "percent": 0, "counted": 0, "needed": 3, "stage": 0, "zones": 1, "last_use": "none"}
     return {"ok": True}
 
 
@@ -437,6 +437,11 @@ def profiles_builtin(req):
             for i, n, c in BUILTIN]
 
 
+def _with_heat_zones(p):
+    """The two last fields of GET /api/profile (AGEFW-3): the zones that heat in the program and their highest stated maximum (_zone()'s)."""
+    return dict(p, heat_zone_mask=p["zone_mask"] & ((1 << P.zone_count()) - 1), heat_zone_max_c=max(_zone(i)["max_temp_c"] for i in range(P.zone_count())))
+
+
 def profile_detail(req):
     if "id" not in req.query:
         return err("id missing")
@@ -448,11 +453,11 @@ def profile_detail(req):
     if p is None:
         for i, n, c in BUILTIN:
             if i == pid:
-                return {"id": i, "builtin": True, "read_only": True, "name": n, "code": c, "title": n, "slug": "example-" + c,
+                return _with_heat_zones({"id": i, "builtin": True, "read_only": True, "name": n, "code": c, "title": n, "slug": "example-" + c,
                         "url": "https://example.invalid/" + c, "hidden": False, "zone_mask": (1 << P.zone_count()) - 1, "segment_count": 2,
-                        "feasibility": "ok", "segments": [{k: v for k, v in s.items() if k in ("seg_kind", "target_c", "ramp_c_per_hr", "dwell_min", "feasibility")} for s in _segs()]}
+                        "feasibility": "ok", "segments": [{k: v for k, v in s.items() if k in ("seg_kind", "target_c", "ramp_c_per_hr", "dwell_min", "feasibility")} for s in _segs()]})
         return err("no such profile", 404)
-    return p
+    return _with_heat_zones(p)
 
 
 def profile_post(req):

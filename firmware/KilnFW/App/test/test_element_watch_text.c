@@ -1,4 +1,5 @@
 // Host tests for persist/element_watch_text.c (AGEFW-2): the JSON fragment, the one LCD line and the event-log decision, over every state, with small buffers.
+#include <math.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -211,8 +212,98 @@ static void test_events(void)
                "the warning states are exactly one zone weaker, step and wiring");
 }
 
+/* the kind for a program that heats zones `heat`; *z = the zones the notice names (0 = all of them) */
+static ew_start_t note(const ew_out_t *o, uint8_t heat, float top, float lim, uint8_t *z)
+{
+    uint8_t mine = 0x5Au;
+    const ew_start_t k = element_watch_start_note(o, heat, top, lim, &mine);
+    if (z != NULL) *z = mine;
+    return k;
+}
+
+static const char *lcd_note(const ew_out_t *o, uint8_t heat, float top, float lim)
+{
+    static char line[EW_START_LCD_MAX];
+    line[0] = 'x';
+    const size_t n = element_watch_start_text_lcd(o, heat, top, lim, line, sizeof(line));
+    return n == strlen(line) ? line : "length wrong";
+}
+
+static void test_start_note(void)
+{
+    TEST_SECTION("AGEFW-3: the notice before a start (display only): shown loss, zones that heat, program top against the stated maximum");
+    ew_out_t o = mk(EW_ST_WEAKER, 0, 20, 0, 0, 0);
+    uint8_t z = 0;
+    TEST_CHECK(note(&o, 7u, 1280.0f, 1355.0f, &z) == EW_START_MAY && z == 0u, "weaker 20 percent, top 94 percent of the maximum: notice for all zones");
+    TEST_CHECK(strcmp(lcd_note(&o, 7u, 1280.0f, 1355.0f), "Elements weak: may fall short") == 0, "the LCD line");
+    TEST_CHECK(note(&o, 1u, 1280.0f, 1355.0f, &z) == EW_START_MAY && z == 0u, "a kiln with one zone: the same");
+    o.percent = 15;
+    TEST_CHECK(note(&o, 7u, 1280.0f, 1355.0f, NULL) == EW_START_MAY, "15 percent is enough");
+    o.percent = 10;
+    TEST_CHECK(note(&o, 7u, 1280.0f, 1355.0f, NULL) == EW_START_NONE, "10 percent: no notice");
+    o.percent = 0;
+    TEST_CHECK(note(&o, 7u, 1280.0f, 1355.0f, NULL) == EW_START_NONE, "weaker with no number: no notice");
+    o.percent = 30;
+    TEST_CHECK(note(&o, 7u, 1016.8f, 1355.0f, NULL) == EW_START_MAY && note(&o, 7u, 1015.7f, 1355.0f, NULL) == EW_START_NONE && note(&o, 7u, 1000.0f, 1355.0f, NULL) == EW_START_NONE,
+               "the program's top must be above 75 percent of the stated maximum (cone 04 on a 1355 C kiln is inside)");
+    TEST_CHECK(note(&o, 7u, 1280.0f, 0.0f, NULL) == EW_START_NONE && note(&o, 7u, 0.0f, 1355.0f, NULL) == EW_START_NONE && note(&o, 7u, NAN, 1355.0f, NULL) == EW_START_NONE &&
+                   note(&o, 7u, 1280.0f, NAN, NULL) == EW_START_NONE && note(&o, 7u, 1280.0f, -5.0f, NULL) == EW_START_NONE, "no stated maximum, no top, NaN: no notice");
+    TEST_CHECK(note(&o, 0u, 1280.0f, 1355.0f, NULL) == EW_START_NONE && note(NULL, 7u, 1280.0f, 1355.0f, NULL) == EW_START_NONE, "a program that heats no zone, or no result: no notice");
+    /* one zone weaker, and a sudden loss: the zones that heat in the program count */
+    const uint8_t zoned[] = {EW_ST_ZONE_WEAKER, EW_ST_STEP};
+    for (size_t i = 0; i < 2u; i++) {
+        o = mk(zoned[i], 1, 30, 0, 0, 0);
+        TEST_CHECK(note(&o, 7u, 1222.0f, 1355.0f, &z) == EW_START_MAY && z == 2u && strcmp(lcd_note(&o, 7u, 1222.0f, 1355.0f), "Zone 2 weak: may fall short") == 0, "zone 2 of three lost 30 percent");
+        TEST_CHECK(note(&o, 5u, 1222.0f, 1355.0f, NULL) == EW_START_NONE && lcd_note(&o, 5u, 1222.0f, 1355.0f)[0] == '\0', "the weak zone does not heat in this program: no notice");
+        TEST_CHECK(note(&o, 7u, 1000.0f, 1355.0f, NULL) == EW_START_NONE, "a cooler program: no notice");
+        TEST_CHECK(note(&o, 2u, 1222.0f, 1355.0f, &z) == EW_START_MAY && z == 0u, "the only zone of the program: all of it");
+        o.percent = 10;
+        TEST_CHECK(note(&o, 7u, 1222.0f, 1355.0f, NULL) == EW_START_NONE, "10 percent in one zone: no notice");
+        o.percent = 30;
+        o.zones = 0x05u;
+        o.zone = 2;
+        TEST_CHECK(note(&o, 7u, 1222.0f, 1355.0f, &z) == EW_START_MAY && z == 5u && strcmp(lcd_note(&o, 7u, 1222.0f, 1355.0f), "Zones 1+3 weak: may fall short") == 0, "two of three zones");
+        o.zones = 0x07u;
+        TEST_CHECK(note(&o, 7u, 1222.0f, 1355.0f, &z) == EW_START_MAY && z == 0u && strcmp(lcd_note(&o, 7u, 1222.0f, 1355.0f), "Elements weak: may fall short") == 0, "every zone");
+    }
+    /* no current at all */
+    o = mk(EW_ST_STEP, 1, 100, 0, 0, 0);
+    TEST_CHECK(note(&o, 7u, 1222.0f, 1355.0f, &z) == EW_START_DEAD && z == 2u && strcmp(lcd_note(&o, 7u, 1222.0f, 1355.0f), "Zone 2 no current: likely too cool") == 0, "a dead zone of three");
+    TEST_CHECK(note(&o, 7u, 600.0f, 1355.0f, NULL) == EW_START_DEAD && note(&o, 7u, 1222.0f, 0.0f, NULL) == EW_START_DEAD, "a dead zone gives no heat: the notice does not depend on the program's top or on a stated maximum");
+    TEST_CHECK(note(&o, 5u, 1222.0f, 1355.0f, NULL) == EW_START_NONE && note(&o, 7u, 0.0f, 1355.0f, NULL) == EW_START_NONE, "dead zone not in the program, or a program without a target: no notice");
+    o.zones = 0x03u;
+    TEST_CHECK(note(&o, 7u, 1222.0f, 1355.0f, &z) == EW_START_DEAD && z == 2u, "one dead zone and one that dropped: only the dead one is named");
+    TEST_CHECK(note(&o, 1u, 1222.0f, 1355.0f, &z) == EW_START_MAY && z == 0u && note(&o, 5u, 1222.0f, 1355.0f, &z) == EW_START_MAY && z == 1u, "the dead zone is not in the program, the one that dropped is: may");
+    o = mk(EW_ST_STEP, 0, 100, 0, 0, 0);
+    TEST_CHECK(note(&o, 1u, 1222.0f, 1355.0f, &z) == EW_START_DEAD && z == 0u && strcmp(lcd_note(&o, 1u, 1222.0f, 1355.0f), "No heater current: likely too cool") == 0, "one-zone kiln with a dead element");
+    const uint8_t others[] = {EW_ST_NONE, EW_ST_MEASURING, EW_ST_NORMAL, EW_ST_STRONGER, EW_ST_WIRING, EW_ST_NO_RESULT, 77};
+    for (size_t i = 0; i < sizeof(others); i++) {
+        ew_out_t x = mk(others[i], 1, 40, 1, 3, 0);
+        TEST_CHECK(note(&x, 7u, 1300.0f, 1355.0f, NULL) == EW_START_NONE, "no notice in the other states");
+    }
+    /* every line of every kind and zone set fits: the widest is "Zone 2 no current: likely too cool" (34 characters) */
+    size_t longest = 0;
+    for (uint8_t zs = 1; zs <= 7u; zs++) {
+        for (uint8_t pct = 30; pct <= 100u; pct += 70u) {
+            o = mk(EW_ST_STEP, 0, pct, 0, 0, 0);
+            o.zones = zs;
+            while (((zs >> o.zone) & 1u) == 0u) o.zone++;
+            const size_t n = strlen(lcd_note(&o, 7u, 1300.0f, 1355.0f));
+            if (n == 0u) longest = 99;
+            if (n > longest) longest = n;
+        }
+    }
+    TEST_CHECK(longest == 34u && longest < EW_START_LCD_MAX, "a line for every zone set, none longer than the one measured on the page");
+    char line[EW_START_LCD_MAX], tiny[8];
+    o = mk(EW_ST_WEAKER, 0, 30, 0, 0, 0);
+    TEST_CHECK(element_watch_start_text_lcd(&o, 7u, 1300.0f, 1355.0f, tiny, sizeof(tiny)) == 0u && tiny[0] == '\0', "a buffer that is too small gives no line, terminated");
+    TEST_CHECK(element_watch_start_text_lcd(&o, 7u, 1300.0f, 1355.0f, NULL, 10u) == 0u && element_watch_start_text_lcd(&o, 7u, 1300.0f, 1355.0f, line, 0u) == 0u, "no buffer: nothing");
+    TEST_CHECK(element_watch_start_note(&o, 7u, 1300.0f, 1355.0f, NULL) == EW_START_MAY, "the zones are optional");
+}
+
 int main(void)
 {
+    test_start_note();
     test_json();
     test_lcd();
     test_events();

@@ -18,6 +18,8 @@
 #include "profiles_http.h"
 #include "ui_confirm.h"
 #include "ui_lcd_lock.h"
+#include "element_watch_state.h" /* AGEFW-3: the elements notice (read only) */
+#include "element_watch_text.h"
 #include "ui_page_home.h" /* ui_page_home_start_advice_body() */
 #include "ui_page_home_graph.h"
 #include "ui_page_profile_builder_zones.h"
@@ -26,6 +28,7 @@
 #include "ui_topbar.h"
 #include "unit_pref.h"
 #include "zones_config_accessors.h"
+#include "zones_heat_zones.h" /* AGEFW-3: the zones of a program that really heat */
 
 static const char *TAG = "ui_page_profile_detail";
 
@@ -194,7 +197,7 @@ static ui_topbar_t s_tb;
  * Info card: its own top+bottom pad_all (UI_THEME_PADDING_PX/2, twice), three
  * stacked single-line labels (name/segcount/family), each pair joined by the
  * card's own pad_gap (UI_THEME_PADDING_PX/4). */
-#define UI_PAGE_PROFILE_DETAIL_INFO_CARD_LINES 3
+#define UI_PAGE_PROFILE_DETAIL_INFO_CARD_LINES 4 /* name, segments, family, and (AGEFW-3, hidden = zero height unless the elements notice shows) the elements notice */
 #define UI_PAGE_PROFILE_DETAIL_INFO_CARD_HEIGHT_PX \
     (((UI_THEME_PADDING_PX / 2) * 2) + (UI_PAGE_PROFILE_DETAIL_INFO_CARD_LINES * UI_THEME_FONT_LINE_HEIGHT_PX) + \
      ((UI_PAGE_PROFILE_DETAIL_INFO_CARD_LINES - 1) * (UI_THEME_PADDING_PX / 4)))
@@ -232,6 +235,7 @@ _Static_assert(UI_PAGE_PROFILE_DETAIL_WORST_CASE_HEIGHT_PX <= UI_THEME_PAGE_CONT
                "exceed UI_THEME_PAGE_CONTENT_BUDGET_PX (ui_theme.h) -- shrink a fixed row or "
                "UI_PAGE_PROFILE_DETAIL_CHART_MIN_HEIGHT_PX, don't widen the budget to match.");
 
+static lv_obj_t *s_note_label; /* AGEFW-3: "Elements weak: may fall short", only with the notice; display only */
 static lv_obj_t *s_plan_chart;
 static lv_chart_series_t *s_plan_series;
 static int32_t s_plan_pts[UI_PAGE_PROFILE_DETAIL_CHART_POINTS];
@@ -384,6 +388,28 @@ static profile_seg_verdict_t current_verdict(const profile_t *prof)
     return profile_feasibility_profile_mask(prof->zone_mask, prof, NULL, 0);
 }
 
+/* AGEFW-3: "Elements weak: may fall short" in the info card when the measured loss and this program's highest target say so (persist/element_watch_text.c). A notice only:
+ * Start, its confirmation and everything else on this page ignore it. The line is hidden (zero height) without a notice. Out of line: its buffers must not sit in
+ * refresh()'s frame under refresh_plan_chart(), the LVGL task's deep path. */
+static __attribute__((noinline)) void refresh_elements_note(const profile_t *prof)
+{
+    float top_c = 0.0f, limit_c = 0.0f;
+    for (uint8_t i = 0; i < prof->segment_count; i++) {
+        if (prof->segments[i].seg_kind == PROFILE_SEG_KIND_ZONE_RAMP && prof->segments[i].target_c > top_c) {
+            top_c = prof->segments[i].target_c;
+        }
+    }
+    const uint8_t heat = zones_heat_zones(prof->zone_mask, &limit_c); /* not the switched-off zones and on/off devices */
+    ew_out_t ew;
+    char line[EW_START_LCD_MAX];
+    if (element_watch_get(&ew) && element_watch_start_text_lcd(&ew, heat, top_c, limit_c, line, sizeof(line)) > 0u) {
+        lv_label_set_text(s_note_label, line);
+        lv_obj_remove_flag(s_note_label, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(s_note_label, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
 /* Refreshes the on-screen labels/card colour from current state. Called both
  * right after the page is first built (with whatever id/back_page was set
  * before the very first navigation here) and by
@@ -403,6 +429,7 @@ static void refresh(void)
         lv_label_set_text(s_name_label, "(not found)");
         lv_label_set_text(s_segcount_label, "");
         lv_label_set_text(s_family_label, "");
+        lv_obj_add_flag(s_note_label, LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_style_border_width(s_info_card, 0, 0);
         if (s_plan_chart) {
             for (uint32_t i = 0; i < UI_PAGE_PROFILE_DETAIL_CHART_POINTS; i++) {
@@ -444,6 +471,7 @@ static void refresh(void)
         lv_obj_set_style_border_width(s_info_card, 0, 0);
     }
 
+    refresh_elements_note(&prof);
     refresh_plan_chart(&prof);
 }
 
@@ -628,6 +656,13 @@ lv_obj_t *ui_page_profile_detail_build(void)
     s_family_label = lv_label_create(s_info_card);
     lv_obj_set_style_text_color(s_family_label, UI_THEME_COLOR_TEXT_SECONDARY, 0);
     lv_label_set_text(s_family_label, "");
+
+    s_note_label = lv_label_create(s_info_card);
+    lv_obj_set_style_text_color(s_note_label, UI_THEME_ACCENT_5, 0);
+    lv_label_set_long_mode(s_note_label, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(s_note_label, lv_pct(100));
+    lv_label_set_text(s_note_label, "");
+    lv_obj_add_flag(s_note_label, LV_OBJ_FLAG_HIDDEN);
 
     s_plan_chart = lv_chart_create(scr);
     lv_obj_set_width(s_plan_chart, lv_pct(100));

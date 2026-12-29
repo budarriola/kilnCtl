@@ -652,6 +652,7 @@
   // el.last_use (none, used, fault, short, setup, other) says whether the last finished firing was used; when not, the card says the result comes from an earlier
   // firing and why (after a fault with a normal result only that sentence: no reassuring text).
   // A state this function does not know gives null (no card). The lines are plain text: the caller sets textContent, never innerHTML.
+  var EW_START_MIN_PERCENT = 15, EW_START_TOP_FRAC = 0.75; // AGEFW-3: shown loss and program top against the stated maximum (see kcElementsStartNote)
   window.kcElementsText = function (el, names) {
     if (!el || typeof el.state !== 'string') return null;
     var r5 = function (v) { v = Number(v); return v > 0 ? Math.max(5, Math.round(v / 5) * 5) : 0; };
@@ -728,6 +729,35 @@
     }
     lines.push('This is a measurement of the heater current.');
     return { lines: lines, warn: warn, again: again };
+  };
+  // AGEFW-3: the notice next to the program choice. DISPLAY ONLY: no start is refused, nothing asks for a confirmation, no decision of the kiln reads it. el = the "elements" object,
+  // prog = { topC: the highest target of the chosen program (C), limitC: the highest stated maximum of its heating zones (C, 0 = unknown), zones: bit mask of the zones that heat in
+  // it }, topText = the program's top in the user's unit ("1222 °C"), names = the user's zone names. The rule of element_watch_start_note() (persist/element_watch_text.c): every zone
+  // weaker, one zone weaker, or a step, by 15 percent or more, in a zone that heats in this program, and a top above 80 percent of the maximum ("may not reach"). A zone that drew no
+  // current at all gives no heat, so there the top does not matter ("will probably not reach").
+  window.kcElementsStartNote = function (el, prog, topText, names) {
+    if (!el || !prog || !(Number(prog.topC) > 0)) return null;
+    var heat = Number(prog.zones) & 255, pct = Math.round(Number(el.percent) / 5) * 5, wz = Math.max(0, Math.round(Number(el.zone) || 0));
+    var step = el.state === 'step', weak = 0;
+    if (el.state === 'weaker') weak = heat;
+    else if (step || el.state === 'zone_weaker') weak = (Math.round(Number(el.zones) || 0) || (1 << wz)) & heat;
+    if (!weak || !(pct >= EW_START_MIN_PERCENT)) return null;
+    var dead = step && pct >= 100 && (weak & (1 << wz)) !== 0;
+    if (dead) weak = 1 << wz; // the percent is the worst zone's: only that one is known to be dead
+    else if (!(Number(prog.limitC) > 0) || !(Number(prog.topC) > EW_START_TOP_FRAC * Number(prog.limitC))) return null;
+    var zl = [], nameOf = function (i) { return names && typeof names[i] === 'string' ? names[i].trim() : ''; };
+    for (var b = 0; b < 8; b++) { if (weak & (1 << b)) zl.push(b); }
+    var many = zl.length > 1, all = weak === heat && (many || el.state === 'weaker' || !names || names.length < 2);
+    var allNamed = zl.every(function (i) { return nameOf(i) !== ''; });
+    var parts = zl.map(function (i) { return allNamed ? '"' + nameOf(i) + '"' : String(i + 1); });
+    var joined = many ? parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] : parts[0];
+    var who = all ? 'Your elements' : 'The elements of ' + (allNamed ? 'the ' + joined + (many ? ' zones' : ' zone') : (many ? 'zones ' : 'zone ') + joined);
+    var top = topText ? topText : 'its top temperature';
+    if (dead) return who + ' drew no current when they were last measured. This program will probably not reach ' + top + '.';
+    // Several zones dropped: the percent is the worst one's ("up to"), and it is not given when that zone does not heat in this program.
+    var much = step && !(weak & (1 << wz)) ? 'clearly' : (step && many ? 'up to ' : 'about ') + pct + ' percent';
+    var than = el.state === 'weaker' ? ' weaker than when measured.' : step ? ' weaker than before.' : ' weaker than those of the other zone' + (names && names.length === 2 ? '.' : 's.');
+    return who + ' are ' + much + than + ' This program may not reach ' + top + ', or may take longer.';
   };
   // KCELEM_END
 

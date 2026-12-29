@@ -71,6 +71,7 @@ bool zones_config_get_control_mode(uint8_t z, zone_control_mode_t *m) { if (z >=
 bool zones_config_get_load_fault(zones_cfg_load_fault_t *out) { memset(out, 0, sizeof(*out)); return false; } /* false = nothing latched */
 bool zones_config_get_migration_persist_fault(zones_cfg_migration_persist_fault_t *out) { memset(out, 0, sizeof(*out)); return false; }
 bool zones_config_get_max_ramp(uint8_t z, float *r) { (void)z; *r = 600.0f; return true; }
+bool zones_config_get_temp_limits(uint8_t z, float *hi, float *lo) { if (z >= g_sc.zones) return false; *hi = 1260.0f; *lo = 0.0f; return true; } /* AGEFW-3: the stated maximum of the example kiln (the web mock says 1260 C too) */
 bool zones_config_get_model(uint8_t z, float *k, float *tau, float *dead) { (void)z; *k = 1500.0f; *tau = 1800.0f; *dead = 120.0f; return true; }
 bool zone_model_at(uint8_t z, float T_c, float *k, float *tau, float *dead) { (void)T_c; return zones_config_get_model(z, k, tau, dead); }
 bool zones_config_get_model_source(uint8_t z, uint8_t *s) { (void)z; *s = 0; return true; }

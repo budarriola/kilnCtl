@@ -1,0 +1,79 @@
+{
+ "format": 1,
+ "name": "elements_no_current",
+ "title": "Elements: no current in one zone (Middle), another dropped",
+ "setup_complete": true,
+ "zones": 3,
+ "zone_names": [
+  "Top",
+  "Middle",
+  "Bottom"
+ ],
+ "thermocouple_lost": [
+  false,
+  false,
+  false
+ ],
+ "safety_link": "ok",
+ "trip": null,
+ "run": {
+  "state": "idle",
+  "profile": null,
+  "segment": 0,
+  "segments": 0,
+  "segment_kind": "ramp",
+  "setpoint_c": 0,
+  "final_c": 0,
+  "elapsed_s": 0,
+  "remaining_s": 0,
+  "held_back_zone": null,
+  "finished_short_reason": null,
+  "cost": null,
+  "peak_c": null
+ },
+ "temps": [
+  {
+   "start_c": 24,
+   "rate_c_per_min": 0,
+   "min_c": 20,
+   "max_c": 1275,
+   "wobble_c": 0.8,
+   "duty": 0,
+   "current_a": 0.0
+  },
+  {
+   "start_c": 24,
+   "rate_c_per_min": 0,
+   "min_c": 20,
+   "max_c": 1275,
+   "wobble_c": 0.8,
+   "duty": 0,
+   "current_a": 0.0
+  },
+  {
+   "start_c": 24,
+   "rate_c_per_min": 0,
+   "min_c": 20,
+   "max_c": 1275,
+   "wobble_c": 0.8,
+   "duty": 0,
+   "current_a": 0.0
+  }
+ ],
+ "cooling": null,
+ "autotune": null,
+ "update": {
+  "available": false,
+  "version": "1.2.3"
+ },
+ "elements": {
+  "state": "step",
+  "zone": 1,
+  "percent": 100,
+  "counted": 0,
+  "needed": 0,
+  "stage": 0,
+  "zones": 3
+ },
+ "web": {}
+}

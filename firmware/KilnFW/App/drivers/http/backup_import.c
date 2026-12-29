@@ -4021,7 +4021,15 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             !kiln_cfg_store_set_active_id_raw(KILN_CFG_NO_ACTIVE_ID, NULL, 0)) {
             ESP_LOGW(BACKUP_TAG, "backup import: clearing the active kiln config was not saved (cleared in RAM)");
         }
+        /* AGEFW-3 L8: the element record goes BEFORE the restored zones are written. A power cut between the two used to leave the other kiln's zones with this
+         * kiln's record (a restore again then compared equal and kept it for good); now the worst case is a record lost with the old zones still in place.
+         * A save that FAILS leaves the old zones on flash, so the kiln's own record is put back. */
+        void *record_aside = NULL;
+        const bool other_kiln = zone_candidate_count > 0 && kiln_cfg_store_element_record_set_aside(&zones_snapshot, &record_aside);
         bool save_ok = zones_config_save_now();
+        if (other_kiln) {
+            kiln_cfg_store_element_record_settle(record_aside, save_ok);
+        }
         long long save_elapsed_ms = (long long)((hal_time_now_us() - save_start_us) / 1000u);
         ESP_LOGI(BACKUP_TAG, "backup import: batched zones_config_save_now() took %lld ms (ok=%d)",
                 (long long)save_elapsed_ms, (int)save_ok);
@@ -4055,7 +4063,6 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
     if (zone_candidate_count > 0) { /* a file with only a thermocouple count has no zones: it must not mark the zones configuration valid */
         s_restore_zones_committed = true;
         zones_config_note_batch_committed(); /* L13: the restored zones are the board's config: no "storage was reset" notice after this */
-        kiln_cfg_store_forget_element_record_if_zones_changed(&zones_snapshot); /* another kiln's backup: this board's element record is not that kiln's */
     }
     *zones_landed_out = true;
     /* CFGOWN K: the zone normals are their own store; they are written only now that the zones are committed. */

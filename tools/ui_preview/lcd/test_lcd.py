@@ -227,7 +227,7 @@ def run_tests(scn_dir, out_dir):
         s = sig(w.lcd.frame()); w.close()
         return s
     none_sig = relay_life("idle_ready")
-    states = ("measuring", "normal", "weaker", "zone_weaker", "step", "wiring", "stronger", "no_result", "last_fault", "last_short")
+    states = ("measuring", "normal", "weaker", "zone_weaker", "step", "wiring", "stronger", "no_result", "last_fault", "last_short", "no_current")
     sigs = {st: relay_life("elements_" + st) for st in states}
     check(all(s != none_sig for s in sigs.values()), "Relay Life page: every elements example shows a line that the example without a result does not")
     check(len(set(sigs.values())) == len(states), "Relay Life page: every state of the element result gives a different picture (%d distinct)" % len(set(sigs.values())))
@@ -238,6 +238,17 @@ def run_tests(scn_dir, out_dir):
     lst = sig(w.lcd.frame())
     w.tap(80, 76); w.shot(os.path.join(out_dir, "profile_detail.png"))
     det = sig(w.lcd.frame())
+    # AGEFW-3: the elements notice on the profile page (display only): shown with weaker elements, absent otherwise
+    def detail_sig(scn):
+        w2 = Walker(f(scn))
+        w2.open_hub(); w2.tap(*HUB["profiles"]); w2.tap(80, 76)
+        w2.shot(os.path.join(out_dir, "%s_profile_detail.png" % scn))
+        s = sig(w2.lcd.frame()); w2.close()
+        return s
+    notes = {st: detail_sig("elements_" + st) for st in ("weaker", "zone_weaker", "step", "no_current")}
+    check(all(s != det for s in notes.values()), "profile page: weaker elements, one weaker zone, a sudden loss and a zone without current show the notice line")
+    check(len(set(notes.values())) == 4, "profile page: the notice says which zone and what (4 different pictures, %d found)" % len(set(notes.values())))
+    check(detail_sig("elements_normal") == det, "profile page: normal elements show no notice line")
     check(det != lst, "a profile row opens its detail page")
     w.tap(80, 290); w.shot(os.path.join(out_dir, "profile_segments.png"))
     check(sig(w.lcd.frame()) != det, "Segments opens the segment list")

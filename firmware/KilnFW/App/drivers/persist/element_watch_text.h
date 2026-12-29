@@ -44,6 +44,22 @@ typedef struct {
 } ew_event_mem_t;
 bool element_watch_text_event_due(ew_event_mem_t *mem, bool avail, const ew_out_t *o, bool *warn, uint8_t *zone, int32_t *arg, char *note, size_t note_cap);
 
+/* AGEFW-3: the notice before a start. DISPLAY ONLY (HARD RULE as element_watch.h): it never refuses a start, asks nothing, and nothing in control reads it.
+ * heat_zones = the zones of the program that really heat (zones_heat_zones.h), top_c = the program's highest target, limit_c = the highest stated maximum of those
+ * zones (0 = unknown). EW_START_MAY ("may not reach its top, or may take longer"): the elements of every zone (state weaker), of one zone (zone_weaker) or of the zones
+ * that dropped (step) are weaker by EW_START_MIN_PERCENT or more, at least one of them heats in this program, and top_c is above EW_START_TOP_PCT percent of limit_c.
+ * EW_START_DEAD ("will probably not reach"): the worst zone of a step drew no current at all and heats in this program; no element, no heat, so the program's top does
+ * not matter (any program with a target). The numbers are the ones of the study (docs/sim/AGEWATCH_STUDY.md, "AGEFW-3"), mirrored in app.js (kcElementsStartNote).
+ * *zones = the weak (or dead) zones that heat in this program, 0 when no zone needs a name because they are all of them; may be NULL. */
+#define EW_START_MIN_PERCENT 15u
+#define EW_START_TOP_PCT 75u
+typedef enum { EW_START_NONE = 0, EW_START_MAY, EW_START_DEAD } ew_start_t;
+ew_start_t element_watch_start_note(const ew_out_t *o, uint8_t heat_zones, float top_c, float limit_c, uint8_t *zones);
+/* The LCD line for it ("Elements weak: may fall short", "Zone 2 weak: may fall short", "Zone 2 no current: likely too cool"); 0 = no line (no notice, or the
+ * buffer is too small). */
+#define EW_START_LCD_MAX 40u
+size_t element_watch_start_text_lcd(const ew_out_t *o, uint8_t heat_zones, float top_c, float limit_c, char *out, size_t cap);
+
 #ifdef __cplusplus
 }
 #endif
