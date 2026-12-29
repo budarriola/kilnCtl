@@ -62,6 +62,8 @@ esp_err_t do_add_network(const char *new_ssid, const char *password, bool *out_j
             break;
         }
     }
+    bool is_new = (idx < 0);
+    bool had_networks = s_wifi.saved_nets.count > 0;
     if (idx < 0) {
         if (s_wifi.saved_nets.count >= WIFI_PROV_MAX_SAVED_NETWORKS) {
             /* List is full and this is a genuinely new SSID -- refuse
@@ -69,22 +71,45 @@ esp_err_t do_add_network(const char *new_ssid, const char *password, bool *out_j
              * evicting an existing entry the operator didn't ask to remove. */
             return ESP_ERR_NO_MEM;
         }
-        idx = s_wifi.saved_nets.count;
-        s_wifi.saved_nets.count++;
-        strncpy(s_wifi.saved_nets.nets[idx].ssid, new_ssid, sizeof(s_wifi.saved_nets.nets[idx].ssid) - 1);
-        s_wifi.saved_nets.nets[idx].ssid[sizeof(s_wifi.saved_nets.nets[idx].ssid) - 1] = '\0';
+        if (had_networks) {
+            idx = -1; /* kept pending below; appended only once a join with it has really happened */
+        } else {
+            idx = s_wifi.saved_nets.count;
+            s_wifi.saved_nets.count++;
+            strncpy(s_wifi.saved_nets.nets[idx].ssid, new_ssid, sizeof(s_wifi.saved_nets.nets[idx].ssid) - 1);
+            s_wifi.saved_nets.nets[idx].ssid[sizeof(s_wifi.saved_nets.nets[idx].ssid) - 1] = '\0';
+        }
     }
-    memcpy(s_wifi.saved_nets.nets[idx].password, password, password_len);
-    s_wifi.saved_nets.nets[idx].password[password_len] = '\0';
-    wifi_prov_update_saved_nets_cache();
-
-    esp_err_t err = nvs_save_saved_nets();
-    if (err != ESP_OK) {
-        ESP_LOGE(WIFI_PROV_TAG, "nvs_save_saved_nets failed: %s -- this network will not survive a reboot",
-                 esp_err_to_name(err));
-        /* Still attempt the join below -- the operator asked for this
-         * network right now, whether or not it persists. */
+    /* AUDIT5 MEDIUM-1: nothing the operator types may replace or extend what is stored before a join with it has
+     * really happened (a typo used to destroy the working password; a new name with a typo, stronger than the
+     * working network, kept winning the signal pick). The submission lives in the RAM-only pending slot; the join
+     * tries it and the stored set in turn (see s_wifi.pending_valid); an association with it commits it
+     * (wifi_prov_commit_pending); a router rejection or the time bound drops it. The stored set is therefore
+     * always only networks that worked, so a power loss between any two steps leaves a joinable board.
+     * The one exception is the very first network on a board with none saved: there is nothing to protect. */
+    if (is_new && !had_networks) {
+        memcpy(s_wifi.saved_nets.nets[idx].password, password, password_len);
+        s_wifi.saved_nets.nets[idx].password[password_len] = '\0';
+        wifi_prov_update_saved_nets_cache();
+        esp_err_t err = nvs_save_saved_nets();
+        if (err != ESP_OK) {
+            ESP_LOGE(WIFI_PROV_TAG, "nvs_save_saved_nets failed: %s -- this network will not survive a reboot",
+                     esp_err_to_name(err));
+            /* Still attempt the join below -- the operator asked for this network right now. */
+        }
     }
+    /* Remember what to try first (also used to reach a hidden network that no scan lists). */
+    strncpy(s_wifi.pending_ssid, new_ssid, sizeof(s_wifi.pending_ssid) - 1);
+    s_wifi.pending_ssid[sizeof(s_wifi.pending_ssid) - 1] = '\0';
+    memcpy(s_wifi.pending_password, password, password_len);
+    s_wifi.pending_password[password_len] = '\0';
+    s_wifi.pending_valid = true;
+    s_wifi.pending_turn_new = true;
+    s_wifi.pending_tries = 0;
+    s_wifi.pending_rejects = 0;
+    s_wifi.pending_first = !had_networks;
+    s_wifi.join_note = WIFI_PROV_JOIN_NOTE_NONE;
+    wifi_prov_note_sync();
 
     if (s_wifi.mode == WIFI_PROV_MODE_AP) {
         /* Submitting a network is an explicit choice to join something -- it
@@ -125,6 +150,86 @@ esp_err_t do_add_network(const char *new_ssid, const char *password, bool *out_j
     return ESP_OK;
 }
 
+/* Runs on owner_task(). A proven link on the credentials the current attempt names, and they are the pending ones:
+ * now (and only now) they replace the stored password. Order: RAM list first, then one NVS blob write -- the blob
+ * is always a complete set. Reads the attempt record, never the pending settings alone: a late event or a switch
+ * of credentials cannot make the wrong set look proven. */
+void wifi_prov_commit_pending(void)
+{
+    if (!s_wifi.pending_valid || s_wifi.att.no == 0) {
+        return;
+    }
+    if (!sta_associated()) {
+        return; /* an IP event proves nothing unless the station is associated now */
+    }
+    if (strcmp(s_wifi.att.ssid, s_wifi.pending_ssid) != 0 || strcmp(s_wifi.att.password, s_wifi.pending_password) != 0) {
+        return; /* the link belongs to some other credentials; keep waiting for the pending one */
+    }
+    int idx = -1;
+    for (uint8_t i = 0; i < s_wifi.saved_nets.count; i++) {
+        if (strcmp(s_wifi.saved_nets.nets[i].ssid, s_wifi.att.ssid) == 0) {
+            idx = i;
+            break;
+        }
+    }
+    bool changed = false;
+    if (idx < 0 && s_wifi.saved_nets.count < WIFI_PROV_MAX_SAVED_NETWORKS) {
+        idx = s_wifi.saved_nets.count++; /* a new name, proven now */
+        strncpy(s_wifi.saved_nets.nets[idx].ssid, s_wifi.att.ssid, sizeof(s_wifi.saved_nets.nets[idx].ssid) - 1);
+        s_wifi.saved_nets.nets[idx].ssid[sizeof(s_wifi.saved_nets.nets[idx].ssid) - 1] = '\0';
+        s_wifi.saved_nets.nets[idx].password[0] = '\0';
+        changed = true;
+    }
+    if (idx >= 0 && (changed || strcmp(s_wifi.saved_nets.nets[idx].password, s_wifi.att.password) != 0)) {
+        strncpy(s_wifi.saved_nets.nets[idx].password, s_wifi.att.password,
+                sizeof(s_wifi.saved_nets.nets[idx].password) - 1);
+        s_wifi.saved_nets.nets[idx].password[sizeof(s_wifi.saved_nets.nets[idx].password) - 1] = '\0';
+        wifi_prov_update_saved_nets_cache();
+        esp_err_t err = nvs_save_saved_nets();
+        if (err != ESP_OK) {
+            ESP_LOGE(WIFI_PROV_TAG, "nvs_save_saved_nets failed: %s -- new password will not survive a reboot",
+                     esp_err_to_name(err));
+        }
+    }
+    if (idx >= 0) {
+        s_wifi.att.src = WIFI_ATT_STORED; /* it is a stored entry now */
+        s_wifi.att.stored_idx = (uint8_t)idx;
+    }
+    s_wifi.join_note = WIFI_PROV_JOIN_NOTE_NONE;
+    wifi_prov_drop_pending();
+}
+
+/* Runs on owner_task(). Forgets the not-yet-proven credentials (the stored set stays as it was). */
+void wifi_prov_drop_pending(void)
+{
+    memset(s_wifi.pending_password, 0, sizeof(s_wifi.pending_password));
+    s_wifi.pending_ssid[0] = '\0';
+    s_wifi.pending_valid = false;
+    s_wifi.pending_turn_new = false;
+    s_wifi.pending_first = false;
+    s_wifi.pending_tries = 0;
+    s_wifi.pending_rejects = 0;
+}
+
+wifi_prov_join_note_t wifi_prov_get_join_note(void)
+{
+    return (wifi_prov_join_note_t)s_wifi.join_note;
+}
+
+const char *wifi_prov_join_note_name(wifi_prov_join_note_t note)
+{
+    switch (note) {
+    case WIFI_PROV_JOIN_NOTE_TRYING_NEW: return "trying_new";
+    case WIFI_PROV_JOIN_NOTE_USING_OLD: return "using_old";
+    case WIFI_PROV_JOIN_NOTE_REJECTED: return "rejected";
+    case WIFI_PROV_JOIN_NOTE_KEPT_OLD: return "kept_old";
+    case WIFI_PROV_JOIN_NOTE_GAVE_UP: return "gave_up";
+    case WIFI_PROV_JOIN_NOTE_REJECTED_FIRST: return "rejected_first";
+    case WIFI_PROV_JOIN_NOTE_NONE:
+    default: return "";
+    }
+}
+
 esp_err_t wifi_prov_add_network(const char *ssid, size_t ssid_len, const char *password,
                                  size_t password_len)
 {
@@ -137,6 +242,11 @@ esp_err_t wifi_prov_add_network(const char *ssid, size_t ssid_len, const char *p
     /* An embedded NUL (%00 in the form) would be stored truncated (audit L15). */
     if (memchr(ssid, '\0', ssid_len) != NULL || memchr(password, '\0', password_len) != NULL) {
         return ESP_ERR_INVALID_ARG;
+    }
+    /* AUDIT5 MEDIUM-1: 1 to 7 characters (and 64 non-hex) can never be a valid WPA passphrase; refuse them
+     * instead of storing something that can only fail (empty = open network). */
+    if (!wifi_prov_sta_password_arg_valid(password, password_len)) {
+        return ESP_ERR_INVALID_SIZE;
     }
     if (!s_wifi.started) {
         return ESP_ERR_INVALID_STATE;
@@ -184,6 +294,11 @@ esp_err_t do_forget_network(const char *target)
             break;
         }
     }
+    if (s_wifi.pending_valid && strcmp(s_wifi.pending_ssid, target) == 0) {
+        wifi_prov_drop_pending();
+        s_wifi.join_note = WIFI_PROV_JOIN_NOTE_NONE;
+        wifi_prov_note_sync();
+    }
     if (idx < 0) {
         return ESP_OK; /* nothing saved under this SSID -- not a failure */
     }
@@ -201,6 +316,7 @@ esp_err_t do_forget_network(const char *target)
     }
     s_wifi.saved_nets.count--;
     memset(&s_wifi.saved_nets.nets[s_wifi.saved_nets.count], 0, sizeof(s_wifi.saved_nets.nets[0]));
+    wifi_prov_hist_note_changed(); /* the entries moved: the per-entry failure bits no longer mean anything */
     wifi_prov_update_saved_nets_cache();
 
     esp_err_t err = nvs_save_saved_nets();
@@ -362,6 +478,10 @@ esp_err_t do_set_mode(wifi_prov_mode_t mode, bool *out_join_after_reply)
     }
 
     if (mode == WIFI_PROV_MODE_AP) {
+        wifi_prov_drop_pending(); /* AUDIT5 LOW-2: a later switch back to home mode must not try this entry first */
+        s_wifi.join_note = WIFI_PROV_JOIN_NOTE_NONE;
+        s_wifi.att.live = false; /* the driver stops the station with the mode change */
+        wifi_prov_note_sync();
         cancel_ap_fallback_timer();
         s_wifi.ap_pending_teardown = false;
         s_wifi.ap_fallback_active = false;
@@ -567,30 +687,6 @@ const char *wifi_prov_get_static_dns2(void)
     return s_wifi.static_dns2;
 }
 
-/* Common tail for do_set_dhcp()/do_set_static_ip(): if a station join is
- * currently active or in flight, force it to pick up the new netif config
- * right away rather than leaving a stale IP applied until the next natural
- * disconnect/reconnect. apply_sta_config() (already called by the caller
- * before this) has updated the netif's DHCP-client/static state; a
- * disconnect+reconnect is what makes the STA driver actually re-run through
- * that netif state for an already-associated link. Mirrors
- * wifi_prov_set_ap_ssid()'s/wifi_prov_set_ap_password()'s "re-apply to force
- * pickup" pattern on the AP side. No-op (and safe) if nothing is
- * connected/connecting -- do_ev_sta_disconnected() then simply has nothing
- * to retry. */
-static void reapply_sta_if_active(void)
-{
-    if (s_wifi.mode != WIFI_PROV_MODE_HOME) {
-        return; /* AP mode: no station activity to reapply */
-    }
-    if (s_wifi.state == WIFI_PROV_STATE_CONNECTED || s_wifi.state == WIFI_PROV_STATE_CONNECTING ||
-        s_wifi.state == WIFI_PROV_STATE_RECONNECTING) {
-        ESP_LOGI(WIFI_PROV_TAG, "IP config changed while a station join is active -- reconnecting to apply it");
-        esp_wifi_disconnect();
-        esp_wifi_connect();
-    }
-}
-
 /* Runs on owner_task(). */
 esp_err_t do_set_dhcp(void)
 {
@@ -608,9 +704,8 @@ esp_err_t do_set_dhcp(void)
                  esp_err_to_name(err));
     }
 
-    apply_sta_config();
+    attempt_reapply_ip(); /* the driver takes the IP setup together with the credentials, a new attempt */
     wifi_prov_clear_backup_dns();
-    reapply_sta_if_active();
     ESP_LOGI(WIFI_PROV_TAG, "STA IP mode set to DHCP");
     return ESP_OK;
 }
@@ -664,8 +759,7 @@ esp_err_t do_set_static_ip(const char *ip, const char *netmask, const char *gate
          * every other setter in this file. */
     }
 
-    apply_sta_config();
-    reapply_sta_if_active();
+    attempt_reapply_ip();
     ESP_LOGI(WIFI_PROV_TAG, "STA IP mode set to STATIC (%s/%s via %s, dns %s / %s)", s_wifi.static_ip,
              s_wifi.static_netmask, s_wifi.static_gateway, s_wifi.static_dns[0] ? s_wifi.static_dns : "(gateway)",
              s_wifi.static_dns2[0] ? s_wifi.static_dns2 : "(none)");

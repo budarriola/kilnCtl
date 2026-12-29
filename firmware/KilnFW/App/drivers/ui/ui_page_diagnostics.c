@@ -30,6 +30,7 @@
 #include "safety_trip_words.h"
 #include "thermo_owner.h"
 #include "unit_pref.h"
+#include "unit_text.h"
 #include "kiln_ui.h"
 #include "ui_lcd_lock.h"
 #include "ui_theme.h"
@@ -1008,6 +1009,7 @@ static void refresh_cb(lv_timer_t *timer)
                                                    ds.trip_deciding_threshold,
                                                    ds.trip_current_a, ds.trip_context_age_100ms,
                                                    td_cause_num_buf, sizeof(td_cause_num_buf)));
+        unit_text_render_inplace(td_cause_buf, sizeof(td_cause_buf), unit_pref_get() == UNIT_PREF_FAHRENHEIT); /* AUDIT5 LOW-1 */
         ui_label_set_text_if_changed_dots(s_td_cause_label, td_cause_buf);
 
         /* 160, not 144: 9abc5c4e's new case-15 (S16) remedy sentence in

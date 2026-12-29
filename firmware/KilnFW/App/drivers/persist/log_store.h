@@ -155,6 +155,9 @@ log_store_reader_t *log_store_reader_open(log_store_kind_t kind);
  * on error. */
 bool log_store_reader_next(log_store_reader_t *rd, void *out, size_t cap, size_t *out_len);
 
+/* AUDIT5 LOW-6: how many zero-length (corrupt) records _next() passed over so far. */
+size_t log_store_reader_skipped(const log_store_reader_t *rd);
+
 void log_store_reader_close(log_store_reader_t *rd);
 
 #ifdef __cplusplus

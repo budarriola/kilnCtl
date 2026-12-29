@@ -11,6 +11,8 @@
 #include "kiln_ui.h"
 #include "lcd_auth_state.h"
 #include "safety_link.h"
+#include "unit_pref.h"
+#include "unit_text.h"
 #include "safety_trip_words.h"
 #include "persist_scratch.h"
 #include "profile_executor.h"
@@ -200,6 +202,7 @@ static void refresh_cb(lv_timer_t *t)
             }
             (void)ui_safety_s6a_cause_line(faulted, guard, buf, buf_len); /* the reason is added only when a guard is named (never the same sentence twice) */
         }
+        unit_text_render_inplace(buf, buf_len, unit_pref_get() == UNIT_PREF_FAHRENHEIT); /* AUDIT5 LOW-1 */
         ui_label_set_text_if_changed_dots(s_cause_label, buf);
 
         snprintf(buf, buf_len, "To clear: %s", safety_trip_words_remedy(ds.trip_reason));

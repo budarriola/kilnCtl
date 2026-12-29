@@ -16,3 +16,11 @@ float ui_unit_entry_to_celsius(float typed, unit_pref_t pref, unit_pref_kind_t k
     if (c > max_c) c = max_c;
     return c;
 }
+
+bool ui_unit_entry_initial_in_range(float initial, float min, float max)
+{
+    if (!(min < max)) {
+        return true;
+    }
+    return initial >= min && initial <= max;
+}

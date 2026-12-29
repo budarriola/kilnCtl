@@ -183,8 +183,34 @@ static void test_witness_codes(void)
     TEST_CHECK((int)(((95u << 16) | 80u) >> 16) == 95 && (int)(((95u << 16) | 80u) & 0xFFFF) == 80, "dwell arg halves unpack");
 }
 
+/* AUDIT5 LOW-6: what the log download may send, and the marker it ends with. */
+static void test_stream_record_filter_and_marker(void)
+{
+    TEST_SECTION("event_log: stream filter refuses zero-length / wrong-size / bad-magic records; marker decodes");
+    uint8_t good[EVENT_LOG_RECORD_SIZE];
+    event_log_event_t ev = { .severity = EVENT_LOG_SEV_INFO, .source = EVENT_LOG_SRC_FIRING, .code = 1, .zone = 0,
+                             .uptime_s = 5, .arg = 7 };
+    event_log_encode(&ev, good);
+    TEST_CHECK(event_log_stream_record_ok(good, sizeof(good)), "a whole record passes");
+    TEST_CHECK(!event_log_stream_record_ok(good, 0), "zero-length is refused (a 0-byte chunk would end the response)");
+    TEST_CHECK(!event_log_stream_record_ok(good, sizeof(good) - 1), "a short record is refused");
+    uint8_t bad[EVENT_LOG_RECORD_SIZE];
+    memcpy(bad, good, sizeof(bad));
+    bad[0] ^= 0xFF;
+    TEST_CHECK(!event_log_stream_record_ok(bad, sizeof(bad)), "bad magic is refused");
+    TEST_CHECK(!event_log_stream_record_ok(NULL, sizeof(good)), "NULL is refused");
+
+    uint8_t mark[EVENT_LOG_RECORD_SIZE];
+    event_log_encode_skipped_marker(3, mark);
+    event_log_event_t d;
+    TEST_CHECK(event_log_decode(mark, &d) && d.source == EVENT_LOG_SRC_SYSTEM && d.code == EVENT_CODE_SYS_LOG_SKIPPED &&
+                   d.arg == 3 && event_log_stream_record_ok(mark, sizeof(mark)),
+               "the marker is a normal record naming how many were left out");
+}
+
 int main(void)
 {
+    test_stream_record_filter_and_marker();
     test_witness_codes();
     test_round_trip();
     test_edge_values();

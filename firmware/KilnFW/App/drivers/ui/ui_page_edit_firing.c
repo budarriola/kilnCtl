@@ -16,6 +16,7 @@
 #include "ui_theme.h"
 #include "ui_topbar.h"
 #include "unit_pref.h"
+#include "unit_text.h"
 
 /* Layout, against the ~267px no-scroll content budget (same arithmetic
  * discipline as ui_page_profile_builder_segment.c):
@@ -303,6 +304,7 @@ static void poll_timer_cb(lv_timer_t *t)
         if (pr.refused) {
             char msg[160];
             snprintf(msg, sizeof(msg), "Firing refused edit: %s", pr.refusal_msg);
+            unit_text_render_inplace(msg, sizeof(msg), unit_pref_get() == UNIT_PREF_FAHRENHEIT); /* AUDIT5 LOW-1 */
             set_status(msg);
             s_pg->applied_generation = 0; /* report it once */
         }

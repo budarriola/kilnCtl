@@ -19,6 +19,18 @@ int g_test_count = 0;
 #include "test_common.h"
 
 #include "../drivers/safety/safety_trip_words.h"
+#include "../drivers/common/json_escape_ctl.h"
+
+/* AUDIT5 LOW-1: the cause text carries "<number>\x01C" (reading) / "<number>\x02C" (difference) markers and is rendered
+ * in the board's selected unit where it is shown. The older checks below read the Celsius rendering, so they go
+ * through this wrapper; the new unit checks call the real function and render both ways themselves. */
+static const char *cause_c(uint8_t reason, float tc, float thr, const float cur[3], uint8_t age, char *buf, size_t n)
+{
+    (void)safety_trip_words_cause_numbered(reason, tc, thr, cur, age, buf, n);
+    unit_text_render_inplace(buf, n, false);
+    return buf;
+}
+#define safety_trip_words_cause_numbered cause_c
 
 static void test_s1_overtemp_has_numbers(void)
 {
@@ -233,8 +245,76 @@ static void test_warn_mask_unrecognised_bit_is_named_not_hidden(void)
                "an unassigned bit is reported as unrecognised, not silently dropped as \"none\"");
 }
 
+#undef safety_trip_words_cause_numbered
+static void test_cause_follows_the_chosen_unit(void)
+{
+    char buf[320];
+    const float cur[3] = { NAN, NAN, NAN };
+    /* S1: both numbers are readings: +32 */
+    (void)safety_trip_words_cause_numbered(1, 90.0f, 80.0f, cur, 255u, buf, sizeof(buf));
+    unit_text_render_inplace(buf, sizeof(buf), true);
+    TEST_CHECK(strcmp(buf, "Chamber reached 194.0F, above the 176.0F over-temp limit.") == 0, "F: S1 readings are converted with +32");
+    (void)safety_trip_words_cause_numbered(1, 90.0f, 80.0f, cur, 255u, buf, sizeof(buf));
+    unit_text_render_inplace(buf, sizeof(buf), false);
+    TEST_CHECK(strcmp(buf, "Chamber reached 90.0C, above the 80.0C over-temp limit.") == 0, "C: unchanged text");
+    /* S2: the threshold is an overshoot MARGIN (a difference): x1.8, never +32 */
+    (void)safety_trip_words_cause_numbered(2, 120.0f, 50.0f, cur, 255u, buf, sizeof(buf));
+    unit_text_render_inplace(buf, sizeof(buf), true);
+    TEST_CHECK(strstr(buf, "reached 248.0F") != NULL && strstr(buf, "more than 90.0F above setpoint") != NULL,
+               "F: S2 reading +32, margin x1.8 with no +32");
+    /* S11 reading, S12 limit */
+    (void)safety_trip_words_cause_numbered(12, 100.0f, 30.0f, cur, 255u, buf, sizeof(buf));
+    unit_text_render_inplace(buf, sizeof(buf), true);
+    TEST_CHECK(strstr(buf, "held at 212.0F") != NULL, "F: S11 frozen reading converted");
+    (void)safety_trip_words_cause_numbered(13, NAN, 70.0f, cur, 255u, buf, sizeof(buf));
+    unit_text_render_inplace(buf, sizeof(buf), true);
+    TEST_CHECK(strstr(buf, "its 158.0F limit") != NULL, "F: S12 limit converted");
+    TEST_CHECK(strchr(buf, '\x01') == NULL && strchr(buf, '\x02') == NULL, "no marker byte survives rendering");
+}
+
+static void test_unit_text_renderer_edges(void)
+{
+    char b[64];
+    snprintf(b, sizeof(b), "rose %.2f" UT_DELTA "/min, at %.0f" UT_ABS " zone 2", 0.50, -10.0);
+    unit_text_render_inplace(b, sizeof(b), true);
+    TEST_CHECK(strcmp(b, "rose 0.90F/min, at 14F zone 2") == 0, "difference x1.8, reading +32, negative and decimals kept, plain numbers untouched");
+    snprintf(b, sizeof(b), "rose %.2f" UT_DELTA "/min", 0.50);
+    unit_text_render_inplace(b, sizeof(b), false);
+    TEST_CHECK(strcmp(b, "rose 0.50C/min") == 0, "C: only the marker goes");
+    /* no room for the longer F text: stays Celsius, never overruns */
+    char tight[12];
+    snprintf(tight, sizeof(tight), "%.1f" UT_ABS, 99.5);
+    unit_text_render_inplace(tight, sizeof(tight), true);
+    TEST_CHECK(strlen(tight) < sizeof(tight) && strchr(tight, '\x01') == NULL, "tight buffer: terminated, no marker left");
+    char stray[16] = "12\x01 abc";
+    unit_text_render_inplace(stray, sizeof(stray), true);
+    TEST_CHECK(strcmp(stray, "12 abc") == 0, "a stray marker (cut text) is dropped, the number stays");
+    char plain[16] = "S5 TC 1.5 x";
+    unit_text_render_inplace(plain, sizeof(plain), true);
+    TEST_CHECK(strcmp(plain, "S5 TC 1.5 x") == 0, "text with no marker is untouched");
+    char out[64];
+    snprintf(b, sizeof(b), "%.1f" UT_ABS, 100.0);
+    unit_text_render(b, out, sizeof(out), true);
+    TEST_CHECK(strcmp(out, "212.0F") == 0, "unit_text_render (copying form) agrees");
+}
+
+/* AUDIT5 LOW-1 exit rule: a JSON route is a machine exit. A marked text that reaches the escaper comes out as the
+ * plain Celsius text of old, with no marker byte and no \u0001 escape. */
+static void test_json_escape_drops_unit_markers(void)
+{
+    TEST_SECTION("kiln_json_escape_ctl -- unit markers never reach JSON");
+    char out[128];
+    kiln_json_escape_ctl("reached 1300.0" UT_ABS ", +5.5" UT_DELTA " over \"x\"", out, sizeof(out));
+    TEST_CHECK(strcmp(out, "reached 1300.0C, +5.5C over \\\"x\\\"") == 0, "markers dropped, text and escapes unchanged");
+    kiln_json_escape_ctl("a\x01" "b", out, sizeof(out));
+    TEST_CHECK(strcmp(out, "a\\u0001b") == 0, "a control byte that is not a unit marker is still escaped");
+}
+
 int main(void)
 {
+    test_cause_follows_the_chosen_unit();
+    test_unit_text_renderer_edges();
+    test_json_escape_drops_unit_markers();
     TEST_SECTION("safety_trip_words_cause_numbered");
 
     test_s1_overtemp_has_numbers();

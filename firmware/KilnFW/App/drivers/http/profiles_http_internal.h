@@ -46,6 +46,7 @@
 
 #include "profiles_http.h"
 #include "profiles_validate.h"
+#include "../common/json_escape_ctl.h" /* kiln_json_unit_marker_at() */
 
 #include <stdio.h>
 
@@ -91,6 +92,7 @@ static inline void profiles_http_json_escape(const char *src, char *out, size_t 
 {
     size_t o = 0;
     for (const char *p = src; *p && o + 1 < out_cap; p++) {
+        if (kiln_json_unit_marker_at(p)) continue; /* unit marker: JSON is a machine exit, plain Celsius */
         unsigned char c = (unsigned char)*p;
         if (c == '"' || c == '\\') {
             if (o + 2 >= out_cap) break;

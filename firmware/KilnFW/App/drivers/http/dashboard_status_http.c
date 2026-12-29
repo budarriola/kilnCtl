@@ -799,11 +799,14 @@ esp_err_t dashboard_status_get_handler(httpd_req_t *req)
              * the buffer is sized for the worst case snprintf can actually
              * produce, not the common case. */
             char cause_buf[320];
-            APPEND(",\"trip_reason_cause\":\"%s\"",
-                   safety_trip_words_cause_numbered(ds->trip_reason, ds->trip_safety_tc_c,
-                                                     ds->trip_deciding_threshold,
-                                                     ds->trip_current_a, ds->trip_context_age_100ms,
-                                                     cause_buf, sizeof(cause_buf)));
+            (void)safety_trip_words_cause_numbered(ds->trip_reason, ds->trip_safety_tc_c,
+                                                   ds->trip_deciding_threshold,
+                                                   ds->trip_current_a, ds->trip_context_age_100ms,
+                                                   cause_buf, sizeof(cause_buf));
+            /* AUDIT5 LOW-1: the cause is spliced in unescaped, so no marker byte may reach it; render it in the
+             * board's selected unit here (the web shows the same unit as the LCD, one source of truth). */
+            unit_text_render_inplace(cause_buf, sizeof(cause_buf), unit_pref_get() == UNIT_PREF_FAHRENHEIT);
+            APPEND(",\"trip_reason_cause\":\"%s\"", cause_buf);
         }
         APPEND(",\"trip_reason_remedy\":\"%s\"", safety_trip_words_remedy(ds->trip_reason));
         APPEND(",\"trip_event_age_ms\":%lu", (unsigned long)ds->trip_event_age_ms);

@@ -2,6 +2,7 @@
 #define SAFETY_TRIP_WORDS_H
 
 #include <math.h>
+#include "../common/unit_text.h" /* AUDIT5 LOW-1: UT_ABS / UT_DELTA unit-carrying temperatures */
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -139,15 +140,15 @@ static inline const char *safety_trip_words_cause_numbered(uint8_t reason, float
     case 1: /* S1 overtemp: both numbers are the right sensor/threshold */
         if (tc_ok && thr_ok) {
             if (trip_safety_tc_c > trip_deciding_threshold) {
-                snprintf(buf, buf_len, "Chamber reached %.1fC, above the %.1fC over-temp limit.",
+                snprintf(buf, buf_len, "Chamber reached %.1f" UT_ABS ", above the %.1f" UT_ABS " over-temp limit.",
                           (double)trip_safety_tc_c, (double)trip_deciding_threshold);
             } else {
                 /* Pico S1 checks every TC (own J7 + ESP zone readings); the frame's
                  * safety-TC value is not the decider here, and the deciding zone/
                  * value are not on the wire (KNOWN_ISSUES SR-36). Do not claim it. */
                 snprintf(buf, buf_len,
-                          "An over-temp check tripped at the %.1fC limit (safety TC read "
-                          "%.1fC).",
+                          "An over-temp check tripped at the %.1f" UT_ABS " limit (safety TC read "
+                          "%.1f" UT_ABS ").",
                           (double)trip_deciding_threshold, (double)trip_safety_tc_c);
             }
             return buf;
@@ -158,7 +159,7 @@ static inline const char *safety_trip_words_cause_numbered(uint8_t reason, float
              * frame, so it is deliberately not claimed. */
         if (tc_ok && thr_ok) {
             snprintf(buf, buf_len,
-                      "Chamber reached %.1fC, more than %.1fC above setpoint for longer than "
+                      "Chamber reached %.1f" UT_ABS ", more than %.1f" UT_DELTA " above setpoint for longer than "
                       "the over-setpoint window allows.",
                       (double)trip_safety_tc_c, (double)trip_deciding_threshold);
             return buf;
@@ -202,7 +203,7 @@ static inline const char *safety_trip_words_cause_numbered(uint8_t reason, float
               * frozen-window threshold it was judged against. */
         if (tc_ok && thr_ok) {
             snprintf(buf, buf_len,
-                      "A safety sensor held at %.1fC without changing for longer than the "
+                      "A safety sensor held at %.1f" UT_ABS " without changing for longer than the "
                       "%.0fs frozen-window threshold.",
                       (double)trip_safety_tc_c, (double)trip_deciding_threshold);
             return buf;
@@ -214,7 +215,7 @@ static inline const char *safety_trip_words_cause_numbered(uint8_t reason, float
               * missing reading is said plainly rather than guessed. */
         if (thr_ok) {
             snprintf(buf, buf_len,
-                      "Enclosure/cold-junction temperature exceeded its %.1fC limit "
+                      "Enclosure/cold-junction temperature exceeded its %.1f" UT_ABS " limit "
                       "(this firmware does not currently carry the exact reading at trip).",
                       (double)trip_deciding_threshold);
             return buf;

@@ -1,6 +1,7 @@
 #include "ui_page_profile_picker_format.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #include "profiles_builtin.h" /* PROFILE_BUILTIN_ID_BASE only -- no LVGL, no ESP-IDF beyond esp_err.h's
                                 * type-only stub (see build_host_tests.ps1's own header comment on the
@@ -44,4 +45,43 @@ uint8_t ui_page_profile_picker_format_clamp_page(uint8_t page, uint8_t id_count,
         return (uint8_t)(total_pages - 1);
     }
     return page;
+}
+
+size_t ui_page_profile_picker_format_net_name(const char *ssid, char *out, size_t out_cap)
+{
+    if (!out || out_cap == 0) {
+        return 0;
+    }
+    out[0] = '\0';
+    if (!ssid) {
+        return 0;
+    }
+    size_t o = 0;
+    size_t replaced = 0;
+    uint32_t h = 2166136261u;
+    for (const unsigned char *p = (const unsigned char *)ssid; *p; p++) {
+        h = (h ^ *p) * 16777619u;
+    }
+    const unsigned char *p = (const unsigned char *)ssid;
+    while (*p && o + 1 < out_cap) {
+        if (*p >= 0x20 && *p <= 0x7E) {
+            out[o++] = (char)*p++;
+            continue;
+        }
+        out[o++] = '?';
+        replaced++;
+        p++;
+        while ((*p & 0xC0u) == 0x80u) { /* rest of the same UTF-8 sequence */
+            p++;
+        }
+    }
+    out[o] = '\0';
+    if (replaced > 0) {
+        char tag[8];
+        int n = snprintf(tag, sizeof(tag), " #%04x", (unsigned)(h & 0xFFFFu));
+        if (n > 0 && o + (size_t)n < out_cap) {
+            memcpy(out + o, tag, (size_t)n + 1);
+        }
+    }
+    return replaced;
 }

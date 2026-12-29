@@ -138,6 +138,8 @@ bool boot_guard_is_recovery_mode(void) { return false; }
 static bool s_fake_reset_in_flight = false;
 bool relay_authority_reset_in_flight(void) { return s_fake_reset_in_flight; }
 const char *unit_pref_suffix(unit_pref_t pref) { (void)pref; return "C"; }
+static unit_pref_t s_fake_unit_pref = UNIT_PREF_CELSIUS;
+unit_pref_t unit_pref_get(void) { return s_fake_unit_pref; }
 size_t safety_cfg_store_param_count(void) { return 0; }
 bool safety_cfg_store_get_by_index(size_t index, safety_cfg_param_t *out)
 {
@@ -891,6 +893,7 @@ static void test_status_cooling_object_public_and_complete(void)
     TEST_CHECK(strstr(s_last_resp_body, "\"cooling\"") < strrchr(s_last_resp_body, '}'), "cooling: inside the one JSON document");
 }
 
+static void test_status_trip_cause_follows_the_chosen_unit(void);
 static void run_test_dashboard_status_http(void)
 {
     test_status_cooling_object_public_and_complete();
@@ -907,6 +910,37 @@ static void run_test_dashboard_status_http(void)
     test_status_unauthenticated_redacts_build_identity();
     test_status_user_session_redacts_build_identity();
     test_status_admin_session_gets_full_payload();
+    test_status_trip_cause_follows_the_chosen_unit();
+}
+
+static void test_status_trip_cause_follows_the_chosen_unit(void)
+{
+    TEST_SECTION("dashboard_status_get_handler -- trip_reason_cause is rendered in the chosen unit, no marker byte reaches the JSON (AUDIT5 LOW-1)");
+    web_auth_policy_t policy = { .web_enabled = false, .lcd_enabled = false,
+                                  .web_timeout_s = -1, .lcd_timeout_s = -1 };
+    TEST_CHECK(web_auth_store_set_policy(&policy) == HAL_OK, "setup: policy persisted");
+    httpd_req_t req;
+    memset(&req, 0, sizeof(req));
+    reset_fake_status_with_known_build_identity();
+    stub_headers_reset();
+    s_fake_status.trip_event_ever_received = true;
+    s_fake_status.trip_reason = 1u;
+    s_fake_status.trip_safety_tc_c = 1300.0f;
+    s_fake_status.trip_deciding_threshold = 1257.1f;
+    s_fake_unit_pref = UNIT_PREF_CELSIUS;
+    TEST_CHECK(dashboard_status_get_handler(&req) == ESP_OK, "handler ok (C)");
+    TEST_CHECK(strstr(s_last_resp_body, "1300.0C") != NULL, "C: the reading reads as before");
+    TEST_CHECK(strchr(s_last_resp_body, '\x01') == NULL && strchr(s_last_resp_body, '\x02') == NULL &&
+                   strstr(s_last_resp_body, "\\u0001") == NULL && strstr(s_last_resp_body, "\\u0002") == NULL,
+               "C: no marker byte or escape in the JSON");
+    s_fake_unit_pref = UNIT_PREF_FAHRENHEIT;
+    TEST_CHECK(dashboard_status_get_handler(&req) == ESP_OK, "handler ok (F)");
+    TEST_CHECK(strstr(s_last_resp_body, "2372.0F") != NULL, "F: 1300.0 C is shown as 2372.0F");
+    TEST_CHECK(strstr(s_last_resp_body, "1300.0C") == NULL, "F: the Celsius number is gone");
+    TEST_CHECK(strchr(s_last_resp_body, '\x01') == NULL && strchr(s_last_resp_body, '\x02') == NULL &&
+                   strstr(s_last_resp_body, "\\u0001") == NULL && strstr(s_last_resp_body, "\\u0002") == NULL,
+               "F: no marker byte or escape in the JSON");
+    s_fake_unit_pref = UNIT_PREF_CELSIUS;
 }
 
 int main(void)

@@ -330,7 +330,42 @@ def load_package(raw: str) -> dict:
     if "version" not in doc:
         raise CfgConvertError("package has no 'version' field")
     _check_forbidden(doc)
+    _check_shape(doc)
     return doc
+
+
+def _check_shape(doc: dict) -> None:
+    """AUDIT5 LOW-2: odd files get one plain error line, never a traceback."""
+    try:
+        int(doc["version"])
+    except (TypeError, ValueError):
+        raise CfgConvertError(f"'version' must be a whole number, got {doc['version']!r}") from None
+    for key in ("zones", "profiles"):
+        if key in doc:
+            if not isinstance(doc[key], list) or not all(isinstance(x, dict) for x in doc[key]):
+                raise CfgConvertError(f"'{key}' must be a list of objects")
+    for i, p in enumerate(doc.get("profiles", [])):
+        segs = p.get("segments", [])
+        if not isinstance(segs, list) or not all(isinstance(x, dict) for x in segs):
+            raise CfgConvertError(f"profile {i}: 'segments' must be a list of objects")
+
+
+def _read_text(path: str) -> str:
+    """Reads a JSON file as text. Accepts UTF-8, UTF-8 with BOM and UTF-16 (what PowerShell's > writes)."""
+    try:
+        data = sys.stdin.buffer.read() if path == "-" else open(path, "rb").read()
+    except OSError as exc:
+        raise CfgConvertError(f"cannot read {path}: {exc.strerror or exc}") from exc
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        enc = "utf-16"
+    elif data[:3] == b"\xef\xbb\xbf":
+        enc = "utf-8-sig"
+    else:
+        enc = "utf-8"
+    try:
+        return data.decode(enc)
+    except UnicodeDecodeError as exc:
+        raise CfgConvertError(f"{path} is not readable text ({enc}): {exc.reason}") from exc
 
 
 def _num_channels(doc: dict) -> int:
@@ -442,6 +477,15 @@ def _convert_profile(profile: dict, source_version: int, target_version: int,
     # through unchanged at every version.
     out = copy.deepcopy(profile)
     if target_version < 6:
+        # AUDIT5 LOW-2: a relay on/off step (seg_kind != 0) has no meaning below v6. Dropping only its keys left it
+        # as target 0 / ramp 0 / dwell 0, which an older board restores as a ramp to 0 C -- the very outcome this
+        # drop is meant to prevent. Refuse the conversion and say which segment.
+        for i, seg in enumerate(out.get("segments", [])):
+            if seg.get("seg_kind", 0) not in (0, None):
+                raise CfgConvertError(
+                    f"{scope} segment {i} is a relay on/off step; BACKUP_FORMAT_VERSION {target_version} cannot "
+                    "express it (an older board would restore it as a ramp to 0 C). Remove that segment from the "
+                    "profile, or convert to version 6 or newer.")
         if out.pop("on_off_rules", None) is not None:
             report.add(scope, "on_off_rules", "dropped", "not representable below BACKUP_FORMAT_VERSION 6")
         for i, seg in enumerate(out.get("segments", [])):
@@ -459,6 +503,10 @@ def convert(doc: dict, target_version: int) -> "tuple[dict, ConversionReport]":
     source_version = int(doc["version"])
     if target_version < 1:
         raise CfgConvertError(f"target version {target_version} is not a valid BACKUP_FORMAT_VERSION (>= 1)")
+    if target_version > BACKUP_FORMAT_VERSION:
+        raise CfgConvertError(
+            f"target version {target_version} is newer than the newest this tool knows ({BACKUP_FORMAT_VERSION}); "
+            "it cannot say what that version looks like")
 
     report = ConversionReport(source_version=source_version, target_version=target_version)
     num_channels = _num_channels(doc)
@@ -588,13 +636,16 @@ def _build_arg_parser() -> argparse.ArgumentParser:
 def main(argv: Optional[list] = None) -> int:
     args = _build_arg_parser().parse_args(argv)
 
-    raw = sys.stdin.read() if args.input == "-" else open(args.input, "r", encoding="utf-8").read()
     try:
+        raw = _read_text(args.input)
         doc = load_package(raw)
         target_version = args.to_version if args.to_version is not None else fetch_board_backup_version(args.to_board)
         out_doc, report = convert(doc, target_version)
     except CfgConvertError as exc:
         print(f"cfg_convert: error: {exc}", file=sys.stderr)
+        return 1
+    except (TypeError, ValueError, KeyError, AttributeError) as exc:
+        print(f"cfg_convert: error: unexpected file layout ({type(exc).__name__}: {exc})", file=sys.stderr)
         return 1
 
     out_text = json.dumps(out_doc, indent=2) + "\n"

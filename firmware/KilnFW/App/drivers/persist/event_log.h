@@ -122,6 +122,9 @@ typedef enum {
     /* FQ-01: SYSTEM source, first record of each boot. arg = boot_history seq (0 if unknown).
      * Decoders start a new boot segment here even if uptime did not decrease. */
     EVENT_CODE_SYS_BOOT = 33,
+    /* AUDIT5 LOW-6: SYSTEM source, appended by GET /api/logs/firing and /api/logs/autotune after the last record when records were
+     * unreadable (zero-length prefix or bad magic) and left out. arg = how many. */
+    EVENT_CODE_SYS_LOG_SKIPPED = 34,
 } event_log_code_t;
 
 /* 0xFF in the `zone` field means "not zone-specific" (a global/run-level
@@ -154,6 +157,14 @@ void event_log_encode(const event_log_event_t *ev, uint8_t out[EVENT_LOG_RECORD_
  * refuse that record with a clear message instead of misreading garbage as
  * a valid event. `out->note` is always NUL-terminated on success. */
 bool event_log_decode(const uint8_t in[EVENT_LOG_RECORD_SIZE], event_log_event_t *out);
+
+/* AUDIT5 LOW-6, pure: true when `n` bytes at `rec` are exactly one record this build can decode. The log
+ * download sends only these; anything else (zero length, wrong size, bad magic) is counted and replaced by one
+ * marker at the end. A zero-length chunk must never reach httpd_resp_send_chunk (it ends the response). */
+bool event_log_stream_record_ok(const uint8_t *rec, size_t n);
+
+/* AUDIT5 LOW-6, pure: the marker record (SYSTEM / EVENT_CODE_SYS_LOG_SKIPPED, arg = `skipped`). */
+void event_log_encode_skipped_marker(uint32_t skipped, uint8_t out[EVENT_LOG_RECORD_SIZE]);
 
 /* Device-only: encodes `ev` and appends it to the flash-backed store for
  * `kind` via the internal-stack flash worker (log_store_write_event(),

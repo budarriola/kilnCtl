@@ -292,6 +292,7 @@ static void wifi_task(void *arg)
                 esp_err_t err = wifi_prov_add_network(ssid, ssid_len, password, pass_len);
                 uart_bridge_ext_reply_ok_err(ctx->proto, &msg, UART_TASK_ID_WIFI, subcmd, err == ESP_OK,
                                              err == ESP_ERR_NO_MEM ? "saved network list is full"
+                                                                    : err == ESP_ERR_INVALID_SIZE ? "password must be empty or 8 to 63 characters"
                                                                     : (err == ESP_OK ? NULL
                                                                                      : "could not save credentials"));
                 break;

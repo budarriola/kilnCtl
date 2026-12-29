@@ -89,6 +89,56 @@ typedef struct {
  * full field-by-field rationale -- this is a straight relocation of the
  * original `static struct wifi_prov_state s_wifi` definition, now `extern`
  * here and defined (non-static) in wifi_prov.c. */
+/* AUDIT5 M1: an unproven submission is tried in turn with the stored credentials for at most this many rescan
+ * ticks (30 s each, so 30 min), then dropped; the only bound for a wrong password a router answers with silence. */
+#define WIFI_PENDING_MAX_TRIES 60
+
+/* A router refusal (reason 15/202/204 ...) is also what one lost handshake on a weak signal looks like. A password
+ * counts as refused only at the third refusal in a row. With the fast retries (one try about every 8 to 15 s while the
+ * 60 s join window runs) that is 25 to 45 s for a real typo; once the board is in AP fallback the pending password
+ * gets every second 30 s tick, so about 3 min. */
+#define WIFI_REJECTS_TO_REFUSE 3
+/* Associated, no lease yet: the router's DHCP server may still be starting. Credentials are not changed under such a
+ * link for this many 30 s ticks (2 min). */
+#define WIFI_LEASE_WAIT_MAX_TICKS 4
+/* Longest wait for the driver's disconnect event after esp_wifi_disconnect() (50 ms steps). */
+#define WIFI_END_TRY_WAIT_STEPS 40
+/* After a drop from a working stored network its first ticks only retry it (L4). */
+#define WIFI_DROP_GRACE_TICKS 2
+
+/* The current attempt: THE record of which credentials the driver is using. Written only on the owner task, only
+ * after esp_wifi_set_config() returned ESP_OK with no try running (the previous try is ended first and its
+ * disconnect event awaited), so it cannot name credentials the driver does not use. Every decision (store, refuse,
+ * the note on the page, the last working network) reads it, never the pending or stored settings directly. */
+typedef enum {
+    WIFI_ATT_NONE = 0,
+    WIFI_ATT_STORED,  /* a saved entry (stored_idx at the time of writing) */
+    WIFI_ATT_PENDING, /* the credentials the operator just submitted */
+} wifi_att_src_t;
+
+typedef struct {
+    volatile uint16_t no; /* attempt number, 0 = nothing applied yet; read by the event handlers to tag events */
+    uint8_t src;          /* wifi_att_src_t */
+    uint8_t stored_idx;
+    bool static_ip;      /* the IP setup applied together with the credentials */
+    bool visible;        /* picked because a scan listed it (a refusal then means something) */
+    bool live;           /* esp_wifi_connect() was issued and its end has not been seen */
+    uint8_t rejects;     /* refusals in a row on this attempt's credentials */
+    uint16_t born_tick;  /* s_wifi.tick_no when the record was written */
+    char ssid[WIFI_PROV_SSID_MAX_LEN + 1];
+    char password[WIFI_PROV_PASSWORD_MAX_LEN + 1];
+} wifi_attempt_t;
+
+/* Per saved network: failed since it last worked. Persisted (one extra NVS blob, written only on a change; the
+ * saved-networks record is untouched, so a downgrade still reads its settings). */
+typedef struct {
+    uint8_t version;
+    uint8_t count;        /* saved entries when written; a different count means the entries moved: ignore */
+    uint8_t failed_mask;  /* bit i: saved entry i failed since it last worked */
+    char last_good[WIFI_PROV_SSID_MAX_LEN + 1]; /* last network a link was proven on */
+} wifi_net_history_t;
+#define WIFI_NET_HISTORY_VERSION 1
+
 struct wifi_prov_state {
     bool started;
     esp_netif_t *ap_netif;
@@ -97,7 +147,6 @@ struct wifi_prov_state {
     esp_timer_handle_t rescan_timer;
 
     saved_nets_blob_t saved_nets;
-    char active_ssid[WIFI_PROV_SSID_MAX_LEN + 1];
     wifi_prov_mode_t mode;
 
     char ap_ssid[WIFI_PROV_SSID_MAX_LEN + 1];
@@ -116,7 +165,7 @@ struct wifi_prov_state {
 
     bool static_ip_confirmed;
 
-    char active_password[WIFI_PROV_PASSWORD_MAX_LEN + 1];
+    wifi_attempt_t att;
 
     wifi_prov_state_t state;
     int8_t sta_rssi;
@@ -149,6 +198,32 @@ struct wifi_prov_state {
      * about once a minute -- both disrupt the very clients the fallback AP
      * exists for. do_rescan_tick()'s 30 s cadence is the retry instead. */
     bool ap_fallback_active;
+
+    /* AUDIT5 MEDIUM-1: the credentials the operator just submitted, RAM only (a new password for a saved name,
+     * or a new name while others are saved). Nothing stored changes until an association with them has really
+     * happened (do_ev_got_ip/reconcile -> wifi_prov_commit_pending()); only then is the password replaced (or the
+     * new name appended), in one NVS blob write, so a power loss at any step leaves the old set joinable.
+     * While valid the join ALTERNATES between the new credentials (pending_turn_new) and the stored ones
+     * (the last network that worked first), so neither can lock the board out:
+     *   - a real rejection by the router (authentication/handshake reasons) drops it at once;
+     *   - a link that comes up on the stored credentials drops it (the new ones were not used);
+     *   - otherwise it is dropped after WIFI_PENDING_MAX_TRIES rescan ticks (30 min).
+     * A reboot loses it, which is the same outcome as a drop. Owner task only. */
+    bool pending_valid;
+    bool pending_turn_new;      /* next connect uses the pending credentials */
+    bool pending_first;         /* the submission was the board's very first network: nothing older to fall back to */
+    uint16_t pending_tries;     /* rescan ticks spent unproven */
+    uint16_t tick_no;           /* rescan ticks that found the station not connected (owner task) */
+    uint8_t pending_rejects;    /* refusals of the pending password in a row (see WIFI_REJECTS_TO_REFUSE) */
+    uint8_t lease_wait_ticks;   /* ticks spent associated without a lease (router still starting its DHCP server) */
+    wifi_net_history_t hist;       /* persisted */
+    wifi_net_history_t hist_saved; /* what the NVS blob holds, to write only on a change */
+    char pending_ssid[WIFI_PROV_SSID_MAX_LEN + 1];
+    char pending_password[WIFI_PROV_PASSWORD_MAX_LEN + 1];
+    uint8_t drop_grace;         /* rescan ticks the network that just worked keeps after a drop (L4) */
+    uint8_t rotate_idx;         /* next saved entry to try when no saved name shows up in a scan (hidden ones) */
+    /* wifi_prov_join_note_t, one byte so another task can read it without a lock. */
+    volatile uint8_t join_note;
 };
 
 extern struct wifi_prov_state s_wifi;
@@ -212,6 +287,8 @@ typedef struct {
     bool has_reply;
     int slot_idx;
     uint32_t generation;
+    int32_t event_arg; /* CMD_EV_STA_DISCONNECTED: the driver's disconnect reason */
+    uint16_t att_no;   /* events: the attempt number current when the driver event was posted */
     union {
         struct {
             char ssid[WIFI_PROV_SSID_MAX_LEN + 1];
@@ -249,6 +326,8 @@ extern wifi_prov_scan_result_t s_scan_stage[WIFI_OWNER_SCAN_STAGE_MAX];
  * wifi_prov_link.c. */
 bool wifi_prov_post_and_wait(wifi_cmd_t *cmd, wifi_result_t *result, uint32_t wait_ms);
 void post_event(wifi_cmd_type_t type);
+void post_event_arg(wifi_cmd_type_t type, int32_t arg); /* disconnect reason */
+void owner_dispatch(wifi_cmd_t *cmd); /* one command, as owner_task() services it (host tests pump the queue through it) */
 
 /* ---- NVS load/save/migration (wifi_prov_nvs.c) ---------------------------- */
 /* HAL Phase 3 item 3 (hal_kv migration): thin wrapper over
@@ -297,10 +376,17 @@ bool wifi_prov_dns_query_acceptable(const uint8_t *buf, int len, uint32_t src_ad
  * (unreadable, wrong size, newer version, corrupt count). Defined in
  * wifi_prov_nvs.c. */
 extern bool s_saved_nets_refused;
-void apply_sta_config(void);
+esp_err_t apply_sta_config(const char *ssid, const char *password);
+void attempt_reapply_ip(void);
+void attempt_connect(void);
+void wifi_prov_boot_attempt(void);
+void wifi_prov_note_sync(void);
+void wifi_prov_hist_note_changed(void);
+esp_err_t nvs_save_history(void);
 void wifi_prov_clear_backup_dns(void);
 void cancel_ap_fallback_timer(void);
 bool reconcile_sta_state(void);
+bool sta_associated(void);
 void do_ap_fallback_tick(void);
 void ap_fallback_timer_cb(void *arg);
 void do_rescan_tick(void);
@@ -308,8 +394,12 @@ void rescan_timer_cb(void *arg);
 void start_ap_fallback_timer(void);
 bool rescan_timer_ensure(void);
 void start_sta_join(void);
+void wifi_prov_commit_pending(void);   /* wifi_prov_api.c: GOT_IP proved the pending password */
+void wifi_prov_drop_pending(void);     /* wifi_prov_api.c: forget the unproven credentials (stored set untouched) */
 void do_ev_sta_start(void);
-void do_ev_sta_disconnected(void);
+void do_ev_sta_disconnected(int reason);               /* an event of the current attempt */
+void do_ev_sta_disconnected_att(int reason, uint16_t att_no);
+void do_ev_got_ip_att(uint16_t att_no);
 void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data);
 void do_ev_got_ip(void);
 void do_confirm_static_reachable(void);

@@ -282,24 +282,27 @@ void wifi_prov_clear_backup_dns(void)
  * needed" instead of the old "reports connected, actually stranded until a
  * saved network rejoins or someone power-cycles it." A GOOD static config
  * still ends up STA-only, just one HTTP round-trip later than before. */
-void apply_sta_config(void)
+esp_err_t apply_sta_config(const char *ssid, const char *password)
 {
     wifi_config_t sta_cfg = { 0 };
-    strncpy((char *)sta_cfg.sta.ssid, s_wifi.active_ssid, sizeof(sta_cfg.sta.ssid) - 1);
-    strncpy((char *)sta_cfg.sta.password, s_wifi.active_password, sizeof(sta_cfg.sta.password) - 1);
+    strncpy((char *)sta_cfg.sta.ssid, ssid, sizeof(sta_cfg.sta.ssid) - 1);
+    strncpy((char *)sta_cfg.sta.password, password, sizeof(sta_cfg.sta.password) - 1);
     /* LOW-5: WPA2 minimum (a rogue AP advertising the saved SSID as WPA/TKIP
      * is refused; WPA2-PSK-only home APs still match), PMF capable but not
      * required so WPA3/PMF APs negotiate it. */
-    sta_cfg.sta.threshold.authmode = strlen(s_wifi.active_password) > 0 ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+    sta_cfg.sta.threshold.authmode = strlen(password) > 0 ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
     sta_cfg.sta.pmf_cfg.capable = true;
     sta_cfg.sta.pmf_cfg.required = false;
     esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &sta_cfg);
     if (err != ESP_OK) {
-        ESP_LOGE(WIFI_PROV_TAG, "esp_wifi_set_config(STA) failed: %s", esp_err_to_name(err));
+        /* The driver refused (a try is running: ESP_ERR_WIFI_STATE). Nothing below may change either: the IP
+         * setup goes together with the credentials the driver accepted. */
+        ESP_LOGW(WIFI_PROV_TAG, "esp_wifi_set_config(STA) failed: %s", esp_err_to_name(err));
+        return err;
     }
 
     if (!s_wifi.sta_netif) {
-        return;
+        return ESP_OK;
     }
     if (s_wifi.ip_mode == WIFI_PROV_IP_MODE_STATIC) {
         esp_ip4_addr_t ip, netmask, gw;
@@ -355,6 +358,7 @@ void apply_sta_config(void)
             ESP_LOGW(WIFI_PROV_TAG, "esp_netif_dhcpc_start failed: %s", esp_err_to_name(dhcp_err));
         }
     }
+    return ESP_OK;
 }
 
 /* Selects which saved network to attempt next and configures the STA driver
@@ -389,50 +393,336 @@ void apply_sta_config(void)
  *
  * It calls do_scan() rather than the public wifi_prov_scan() for the deadlock
  * reason given at do_scan()'s forward declaration. */
+/* True only after the whole handshake: the station netif goes up on WIFI_EVENT_STA_CONNECTED and down on
+ * STA_DISCONNECTED. esp_wifi_sta_get_ap_info() alone is not enough: it answers ESP_OK from the start of
+ * authentication on (ieee80211_mlme_connect_bss sets the bss), and with a static IP the address is always there. */
+bool sta_associated(void)
+{
+    wifi_ap_record_t ap = { 0 };
+    return esp_wifi_sta_get_ap_info(&ap) == ESP_OK && esp_netif_is_netif_up(s_wifi.sta_netif);
+}
+
+/* ---- The current attempt -------------------------------------------------------------------------------
+ * See wifi_attempt_t. Nothing below changes s_wifi.att except attempt_begin() (after the driver confirmed the new
+ * configuration) and the small marks live/rejects. */
+
+/* Disconnect events seen by on_wifi_event() (event-loop task writes, owner reads). The owner snapshots it before
+ * esp_wifi_disconnect() and waits for it to move: that is the driver saying the try is over. */
+static volatile uint32_t s_disc_events;
+
+static bool attempt_same(const char *ssid, const char *pw)
+{
+    return s_wifi.att.no != 0 && strcmp(s_wifi.att.ssid, ssid) == 0 && strcmp(s_wifi.att.password, pw) == 0 &&
+           s_wifi.att.static_ip == (s_wifi.ip_mode == WIFI_PROV_IP_MODE_STATIC);
+}
+
+/* The driver refuses a new configuration while a try runs (ESP_ERR_WIFI_STATE; the scan phase counts) and ignores
+ * esp_wifi_connect() while associated. So: end the try, then wait (bounded) for its DISCONNECTED event. The event
+ * is tagged with the attempt that is still current and therefore never decides anything afterwards. */
+static void attempt_end_try(bool force)
+{
+    /* Known gap (L1, accepted): the driver gives its events no number; the number is read when the event loop runs
+     * our handler, and the wait below makes that the number of the try being ended. It fails only if the default event
+     * loop is stuck for more than the wait (2 s); our handlers never block, so only IDF's own work could do it. The
+     * cost then is one late event taken for the new try, and a typo may be stored after a 'proven' link. Hardening
+     * considered and left out: the driver offers no way to tell the old link from the new one. */
+    if (!force && !s_wifi.att.live && !sta_associated()) {
+        return;
+    }
+    uint32_t seen = s_disc_events;
+    esp_wifi_disconnect();
+    for (int i = 0; i < WIFI_END_TRY_WAIT_STEPS && s_disc_events == seen; i++) {
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    s_wifi.att.live = false;
+}
+
+void attempt_connect(void)
+{
+    s_wifi.att.live = true;
+    esp_wifi_connect();
+}
+
+/* Make the driver use these credentials and name them in the record, or leave both exactly as they were. */
+static bool attempt_begin(uint8_t src, int stored_idx, const char *ssid, const char *pw, bool visible)
+{
+    if (attempt_same(ssid, pw)) {
+        /* The driver already has them: leave a running try alone. */
+        s_wifi.att.src = src;
+        s_wifi.att.stored_idx = (uint8_t)(stored_idx < 0 ? 0 : stored_idx);
+        s_wifi.att.visible = visible;
+        return true;
+    }
+    attempt_end_try(false);
+    esp_err_t err = apply_sta_config(ssid, pw);
+    if (err != ESP_OK) {
+        attempt_end_try(true); /* a try we did not know about is running: end it, then ask again */
+        err = apply_sta_config(ssid, pw);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(WIFI_PROV_TAG, "the driver refused the new credentials (%s) -- the old ones stay in use", esp_err_to_name(err));
+        return false;
+    }
+    uint16_t no = (uint16_t)(s_wifi.att.no + 1);
+    if (no == 0) {
+        no = 1;
+    }
+    s_wifi.att.src = src;
+    s_wifi.att.stored_idx = (uint8_t)(stored_idx < 0 ? 0 : stored_idx);
+    s_wifi.att.static_ip = (s_wifi.ip_mode == WIFI_PROV_IP_MODE_STATIC);
+    s_wifi.att.visible = visible;
+    s_wifi.att.live = false;
+    s_wifi.drop_grace = 0;
+    s_wifi.att.rejects = 0;
+    s_wifi.att.born_tick = s_wifi.tick_no;
+    strncpy(s_wifi.att.ssid, ssid, sizeof(s_wifi.att.ssid) - 1);
+    s_wifi.att.ssid[sizeof(s_wifi.att.ssid) - 1] = '\0';
+    strncpy(s_wifi.att.password, pw, sizeof(s_wifi.att.password) - 1);
+    s_wifi.att.password[sizeof(s_wifi.att.password) - 1] = '\0';
+    s_wifi.att.no = no; /* last: events posted from now on carry the new number */
+    s_wifi.lease_wait_ticks = 0;
+    return true;
+}
+
+/* The IP setup (DHCP/static) changed: the driver must take it together with the same credentials, so the record is
+ * written again (a new attempt number: what arrives from the old setup decides nothing). */
+void attempt_reapply_ip(void)
+{
+    if (s_wifi.att.no == 0) {
+        return;
+    }
+    char ssid[WIFI_PROV_SSID_MAX_LEN + 1];
+    char pw[WIFI_PROV_PASSWORD_MAX_LEN + 1];
+    strcpy(ssid, s_wifi.att.ssid);
+    strcpy(pw, s_wifi.att.password);
+    uint8_t src = s_wifi.att.src;
+    uint8_t idx = s_wifi.att.stored_idx;
+    bool vis = s_wifi.att.visible;
+    bool active = s_wifi.state == WIFI_PROV_STATE_CONNECTED || s_wifi.state == WIFI_PROV_STATE_CONNECTING ||
+                  s_wifi.state == WIFI_PROV_STATE_RECONNECTING;
+    s_wifi.att.static_ip = !(s_wifi.ip_mode == WIFI_PROV_IP_MODE_STATIC); /* the next begin must write it again */
+    if (s_wifi.mode != WIFI_PROV_MODE_HOME) {
+        return; /* AP mode: the station is not in use; the next join applies the new setup */
+    }
+    if (attempt_begin(src, idx, ssid, pw, vis) && active) {
+        /* The disconnect of the old link carries the old number and is ignored, so leave CONNECTED here. */
+        s_wifi.state = WIFI_PROV_STATE_RECONNECTING;
+        if (!s_wifi.ap_fallback_active) {
+            start_ap_fallback_timer();
+        }
+        attempt_connect();
+    }
+    wifi_prov_note_sync();
+}
+
+/* ---- network history (failed since it last worked, last working) ---- */
+static uint8_t hist_mask(void)
+{
+    if (s_wifi.hist.count > s_wifi.saved_nets.count) {
+        s_wifi.hist.failed_mask = 0;
+        s_wifi.hist.count = s_wifi.saved_nets.count; /* failures from now on count again */
+        return 0; /* entries were removed behind our back (a downgrade in between): the bits mean nothing */
+    }
+    return (uint8_t)(s_wifi.hist.failed_mask & ((1u << s_wifi.saved_nets.count) - 1u));
+}
+
+static void hist_persist(void)
+{
+    esp_err_t err = nvs_save_history();
+    if (err != ESP_OK) {
+        ESP_LOGW(WIFI_PROV_TAG, "network history not saved: %s", esp_err_to_name(err));
+    }
+}
+
+static int saved_index_of(const char *ssid)
+{
+    for (uint8_t i = 0; i < s_wifi.saved_nets.count; i++) {
+        if (strcmp(s_wifi.saved_nets.nets[i].ssid, ssid) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void hist_mark_failed(int idx)
+{
+    if (idx < 0) {
+        return;
+    }
+    uint8_t m = hist_mask();
+    if (m & (1u << idx)) {
+        return;
+    }
+    s_wifi.hist.failed_mask = (uint8_t)(m | (1u << idx));
+    /* RAM only: a router outage walks through every entry each 30 s, and that must never reach flash. The mask is
+     * written when a link is proven (hist_mark_worked), which is when it means something. */
+}
+
+static void hist_mark_worked(const char *ssid)
+{
+    int idx = saved_index_of(ssid);
+    uint8_t m = hist_mask();
+    if (idx >= 0) {
+        m = (uint8_t)(m & ~(1u << idx));
+    }
+    s_wifi.hist.failed_mask = m;
+    strncpy(s_wifi.hist.last_good, ssid, sizeof(s_wifi.hist.last_good) - 1);
+    s_wifi.hist.last_good[sizeof(s_wifi.hist.last_good) - 1] = '\0';
+    hist_persist();
+}
+
+/* The saved list changed shape (an entry forgotten): the indices in the mask moved. */
+void wifi_prov_hist_note_changed(void)
+{
+    s_wifi.hist.failed_mask = 0;
+    if (saved_index_of(s_wifi.hist.last_good) < 0) {
+        s_wifi.hist.last_good[0] = '\0';
+    }
+    hist_persist();
+}
+
+/* The stored side of a pick. Order: entries that did not fail since they last worked come first; among them the last
+ * working network, then the strongest one a scan lists (list order breaks ties), then (nothing listed: hidden
+ * networks never show up in a scan) one entry per call in list order. When every entry has failed, all get another
+ * turn. */
 static void select_and_apply_join_candidate(void)
 {
     if (s_wifi.saved_nets.count == 0) {
         return;
     }
+    if (s_wifi.pending_valid && s_wifi.pending_turn_new) {
+        /* The operator just submitted this network (maybe a new password, maybe a hidden name no scan lists):
+         * try exactly it. Nothing stored is touched until a proven link with it. */
+        if (attempt_begin(WIFI_ATT_PENDING, -1, s_wifi.pending_ssid, s_wifi.pending_password, false)) {
+            wifi_prov_note_sync();
+        }
+        return;
+    }
 
-    int best_idx = -1;
-    int8_t best_rssi = INT8_MIN;
+    uint8_t all = (uint8_t)((1u << s_wifi.saved_nets.count) - 1u);
+    uint8_t failed = hist_mask();
+    if (failed == all) {
+        failed = 0; /* all failed since they last worked: everyone gets a new turn (RAM only, see hist_mark_failed) */
+        s_wifi.hist.failed_mask = 0;
+    }
 
     static EXT_RAM_BSS_ATTR wifi_prov_scan_result_t scan_results[20];
     size_t scan_count = 0;
-    esp_err_t scan_err =
-        do_scan(scan_results, sizeof(scan_results) / sizeof(scan_results[0]), &scan_count);
-    if (scan_err == ESP_OK) {
+    esp_err_t scan_err = do_scan(scan_results, sizeof(scan_results) / sizeof(scan_results[0]), &scan_count);
+    if (scan_err != ESP_OK) {
+        if (scan_err != ESP_ERR_NOT_SUPPORTED) {
+            ESP_LOGW(WIFI_PROV_TAG, "auto-join scan failed: %s -- falling back to saved-list order", esp_err_to_name(scan_err));
+        }
+        scan_count = 0;
+    }
+    int last_idx = saved_index_of(s_wifi.hist.last_good);
+    int best_idx = -1;
+    bool best_visible = false;
+    int8_t best_rssi = INT8_MIN;
+    for (uint8_t i = 0; i < s_wifi.saved_nets.count; i++) {
+        /* L3: the last working network is tried again on every second tick even when it is marked failed: it was
+         * marked while the router was away, and a short outage must not cost a turn of every other entry. */
+        if ((failed & (1u << i)) && !((int)i == last_idx && (s_wifi.tick_no & 1u) == 0u)) {
+            continue;
+        }
+        for (size_t s = 0; s < scan_count; s++) {
+            if (strcmp(scan_results[s].ssid, s_wifi.saved_nets.nets[i].ssid) != 0) {
+                continue;
+            }
+            if ((int)i == last_idx) {
+                best_idx = i;
+                best_rssi = INT8_MAX; /* the last working network wins whenever it is listed */
+                best_visible = true;
+            } else if (best_idx < 0 || (scan_results[s].rssi > best_rssi)) {
+                best_idx = i;
+                best_rssi = scan_results[s].rssi;
+                best_visible = true;
+            }
+            break;
+        }
+    }
+    if (best_idx < 0) {
+        /* Nothing that did not fail is listed (hidden networks, or the router is away): walk the entries that did
+         * not fail, the last working network first, one per call; start_sta_join() restarts the walk. */
+        int order[WIFI_PROV_MAX_SAVED_NETWORKS];
+        int n = 0;
         for (uint8_t i = 0; i < s_wifi.saved_nets.count; i++) {
-            for (size_t s = 0; s < scan_count; s++) {
-                if (strcmp(scan_results[s].ssid, s_wifi.saved_nets.nets[i].ssid) != 0) {
-                    continue;
-                }
-                if (best_idx < 0 || scan_results[s].rssi > best_rssi) {
-                    best_idx = i;
-                    best_rssi = scan_results[s].rssi;
-                }
-                break; /* saved net i found in the scan; move to the next saved net */
+            if (!(failed & (1u << i)) && (int)i != last_idx) {
+                order[n++] = i;
             }
         }
-    } else if (scan_err != ESP_ERR_NOT_SUPPORTED) {
-        /* ESP_ERR_NOT_SUPPORTED (AP-only mode) shouldn't happen here since
-         * this only runs from home-mode join paths, but isn't worth logging
-         * as a warning if it somehow does -- anything else genuinely is. */
-        ESP_LOGW(WIFI_PROV_TAG, "auto-join scan failed: %s -- falling back to saved-list order", esp_err_to_name(scan_err));
+        if (last_idx >= 0 && (n == 0 || (s_wifi.rotate_idx & 1u) == 0u)) {
+            best_idx = last_idx; /* L3: first, and again every second try, failed mark or not (a short outage set it) */
+        } else {
+            /* n >= 1: with no last working network, not every entry failed (cleared above) */
+            best_idx = order[(last_idx >= 0 ? (s_wifi.rotate_idx >> 1) : s_wifi.rotate_idx) % n];
+        }
+        s_wifi.rotate_idx++;
     }
-
-    if (best_idx < 0) {
-        best_idx = 0; /* nothing in range matched -- try list order, starting at 0 */
+    if (attempt_begin(WIFI_ATT_STORED, best_idx, s_wifi.saved_nets.nets[best_idx].ssid,
+                      s_wifi.saved_nets.nets[best_idx].password, best_visible)) {
+        wifi_prov_note_sync();
     }
+}
 
-    strncpy(s_wifi.active_ssid, s_wifi.saved_nets.nets[best_idx].ssid, sizeof(s_wifi.active_ssid) - 1);
-    s_wifi.active_ssid[sizeof(s_wifi.active_ssid) - 1] = '\0';
-    strncpy(s_wifi.active_password, s_wifi.saved_nets.nets[best_idx].password,
-            sizeof(s_wifi.active_password) - 1);
-    s_wifi.active_password[sizeof(s_wifi.active_password) - 1] = '\0';
+/* Boot, before the driver runs (no scan possible): the last working network, else the first entry that did not fail
+ * since it last worked, else the first. The history is persisted, so a dead entry a typo left in the list does not
+ * come first again after every reboot. */
+void wifi_prov_boot_attempt(void)
+{
+    if (s_wifi.saved_nets.count == 0) {
+        return;
+    }
+    uint8_t failed = hist_mask();
+    int idx = saved_index_of(s_wifi.hist.last_good);
+    if (idx < 0 || (failed & (1u << idx))) {
+        idx = 0;
+        for (uint8_t i = 0; i < s_wifi.saved_nets.count; i++) {
+            if (!(failed & (1u << i))) {
+                idx = i;
+                break;
+            }
+        }
+    }
+    (void)attempt_begin(WIFI_ATT_STORED, idx, s_wifi.saved_nets.nets[idx].ssid, s_wifi.saved_nets.nets[idx].password,
+                        false);
+}
 
-    apply_sta_config();
+/* The join note the page shows, derived from the record and the pending submission (one function, so the text
+ * cannot disagree with what the driver is doing). Runs on owner_task(). */
+void wifi_prov_note_sync(void)
+{
+    uint8_t n = s_wifi.join_note;
+    if (s_wifi.pending_valid) {
+        if (s_wifi.pending_first) {
+            n = WIFI_PROV_JOIN_NOTE_NONE; /* nothing older exists to compare with */
+        } else {
+            n = s_wifi.att.src == WIFI_ATT_PENDING ? WIFI_PROV_JOIN_NOTE_TRYING_NEW : WIFI_PROV_JOIN_NOTE_USING_OLD;
+        }
+    } else if (n == WIFI_PROV_JOIN_NOTE_TRYING_NEW || n == WIFI_PROV_JOIN_NOTE_USING_OLD) {
+        n = WIFI_PROV_JOIN_NOTE_NONE;
+    } else if (n == WIFI_PROV_JOIN_NOTE_REJECTED_FIRST && s_wifi.state == WIFI_PROV_STATE_CONNECTED) {
+        n = WIFI_PROV_JOIN_NOTE_NONE; /* it joined after all: the refusals were a weak signal */
+    } else if (n == WIFI_PROV_JOIN_NOTE_KEPT_OLD &&
+               (s_wifi.state != WIFI_PROV_STATE_CONNECTED || s_wifi.att.src != WIFI_ATT_STORED)) {
+        n = WIFI_PROV_JOIN_NOTE_NONE; /* "connected with the old password" ends with that link */
+    } else if ((n == WIFI_PROV_JOIN_NOTE_REJECTED || n == WIFI_PROV_JOIN_NOTE_GAVE_UP) &&
+               s_wifi.att.src != WIFI_ATT_STORED) {
+        n = WIFI_PROV_JOIN_NOTE_NONE; /* "the old one is in use" only when the driver really uses it */
+    }
+    s_wifi.join_note = n;
+}
+
+/* A rescan tick finds the stored attempt still not connected after a full tick of trying: it failed since it last
+ * worked, and another entry gets its turn (the last working network comes back first once all had one). */
+static void judge_stored_attempt_before_switch(void)
+{
+    if (s_wifi.att.src != WIFI_ATT_STORED || s_wifi.state == WIFI_PROV_STATE_CONNECTED) {
+        return;
+    }
+    if (s_wifi.att.born_tick != s_wifi.tick_no) {
+        hist_mark_failed(saved_index_of(s_wifi.att.ssid)); /* it was begun before this tick and has not joined */
+    }
 }
 
 /* 2026-09-29 owner decision, superseding the 2026-09-28 design below: the
@@ -580,13 +870,14 @@ void cancel_ap_fallback_timer(void)
  * Both helpers below run ONLY on owner_task() -- they are called from
  * do_*() bodies, never from an event handler or a caller thread, so the
  * file's "s_wifi has exactly one writer" rule is unchanged. */
+static void link_proven(void);
 static bool sta_link_is_live(int8_t *out_rssi, esp_netif_ip_info_t *out_ip_info)
 {
     if (!s_wifi.sta_netif) {
         return false;
     }
     wifi_ap_record_t ap_info = { 0 };
-    if (esp_wifi_sta_get_ap_info(&ap_info) != ESP_OK) {
+    if (!sta_associated() || esp_wifi_sta_get_ap_info(&ap_info) != ESP_OK) {
         return false; /* not associated with anything */
     }
     esp_netif_ip_info_t ip_info = { 0 };
@@ -641,6 +932,7 @@ bool reconcile_sta_state(void)
                  (int)s_wifi.state);
         s_wifi.state = WIFI_PROV_STATE_CONNECTED;
         cancel_ap_fallback_timer();
+        link_proven(); /* a dropped GOT_IP event must not lose a proven password */
         /* 2026-09-28 review follow-up: this is the "IP lost, then regained"
          * (or "a queued GOT_IP was dropped") path -- the only ground-truth
          * repair point in the file, per this function's own header comment.
@@ -659,6 +951,35 @@ bool reconcile_sta_state(void)
     return true;
 }
 
+/* Runs on owner_task(). The link is demonstrably up (associated and handshake done, an IP held) on the credentials
+ * the current attempt names: remember it as the last network that worked and settle a pending submission. Called
+ * from every place that moves the state to CONNECTED (the GOT_IP event and the ground-truth repair, so a dropped
+ * event cannot lose a proven password: AUDIT5 L1) and from the rescan tick for a link that is up with something
+ * still pending. The record is the only thing read: it names what the driver uses. */
+static void link_proven(void)
+{
+    if (s_wifi.att.no == 0 || !sta_associated()) {
+        return; /* an IP event with no association proves nothing */
+    }
+    s_wifi.att.rejects = 0;
+    s_wifi.lease_wait_ticks = 0;
+    s_wifi.att.live = true;
+    if (s_wifi.pending_valid) {
+        bool on_pending = strcmp(s_wifi.att.ssid, s_wifi.pending_ssid) == 0 &&
+                          strcmp(s_wifi.att.password, s_wifi.pending_password) == 0;
+        if (on_pending) {
+            wifi_prov_commit_pending(); /* the new credentials really joined: only now do they become the stored set */
+        } else {
+            /* Up on the stored credentials: the new ones were not used. Say so instead of looking connected with them. */
+            ESP_LOGW(WIFI_PROV_TAG, "connected with the stored credentials; the newly submitted ones were not confirmed");
+            wifi_prov_drop_pending();
+            s_wifi.join_note = WIFI_PROV_JOIN_NOTE_KEPT_OLD;
+        }
+    }
+    hist_mark_worked(s_wifi.att.ssid);
+    wifi_prov_note_sync();
+}
+
 /* Runs on owner_task(), posted for by ap_fallback_timer_cb() below (which runs
  * on the esp_timer service task and does nothing but post). */
 void do_ap_fallback_tick(void)
@@ -671,6 +992,19 @@ void do_ap_fallback_tick(void)
      * same reason (reconcile_sta_state()'s header). */
     if (reconcile_sta_state()) {
         return;
+    }
+    /* AUDIT5 MEDIUM-1: the submitted credentials did not land inside the timeout. That alone is not proof they are
+     * wrong (the router may be restarting): keep them pending, but give the stored network its turn so the board
+     * does not stay locked out if they are. The rescan tick alternates from here; a real rejection drops them at
+     * once, and the time bound (WIFI_PENDING_MAX_TRIES) ends the trial. */
+    if (s_wifi.pending_valid && !sta_associated()) {
+        ESP_LOGW(WIFI_PROV_TAG, "join with the newly submitted credentials not confirmed -- trying the stored network");
+        s_wifi.pending_turn_new = false;
+        if (s_wifi.mode == WIFI_PROV_MODE_HOME && s_wifi.saved_nets.count > 0) {
+            select_and_apply_join_candidate();
+            attempt_connect();
+        }
+        wifi_prov_note_sync();
     }
     s_wifi.state = WIFI_PROV_STATE_RECONNECTING;
     /* 2026-09-28 review fix: if the AP is already running (boot join and
@@ -748,12 +1082,17 @@ void do_rescan_tick(void)
     if (s_wifi.mode == WIFI_PROV_MODE_HOME && s_wifi.state == WIFI_PROV_STATE_CONNECTED &&
         s_wifi.saved_nets.count > 0) {
         wifi_ap_record_t ap_chk = { 0 };
-        if (esp_wifi_sta_get_ap_info(&ap_chk) != ESP_OK) {
+        if (esp_wifi_sta_get_ap_info(&ap_chk) == ESP_OK) {
+            if (s_wifi.pending_valid) {
+                link_proven(); /* AUDIT5 L1: the link is up and something is still unsettled */
+            }
+        } else {
+            s_wifi.att.live = false;
             if (s_connected_unassoc_seen) {
                 s_connected_unassoc_seen = false;
                 ESP_LOGW(WIFI_PROV_TAG, "state CONNECTED but station not associated -- missed disconnect event, "
                                         "running disconnect handling");
-                do_ev_sta_disconnected();
+                do_ev_sta_disconnected(0);
             } else {
                 s_connected_unassoc_seen = true;
             }
@@ -795,9 +1134,34 @@ void do_rescan_tick(void)
     if (reconcile_sta_state()) {
         return;
     }
+    if (sta_associated() && s_wifi.lease_wait_ticks < WIFI_LEASE_WAIT_MAX_TICKS) {
+        s_wifi.lease_wait_ticks++; /* associated, the lease is on its way: do not change credentials under it */
+        return;
+    }
+    if (s_wifi.pending_valid) {
+        if (!s_wifi.ap_fallback_active) {
+            return; /* the submitted network's own timeout window is still running */
+        }
+        if (++s_wifi.pending_tries > WIFI_PENDING_MAX_TRIES) {
+            ESP_LOGW(WIFI_PROV_TAG, "the newly submitted credentials never joined within the bound -- dropped");
+            wifi_prov_drop_pending();
+            s_wifi.join_note = s_wifi.pending_first ? WIFI_PROV_JOIN_NOTE_NONE : WIFI_PROV_JOIN_NOTE_GAVE_UP;
+        } else {
+            s_wifi.pending_turn_new = !s_wifi.pending_turn_new; /* alternate: neither side can lock the other out */
+        }
+    }
+    if (s_wifi.drop_grace > 0 && s_wifi.att.src == WIFI_ATT_STORED && !s_wifi.pending_valid) {
+        s_wifi.drop_grace--; /* L4: a tick in the first seconds after a short drop is not a verdict on the network */
+        attempt_connect();
+        wifi_prov_note_sync();
+        return;
+    }
+    s_wifi.tick_no++;
+    judge_stored_attempt_before_switch();
     ESP_LOGI(WIFI_PROV_TAG, "periodic rescan: looking for a saved network while in AP fallback");
     select_and_apply_join_candidate();
-    esp_wifi_connect();
+    attempt_connect();
+    wifi_prov_note_sync();
 }
 
 void rescan_timer_cb(void *arg)
@@ -830,18 +1194,23 @@ void start_ap_fallback_timer(void)
  * function's comment for the policy and the blocking-scan caveat. */
 void start_sta_join(void)
 {
+    /* AUDIT5FIX-R2: select_and_apply_join_candidate() ends whatever try is running (and waits for the driver's
+     * disconnect event) before it changes the configuration, so the old link can never be kept under credentials
+     * the record does not name. The mode first: the station interface must exist for set_config. */
+    esp_err_t mode_err = esp_wifi_set_mode(WIFI_MODE_APSTA);
+    if (mode_err != ESP_OK) {
+        ESP_LOGE(WIFI_PROV_TAG, "esp_wifi_set_mode(APSTA) failed: %s", esp_err_to_name(mode_err));
+    }
+    s_wifi.rotate_idx = 0;
     select_and_apply_join_candidate();
     cancel_ap_fallback_timer();
     /* Operator-initiated join: fast immediate retries again for this
      * attempt's own timeout window (see s_wifi.ap_fallback_active). */
     s_wifi.ap_fallback_active = false;
     s_wifi.state = WIFI_PROV_STATE_CONNECTING;
-    esp_err_t mode_err = esp_wifi_set_mode(WIFI_MODE_APSTA);
-    if (mode_err != ESP_OK) {
-        ESP_LOGE(WIFI_PROV_TAG, "esp_wifi_set_mode(APSTA) failed: %s", esp_err_to_name(mode_err));
-    }
     start_ap_fallback_timer();
-    esp_wifi_connect();
+    attempt_connect();
+    wifi_prov_note_sync();
 }
 
 /* ---- Event handlers ----------------------------------------------------
@@ -860,17 +1229,69 @@ void start_sta_join(void)
 void do_ev_sta_start(void)
 {
     if (s_wifi.saved_nets.count > 0 && s_wifi.mode == WIFI_PROV_MODE_HOME) {
-        esp_wifi_connect();
+        attempt_connect();
     }
 }
 
 /* Runs on owner_task(). */
-void do_ev_sta_disconnected(void)
+/* Router refusals that mean "the credentials are wrong", as opposed to "not there / out of range / link lost"
+ * (NO_AP_FOUND, BEACON_TIMEOUT, ASSOC_LEAVE, ... must never discard a new password). 15 and 204 are also what one
+ * lost handshake on a weak signal looks like, and 202 is any refusal that is not a timeout (router full, steering),
+ * which is why a password counts as refused only at WIFI_REJECTS_TO_REFUSE in a row. 210/211 (open/secured mismatch)
+ * are refusals as well. 2 (AUTH_EXPIRE) is not: no answer to the first frame, before any password is used. A wrong password that some routers answer with silence is only
+ * bounded by the time limit (WIFI_PENDING_MAX_TRIES). */
+static bool disconnect_reason_is_rejection(int reason)
+{
+    switch (reason) {
+    case WIFI_REASON_MIC_FAILURE:
+    case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+    case WIFI_REASON_GROUP_KEY_UPDATE_TIMEOUT:
+    case WIFI_REASON_IE_IN_4WAY_DIFFERS:
+    case WIFI_REASON_AUTH_FAIL:
+    case WIFI_REASON_HANDSHAKE_TIMEOUT:
+    case 210: /* NO_AP_FOUND_W_COMPATIBLE_SECURITY */
+    case 211: /* NO_AP_FOUND_IN_AUTHMODE_THRESHOLD */
+        return true;
+    default:
+        return false;
+    }
+}
+
+void do_ev_sta_disconnected(int reason)
+{
+    do_ev_sta_disconnected_att(reason, s_wifi.att.no);
+}
+
+void do_ev_sta_disconnected_att(int reason, uint16_t att_no)
 {
     {
+        if (att_no != s_wifi.att.no) {
+            /* Posted under an earlier attempt (for instance the disconnect that ended it): it says nothing about
+             * the credentials the driver uses now. */
+            ESP_LOGI(WIFI_PROV_TAG, "ignoring a disconnect (reason %d) of attempt %u; the current one is %u", reason,
+                     (unsigned)att_no, (unsigned)s_wifi.att.no);
+            return;
+        }
         s_wifi.sta_rssi = -127; /* lost connection */
-        if (s_wifi.mode == WIFI_PROV_MODE_AP || s_wifi.saved_nets.count == 0) {
+        if (s_wifi.mode == WIFI_PROV_MODE_AP) {
             return; /* not attempting station at all */
+        }
+        if (s_wifi.saved_nets.count == 0) {
+            /* The last network was forgotten while its link was up (R3 random test): with the link gone the board
+             * is unprovisioned again, not "connected". */
+            s_wifi.att.live = false;
+            s_wifi.state = WIFI_PROV_STATE_UNPROVISIONED;
+            /* As at boot without a saved network: open the setup network now, or nobody could reach the board before a restart. */
+            wifi_mode_t mode_now = WIFI_MODE_NULL;
+            if (esp_wifi_get_mode(&mode_now) == ESP_OK && (mode_now == WIFI_MODE_APSTA || mode_now == WIFI_MODE_AP)) {
+                return; /* already open: leave its clients alone */
+            }
+            if (esp_wifi_set_mode(WIFI_MODE_AP) == ESP_OK) {
+                apply_ap_config();
+            } else {
+                start_ap_fallback_timer(); /* one more try, as after a failed join */
+            }
+            return;
         }
         /* 2026-08-20: a disconnect event is NOT proof the station is down.
          * See reconcile_sta_state()'s header for the bench evidence -- a
@@ -887,8 +1308,35 @@ void do_ev_sta_disconnected(void)
             ESP_LOGI(WIFI_PROV_TAG, "ignoring stale STA disconnect -- association and IP are both still live");
             return;
         }
+        s_wifi.att.live = false; /* this try is over */
+        if (!disconnect_reason_is_rejection(reason)) {
+            s_wifi.att.rejects = 0;
+            if (s_wifi.att.src == WIFI_ATT_PENDING) {
+                s_wifi.pending_rejects = 0; /* "in a row": the router was not there, or the link was lost */
+            }
+        } else if (s_wifi.att.src == WIFI_ATT_PENDING && s_wifi.pending_valid &&
+                   strcmp(s_wifi.att.ssid, s_wifi.pending_ssid) == 0 &&
+                   strcmp(s_wifi.att.password, s_wifi.pending_password) == 0) {
+            if (++s_wifi.pending_rejects >= WIFI_REJECTS_TO_REFUSE) {
+                /* The router refused the new password three times in a row. Forget it and go back to the last
+                 * network that worked. */
+                ESP_LOGW(WIFI_PROV_TAG, "the router rejected the newly submitted credentials (reason %d) -- dropped", reason);
+                bool first = s_wifi.pending_first;
+                wifi_prov_drop_pending();
+                s_wifi.join_note = first ? WIFI_PROV_JOIN_NOTE_REJECTED_FIRST : WIFI_PROV_JOIN_NOTE_REJECTED;
+                select_and_apply_join_candidate();
+            }
+        } else if (s_wifi.att.src == WIFI_ATT_STORED && s_wifi.att.visible) {
+            if (++s_wifi.att.rejects >= WIFI_REJECTS_TO_REFUSE) {
+                hist_mark_failed(saved_index_of(s_wifi.att.ssid)); /* it failed since it last worked */
+            }
+        }
         bool was_connected = (s_wifi.state == WIFI_PROV_STATE_CONNECTED);
+        if (was_connected && s_wifi.att.src == WIFI_ATT_STORED) {
+            s_wifi.drop_grace = WIFI_DROP_GRACE_TICKS; /* L4: the network that just worked keeps its first tries */
+        }
         s_wifi.state = was_connected ? WIFI_PROV_STATE_RECONNECTING : WIFI_PROV_STATE_CONNECTING;
+        wifi_prov_note_sync(); /* L2: "connected with the old password" ends with that link */
         /* The station is really down, so a deferred AP teardown (which only
          * means anything while CONNECTED) is no longer pending; the next
          * GOT_IP re-decides it. */
@@ -905,17 +1353,14 @@ void do_ev_sta_disconnected(void)
         }
         ESP_LOGI(WIFI_PROV_TAG, "station disconnected, retrying join");
         /* Still deliberately NOT re-running select_and_apply_join_candidate()'s
-         * scan-based tie-break here, but for a DIFFERENT reason than the
-         * 2026-08-13 fix this replaces. That reason was "this runs on the
-         * Wi-Fi driver's event-loop task and must not block it" -- no longer
-         * true after Phase 4 (this is owner_task() now). The reason it stays
-         * is behavioral: a flapping link produces disconnect after
+         * scan-based tie-break here: a flapping link produces disconnect after
          * disconnect, and running a multi-second scan on each one would keep
          * the owner task -- and therefore every operator-initiated Wi-Fi
          * command behind it -- busy scanning instead of reconnecting. Retry
-         * the SAME active_ssid/active_password (fast); let do_rescan_tick()'s
-         * fixed cadence be the thing that re-picks a better candidate. */
-        esp_wifi_connect();
+         * the SAME credentials (fast); let do_rescan_tick()'s fixed cadence
+         * be the thing that re-picks a better candidate. (A refusal that just
+         * dropped the pending password did re-pick, above.) */
+        attempt_connect();
         if (!s_wifi.ap_fallback_timer) {
             return;
         }
@@ -933,19 +1378,37 @@ void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     (void)arg;
     (void)base;
-    (void)data;
     if (id == WIFI_EVENT_STA_START) {
         post_event(CMD_EV_STA_START);
     } else if (id == WIFI_EVENT_STA_DISCONNECTED) {
-        post_event(CMD_EV_STA_DISCONNECTED);
+        const wifi_event_sta_disconnected_t *d = (const wifi_event_sta_disconnected_t *)data;
+        post_event_arg(CMD_EV_STA_DISCONNECTED, d ? (int32_t)d->reason : 0);
+        s_disc_events++; /* after the post: when the owner sees it move, the event is already tagged */
     }
 }
 
 /* Runs on owner_task(). */
 void do_ev_got_ip(void)
 {
+    do_ev_got_ip_att(s_wifi.att.no);
+}
+
+void do_ev_got_ip_att(uint16_t att_no)
+{
+    if (att_no != s_wifi.att.no) {
+        ESP_LOGI(WIFI_PROV_TAG, "ignoring an IP event of attempt %u; the current one is %u", (unsigned)att_no,
+                 (unsigned)s_wifi.att.no);
+        return;
+    }
+    if (!sta_associated()) {
+        /* set_ip_info on a live link and a late event can outlive their link: an IP without a finished
+         * association and handshake of this attempt is not a connection. */
+        ESP_LOGI(WIFI_PROV_TAG, "ignoring an IP event: the station is not associated");
+        return;
+    }
     cancel_ap_fallback_timer();
     s_wifi.state = WIFI_PROV_STATE_CONNECTED;
+    link_proven(); /* AUDIT5 MEDIUM-1: only an association with the new credentials makes them the stored ones */
 
     /* Arm SNTP now that the state has actually settled into CONNECTED
      * (the assignment immediately above, not merely the GOT_IP event this

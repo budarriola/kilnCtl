@@ -89,9 +89,37 @@ def test_format_record_is_human_readable_and_stable_shape():
 # Truncated stream: the last record is short -- must be refused, not padded
 # or silently dropped.
 # ---------------------------------------------------------------------------
-def test_truncated_stream_raises():
+def test_truncated_stream_is_marked_not_refused():
+    """AUDIT5 LOW-6: a short final record no longer refuses the whole log; it is replaced by a marker."""
+    recs = eld.decode_stream(_read("truncated_stream.bin"))
+    assert recs and recs[-1].code == eld.SystemCode.LOG_SKIPPED and recs[-1].arg == 1
+    assert len(recs) > 1  # the records before it stayed readable
+
+
+def test_one_bad_record_in_the_middle_is_skipped_and_marked():
+    good = _read("sample_stream.bin")
+    n = len(good) // eld.RECORD_SIZE
+    assert n >= 3
+    bad = bytearray(good)
+    bad[eld.RECORD_SIZE : 2 * eld.RECORD_SIZE] = b"\x00" * eld.RECORD_SIZE  # zero-fill, as a flash glitch would
+    recs = eld.decode_stream(bytes(bad))
+    assert len(recs) == n  # one slot replaced by exactly one marker
+    assert recs[1].code == eld.SystemCode.LOG_SKIPPED and recs[1].arg == 1
+    assert recs[0] == eld.decode_stream(good)[0] and recs[2] == eld.decode_stream(good)[2]
+
+
+def test_stream_with_no_decodable_record_is_still_refused():
+    """An old text-format log (or any non-log file) must not turn into a list of 'skipped' markers."""
     with pytest.raises(eld.EventLogFormatError):
-        eld.decode_stream(_read("truncated_stream.bin"))
+        eld.decode_stream(b"KTEL1 FIRE not a binary record" + b"\x00" * (eld.RECORD_SIZE * 2))
+
+
+def test_consecutive_bad_slots_make_one_marker():
+    good = _read("sample_stream.bin")
+    bad = good[: eld.RECORD_SIZE] + b"\x00" * (2 * eld.RECORD_SIZE) + good[eld.RECORD_SIZE :]
+    recs = eld.decode_stream(bad)
+    marks = [r for r in recs if r.code == eld.SystemCode.LOG_SKIPPED and r.source == eld.Source.SYSTEM]
+    assert len(marks) == 1 and marks[0].arg == 2
 
 
 def test_truncated_stream_length_is_actually_not_a_multiple():

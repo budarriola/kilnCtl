@@ -148,9 +148,12 @@ static void render_scan_page(void)
         if (i >= s_scan_count) break;
         /* Explicit %.*s width -- see ui_page_network.c's original comment on
          * this exact snprintf() for why (-Wformat-truncation/-Werror). */
-        char text[WIFI_PROV_SSID_MAX_LEN + 16];
-        snprintf(text, sizeof(text), "%.*s%s  %d dBm", WIFI_PROV_SSID_MAX_LEN, s_scan_results[i].ssid,
-                 s_scan_results[i].secure ? " *" : "", (int)s_scan_results[i].rssi);
+        char shown[40]; /* AUDIT5 LOW-4: only glyphs the font has, plus a code when some were replaced */
+        ui_page_profile_picker_format_net_name(s_scan_results[i].ssid, shown, sizeof(shown));
+        char text[64];
+        snprintf(text, sizeof(text), "%s%s", shown, s_scan_results[i].secure ? " *" : "");
+        char sig[16];
+        snprintf(sig, sizeof(sig), "%d dBm", (int)s_scan_results[i].rssi);
         lv_obj_t *btn = lv_button_create(s_scan_list);
         lv_obj_set_width(btn, lv_pct(100));
         lv_obj_set_height(btn, UI_PAGE_NETWORK_MANAGE_ROW_HEIGHT_PX);
@@ -161,7 +164,14 @@ static void render_scan_page(void)
         lv_obj_t *label = lv_label_create(btn);
         lv_obj_set_style_text_color(label, UI_THEME_COLOR_TEXT_PRIMARY, 0);
         lv_label_set_text(label, text);
+        lv_label_set_long_mode(label, LV_LABEL_LONG_DOT); /* a long name is cut with dots; the signal stays visible */
+        lv_obj_set_width(label, lv_pct(68));
+        lv_obj_set_height(label, UI_THEME_FONT_LINE_HEIGHT_PX); /* one line: the dots need a fixed height */
         lv_obj_align(label, LV_ALIGN_LEFT_MID, 0, 0);
+        lv_obj_t *sig_label = lv_label_create(btn);
+        lv_obj_set_style_text_color(sig_label, UI_THEME_COLOR_TEXT_PRIMARY, 0);
+        lv_label_set_text(sig_label, sig);
+        lv_obj_align(sig_label, LV_ALIGN_RIGHT_MID, 0, 0);
         lv_obj_update_layout(btn);
         ui_theme_apply_touch_area(btn, true);
     }
@@ -260,7 +270,8 @@ static void apply_connect_job_result(void)
 
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "wifi_prov_add_network(%s) failed: %s", s_connect_job_ssid, esp_err_to_name(err));
-        const char *msg = (err == ESP_ERR_NO_MEM) ? "Saved network list is full"
+        const char *msg = (err == ESP_ERR_INVALID_SIZE) ? "Password: 8 to 63 characters, or empty"
+                          : (err == ESP_ERR_NO_MEM) ? "Saved network list is full"
                           : (err == ESP_ERR_NOT_SUPPORTED && wifi_prov_saved_nets_recovery_hint())
                                 ? "Saved Wi-Fi record unreadable. Factory reset scope wifi to recover"
                                 : "Could not save credentials";
@@ -348,8 +359,10 @@ static void saved_toggle_btn_cb(lv_event_t *e)
 static void connect_modal_open(const char *ssid)
 {
     snprintf(s_connect_ssid, sizeof(s_connect_ssid), "%s", ssid);
-    char title[48];
-    snprintf(title, sizeof(title), "Connect to %s", s_connect_ssid);
+    char shown[40];
+    ui_page_profile_picker_format_net_name(s_connect_ssid, shown, sizeof(shown));
+    char title[64];
+    snprintf(title, sizeof(title), "Connect to %s", shown);
     lv_label_set_text(s_connect_title, title);
     lv_textarea_set_text(s_connect_ta, "");
     lv_label_set_text(s_connect_status_label, "");
@@ -599,8 +612,10 @@ static void refresh_saved_list(void)
         snprintf(ssid_ctx[i], sizeof(ssid_ctx[i]), "%s", saved[i].ssid);
 
         bool connected = sta_connected && strcmp(saved[i].ssid, active_ssid) == 0;
-        char text[48];
-        snprintf(text, sizeof(text), "%s%s", saved[i].ssid, connected ? "  (connected)" : "");
+        /* AUDIT5 LOW-4: the name is cut (dots) to what is left of the row; "(connected)" is its own label and
+         * is never cut. Characters the font lacks show as '?' plus a short code. */
+        char text[40];
+        ui_page_profile_picker_format_net_name(saved[i].ssid, text, sizeof(text));
 
         lv_obj_t *row = lv_obj_create(s_saved_list);
         lv_obj_set_width(row, lv_pct(100));
@@ -614,7 +629,16 @@ static void refresh_saved_list(void)
 
         lv_obj_t *label = lv_label_create(row);
         lv_obj_set_style_text_color(label, connected ? UI_THEME_ACCENT_4 : UI_THEME_COLOR_TEXT_PRIMARY, 0);
+        lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+        lv_obj_set_flex_grow(label, 1);
+        lv_obj_set_height(label, UI_THEME_FONT_LINE_HEIGHT_PX); /* one line: the dots need a fixed height */
         lv_label_set_text(label, text);
+        if (connected) {
+            lv_obj_t *mark = lv_label_create(row);
+            lv_obj_set_style_text_color(mark, UI_THEME_ACCENT_4, 0);
+            lv_label_set_text(mark, "(connected)");
+            lv_obj_set_style_pad_right(mark, UI_THEME_PADDING_PX / 2, 0);
+        }
 
         lv_obj_t *forget_btn = lv_button_create(row);
         lv_obj_set_height(forget_btn, UI_PAGE_NETWORK_MANAGE_ROW_HEIGHT_PX - UI_THEME_PADDING_PX);

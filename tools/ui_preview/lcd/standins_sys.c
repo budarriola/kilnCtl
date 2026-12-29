@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include <time.h>
 /* Stand-ins for the firmware layers below the UI that do not depend on the scenario (storage, network, auth, boot
  * history, crash records). Each answers with a fixed, invented value. Listed in README.md. */
@@ -60,7 +61,7 @@ wifi_prov_mode_t wifi_prov_get_mode(void) { return WIFI_PROV_MODE_HOME; }
 wifi_prov_state_t wifi_prov_get_state(void) { return g_sc.setup_complete ? WIFI_PROV_STATE_CONNECTED : WIFI_PROV_STATE_AP_MODE; }
 bool wifi_prov_is_sta_connected(void) { return g_sc.setup_complete; }
 esp_err_t wifi_prov_set_mode(wifi_prov_mode_t m) { (void)m; return ESP_OK; }
-const char *wifi_prov_get_saved_ssid(void) { return g_sc.setup_complete ? "ExampleHomeWifi" : ""; }
+const char *wifi_prov_get_saved_ssid(void) { const char *e = getenv("KILN_PREVIEW_ACTIVE_SSID"); return g_sc.setup_complete ? (e && *e ? e : "ExampleHomeWifi") : ""; }
 int8_t wifi_prov_get_sta_rssi(void) { return -58; }
 uint8_t wifi_prov_get_ap_client_count(void) { return g_sc.setup_complete ? 0 : 1; }
 const char *wifi_prov_get_ap_ssid(void) { return "kiln-example-setup"; }
@@ -76,12 +77,16 @@ void wifi_prov_get_saved_networks_cached(wifi_prov_saved_network_t *out, size_t 
     size_t n = 0;
     if (g_sc.setup_complete && max_results > 0) { snprintf(out[n++].ssid, sizeof(out[0].ssid), "ExampleHomeWifi"); }
     if (g_sc.setup_complete && max_results > 1) { snprintf(out[n++].ssid, sizeof(out[0].ssid), "Workshop"); }
+    /* names that stress the list (AUDIT5 LOW-4): 32 wide letters, Chinese, Russian */
+    if (g_sc.setup_complete && max_results > 2) { snprintf(out[n++].ssid, sizeof(out[0].ssid), "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"); }
+    if (g_sc.setup_complete && max_results > 3) { snprintf(out[n++].ssid, sizeof(out[0].ssid), "\xE4\xB8\xAD\xE6\x96\x87\xE7\xBD\x91\xE7\xBB\x9C"); }
+    if (g_sc.setup_complete && max_results > 4) { snprintf(out[n++].ssid, sizeof(out[0].ssid), "\xD0\xA0\xD1\x83\xD1\x81-home"); }
     *out_count = n;
 }
 esp_err_t wifi_prov_scan(wifi_prov_scan_result_t *r, size_t max_results, size_t *out_count)
 {
-    static const char *nm[] = {"ExampleHomeWifi", "Workshop", "Neighbour-5G", "Guest"};
-    size_t n = max_results < 4 ? max_results : 4;
+    static const char *nm[] = {"ExampleHomeWifi", "Workshop", "Neighbour-5G", "Guest", "\xE4\xB8\xAD\xE6\x96\x87\xE7\xBD\x91\xE7\xBB\x9C", "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"};
+    size_t n = max_results < 6 ? max_results : 6;
     for (size_t i = 0; i < n; i++) { snprintf(r[i].ssid, sizeof(r[i].ssid), "%s", nm[i]); r[i].rssi = (int8_t)(-50 - 8 * (int)i); r[i].secure = i != 3; }
     *out_count = n;
     return ESP_OK;

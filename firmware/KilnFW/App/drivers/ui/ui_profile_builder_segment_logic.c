@@ -30,7 +30,8 @@ const char *ui_pbs_limit_caption(unsigned segment_count, unsigned max_segments)
         return "Maximum 12 segments reached";
     }
     if (segment_count <= 1) {
-        return "At least one segment is required";
+        /* AUDIT5 LOW-5: this is the reason Delete is off, not a complaint that a valid segment is missing. */
+        return "Delete is off: a profile needs 1 segment";
     }
     return "";
 }

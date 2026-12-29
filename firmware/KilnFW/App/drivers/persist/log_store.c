@@ -385,6 +385,7 @@ struct log_store_reader {
     size_t           newest_idx;
     bool             has_data;
     FILE            *fp;
+    size_t           skipped; /* AUDIT5 LOW-6: zero-length records passed over by _next() */
 };
 
 log_store_reader_t *log_store_reader_open(log_store_kind_t kind)
@@ -448,6 +449,13 @@ bool log_store_reader_next(log_store_reader_t *rd, void *out, size_t cap, size_t
             continue;
         }
         size_t rec_len = (size_t)len_prefix[0] | ((size_t)len_prefix[1] << 8);
+        if (rec_len == 0) {
+            /* AUDIT5 LOW-6: a 00 00 prefix (flash zero-fill / corruption) is not a record. Handing it out made the
+             * HTTP stream send a 0-byte chunk, which ends the response and silently drops every later record.
+             * Pass over it, count it, and keep reading the next prefix. */
+            rd->skipped++;
+            continue;
+        }
 
         /* Read the full record into a bounded scratch buffer regardless of
          * `cap` so a short caller buffer truncates safely instead of
@@ -488,6 +496,11 @@ bool log_store_reader_next(log_store_reader_t *rd, void *out, size_t cap, size_t
         }
         return true;
     }
+}
+
+size_t log_store_reader_skipped(const log_store_reader_t *rd)
+{
+    return rd ? rd->skipped : 0;
 }
 
 void log_store_reader_close(log_store_reader_t *rd)

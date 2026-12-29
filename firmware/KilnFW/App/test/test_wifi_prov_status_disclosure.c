@@ -374,6 +374,51 @@ static void test_status_json_worst_case_fits(void)
     TEST_CHECK((size_t)n >= sizeof(small), "a too-small buffer is reported as truncation by the return value");
 }
 
+static void test_scan_json_never_drops_a_name(void)
+{
+    TEST_SECTION("GET /scan JSON: 20 names of 32 characters all fit; hidden and repeated names are left out (AUDIT5 LOW-3)");
+    static wifi_prov_scan_result_t r[20];
+    for (int i = 0; i < 20; i++) {
+        memset(r[i].ssid, 'A' + (i % 26), WIFI_PROV_SSID_MAX_LEN);
+        r[i].ssid[WIFI_PROV_SSID_MAX_LEN] = '\0';
+        r[i].ssid[0] = (char)('a' + i); /* all different */
+        r[i].rssi = -50 - i;
+        r[i].secure = (i % 2) == 0;
+    }
+    char buf[WIFI_PROV_SCAN_JSON_CAP];
+    int n = wifi_prov_scan_json_format(r, 20, buf, sizeof(buf));
+    TEST_CHECK(n > 1296, "20 x 32-character names need more than the old 1296 B buffer (the regression being pinned)");
+    TEST_CHECK(n > 0 && (size_t)n < sizeof(buf), "and they fit the new cap");
+    int seen = 0;
+    for (int i = 0; i < 20; i++) {
+        if (strstr(buf, r[i].ssid) != NULL) seen++;
+    }
+    TEST_CHECK(seen == 20, "every one of the 20 names is in the answer, none dropped silently");
+    TEST_CHECK(buf[0] == '[' && buf[n - 1] == ']', "valid array");
+
+    /* worst case: names full of quotes (escape doubles them) still fit */
+    for (int i = 0; i < 20; i++) {
+        memset(r[i].ssid, '"', WIFI_PROV_SSID_MAX_LEN);
+        r[i].ssid[WIFI_PROV_SSID_MAX_LEN] = '\0';
+        r[i].ssid[1] = (char)('a' + i);
+    }
+    n = wifi_prov_scan_json_format(r, 20, buf, sizeof(buf));
+    TEST_CHECK(n > 0 && (size_t)n < sizeof(buf), "20 names of 32 escaped quotes still fit");
+
+    /* mesh: the same name twenty times is listed once; a hidden (empty) name is not listed */
+    for (int i = 0; i < 20; i++) {
+        snprintf(r[i].ssid, sizeof(r[i].ssid), "%s", "Mesh");
+    }
+    r[3].ssid[0] = '\0';
+    snprintf(r[19].ssid, sizeof(r[19].ssid), "Other");
+    n = wifi_prov_scan_json_format(r, 20, buf, sizeof(buf));
+    TEST_CHECK(n > 0 && strstr(buf, "\"Mesh\"") != NULL && strstr(buf, "\"Other\"") != NULL, "the real names are listed");
+    TEST_CHECK(strstr(strstr(buf, "\"Mesh\"") + 1, "\"Mesh\"") == NULL, "a repeated name appears once");
+    TEST_CHECK(strstr(buf, "\"ssid\":\"\"") == NULL, "hidden (empty) names are not listed");
+    char small[40];
+    TEST_CHECK(wifi_prov_scan_json_format(r, 20, small, sizeof(small)) < 0, "a too-small buffer reports failure, never a cut body");
+}
+
 int main(void)
 {
     test_redact_field_disclosed();
@@ -386,6 +431,7 @@ int main(void)
     test_gate_auth_on_admin_session();
     test_ap_password_view();
     test_status_json_worst_case_fits();
+    test_scan_json_never_drops_a_name();
 
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     if (g_test_failures > 0) {

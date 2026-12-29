@@ -9,6 +9,13 @@
 
 #include <stddef.h>
 
+/* A unit marker (unit_text.h: 0x01 or 0x02 right before a 'C') is for a display that renders it; a JSON route is
+ * a machine exit, so the byte is dropped and the text reads exactly as plain Celsius ("123.4C"). */
+static inline int kiln_json_unit_marker_at(const char *p)
+{
+    return (p[0] == 0x01 || p[0] == 0x02) && p[1] == 'C';
+}
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -21,6 +28,9 @@ static inline void kiln_json_escape_ctl(const char *src, char *out, size_t out_c
         return;
     }
     for (const char *p = src; *p != '\0'; p++) {
+        if (kiln_json_unit_marker_at(p)) {
+            continue;
+        }
         unsigned char c = (unsigned char)*p;
         if (c == '"' || c == '\\') {
             if (o + 3 > out_cap) {

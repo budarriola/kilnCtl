@@ -1,4 +1,5 @@
 #include "zones_thermo_mask.h"
+#include "../common/unit_text.h" /* AUDIT5 LOW-1: UT_ABS / UT_DELTA unit-carrying temperatures */
 #include "kiln/read_order.h"
 #include "esp_attr.h" /* EXT_RAM_BSS_ATTR (RAM-04, 2026-10-16: task-only data, no ISR/DMA/cache-off access) */
 #include "profile_executor.h"
@@ -914,7 +915,7 @@ static GUARD3_NOINLINE bool live_edit_running_over_ceiling(const profile_t *cand
         if (!(cand->zone_mask & (1u << zi)) || zone_is_monitor_only(zi)) continue;
         zones_config_get_max_ramp(zi, &c);
         if (rate > c) {
-            snprintf(err, cap, "running segment %u would heat at %.0f C/hr, over zone %u's %.0f C/hr ceiling", (unsigned)si + 1u, (double)rate, zi, (double)c);
+            snprintf(err, cap, "running segment %u would heat at %.0f" UT_DELTA "/hr, over zone %u's %.0f" UT_DELTA "/hr ceiling", (unsigned)si + 1u, (double)rate, zi, (double)c);
             return true;
         }
     }
@@ -1267,12 +1268,13 @@ static void reload_live_profile_if_changed(void)
         } else {
             /* MEDIUM-3 (review): recorded, not just logged, so pass 2's
              * planned GET /api/profile/live has something to read. */
-            ESP_LOGW(PE_TAG, "live profile edit NOT adopted (result %d): %s", (int)result, err_msg);
             s_exec.live_edit_last_refusal.valid = true;
             s_exec.live_edit_last_refusal.generation = gen;
             s_exec.live_edit_last_refusal.result = result;
             snprintf(s_exec.live_edit_last_refusal.err_msg, sizeof(s_exec.live_edit_last_refusal.err_msg), "%s",
                      err_msg);
+            unit_text_render_inplace(err_msg, sizeof(err_msg), false); /* the log is a machine exit: plain Celsius, no marker (the stored copy keeps it for the LCD) */
+            ESP_LOGW(PE_TAG, "live profile edit NOT adopted (result %d): %s", (int)result, err_msg);
         }
     }
     xSemaphoreGive(s_exec.lock);

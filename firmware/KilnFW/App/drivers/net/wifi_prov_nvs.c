@@ -248,6 +248,20 @@ esp_err_t wifi_prov_nvs_load_from(const char *partition, bool *out_found)
         s_wifi.static_dns2[0] = '\0';
     }
 
+    /* AUDIT5FIX-R2: the network history. Absent, or any other shape than we wrote, reads as "nothing known". */
+    {
+        wifi_net_history_t hist;
+        size_t hlen = sizeof(hist);
+        memset(&hist, 0, sizeof(hist));
+        err = hal_kv_get_blob(&h, NVS_KEY_NET_HIST, &hist, &hlen);
+        memset(&s_wifi.hist, 0, sizeof(s_wifi.hist));
+        if (err == HAL_OK && hlen == sizeof(hist) && hist.version == WIFI_NET_HISTORY_VERSION) {
+            hist.last_good[sizeof(hist.last_good) - 1] = '\0';
+            s_wifi.hist = hist;
+        }
+        s_wifi.hist_saved = s_wifi.hist;
+    }
+
     hal_kv_close(&h);
     return ESP_OK;
 }
@@ -476,6 +490,31 @@ esp_err_t nvs_save_saved_nets(void)
         err = hal_kv_commit(&h);
     }
     hal_kv_close(&h);
+    return hal_status_to_esp_err(err);
+}
+
+/* AUDIT5FIX-R2: writes the network history only when it differs from what the blob holds (one flash write per
+ * change, none per try). */
+esp_err_t nvs_save_history(void)
+{
+    s_wifi.hist.version = WIFI_NET_HISTORY_VERSION;
+    s_wifi.hist.count = s_wifi.saved_nets.count;
+    if (memcmp(&s_wifi.hist, &s_wifi.hist_saved, sizeof(s_wifi.hist)) == 0) {
+        return ESP_OK;
+    }
+    hal_kv_handle_t h;
+    hal_status_t err = hal_kv_open(&h, NVS_NAMESPACE, HAL_KV_MODE_READ_WRITE, WIFI_NVS_PARTITION);
+    if (err != HAL_OK) {
+        return hal_status_to_esp_err(err);
+    }
+    err = hal_kv_set_blob(&h, NVS_KEY_NET_HIST, &s_wifi.hist, sizeof(s_wifi.hist));
+    if (err == HAL_OK) {
+        err = hal_kv_commit(&h);
+    }
+    hal_kv_close(&h);
+    if (err == HAL_OK) {
+        s_wifi.hist_saved = s_wifi.hist;
+    }
     return hal_status_to_esp_err(err);
 }
 

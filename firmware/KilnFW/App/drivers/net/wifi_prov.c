@@ -429,6 +429,11 @@ bool wifi_prov_post_and_wait(wifi_cmd_t *cmd, wifi_result_t *result, uint32_t wa
  * why discarding is the correct answer to a full queue here. */
 void post_event(wifi_cmd_type_t type)
 {
+    post_event_arg(type, 0);
+}
+
+void post_event_arg(wifi_cmd_type_t type, int32_t arg)
+{
     if (!s_wifi_cmd_queue) {
         /* Between esp_event_handler_instance_register() and the owner task
          * existing there is no queue yet -- see wifi_prov_start() below,
@@ -437,7 +442,8 @@ void post_event(wifi_cmd_type_t type)
          * emit. */
         return;
     }
-    wifi_cmd_t cmd = { .type = type, .has_reply = false, .slot_idx = -1, .generation = 0 };
+    wifi_cmd_t cmd = { .type = type, .has_reply = false, .slot_idx = -1, .generation = 0, .event_arg = arg,
+                       .att_no = s_wifi.att.no /* which attempt this event belongs to */ };
     if (xQueueSend(s_wifi_cmd_queue, &cmd, 0) != pdTRUE) {
         ESP_LOGW(WIFI_PROV_TAG, "command queue full -- dropping Wi-Fi event %d (self-heals: see this file's "
                       "owner-task comment)", (int)type);
@@ -649,18 +655,14 @@ esp_err_t wifi_prov_start(void)
          * select_and_apply_join_candidate() (wifi_prov_link.c) takes over
          * from the very next join attempt onward (a disconnect, or an
          * explicit add/mode change). */
-        strncpy(s_wifi.active_ssid, s_wifi.saved_nets.nets[0].ssid, sizeof(s_wifi.active_ssid) - 1);
-        s_wifi.active_ssid[sizeof(s_wifi.active_ssid) - 1] = '\0';
-        strncpy(s_wifi.active_password, s_wifi.saved_nets.nets[0].password, sizeof(s_wifi.active_password) - 1);
-        s_wifi.active_password[sizeof(s_wifi.active_password) - 1] = '\0';
         s_wifi.state = WIFI_PROV_STATE_CONNECTING;
         err = esp_wifi_set_mode(WIFI_MODE_APSTA);
         if (err == ESP_OK) {
             apply_ap_config();
-            apply_sta_config();
+            wifi_prov_boot_attempt(); /* the record names what the driver was given */
         }
         start_ap_fallback_timer();
-        ESP_LOGI(WIFI_PROV_TAG, "attempting station join to '%s', AP '%s' available meanwhile", s_wifi.active_ssid,
+        ESP_LOGI(WIFI_PROV_TAG, "attempting station join to '%s', AP '%s' available meanwhile", s_wifi.att.ssid,
                  wifi_prov_get_ap_ssid());
     } else {
         s_wifi.state = WIFI_PROV_STATE_UNPROVISIONED;
@@ -810,8 +812,8 @@ const char *wifi_prov_saved_nets_recovery_hint(void)
 
 const char *wifi_prov_get_saved_ssid(void)
 {
-    if (s_wifi.active_ssid[0] != '\0') {
-        return s_wifi.active_ssid;
+    if (s_wifi.att.ssid[0] != '\0') {
+        return s_wifi.att.ssid;
     }
     if (s_wifi.saved_nets.count > 0) {
         return s_wifi.saved_nets.nets[0].ssid;
@@ -853,7 +855,15 @@ static void owner_task(void *arg)
             }
             continue;
         }
+        owner_dispatch(&cmd);
+    }
+}
 
+/* One command, exactly as owner_task() services it. Split out so a host test can pump the queue through the
+ * same dispatch (events reach the state machine by the path they take on the device). */
+void owner_dispatch(wifi_cmd_t *pcmd)
+{
+    {
         wifi_result_t local;
         wifi_result_t *r = &local;
         memset(r, 0, sizeof(*r));
@@ -866,32 +876,32 @@ static void owner_task(void *arg)
          * in wifi_prov_api.c. */
         bool join_after_reply = false;
 
-        switch (cmd.type) {
+        switch (pcmd->type) {
         case CMD_ADD_NETWORK:
-            r->err = do_add_network(cmd.args.add_network.ssid, cmd.args.add_network.password, &join_after_reply);
+            r->err = do_add_network(pcmd->args.add_network.ssid, pcmd->args.add_network.password, &join_after_reply);
             break;
         case CMD_FORGET_NETWORK:
-            r->err = do_forget_network(cmd.args.forget_network.ssid);
+            r->err = do_forget_network(pcmd->args.forget_network.ssid);
             break;
         case CMD_GET_SAVED_NETWORKS:
-            r->err = do_get_saved_networks(cmd.args.get_saved_networks.max_results, r);
+            r->err = do_get_saved_networks(pcmd->args.get_saved_networks.max_results, r);
             break;
         case CMD_SET_MODE:
-            r->err = do_set_mode(cmd.args.set_mode.mode, &join_after_reply);
+            r->err = do_set_mode(pcmd->args.set_mode.mode, &join_after_reply);
             break;
         case CMD_SET_AP_SSID:
-            r->err = do_set_ap_ssid(cmd.args.set_ap_ssid.ssid);
+            r->err = do_set_ap_ssid(pcmd->args.set_ap_ssid.ssid);
             break;
         case CMD_SET_AP_PASSWORD:
-            r->err = do_set_ap_password(cmd.args.set_ap_password.password);
+            r->err = do_set_ap_password(pcmd->args.set_ap_password.password);
             break;
         case CMD_GET_STA_IP:
-            r->err = do_get_sta_ip(cmd.args.get_sta_ip.out_cap, r);
+            r->err = do_get_sta_ip(pcmd->args.get_sta_ip.out_cap, r);
             break;
         case CMD_SCAN: {
-            size_t max = cmd.args.scan.max_results > WIFI_OWNER_SCAN_STAGE_MAX
+            size_t max = pcmd->args.scan.max_results > WIFI_OWNER_SCAN_STAGE_MAX
                              ? WIFI_OWNER_SCAN_STAGE_MAX
-                             : cmd.args.scan.max_results;
+                             : pcmd->args.scan.max_results;
             r->err = do_scan(s_scan_stage, max, &r->scan_count);
             break;
         }
@@ -899,21 +909,21 @@ static void owner_task(void *arg)
             r->err = do_set_dhcp();
             break;
         case CMD_SET_STATIC_IP:
-            r->err = do_set_static_ip(cmd.args.set_static_ip.ip, cmd.args.set_static_ip.netmask,
-                                      cmd.args.set_static_ip.gateway, cmd.args.set_static_ip.dns,
-                                      cmd.args.set_static_ip.dns2);
+            r->err = do_set_static_ip(pcmd->args.set_static_ip.ip, pcmd->args.set_static_ip.netmask,
+                                      pcmd->args.set_static_ip.gateway, pcmd->args.set_static_ip.dns,
+                                      pcmd->args.set_static_ip.dns2);
             break;
 
-        /* Fire-and-forget events -- cmd.has_reply is false for these, so the
+        /* Fire-and-forget events -- pcmd->has_reply is false for these, so the
          * r->err written above goes nowhere, on purpose. */
         case CMD_EV_STA_START:
             do_ev_sta_start();
             break;
         case CMD_EV_STA_DISCONNECTED:
-            do_ev_sta_disconnected();
+            do_ev_sta_disconnected_att((int)pcmd->event_arg, pcmd->att_no);
             break;
         case CMD_EV_GOT_IP:
-            do_ev_got_ip();
+            do_ev_got_ip_att(pcmd->att_no);
             break;
         case CMD_TMR_AP_FALLBACK:
             do_ap_fallback_tick();
@@ -926,12 +936,12 @@ static void owner_task(void *arg)
             break;
         }
 
-        if (cmd.has_reply) {
+        if (pcmd->has_reply) {
             /* Reply BEFORE the blocking join below -- this is W1's whole
              * point: httpd_worker and any other caller waiting in
              * wifi_prov_post_and_wait() gets its answer as soon as the
              * upsert/NVS write is done, not after up to 15s of scan+connect. */
-            owner_reply(cmd.slot_idx, cmd.generation, r);
+            owner_reply(pcmd->slot_idx, pcmd->generation, r);
         }
 
         if (join_after_reply) {
