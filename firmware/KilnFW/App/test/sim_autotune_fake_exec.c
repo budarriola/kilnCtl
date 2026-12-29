@@ -123,6 +123,9 @@ float fx_true_element_c(int zone)
     return (fx.open && fx.s) ? sfe_zone_element_c(fx.s, zone) : NAN;
 }
 
+float fx_zone_duty(int zone) { return (fx.open && fx.s) ? sfe_zone_duty(fx.s, zone) : 0.0f; }
+bool fx_zone_held_off(int zone) { return fx.open && fx.s && sfe_zone_held_off(fx.s, zone); }
+
 /* kilnmodel 5b: the plant's sensor node of a zone (the true temperature the guard events are reported against) */
 float fx_true_sensor_c(int zone)
 {
@@ -257,6 +260,8 @@ static struct {
     sfe_result_t res;
     int halt_calls;
 } fxr;
+static uint32_t s_fx_win_ms, s_fx_on_ms;
+void fx_set_heater(uint32_t window_ms, uint32_t min_on_ms) { s_fx_win_ms = window_ms; s_fx_on_ms = min_on_ms ? min_on_ms : 10000u; }
 
 void fx_set_template(const sfe_cfg_t *tmpl, float max_temp_c, float max_ramp_c_per_hr)
 {
@@ -302,6 +307,7 @@ bool profile_executor_run_autotune(const profile_t *prof, const profile_exec_at_
             c.zone[z].pid.pid_range_c = cfg->zone[z].pid_range_c;
         }
     }
+    if (s_fx_win_ms > 0u) c.heater = (heater_output_cfg_t){ .window_ms = s_fx_win_ms, .min_on_ms = s_fx_on_ms, .min_off_ms = 2000u };
     sfe_bootstrap_apply(&c, fxr.max_temp_c, SFE_BOOT_DEFAULT); /* sets cfg.adapt (the executor's at_bp wiring) */
     for (int z = 0; z < c.plant.zone_count && z < MAX31856_CHANNEL_COUNT; z++) {
         if (cfg->zone[z].bootstrap) {

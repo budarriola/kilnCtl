@@ -35,12 +35,16 @@ void fx_close(void);
 void fx_inject_fault(int zone);
 extern const char *fx_fault_text; /* NULL = the default fault_reason */
 void fx_inject_pause(void);
+/* ATWIN: the zones' heater timing the fake executor's firing simulation uses (0 window = the 60 s / 10 s / 2 s default). Production keeps the configured minimum on-time whatever the window. */
+void fx_set_heater(uint32_t window_ms, uint32_t min_on_ms);
 /* E3m: the element of `zone` delivers `fraction` of its power from now on (0 = dead); sfe_inject_element_weak on the open session. */
 bool fx_inject_element_weak(int zone, float fraction);
 bool fx_inject_tc_detached(int zone, float coupling); /* E3r: the zone's thermocouple comes out of place (coupling 0 = out, 0.3-0.5 = partly displaced) */
 float fx_true_element_c(int zone);                   /* E3r: the zone's TRUE element temperature (NaN without a session) */
 typedef void (*fx_g3_hook_fn)(thermal_guard_input_t *gin, uint8_t zi, bool relay_on, float dt_s);
 extern fx_g3_hook_fn fx_g3_hook; /* atrelayct: guard 3 CT evidence model for the relay phase (NULL = none) */
+float fx_zone_duty(int zone);
+bool fx_zone_held_off(int zone); /* ATWIN: the open session's zone has a duty its window cannot render (relay_held_off) */
 float fx_true_sensor_c(int zone); /* kilnmodel 5b: the open session's plant sensor node of a zone, NaN when no session is open */
 bool fx_gap_plant(sim_kiln_state_t **st, sim_kiln_cfg_t **cfg); /* E3o: the plant copied at the hand-over (false until one happened) */
 bool fx_relays_off(void);          /* true once the run is stopped / done / not open */

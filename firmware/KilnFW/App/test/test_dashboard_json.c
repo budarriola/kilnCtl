@@ -1890,8 +1890,8 @@ static size_t whole_doc_render(char *json, size_t cap, bool faulted, size_t *out
                                       "-9223372036854775808", true, plan_ahead, &wr, &rec, true, "interrupted", 255, 255, 255, fake_cone_label, true, 4294967295u, 4294967290u,
                                       runs, -1234.5f);
     TEST_CHECK(strstr(json, "\"boot_fs\":{\"reason\":\"other\",\"mask\":255}") != NULL, "FSNOTICE-REBOOT: a stored reason this build does not know is named other");
-    static const char *const lb_name[2] = {"overfire_end", "slow_end"};
-    for (unsigned lb = 0; lb < 2u; lb++) {
+    static const char *const lb_name[4] = {"overfire_end", "slow_end", "tclost_end", "glaze_end"};
+    for (unsigned lb = 0; lb < 4u; lb++) {
         wr.boot_reason = (uint8_t)(8u + lb);
         char want[64], wj[900];
         snprintf(want, sizeof(want), "\"boot_fs\":{\"reason\":\"%s\",", lb_name[lb]);

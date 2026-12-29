@@ -112,7 +112,7 @@ void config_divergence_lcd_notice(const char *reason, char *out, size_t cap) { (
 bool safety_ceiling_sync_is_standing_diverged(char *reason_out, size_t cap) { (void)reason_out; (void)cap; return false; }
 bool watchdog_cfg_panic_disabled(void) { return false; }
 kiln_cfg_swap_boot_fault_kind_t kiln_cfg_swap_get_boot_fault_kind(void) { return KILN_CFG_SWAP_BOOT_FAULT_NONE; }
-bool run_state_boot_finish_short(uint8_t *weak_reason, uint8_t *weak_mask) { (void)weak_reason; (void)weak_mask; return false; }
+bool run_state_boot_finish_short(uint8_t *weak_reason, uint8_t *weak_mask) { if (!g_sc.after_reboot || g_sc.release_reason <= 0) return false; *weak_reason = (uint8_t)g_sc.release_reason; *weak_mask = (uint8_t)g_sc.release_mask; return true; }
 bool run_state_get_boot_record(run_state_record_t *out) { (void)out; return false; }
 uint32_t time_sync_utc_or_zero(void) { return (uint32_t)time(NULL); } /* this computer's clock, like the web part, so "done about ..." agrees */
 bool heat_enable_is_granted(void) { return !g_sc.safety_down && !g_sc.has_trip; }

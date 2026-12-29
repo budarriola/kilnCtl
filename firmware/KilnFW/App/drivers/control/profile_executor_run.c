@@ -36,6 +36,7 @@
 #include "run_state.h" /* run_state_boot_interrupted_latched()/consume() -- WP7a hot start */
 #include "safety_trip_words.h"
 #include "own_tc_start_gate.h"
+#include "cross_zone_start_refuse.h" /* ATWIN M4 */
 #include "zone_tc_start_gate.h" /* decision 70 */
 #include "tc_suspect_store.h" /* decision 70 */
 #include "sim_backend.h"
@@ -146,9 +147,11 @@ static void profile_executor_capture_baseline(uint8_t zone_mask,
                                                bool *out_baseline_valid, float *out_baseline_c,
                                                float *out_warm_start_coolest_c,
                                                bool *out_ambient_valid, float *out_ambient_c,
-                                               int8_t *out_bad_tc_zone)
+                                               int8_t *out_bad_tc_zone,
+                                               float *out_zone_c, bool *out_zone_ok) /* ATWIN M4: each driving zone's calibrated start reading (guard 8 start check) */
 {
     *out_bad_tc_zone = -1;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) { out_zone_c[zi] = NAN; out_zone_ok[zi] = false; }
     *out_baseline_valid = false;
     *out_baseline_c = NAN;
     *out_warm_start_coolest_c = NAN;
@@ -208,6 +211,8 @@ static void profile_executor_capture_baseline(uint8_t zone_mask,
         float w_combined = thermo_combine(base_ch_c, base_ch_ok, THERMO_SNAPSHOT_CHANNELS, w_tmask, &w_valid);
         if (!w_valid) continue;
         float w_c = zones_config_apply_cal(wzi, w_combined);
+        out_zone_c[wzi] = w_combined; /* raw, as guard 8 compares */
+        out_zone_ok[wzi] = true;
         if (isnan(*out_warm_start_coolest_c) || w_c < *out_warm_start_coolest_c) {
             *out_warm_start_coolest_c = w_c;
         }
@@ -664,9 +669,11 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     bool ambient_valid = false;
     float ambient_c_captured = 0.0f;
     int8_t bad_tc_zone = -1;
+    float start_zone_c[MAX31856_CHANNEL_COUNT];
+    bool start_zone_ok[MAX31856_CHANNEL_COUNT];
     profile_executor_capture_baseline(p.zone_mask, &baseline_valid, &baseline_c,
                                        &warm_start_coolest_captured,
-                                       &ambient_valid, &ambient_c_captured, &bad_tc_zone);
+                                       &ambient_valid, &ambient_c_captured, &bad_tc_zone, start_zone_c, start_zone_ok);
     if (!at_run && bad_tc_zone >= 0) {
         s_start_refusal_item = "tc_fault";
         if (err_msg) {
@@ -699,6 +706,13 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     if (s_exec.state == PROFILE_EXEC_FAULTED) {
         xSemaphoreGive(s_exec.lock);
         if (err_msg) snprintf(err_msg, err_cap, "a thermal guard is latched -- acknowledge it (Stop) first");
+        return false;
+    }
+    /* ATWIN M4: guard 8 on and the zones already further apart than the zones can even out within its period: refuse in plain words (it would trip one period, default 10 min, after the start).
+     * Autotune runs through here too. Not when guard 8 is off (limit 0). Behind "already running" and "guard latched", which the user must read first. */
+    if (cross_zone_start_refuse(start_zone_c, start_zone_ok, MAX31856_CHANNEL_COUNT, err_msg, err_msg ? err_cap : 0u)) {
+        xSemaphoreGive(s_exec.lock);
+        ESP_LOGW(PE_TAG, "profile_executor_run(%u) refused: zones further apart than the cross-zone limit", (unsigned)profile_id);
         return false;
     }
 

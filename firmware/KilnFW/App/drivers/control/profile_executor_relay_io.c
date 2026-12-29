@@ -2333,7 +2333,7 @@ bool finish_short_end_with(uint8_t zi, wzr_reason_t reason, const char *why)
 {
     if (zi >= (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0]))) return false;
     if (s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING || zones_config_get_continue_on_zone_trip()) return false;
-    if (leadback_defer_end(zi, NULL)) return false; /* LEADBACK round 3: the stall window restarts, the back-off is off for the rest of the run */
+    if (reason != WZR_GLAZE_END && leadback_defer_end(zi, NULL)) return false; /* the glaze end never waits (the peak is over, the caller holds a tripped guard) */ /* LEADBACK round 3: the stall window restarts, the back-off is off for the rest of the run */
     const bool goal_reached = reason != WZR_PLATEAU_END; /* the other reasons name no element */
     s_exec.wzr.reason = reason;
     s_exec.wzr.released = true;
@@ -2461,6 +2461,49 @@ bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev,
     io_segs_force_all_off(false); /* an early end: no leave_on_at_end */
     release_profile_relay_claim();
     ESP_LOGW(PE_TAG, "zone %u could not climb further at full power: guard %d ended the firing early, finished short, not a fault: %s", (unsigned)zi, guard, gs->detail);
+    thermal_guard_clear(gs);
+    return true;
+}
+
+/* GLAZEHOLD-G1: what keeps a guard 1 / 2 trip after the peak a fault. A driving zone whose current sensor showed current while its relay was commanded off (guard 3's weld seconds, ct_weld_s: a stuck relay) or whose reading has not changed for
+ * GLAZE_FROZEN_EVIDENCE_S (guard 7's window: a frozen thermocouple; a real one dithers and restarts the window within seconds) is a fault in the making, not a weak kiln. */
+#define GLAZE_FROZEN_EVIDENCE_S 300.0f
+#define GLAZE_FALL_MAX_C 25.0f /* per 10 minutes over the guard's window: a tired kiln at full power sags 6 to 11 C, one element at 0.3 of its power 22 C, a thermocouple sliding out at 5 C/min or more 50 C and up */
+static bool glaze_fault_evidence(uint8_t zi, const thermal_guard_state_t *gs)
+{
+    for (uint8_t pi = 0; pi < MAX31856_CHANNEL_COUNT; pi++) {
+        if (!s_exec.zones[pi].active || exec_zone_exempt(zone_is_on_off(pi), s_exec.zones[pi].monitor_only)) continue;
+        const thermal_guard_state_t *g = (pi == zi) ? gs : &s_exec.zones[pi].guard_state;
+        if (g->ct_weld_s > 0.0f) return true;
+        if (g->frozen_window_active && g->frozen_elapsed_s >= GLAZE_FROZEN_EVIDENCE_S) return true;
+    }
+    return false;
+}
+
+/* GLAZEHOLD-G1, the simple rule: past the program's highest peak, in a programmed fall or a hold below it, a guard 1 or guard 2 trip of a zone at 600 C or more whose own element provably carries current (plateau_current_ok: seen this
+ * run, usable now, within the last 10 relay-on seconds) ends the firing finished short instead of a fault: the peak is fired, the kiln cannot hold the glaze temperature. The heat goes off on the same tick as the trip. A driving peer
+ * whose sensor works but whose relay-on time shows no current (dead element, open breaker), a peer in ride-through or a faulted one keeps the fault, and so does any sign of a stuck relay or a frozen thermocouple (glaze_fault_evidence). */
+bool finish_short_glaze_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, float meas_c)
+{
+    if (gs == NULL || (gs->reason != THERMAL_GUARD_TRIP_HEATING_FAILED && gs->reason != THERMAL_GUARD_TRIP_WRONG_DIRECTION) || zi >= MAX31856_CHANNEL_COUNT) return false;
+    if (s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING || zones_config_get_continue_on_zone_trip()) return false;
+    const profile_segment_t *segs = s_exec.profile.segments;
+    const uint8_t n = s_exec.profile.segment_count, cur = s_exec.segment_index;
+    if (cur >= n || segs[cur].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP || !s_exec.dwelling) return false; /* the hold only: a trip while the program still falls (or climbs) to it stays a fault */
+    float before_c = -1.0e9f; /* the highest target before this segment; a later or equal peak means the peak is not behind us */
+    for (uint8_t i = 0; i < n; i++) {
+        if (segs[i].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP) continue;
+        if (i < cur) before_c = fmaxf(before_c, segs[i].target_c);
+        else if (segs[i].target_c >= before_c - 0.5f) return false;
+    }
+    if (!(meas_c >= 600.0f) || !plateau_current_ok((s_exec.g4_seen_mask & (uint8_t)(1u << zi)) != 0u, ct_ev, s_exec.g4_oncur_age_s[zi]) || !plateau_peers_ok(zi)) return false;
+    for (uint8_t pi = 0; pi < MAX31856_CHANNEL_COUNT; pi++) {
+        if (pi == zi || !s_exec.zones[pi].active || exec_zone_exempt(zone_is_on_off(pi), s_exec.zones[pi].monitor_only)) continue;
+        if (s_exec.zones[pi].faulted || !s_exec.zones[pi].actual_valid || ((s_exec.g4_sample_mask & (uint8_t)(1u << pi)) != 0u && !(s_exec.g4_oncur_age_s[pi] <= EXEC_J7W_ONCUR_MAX_AGE_S))) return false;
+    }
+    if (glaze_fault_evidence(zi, gs)) return false;
+    if (gs->progress_window_elapsed_s > 0.0f && !(meas_c - gs->progress_window_start_c >= -GLAZE_FALL_MAX_C * (gs->progress_window_elapsed_s / 600.0f))) return false; /* falls faster than a tired kiln can: the thermocouple moved out or the kiln is open */
+    if (!finish_short_end_with(zi, WZR_GLAZE_END, "the hold after the peak could not be kept: a guard 1 or 2 stop on a zone that carried current")) return false;
     thermal_guard_clear(gs);
     return true;
 }

@@ -86,11 +86,15 @@ void run_test_ui_e8_lcd_regressions(void)
                 const char *e = strchr(p, '\n'); size_t n = e ? (size_t)(e - p) : strlen(p);
                 char line[512]; if (n >= sizeof(line)) n = sizeof(line) - 1; memcpy(line, p, n); line[n] = 0;
                 if ((strstr(line, "autotune") || strstr(line, "AUTOTUNE") || strstr(line, "Autotune")) && !strstr(line, "#include \"autotune_engine.h\"") &&
-                    !strstr(line, "ui_page_home_stop_offered(false, autotune_engine_allzones_active_unlocked())) {") && !strstr(line, "autotune_engine_get_warmup_hold(); /* ATCANDLE-L5 */") && !strstr(line, "/* L11: an autotune shows Stop only") && !strstr(line, "PROFILE_EXEC_AT_PROFILE_ID, autotune_engine_is_active_unlocked());") &&
+                    !strstr(line, "ui_page_home_stop_offered(false, autotune_engine_allzones_active_unlocked())) {") && !strstr(line, "autotune_engine_get_warmup_hold(); /* ATCANDLE-L5 */") && !strstr(line, "ATWIN L2") && !strstr(line, "/* L11: an autotune shows Stop only") && !strstr(line, "PROFILE_EXEC_AT_PROFILE_ID, autotune_engine_is_active_unlocked());") && !strstr(line, "autotune_engine_allzones_ended_reason_unlocked(") && !strstr(line, "ui_page_home_autotune_end_line(") &&
                     !strstr(line, "if (!fs_text && st->state == PROFILE_EXEC_IDLE && !autotune_engine_is_active_unlocked() && !autotune_engine_allzones_active_unlocked()) { /* FSNOTICE-REBOOT")) stray++;
                 p = e ? e + 1 : p + n;
             }
-            TEST_CHECK(stray == 0, "no autotune token in the Home refresh beyond the include, the one unlocked all-zones read behind the Stop offer, the same read that hides the last-firing line, the lock-free warm-up-hold read (ATCANDLE-L5), and the L11 read that hides Pause and Edit during an autotune");
+            TEST_CHECK(stray == 0, "no autotune token in the Home refresh beyond the include, the one unlocked all-zones read behind the Stop offer, the same read that hides the last-firing line, and the lock-free warm-up-hold read (ATCANDLE-L5), the L11 read that hides Pause and Edit during an autotune, and the ATWIN L2 ended-reason notice (one lock-free read, one pure text function)");
+            TEST_CHECK(strstr(h, "const bool end_have = autotune_engine_allzones_ended_reason_unlocked(end_reason, sizeof(end_reason));") != NULL &&
+                           strstr(h, "const bool end_firing = st->state != PROFILE_EXEC_IDLE && st->profile_id != PROFILE_EXEC_AT_PROFILE_ID;") != NULL &&
+                           strstr(h, "if (!fs_text) fs_text = ui_page_home_autotune_end_line(&s_az_end_latch, st->state == PROFILE_EXEC_IDLE, end_firing, autotune_engine_allzones_active_unlocked(), end_have ? end_reason : NULL, fs_buf, sizeof(fs_buf)) > 0;") != NULL,
+                       "ATWIN L2: the Home refresh asks the engine for the ended reason and shows it through the latch (a later firing hides it): the wiring is not switched off");
             TEST_CHECK(strstr(h, "autotune_engine_allzones_active_unlocked()") != NULL && strstr(h, "autotune_engine_allzones_active()") == NULL,
                        "the Home refresh reads the all-zones flag without taking the engine lock");
             free(h);

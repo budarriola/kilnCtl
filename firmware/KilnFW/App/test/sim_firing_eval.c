@@ -270,6 +270,7 @@ static void adapt_init(adapt_t *a, const sfe_adapt_t *c, zone_runtime_t *z, floa
     if (a->use_bp) {
         if (boot_pi_init(&a->bp, a->kp_start, SFE_BP_MAX_TEMP_C, ambient_c)) {
             a->ti = a->bp.ti;
+            (void)boot_pi_set_heater(&a->bp, z->heater_cfg.window_ms, z->heater_cfg.min_on_ms, z->heater_cfg.min_off_ms); // ATWIN H1: as at_bp_run_init
             boot_pi_set_expected_rate(&a->bp, s_sfe_first_heat_rate_cpm);
         } else a->use_bp = false;
     }
@@ -1591,6 +1592,9 @@ float sfe_kprime(const sfe_session_t *S, int zone)
     return S->ad[zone].k_est;
 }
 
+/* ATWIN: the executor's relay_held_off for a zone: a positive duty whose window renders no on-time (guard 3 and guard 7 read it). Valid after sfe_step(). */
+bool sfe_zone_held_off(const sfe_session_t *S, int zone) { return S != NULL && zone >= 0 && zone < S->NZ && S->duty_out[zone] > 0.0f && S->hs[zone].on_ms_this_window == 0u; }
+float sfe_zone_duty(const sfe_session_t *S, int zone) { return (S != NULL && zone >= 0 && zone < S->NZ) ? S->duty_out[zone] : 0.0f; } /* ATWIN: the duty the zone was commanded this tick (what the executor hands the guards) */
 float sfe_probe_ff_hold(int zone) { return s_exec.zones[zone].duty_breakdown.ff_hold; }
 float sfe_probe_pid_duty(int zone) { return s_exec.zones[zone].pid_duty; }
 bool sfe_probe_held_by_peer(int zone) { return s_exec.ramp_lock_held && !(s_exec.ramp_lock_lagging_mask & (1u << zone)); }

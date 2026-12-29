@@ -66,6 +66,7 @@ typedef struct {
     float    u[BOOT_PI_RING];        /* block mean relay duty, ring */
     float    k_est;                  /* 0 until estimated */
     float    kp, ti, kp_start;
+    float    render_floor;           /* 0 = none; else the smallest duty this zone's heater window renders as a pulse: the cold cap is max(BOOT_PI_COLD_CAP, this) (zero-initialised state = today's cap) */
     float    fh_min_q;               /* running minimum reading since the limit armed */
     float    fh_budget_s, fh_on_s;   /* first-heat limit: budget per round (0 = no limit) and relay-on seconds delivered before k' */
     boot_pi_resp_t resp;             /* E3z: the first-response measurement */
@@ -96,6 +97,11 @@ void boot_pi_set_expected_rate(boot_pi_t *p, float rate_cpm);
 /* One control tick. q reading, relay_on the applied relay state, duty the commanded duty, bad = a locked tick (taints the
  * block), dt_s the tick, ambient_c the kiln ambient. Returns BOOT_PI_R_* bits. */
 unsigned boot_pi_tick(boot_pi_t *p, float q, bool relay_on, float duty, bool bad, float dt_s, float ambient_c);
+
+/* ATWIN H1: the zone's heater timing. The cold cap is raised from BOOT_PI_COLD_CAP to the smallest duty that renders as a pulse in this window
+ * ((max(min_on, 10 s) + 1 ms) / window; 0.1667 at 60 s / 10 s, so that kiln keeps 0.17 bit for bit). Returns false when no partial duty renders
+ * (window 0, or window - on-time below the minimum off-time): the bootstrap run cannot heat there and is refused at the start. */
+bool boot_pi_set_heater(boot_pi_t *p, uint32_t window_ms, uint32_t min_on_ms, uint32_t min_off_ms);
 
 /* The cold cap: the duty to command (duty itself once k' is known; 0 for a refused state; a NaN duty is capped). */
 float boot_pi_cap_duty(const boot_pi_t *p, float duty);

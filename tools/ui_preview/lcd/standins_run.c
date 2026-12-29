@@ -214,7 +214,7 @@ void profile_executor_get_status(profile_exec_status_t *o)
     o->tc_held_mask = 0;
 }
 bool profile_executor_get_active_id(uint8_t *out_id) { profile_exec_status_t s; profile_executor_get_status(&s); *out_id = s.profile_id; return s.state == PROFILE_EXEC_RUNNING || s.state == PROFILE_EXEC_PAUSED; }
-void profile_executor_get_weak_release(profile_exec_weak_release_t *o) { memset(o, 0, sizeof(*o)); o->zone = -1; }
+void profile_executor_get_weak_release(profile_exec_weak_release_t *o) { memset(o, 0, sizeof(*o)); o->zone = -1; if (!g_sc.after_reboot && g_sc.state == SC_FINISHED_SHORT && g_sc.release_reason > 0) { o->reason = (uint8_t)g_sc.release_reason; o->mask = (uint8_t)g_sc.release_mask; o->zone = 0; } }
 bool profile_executor_state_is_faulted(void) { return g_sc.state == SC_FAULT; }
 bool profile_executor_run(uint8_t id, char *err, size_t cap)
 {
@@ -314,5 +314,6 @@ bool autotune_engine_is_active(void) { return g_sc.state == SC_AUTOTUNE; }
 bool autotune_engine_is_active_unlocked(void) { return g_sc.state == SC_AUTOTUNE; }
 bool autotune_engine_allzones_active(void) { return g_sc.state == SC_AUTOTUNE; }
 bool autotune_engine_allzones_active_unlocked(void) { return g_sc.state == SC_AUTOTUNE; }
+bool autotune_engine_allzones_ended_reason_unlocked(char *out, size_t cap) { if (out && cap) out[0] = '\0'; return false; } /* ATWIN L2: the preview never shows an ended autotune */
 bool autotune_engine_get_warmup_hold(void) { return g_sc.state == SC_AUTOTUNE && !strcmp(g_sc.at_phase, "holding"); }
 void autotune_engine_abort_operator(const char *reason) { (void)reason; scenario_set_state(SC_IDLE); }

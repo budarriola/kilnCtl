@@ -421,7 +421,7 @@
     var limit = /16 ?h/.test(ar) ? 'the 16 hour limit' : /4 ?h/.test(ar) ? '4 hours' : 'the time allowed';
     var r = KC_AZ_REASONS[key];
     var todo = r.todo;
-    if (key === 'loop_weak') todo = rf.indexOf('relay_time') >= 0 ? 'Run the autotune again at a lower test temperature, so enough time is left for the relay step.' : (rf.indexOf('relay_window') >= 0 || zf.indexOf('relay_window') >= 0) ? 'Run it again with a shorter heater window.' : 'Run the autotune again.';
+    if (key === 'loop_weak') todo = rf.indexOf('relay_time') >= 0 ? 'Run the autotune again at a lower test temperature, so enough time is left for the relay step.' : (rf.indexOf('relay_window') >= 0 || zf.indexOf('relay_window') >= 0) ? 'Run the autotune again. If it repeats, the heater window on the zones page does not suit the relay test of this kiln (a 60 s window with a 10 s shortest on-time is the one that was tested most).' : 'Run the autotune again.';
     if (key === 'reach_stop' && /16 ?h|no longer fits/.test(ar)) todo = 'Run the autotune again at a lower test temperature.';
     return { key: key, frag: r.frag.replace('{limit}', limit), todo: todo };
   };

@@ -110,6 +110,7 @@ static bool g4f_peer_far_below(const thermal_guard_input_t *in)
 #define G4C_LIVE_GRACE_WINDOWS 2u
 #define G4_RATE_AT_AMBIENT 1e-6f /* a finite reading at or below ambient: no usable fall, always the tail rule */
 #define SENSOR_FAULT_DEBOUNCE_TICKS 3u
+#define FROZEN_PAUSE_MAX_C 60.0f /* guard 7 pauses while the relay is held off only under this reading: without the bound a frozen thermocouple in a 120 C drying hold stayed unseen for up to 5.8 h (host sim) */
 #define FROZEN_WINDOW_S 600.0f
 /* Guard 7's "unchanged" tolerance -- see the guard-7 comment at its call
  * site for why bit-exact comparison cannot work on real hardware. Chosen
@@ -1000,8 +1001,8 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
      * window never completed -- confirmed on the bench: readings moved every
      * single second for 6 minutes straight. See FROZEN_EPS_C's own comment
      * above for the exact value and why. */
-    if (in->reading_held) {
-        /* tcdrop L5: a held value is constant by construction: the frozen timer neither advances nor restarts on it */
+    if (in->reading_held || (in->relay_held_off && in->measurement_c < FROZEN_PAUSE_MAX_C)) {
+        /* tcdrop L5: a held value is constant by construction: the frozen timer neither advances nor restarts on it. A duty below the minimum on-time closed no relay in this window: no heat, so an unchanged reading proves nothing on a cold kiln (cold start of a bootstrap autotune, ATWIN); a warm kiln without heat cools, there an unchanged reading is a frozen thermocouple */
     } else if (in->commanded_duty > 0.0f) {
         if (!state->frozen_window_active || fabsf(in->measurement_c - state->frozen_last_c) > effective_f(cfg->frozen_eps_c, FROZEN_EPS_C)) {
             state->frozen_window_active = true;

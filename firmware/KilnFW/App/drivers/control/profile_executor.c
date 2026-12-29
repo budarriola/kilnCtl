@@ -3083,7 +3083,7 @@ void executor_task_entry(void *arg)
                     /* g4follow: the zone follows a peer, the guard latch is cleared, the firing carries on */
                 } else
                 if (finish_short_drift_end(zi, &z->guard_state) || finish_short_g1_end(zi, &z->guard_state, gin.ct_evidence, gin.measurement_c, gin.lead_c) ||
-                    finish_short_plateau_end(zi, &z->guard_state, gin.ct_evidence, gin.measurement_c)) {
+                    finish_short_plateau_end(zi, &z->guard_state, gin.ct_evidence, gin.measurement_c) || finish_short_glaze_end(zi, &z->guard_state, gin.ct_evidence, gin.measurement_c)) {
                     run_faulted_this_tick = true; /* finshort: ends the loop and the tick like a trip does, but the run ends DONE (see the breadcrumb below) */
                 } else if (leadback_deferred_take()) {
                     /* LEADBACK round 3: a finish-short verdict was deferred (the lead back-off withheld heat from a zone under its setpoint): the trip is cleared, the back-off is latched off, the firing carries on */

@@ -535,7 +535,7 @@ void run_test_ui_page_home_graph(void)
         TEST_CHECK(ui_page_home_finish_short_text(true, true, true, false, NULL, 0) == 0, "no buffer: nothing");
         (void)ui_page_home_finish_short_text(true, true, true, false, b, sizeof(b));
         TEST_CHECK(strstr(b, "autotune") == NULL, "the text carries no autotune word");
-        TEST_CHECK(ui_page_home_release_reason_is_early_end(4) && ui_page_home_release_reason_is_early_end(5) && ui_page_home_release_reason_is_early_end(6) && ui_page_home_release_reason_is_early_end(7) && ui_page_home_release_reason_is_early_end(8) && ui_page_home_release_reason_is_early_end(9) && ui_page_home_release_reason_is_early_end(10) && !ui_page_home_release_reason_is_early_end(11) &&
+        TEST_CHECK(ui_page_home_release_reason_is_early_end(4) && ui_page_home_release_reason_is_early_end(5) && ui_page_home_release_reason_is_early_end(6) && ui_page_home_release_reason_is_early_end(7) && ui_page_home_release_reason_is_early_end(8) && ui_page_home_release_reason_is_early_end(9) && ui_page_home_release_reason_is_early_end(10) && ui_page_home_release_reason_is_early_end(11) && !ui_page_home_release_reason_is_early_end(12) &&
                        !ui_page_home_release_reason_is_early_end(0) && !ui_page_home_release_reason_is_early_end(1) && !ui_page_home_release_reason_is_early_end(2) && !ui_page_home_release_reason_is_early_end(3),
                    "early ends are the drift, J7, plateau and heat-work release reasons only");
         {   /* STALLEND: the cone was reached (reason 7): the line must not send the user to the elements; the no-current line fits the strip with a 6-letter zone name */
@@ -557,20 +557,35 @@ void run_test_ui_page_home_graph(void)
             TEST_CHECK(ui_page_home_finish_short_boot_text(0, 0, rb, sizeof(rb)) > 0 && strcmp(rb, "Last firing: target not reached, see web page") == 0, "after a reboot: a plain target miss (reason 0) keeps its line");
             TEST_CHECK(ui_page_home_finish_short_boot_text(3, 1, rb, sizeof(rb)) > 0 && strstr(rb, "target not reached") != NULL, "after a reboot: a weak-zone cap release is a target miss, not an early end");
             TEST_CHECK(ui_page_home_finish_short_boot_text(2, 0, rb, sizeof(rb)) > 0 && strstr(rb, "heat work") != NULL && ui_page_home_finish_short_boot_text(2, 5, rb, sizeof(rb)) > 0 && strstr(rb, "target not reached") != NULL, "HOLDCAP: after a reboot a lead-cap end with no zone short says the heat work was there; with a zone short it is a target miss");
+            { char hb2[96], rb2[96];
+              TEST_CHECK(ui_page_home_lead_end_text(11, hb2, sizeof(hb2)) > 0 && strstr(hb2, "Hold cut short") != NULL && strstr(hb2, "element, relay, thermocouple") != NULL && strlen(hb2) <= 55 && ui_page_home_finish_short_boot_text(11, 1, rb2, sizeof(rb2)) > 0 && strstr(rb2, "hold cut.") != NULL && strstr(rb2, "element, relay, thermocouple") != NULL && strstr(rb2, "eat off") == NULL && strlen(rb2) <= 58, "GLAZEHOLD-G1: the live and boot lines say the hold after the peak was cut short and what to check, 55 characters at most"); }
             TEST_CHECK(ui_page_home_finish_short_boot_text(4, 1, rb, sizeof(rb)) > 0 && strcmp(rb, "Last firing ended early. Check elements + thermocouples") == 0, "after a reboot: a drift end says the last firing ended early");
             TEST_CHECK(ui_page_home_finish_short_boot_text(6, 3, rb, sizeof(rb)) > 0 && strstr(rb, "all elements") != NULL, "after a reboot: a plateau end on several zones says all elements");
             TEST_CHECK(ui_page_home_finish_short_boot_text(6, 2, rb, sizeof(rb)) > 0 && strstr(rb, "all elements") == NULL && strstr(rb, "stalled") != NULL && strstr(rb, "relay") != NULL && strstr(rb, "thermocouple") != NULL && strstr(rb, "elements") != NULL && strlen(rb) <= 58, "ONEZONE-G1 M5: after a reboot a plateau end on one zone says the last firing stalled and names elements, relay and thermocouple, one line");
             TEST_CHECK(ui_page_home_finish_short_boot_text(5, 1, rb, sizeof(rb)) > 0 && strstr(rb, "stalled") != NULL && strstr(rb, "relay") != NULL && strstr(rb, "thermocouple") != NULL && strlen(rb) <= 58, "ONEZONE-G1 M5: after a reboot a one-zone J7 end says the same");
             {   char sb[96];
+                {   /* ATWIN L2 review 1: the notice shows after the autotune ended, goes for good when a firing runs, and returns for the next autotune's end */
+                    ui_page_home_end_latch_t lt = {false};
+                    char lb[160];
+                    TEST_CHECK(ui_page_home_autotune_end_line(&lt, true, false, false, "zone 1: thermocouple reading invalid", lb, sizeof(lb)) > 0 && strstr(lb, "Autotune ended: zone 1") == lb, "ATWIN L2: idle after an autotune that ended on its own: the notice shows");
+                    TEST_CHECK(ui_page_home_autotune_end_line(&lt, false, false, false, "zone 1: x", lb, sizeof(lb)) == 0 && lb[0] == 0, "ATWIN L2: while the autotune's own executor run winds down: nothing shown, not hidden for good");
+                    TEST_CHECK(ui_page_home_autotune_end_line(&lt, true, false, false, "zone 1: x", lb, sizeof(lb)) > 0, "ATWIN L2: and shown again once the executor is idle");
+                    (void)ui_page_home_autotune_end_line(&lt, false, true, false, "zone 1: x", lb, sizeof(lb)); /* a firing runs */
+                    TEST_CHECK(ui_page_home_autotune_end_line(&lt, true, false, false, "zone 1: x", lb, sizeof(lb)) == 0, "ATWIN L2: after a later firing the old notice does not come back");
+                    (void)ui_page_home_autotune_end_line(&lt, false, false, true, NULL, lb, sizeof(lb)); /* the next autotune runs */
+                    TEST_CHECK(ui_page_home_autotune_end_line(&lt, true, false, false, "zone 2: y", lb, sizeof(lb)) > 0 && strstr(lb, "zone 2: y") != NULL, "ATWIN L2: the next autotune's end shows again");
+                    TEST_CHECK(ui_page_home_autotune_end_line(NULL, true, false, false, "x", lb, sizeof(lb)) == 0, "ATWIN L2: no latch, no notice");
+                }
+                TEST_CHECK(ui_page_home_autotune_end_text("zone 1: thermocouple reading invalid", sb, sizeof(sb)) > 0 && strcmp(sb, "Autotune ended: zone 1: thermocouple reading invalid") == 0 && ui_page_home_autotune_end_text("", sb, sizeof(sb)) == 0 && sb[0] == 0 && ui_page_home_autotune_end_text(NULL, sb, sizeof(sb)) == 0 && ui_page_home_autotune_end_text("x", NULL, 0) == 0, "ATWIN L2: the autotune-ended notice names the reason; no reason, no notice");
                 TEST_CHECK(ui_page_home_stall_end_text(false, sb, sizeof(sb)) > 0 && strstr(sb, "Not getting hotter") != NULL && strstr(sb, "elements") != NULL && strstr(sb, "relay") != NULL && strstr(sb, "thermocouple") != NULL && strlen(sb) <= 58 && ui_page_home_stall_end_text(false, NULL, 0) == 0,
                            "ONEZONE-G1 M5: the live one-zone line says not getting hotter and names elements, relay and thermocouple, at most 58 chars (the strip's width, no scrolling)");
             }
             TEST_CHECK(ui_page_home_finish_short_boot_text(7, 1, rb, sizeof(rb)) > 0 && strstr(rb, "cone") != NULL && strstr(rb, "element") == NULL, "after a reboot: a heat-work end says the cone was reached");
             TEST_CHECK(ui_page_home_finish_short_boot_text(8, 1, rb, sizeof(rb)) > 0 && strstr(rb, "enough heat work in one zone") != NULL && strstr(rb, "element") == NULL, "after a reboot: an over-fire end says one zone had enough heat work, no element advice");
             TEST_CHECK(ui_page_home_finish_short_boot_text(9, 1, rb, sizeof(rb)) > 0 && strstr(rb, "too slow") != NULL && strstr(rb, "element") == NULL, "after a reboot: a slow end says the kiln is too slow, no element advice");
-            TEST_CHECK(ui_page_home_finish_short_boot_text(11, 1, rb, sizeof(rb)) > 0 && strcmp(rb, "Last firing ended early, see web page") == 0, "after a reboot: a reason this build does not know says the plain ended-early line, no guessed advice");
+            TEST_CHECK(ui_page_home_finish_short_boot_text(12, 1, rb, sizeof(rb)) > 0 && strcmp(rb, "Last firing ended early, see web page") == 0, "after a reboot: a reason this build does not know says the plain ended-early line, no guessed advice");
             { bool heat = false, notlast = false;
-              for (unsigned r = 0; r < 12u; r++) for (unsigned m = 1; m < 4u; m += 2u) { (void)ui_page_home_finish_short_boot_text((uint8_t)r, (uint8_t)m, rb, sizeof(rb)); if (strstr(rb, "eat off") || strstr(rb, "eat is off")) heat = true; if (strncmp(rb, "Last firing", 11) != 0) notlast = true; }
+              for (unsigned r = 0; r < 13u; r++) for (unsigned m = 1; m < 4u; m += 2u) { (void)ui_page_home_finish_short_boot_text((uint8_t)r, (uint8_t)m, rb, sizeof(rb)); if (strstr(rb, "eat off") || strstr(rb, "eat is off")) heat = true; if (strncmp(rb, "Last firing", 11) != 0) notlast = true; }
               TEST_CHECK(!heat && !notlast, "after a reboot: every line speaks of the last firing and none says that heat is off (a relay may be on again)"); }
             {   /* TCTWO-ALONE (reason 10): the lost thermocouples are named, live and after a reboot, one line that fits the strip */
                 char tb[96];

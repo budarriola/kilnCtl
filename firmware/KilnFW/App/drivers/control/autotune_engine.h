@@ -568,6 +568,9 @@ bool autotune_engine_accept(const autotune_accept_opts_t *opts, autotune_accept_
 
 void autotune_engine_get_status(autotune_engine_status_t *out);
 
+/* ATWIN L2: the reason the last all-zones run ended ABORTED on its own (not the operator's Stop), for the LCD notice; false = none. Lock-free. */
+bool autotune_engine_allzones_ended_reason_unlocked(char *out, size_t cap);
+
 /* Paged access to the raw trace, oldest-first, for a caller that wants to
  * stream a CSV export (TODO.md 6A.4's "persist the full autotune trace...
  * downloadable as CSV") without allocating an AUTOTUNE_ENGINE_MAX_SAMPLES-

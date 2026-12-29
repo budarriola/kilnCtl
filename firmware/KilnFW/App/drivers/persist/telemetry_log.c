@@ -262,8 +262,8 @@ static void telemetry_log_task(void *arg)
                     note_ptr = firing_note;
                     firing_zone = (uint8_t)fwr.zone;
                     sev = EVENT_LOG_SEV_WARN;
-                } else if (fwr.exec_state == (uint8_t)PROFILE_EXEC_DONE && fwr.zone >= 0 && (fwr.reason == (uint8_t)WZR_PLATEAU_END || fwr.reason == (uint8_t)WZR_HEATWORK_END || fwr.reason == (uint8_t)WZR_OVERFIRE_END || fwr.reason == (uint8_t)WZR_SLOW_END || fwr.reason == (uint8_t)WZR_TCLOST_END)) { /* G4CLIMB plateau end (guard 4 or 1), STALLEND heat-work end, LEADBACK 0.30 cone end and 12 h end: a warning, no trip; L7: one branch, the tag names the reason */
-                    const char *tag = fwr.reason == (uint8_t)WZR_PLATEAU_END ? "plateau" : fwr.reason == (uint8_t)WZR_HEATWORK_END ? "hwend" : fwr.reason == (uint8_t)WZR_OVERFIRE_END ? "hwcap" : fwr.reason == (uint8_t)WZR_TCLOST_END ? "tclost" : "slow";
+                } else if (fwr.exec_state == (uint8_t)PROFILE_EXEC_DONE && fwr.zone >= 0 && (fwr.reason == (uint8_t)WZR_PLATEAU_END || fwr.reason == (uint8_t)WZR_HEATWORK_END || fwr.reason == (uint8_t)WZR_OVERFIRE_END || fwr.reason == (uint8_t)WZR_SLOW_END || fwr.reason == (uint8_t)WZR_TCLOST_END || fwr.reason == (uint8_t)WZR_GLAZE_END)) { /* G4CLIMB plateau end (guard 4 or 1), STALLEND heat-work end, LEADBACK 0.30 cone end and 12 h end: a warning, no trip; L7: one branch, the tag names the reason */
+                    const char *tag = fwr.reason == (uint8_t)WZR_PLATEAU_END ? "plateau" : fwr.reason == (uint8_t)WZR_HEATWORK_END ? "hwend" : fwr.reason == (uint8_t)WZR_OVERFIRE_END ? "hwcap" : fwr.reason == (uint8_t)WZR_TCLOST_END ? "tclost" : fwr.reason == (uint8_t)WZR_GLAZE_END ? "glaze" : "slow";
                     (void)telemetry_format_end_note(firing_note, sizeof(firing_note), note_ptr, tag, (int)fwr.zone + 1);
                     note_ptr = firing_note;
                     firing_zone = (uint8_t)fwr.zone;

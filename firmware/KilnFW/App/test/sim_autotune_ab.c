@@ -58,6 +58,7 @@ static ct_mode_t g_ct = CT_NONE; /* owner decision 10: no commissioned CT is the
  * removes it (measured in the plan, section "S4 result"; pending coordinator). */
 static double g_win_delay_s = 0.0;     /* coordinator ruling 2026-12-14: no window delay on the T_test gains */
 static double g_cp_win_delay_s = 30.0; /* kept for the checkpoint (M2) gains */
+static int g_min_on_ms = 10000;      /* heater minimum on-time; KILN_SIM_AB_MIN_ON_MS (zones page rule: window >= 3 x this) */
 static int g_window_ms = 60000;      /* heater_output window (firmware 60 s); KILN_SIM_AB_WINDOW_MS shortens it for the fast-kiln sensitivity */
 static const char *g_ablate = NULL;  /* KILN_SIM_AB_ABLATE=K|TAU|GAINS|L|W|ALL: replace that part of the M1 result by the oracle value (which identified quantity costs the gate) */
 static const struct orc_s *g_orc_abl;
@@ -519,7 +520,7 @@ static bool fire(const sim_kiln_cfg_t *plant, const sfe_zone_t z[SFE_MAX_ZONES],
 {
     sfe_cfg_t cfg;
     sfe_cfg_default(&cfg);
-    if (g_window_ms != 60000) cfg.heater = (heater_output_cfg_t){.window_ms = (uint32_t)g_window_ms, .min_on_ms = (uint32_t)(g_window_ms / 6), .min_off_ms = 2000};
+    if (g_window_ms != 60000 || g_min_on_ms != 10000) cfg.heater = (heater_output_cfg_t){.window_ms = (uint32_t)g_window_ms, .min_on_ms = (uint32_t)g_min_on_ms, .min_off_ms = 2000}; /* ATWIN: production keeps the configured minimum on-time (default 10 s) whatever the window; the old window / 6 hid the cold-cap bug */
     cfg.plant = *plant;
     cfg.ramp_assist = g_ra;
     cfg.dwell_lock = g_dwell; /* firmware: unconditional (KILN_SIM_AB_DWELL=0 only reproduces the before-table) */
@@ -612,7 +613,7 @@ static bool fire_bringup(const sim_kiln_cfg_t *plant, int mode, const struct est
 {
     sfe_cfg_t cfg;
     sfe_cfg_default(&cfg);
-    if (g_window_ms != 60000) cfg.heater = (heater_output_cfg_t){.window_ms = (uint32_t)g_window_ms, .min_on_ms = (uint32_t)(g_window_ms / 6), .min_off_ms = 2000};
+    if (g_window_ms != 60000 || g_min_on_ms != 10000) cfg.heater = (heater_output_cfg_t){.window_ms = (uint32_t)g_window_ms, .min_on_ms = (uint32_t)g_min_on_ms, .min_off_ms = 2000}; /* ATWIN: production keeps the configured minimum on-time (default 10 s) whatever the window; the old window / 6 hid the cold-cap bug */
     cfg.plant = *plant;
     cfg.ramp_assist = g_ra;
     cfg.dwell_lock = g_dwell; /* firmware: unconditional (KILN_SIM_AB_DWELL=0 only reproduces the before-table) */
@@ -1371,6 +1372,7 @@ int main(int argc, char **argv)
     if ((e = getenv("KILN_SIM_AB_TAUGUARD"))) g_tau_cap_x = atof(e);
     if (getenv("KILN_SIM_AB_DWELLKP")) g_use_dwell_kp = true;
     if ((e = getenv("KILN_SIM_AB_WINDOW_MS"))) { g_window_ms = atoi(e); g_win_delay_s = 0.5 * g_window_ms / 1000.0; }
+    if ((e = getenv("KILN_SIM_AB_MIN_ON_MS"))) g_min_on_ms = atoi(e);
     if ((e = getenv("KILN_SIM_AB_WINDELAY"))) g_win_delay_s = atof(e);
     g_ablate = getenv("KILN_SIM_AB_ABLATE");
     if ((e = getenv("KILN_SIM_AB_ABL"))) g_abl_mask = atoi(e);

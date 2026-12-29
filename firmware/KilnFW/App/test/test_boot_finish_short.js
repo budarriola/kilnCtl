@@ -27,6 +27,7 @@ check(/enough heat work/.test(f(st('idle', 'overfire_end', 1))) && /too slowly t
 check(['none', 'equal_miss', 'backstop', 'cap', 'drift_end', 'j7_end', 'plateau_end', 'heatwork_end', 'overfire_end', 'slow_end', 'tclost_end', 'other'].every((r) => f(st('idle', r, 3)) && !/heat is off/i.test(f(st('idle', r, 3)))), 'no text says that heat is off: a relay may be on again');
 check(f(st('idle', 'other', 1)).indexOf('ended early') >= 0 && f(st('idle', 'other', 1)).indexOf('did not reach') < 0, 'a reason the page does not know says the plain ended-early line');
 check(f(st('idle', 'backstop', 0)).indexOf('every zone already had the heat work') >= 0 && f(st('idle', 'backstop', 4)).indexOf('did not reach') >= 0, 'HOLDCAP: after a reboot a lead-cap end with no zone short says the heat work was there');
+check(f(st('idle', 'glaze_end', 1)).indexOf('the hold after the peak was cut short') >= 0 && f(st('idle', 'glaze_end', 1)).indexOf('elements and the relays') >= 0 && f(st('idle', 'glaze_end', 1)).indexOf('not a fault') >= 0, 'GLAZEHOLD-G1: after a reboot the glaze end says the hold after the peak was cut short and what to check');
 check(f(st('idle', 'drift_end', 1)).indexOf('not a fault') >= 0, 'it says it is not a fault');
 { /* TCTWO-ALONE: the lost thermocouples are named, after a reboot and live */
   const boot = f(st('idle', 'tclost_end', 6));

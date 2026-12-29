@@ -1760,6 +1760,9 @@ bool finish_short_g1_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, floa
 bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, float meas_c);
 /* TCTWO-ALONE: zone zi is the last working one (at least one other driving zone, and every one of them invalid or in ride-through, none faulted, none handed off by guard 4) and its own history is a kiln near its limit (the one-zone plateau shape). See thermal_guard_input_t.g1_alone_ok. */
 bool exec_g1_alone_ok(uint8_t zi, float meas_c);
+/* GLAZEHOLD-G1 (simple rule): past the program's highest peak, in a programmed fall or hold below it, a guard 1 or guard 2 trip of a zone at 600 C or more whose own element provably carries current ends the firing finished short
+ * (WZR_GLAZE_END), heat off on the same tick, unless a stuck relay (current while commanded off) or a frozen thermocouple (reading unchanged) is already seen on a driving zone. Must be called with s_exec.lock held. */
+bool finish_short_glaze_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, float meas_c);
 /* LEADBACK round 3 (docs/sim/LEADBACK_STUDY.md Round 3): "the kiln cannot climb" is never concluded while the lead back-off withholds heat from a zone still under its setpoint. leadback_defer_end() is called by a finish-short verdict that
  * would end the firing: when the back-off is withholding (a zone with an offset of at least 1 C that reads under its setpoint) and no deferral happened in this segment yet, it latches the back-off off for the rest of the segment,
  * restarts the plateau histories and the stall window, clears `gs` (when given) and returns true: the caller does not end the firing. leadback_verdict_valid(): the zone's deferred verdict stays valid for the rest of the run (the plateau end then

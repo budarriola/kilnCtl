@@ -32,6 +32,7 @@ typedef struct {
     double t_state;                    /* scenario clock when the state was entered */
     int held_back_zone;
     char short_reason[96];
+    int release_reason, release_mask; bool after_reboot;   /* weak-release reason code (WZR_*) and zone mask; after_reboot: the idle page after a restart shows the stored reason */
     double cost; bool has_cost;
     sc_temp_t temps[3];
     bool has_cooling; double cool_rate, safe_open_c;

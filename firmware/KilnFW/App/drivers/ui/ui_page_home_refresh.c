@@ -521,7 +521,7 @@ void ui_home_refresh_cb(lv_timer_t *timer)
         /* No recapture poll here -- see this file's header comment. It runs
          * on safety_poll_task now. */
         char pause_buf[96];
-        char fs_buf[64];
+        char fs_buf[112]; /* ATWIN L2: "Autotune ended: " + a reason of up to 95 characters */
         const bool pause_text = ui_page_home_pause_reason_text(st->pause_reason, pause_buf, sizeof(pause_buf)) > 0;
         /* A DONE run with the finish_short flag: an early end (drift, J7 or plateau end) or only a missed target (the whole program ran). The release record is read only then (it takes the executor lock). */
         bool fs_text = false;
@@ -545,13 +545,21 @@ void ui_home_refresh_cb(lv_timer_t *timer)
                     fs_names[zi] = (zones_config_get_name(zi, fs_names_store[zi], sizeof(fs_names_store[zi])) && fs_names_store[zi][0]) ? fs_names_store[zi] : NULL;
                 }
                 if (ui_page_home_target_miss_text(pe_fs_zones(st->finish_short), fs_names, MAX31856_CHANNEL_COUNT, fs_buf, sizeof(fs_buf)) == 0) fs_text = false; /* only some zones missed: the line names them */
-            } else if (fs_text && (wr.reason == (uint8_t)WZR_OVERFIRE_END || wr.reason == (uint8_t)WZR_SLOW_END)) {
+            } else if (fs_text && (wr.reason == (uint8_t)WZR_OVERFIRE_END || wr.reason == (uint8_t)WZR_SLOW_END || wr.reason == (uint8_t)WZR_GLAZE_END)) {
                 fs_text = ui_page_home_lead_end_text(wr.reason, fs_buf, sizeof(fs_buf)) > 0; /* LEADBACK M2: not "check elements" */
             } else if (fs_text && wr.reason == (uint8_t)WZR_TCLOST_END) {
                 fs_text = tclost_notice_text(false, wr.mask, fs_buf, sizeof(fs_buf)) > 0; /* TCTWO-ALONE: names the zones whose thermocouples stopped working */
             } else if (fs_text && (wr.reason == (uint8_t)WZR_J7_END || (wr.reason == (uint8_t)WZR_PLATEAU_END && (wr.mask & (uint8_t)(wr.mask - 1u)) == 0u))) {
                 fs_text = ui_page_home_stall_end_text(false, fs_buf, sizeof(fs_buf)) > 0; /* ONEZONE-G1 M5: one zone stopped getting hotter: elements, relay, thermocouple */
             }
+        }
+        { /* ATWIN L2: an all-zones autotune that ended on its own says so (it used to leave an idle page without a word); a later firing hides the notice for good (the latch) */
+            static ui_page_home_end_latch_t s_az_end_latch;
+            char end_reason[96];
+            const bool end_have = autotune_engine_allzones_ended_reason_unlocked(end_reason, sizeof(end_reason));
+            const bool end_firing = st->state != PROFILE_EXEC_IDLE && st->profile_id != PROFILE_EXEC_AT_PROFILE_ID;
+            if (!fs_text) fs_text = ui_page_home_autotune_end_line(&s_az_end_latch, st->state == PROFILE_EXEC_IDLE, end_firing, autotune_engine_allzones_active_unlocked(), end_have ? end_reason : NULL, fs_buf, sizeof(fs_buf)) > 0;
+            else (void)ui_page_home_autotune_end_line(&s_az_end_latch, st->state == PROFILE_EXEC_IDLE, end_firing, autotune_engine_allzones_active_unlocked(), NULL, fs_buf, 0u); /* keep the latch current while another line shows */
         }
         if (!fs_text && st->state == PROFILE_EXEC_IDLE && !autotune_engine_is_active_unlocked() && !autotune_engine_allzones_active_unlocked()) { /* FSNOTICE-REBOOT: after a reboot the executor is IDLE; the last run's finished-short flag, reason and mask come from the run-state record (until the next run starts) */
             uint8_t boot_reason = 0, boot_mask = 0;

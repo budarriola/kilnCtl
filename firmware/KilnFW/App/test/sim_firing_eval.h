@@ -461,6 +461,8 @@ bool sfe_run(const sfe_cfg_t *cfg, sfe_result_t *out);
  *                 with: firing_score's lag expectation is then stale (neither S4 nor M1 reads it). False at the end.
  *   sfe_close     finishes the result (same post-processing as sfe_run) and frees the session; callable at any time. */
 typedef struct sfe_session sfe_session_t;
+float sfe_zone_duty(const sfe_session_t *S, int zone);
+bool sfe_zone_held_off(const sfe_session_t *S, int zone); /* ATWIN: duty > 0 and the window renders no on-time (the executor's relay_held_off) */
 sfe_session_t *sfe_open(const sfe_cfg_t *cfg, sfe_result_t *out);
 bool sfe_in_dwell(const sfe_session_t *S); /* the schedule is in a hold/dwell phase now (what the executor reports as dwelling) */
 int sfe_cur_seg(const sfe_session_t *S);       /* E3k: schedule segment index now running */

@@ -117,6 +117,8 @@ bool scenario_load(const char *path)
     g_sc.elapsed0_s = num(get(run, "elapsed_s"), 0); g_sc.remaining0_s = num(get(run, "remaining_s"), 0);
     g_sc.held_back_zone = (int)num(get(run, "held_back_zone"), -1);
     jnode *hz = get(run, "held_back_zone"); if (!hz || hz->type != 'n') g_sc.held_back_zone = -1;
+    g_sc.release_reason = (int)num(get(run, "release_reason"), 0); g_sc.release_mask = (int)num(get(run, "release_mask"), 1);
+    { jnode *ar = get(run, "after_reboot"); g_sc.after_reboot = ar && ar->type == 'b' && ar->num != 0; }
     str(get(run, "finished_short_reason"), g_sc.short_reason, sizeof(g_sc.short_reason), "");
     jnode *cost = get(run, "cost"); g_sc.has_cost = cost && cost->type == 'n'; g_sc.cost = num(cost, 0);
     for (int i = 0; i < 3; i++) {

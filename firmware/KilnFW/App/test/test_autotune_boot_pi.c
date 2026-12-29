@@ -7,6 +7,7 @@
 
 #include "test_common.h"
 #include "../drivers/control/autotune_boot_pi.h"
+#include "../drivers/control/cross_zone_start_gate.h" /* ATWIN M4: pure, header-only */
 
 int g_test_failures = 0;
 int g_test_count = 0;
@@ -106,6 +107,78 @@ static void test_cold_cap(void)
     drive(&p, &q, 0.001f, 20, 0.5f, false, 600);
     TEST_CHECK(p.k_est > 0.0f, "k' known");
     TEST_CHECK_NEAR(boot_pi_cap_duty(&p, 1.0f), 1.0f, 1e-7, "no cap once k' exists");
+}
+
+/* ATWIN H1: the cold cap is at least the smallest duty this zone's heater window renders (heater_output.c: on_ms = (uint32)(duty x window) below the
+ * effective minimum on-time is rendered OFF). 0.17 x 45 s = 7.7 s never closed the relay and guard 7 ended the run after 30 min. */
+static bool renders(float duty, uint32_t window_ms, uint32_t min_on_ms)
+{
+    const uint32_t mo = min_on_ms < 10000u ? 10000u : min_on_ms;
+    return (uint32_t)(duty * (float)window_ms) >= mo;
+}
+
+static void test_cold_cap_renders(void)
+{
+    TEST_SECTION("ATWIN H1: cold cap renders as a pulse for every timing the zones page allows");
+    static const struct { uint32_t w, on; } k_t[] = {{60000, 10000}, {45000, 10000}, {30000, 10000}, {60000, 20000}, {50000, 15000}, {60000, 0}};
+    for (unsigned i = 0; i < sizeof(k_t) / sizeof(k_t[0]); i++) {
+        boot_pi_t p;
+        boot_pi_init(&p, 0.1f, 1320.0f, AMB);
+        char m[96];
+        snprintf(m, sizeof m, "window %u ms min on %u ms: set_heater accepts", (unsigned)k_t[i].w, (unsigned)k_t[i].on);
+        TEST_CHECK(boot_pi_set_heater(&p, k_t[i].w, k_t[i].on, 2000u), m);
+        const float cap = boot_pi_cap_duty(&p, 1.0f);
+        snprintf(m, sizeof m, "window %u ms min on %u ms: the capped duty renders a pulse", (unsigned)k_t[i].w, (unsigned)k_t[i].on);
+        TEST_CHECK(renders(cap, k_t[i].w, k_t[i].on), m);
+        TEST_CHECK(cap >= BOOT_PI_COLD_CAP && cap < 0.5f, "never below today's 0.17, at most a half (window >= 3 x min on)");
+        TEST_CHECK(boot_pi_cap_duty(&p, 0.05f) == 0.05f, "below the cap untouched");
+    }
+    boot_pi_t a; boot_pi_init(&a, 0.1f, 1320.0f, AMB);
+    TEST_CHECK(boot_pi_set_heater(&a, 60000u, 10000u, 2000u) && boot_pi_cap_duty(&a, 1.0f) == BOOT_PI_COLD_CAP, "60 s / 10 s (the owner's kiln): the cap stays 0.17 bit for bit");
+    boot_pi_t b; boot_pi_init(&b, 0.1f, 1320.0f, AMB);
+    TEST_CHECK(!renders(BOOT_PI_COLD_CAP, 45000u, 10000u) && boot_pi_set_heater(&b, 45000u, 10000u, 2000u) && renders(boot_pi_cap_duty(&b, 1.0f), 45000u, 10000u), "45 s / 10 s: 0.17 does not render, the raised cap does");
+    boot_pi_t c; boot_pi_init(&c, 0.1f, 1320.0f, AMB);
+    TEST_CHECK(!boot_pi_set_heater(&c, 0u, 10000u, 2000u), "window 0: refused");
+    TEST_CHECK(!boot_pi_set_heater(&c, 30000u, 10000u, 25000u), "30 s window, 25 s minimum off: no partial duty exists, refused");
+    TEST_CHECK(!boot_pi_set_heater(&c, 10000u, 10000u, 2000u), "a window equal to the minimum on-time: refused");
+    boot_pi_t d; boot_pi_init(&d, 0.1f, 1320.0f, AMB);
+    boot_pi_set_heater(&d, 30000u, 10000u, 2000u);
+    float q = AMB;
+    drive(&d, &q, 0.001f, 20, 0.5f, false, 600);
+    TEST_CHECK(d.k_est > 0.0f && boot_pi_cap_duty(&d, 1.0f) == 1.0f, "once k' exists the raised cap is gone too");
+}
+
+/* ATWIN M4: the start-time guard 8 check (pure part). */
+static void test_cross_zone_start_gate(void)
+{
+    TEST_SECTION("ATWIN M4: cross-zone start check finds zones further apart than the limit plus what they can even out within guard 8's period");
+    const float c[3] = {300.0f, 164.0f, 164.0f};
+    const bool use[3] = {true, true, true};
+    const float lim[3] = {100.0f, 100.0f, 100.0f};
+    cross_zone_start_t w;
+    TEST_CHECK(cross_zone_start_find(c, use, lim, NULL, 3, &w) && w.hot == 0 && w.cold == 1 && fabsf(w.delta_c - 136.0f) < 1e-3f && w.limit_c == 100.0f, "300 against 164 with a limit of 100: zone 1 hotter than zone 2, 136 apart (36 over; 20 can even out in 10 min)");
+    const float off[3] = {0.0f, 0.0f, 0.0f};
+    TEST_CHECK(!cross_zone_start_find(c, use, off, NULL, 3, &w), "guard 8 off (limit 0): never refuses");
+    const float a102[3] = {266.0f, 164.0f, 164.0f};
+    TEST_CHECK(!cross_zone_start_find(a102, use, lim, NULL, 3, &w), "102 apart, limit 100: 2 C over, the zones even out inside guard 8's 10 minutes: accepted");
+    const float a103[3] = {267.0f, 164.0f, 164.0f};
+    const float a120[3] = {284.0f, 164.0f, 164.0f};
+    TEST_CHECK(!cross_zone_start_find(a120, use, lim, NULL, 3, &w), "120 apart: exactly the 20 C that can be closed in 10 minutes: accepted");
+    const float a121[3] = {285.0f, 164.0f, 164.0f};
+    TEST_CHECK(cross_zone_start_find(a121, use, lim, NULL, 3, &w), "121 apart: more than can be closed: refused");
+    const float p60[3] = {60.0f, 60.0f, 60.0f}, p3600[3] = {3600.0f, 3600.0f, 3600.0f};
+    TEST_CHECK(cross_zone_start_find(a103, use, lim, p60, 3, &w), "a zone with a 60 s period closes only 2 C: 103 apart is refused");
+    TEST_CHECK(!cross_zone_start_find(c, use, lim, p3600, 3, &w), "a zone with a 1 h period closes 120 C: 136 apart is accepted");
+    const float close[3] = {266.0f, 170.0f, 170.0f};
+    TEST_CHECK(!cross_zone_start_find(close, use, lim, NULL, 3, &w), "96 apart, limit 100: accepted");
+    const bool no2[3] = {true, false, false};
+    TEST_CHECK(!cross_zone_start_find(c, no2, lim, NULL, 3, &w), "the others are on/off or monitor-only (not used): accepted");
+    const float c2[3] = {20.0f, 20.0f, 300.0f};
+    const float lim2[3] = {50.0f, 0.0f, 0.0f}; /* zone 1 alone has the limit; zone 3 is the peer it trips against */
+    TEST_CHECK(cross_zone_start_find(c2, use, lim2, NULL, 3, &w) && w.hot == 2 && w.cold == 0, "a zone is judged against its own limit and any peer: zone 3 hotter than zone 1");
+    char m[200];
+    cross_zone_start_text(m, sizeof m, "Top", "Bottom", 100.0, 80.0, "C");
+    TEST_CHECK(strstr(m, "Zone Top is 100 degrees C hotter than Bottom") != NULL && strstr(m, "allowed 80 C") != NULL, "the text names both zones and carries the numbers in the user's unit");
 }
 
 static void test_first_response(void)
@@ -370,7 +443,20 @@ static void test_first_heat_limit_review_fixes(void)
     TEST_CHECK_NEAR(w120 * 120.0f, 2.0f, 1e-3, "120 s window: the pulse is at most the 2 s left (not 0.17 x 120 = 20 s)");
     TEST_CHECK_NEAR(w600 * 600.0f, 2.0f, 1e-3, "600 s window: the pulse is at most the 2 s left (not 0.17 x 600 = 102 s)");
     TEST_CHECK(boot_pi_window_cap(&m, 0.001f, 120.0f, 0.5f) == 0.001f, "a duty already below the cap is kept");
-    TEST_CHECK_NEAR(boot_pi_window_cap(&m, 0.17f, 120.0f, 5.0f) * 120.0f, 5.0f, 1e-3, "floored at the minimum on-time when the remaining seconds are below it");
+    TEST_CHECK_NEAR(boot_pi_window_cap(&m, 0.17f, 120.0f, 5.0f) * 120.0f, 5.001f, 1e-4, "floored at the minimum on-time when the remaining seconds are below it");
+    {   /* ATWIN review 1 (LOW): the floor renders. Every allowed timing (window 30 to 60 s, minimum on 10 to 20 s, window >= 3 x minimum on): duty x window in whole ms reaches the minimum on-time */
+        unsigned bad = 0, n = 0;
+        for (unsigned w = 30u; w <= 60u; w++) {
+            for (unsigned on = 10u; on <= 20u; on++) {
+                if (w < 3u * on) continue;
+                const float c = boot_pi_window_cap(&m, 0.9f, (float)w, (float)on);
+                if (!(c < 0.9f)) continue; /* the allowance is not the limit here */
+                n++;
+                if ((uint32_t)(c * (float)(w * 1000u)) < on * 1000u) bad++;
+            }
+        }
+        TEST_CHECK(n > 0 && bad == 0, "the capped duty renders at least the minimum on-time at every allowed timing (no 9999 ms pulse)");
+    }
     for (int t = 0; t < 3; t++) boot_pi_tick(&m, AMB, true, 0.17f, false, 1.0f, AMB); // budget spent
     TEST_CHECK(boot_pi_window_cap(&m, 0.17f, 120.0f, 5.0f) == 0.0f && boot_pi_window_cap(&m, 0.17f, 600.0f, 5.0f) == 0.0f, "budget spent: 0 in either window, whatever the minimum on-time");
     // MED 2 end to end: simulate heater windows (the pulse is latched at the window start) and count the on-seconds delivered in the first 600 s.
@@ -407,6 +493,8 @@ int main(void)
     test_up_step();
     test_ti_rule();
     test_cold_cap();
+    test_cold_cap_renders();
+    test_cross_zone_start_gate();
     test_first_response();
     test_unwind();
     test_excluded_blocks();

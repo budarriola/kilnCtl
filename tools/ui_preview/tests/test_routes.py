@@ -111,9 +111,17 @@ class Routes(unittest.TestCase):
         s.request("POST", "/api/profile_exec/stop", "{}", {"Content-Type": "application/json"})
         self.assertEqual(get(), "done")
 
+    def test_glaze_end_scenarios_report_the_release(self):
+        s = self.s
+        for scen, key in (("finished_short_glaze", "live"), ("finished_short_glaze_reboot", "boot")):
+            s.request("POST", "/preview/set", json.dumps({"scenario": scen}), {"Content-Type": "application/json"})
+            w = json.loads(s.request("GET", "/api/profile_exec")[2])["weak_release"]
+            if key == "live": self.assertEqual(w["reason"], "glaze_end")
+            else: self.assertEqual(w["boot_fs"]["reason"], "glaze_end")
+
     def test_scenarios_load_and_have_the_documented_keys(self):
         names = [x["name"] for x in serve.list_scenarios()]
-        self.assertEqual(len(names), 21)
+        self.assertEqual(len(names), 23)
         for n in names:
             with open(os.path.join(PREVIEW, "scenarios", n + ".json"), encoding="utf-8") as fh:
                 d = json.load(fh)

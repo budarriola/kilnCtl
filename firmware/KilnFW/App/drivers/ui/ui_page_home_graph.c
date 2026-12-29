@@ -318,7 +318,7 @@ size_t ui_page_home_pause_reason_text(const char *reason, char *out, size_t out_
 
 bool ui_page_home_release_reason_is_early_end(uint8_t reason)
 {
-    return reason >= 4u && reason <= 10u;
+    return reason >= 4u && reason <= 11u;
 }
 
 size_t ui_page_home_lead_end_text(uint8_t reason, char *out, size_t out_cap)
@@ -328,6 +328,7 @@ size_t ui_page_home_lead_end_text(uint8_t reason, char *out, size_t out_cap)
     }
     if (reason == 8u) snprintf(out, out_cap, "Enough heat work in one zone. Heat is off");
     else if (reason == 9u) snprintf(out, out_cap, "Kiln too slow to finish in a day. Heat off");
+    else if (reason == 11u) snprintf(out, out_cap, "Hold cut short. Check element, relay, thermocouple"); /* GLAZEHOLD-G1 WZR_GLAZE_END */
     else if (reason == 2u) snprintf(out, out_cap, "Every zone had the cone's heat work. Heat is off"); /* HOLDCAP: only used when the end names no zone short (the caller checks the mask) */
     else out[0] = '\0';
     return strlen(out);
@@ -561,6 +562,38 @@ size_t ui_page_home_stall_end_text(bool boot, char *out, size_t out_cap)
     return strlen(out);
 }
 
+size_t ui_page_home_autotune_end_line(ui_page_home_end_latch_t *latch, bool exec_idle, bool firing_running, bool az_active, const char *reason, char *out, size_t out_cap)
+{
+    if (out != NULL && out_cap > 0) {
+        out[0] = '\0';
+    }
+    if (latch == NULL) {
+        return 0;
+    }
+    if (az_active) {
+        latch->hidden = false; /* a new autotune: its end shows */
+    } else if (firing_running) {
+        latch->hidden = true; /* a firing started after the autotune ended: that end is history */
+    }
+    if (latch->hidden || !exec_idle) {
+        return 0;
+    }
+    return ui_page_home_autotune_end_text(reason, out, out_cap);
+}
+
+size_t ui_page_home_autotune_end_text(const char *reason, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    out[0] = '\0';
+    if (reason == NULL || reason[0] == '\0') {
+        return 0;
+    }
+    snprintf(out, out_cap, "Autotune ended: %s", reason);
+    return strlen(out);
+}
+
 size_t ui_page_home_finish_short_boot_text(uint8_t reason, uint8_t mask, char *out, size_t out_cap)
 {
     if (out == NULL || out_cap == 0) {
@@ -580,6 +613,7 @@ size_t ui_page_home_finish_short_boot_text(uint8_t reason, uint8_t mask, char *o
     case 8u: t = "Last firing ended early: enough heat work in one zone"; break;        /* LEADBACK WZR_OVERFIRE_END */
     case 9u: t = "Last firing ended early: kiln too slow for one day"; break;           /* LEADBACK WZR_SLOW_END */
     case 10u: return ui_page_home_tclost_end_text(true, mask, NULL, 0, out, out_cap);          /* TCTWO-ALONE: the caller with zone names uses ui_page_home_tclost_end_text itself */
+    case 11u: t = "Last firing: hold cut. Check element, relay, thermocouple"; break;    /* GLAZEHOLD-G1 WZR_GLAZE_END (57 chars) */
     default: t = "Last firing ended early, see web page"; break;                        /* a reason this build does not know (a newer build stored it) */
     }
     snprintf(out, out_cap, "%s", t);

@@ -1135,11 +1135,18 @@ bool zones_config_get_fuzzy_strength_pct(uint8_t zone_index, float *out_pct)
     return s_test_fuzzy_strength_present;
 }
 
+static float g_stub_cross_delta_c[MAX31856_CHANNEL_COUNT]; /* ATWIN M4: guard 8 limit per zone, 0 = off (every older test) */
 bool zones_config_get_cross_zone_delta(uint8_t zone_index, float *out_max_delta_c)
 {
-    (void)zone_index;
-    if (out_max_delta_c) *out_max_delta_c = 0.0f;
-    return false;
+    if (out_max_delta_c) *out_max_delta_c = (zone_index < MAX31856_CHANNEL_COUNT) ? g_stub_cross_delta_c[zone_index] : 0.0f;
+    return zone_index < MAX31856_CHANNEL_COUNT && g_stub_cross_delta_c[zone_index] > 0.0f;
+}
+static char g_stub_zone_name[MAX31856_CHANNEL_COUNT][ZONE_NAME_MAX_LEN + 1];
+bool zones_config_get_name(uint8_t zone_index, char *out, size_t out_cap)
+{
+    if (!out || out_cap == 0u || zone_index >= MAX31856_CHANNEL_COUNT) return false;
+    snprintf(out, out_cap, "%s", g_stub_zone_name[zone_index]);
+    return true;
 }
 
 bool zones_config_get_guard_thresholds(uint8_t zone_index, float *o1, float *o2, float *o3, float *o4, float *o5,
@@ -1187,12 +1194,13 @@ bool zones_config_get_pc_link_abort_silence_ms(float *out_ms)
     return true;
 }
 
+static float g_stub_heater_window_ms, g_stub_heater_min_on_ms, g_stub_heater_min_off_ms; /* ATWIN H1: 0 = not configured (every older test) */
 bool zones_config_get_heater_cfg(uint8_t zone_index, float *out_window_ms, float *out_min_on_ms, float *out_min_off_ms)
 {
     (void)zone_index;
-    if (out_window_ms) *out_window_ms = 0.0f;
-    if (out_min_on_ms) *out_min_on_ms = 0.0f;
-    if (out_min_off_ms) *out_min_off_ms = 0.0f;
+    if (out_window_ms) *out_window_ms = g_stub_heater_window_ms;
+    if (out_min_on_ms) *out_min_on_ms = g_stub_heater_min_on_ms;
+    if (out_min_off_ms) *out_min_off_ms = g_stub_heater_min_off_ms;
     /* HWINDOW study (docs/sim/HWINDOW_STUDY.md), sim only, default off: HW_WIN_MS / HW_MINON_MS / HW_MINOFF_MS hand every zone that heater timing. */
     if (getenv("HW_WIN_MS")) {
         if (out_window_ms) *out_window_ms = (float)atof(getenv("HW_WIN_MS"));
@@ -1205,7 +1213,7 @@ bool zones_config_get_heater_cfg(uint8_t zone_index, float *out_window_ms, float
         }
         return true;
     }
-    return false;
+    return g_stub_heater_window_ms > 0.0f; /* ATWIN H1: a configured timing answers true like the real getter; unset (every older test) false */
 }
 
 /* Settable per zone (defaults to 0, matching every pre-existing test in this
@@ -3085,6 +3093,105 @@ static void tctwo_trip(thermal_guard_state_t *g)
     snprintf(g->detail, sizeof(g->detail), "no rise");
     j7w_fill_window(g, 0.0f, 900.0f, 900.0f); /* guard 1's window: flat, current on every rail second */
 }
+/* GLAZEHOLD-G1, the simple rule (docs/sim/GLAZEHOLD_STUDY.md round 4): past the program's highest peak, in a programmed fall or hold below it, a guard 1 or guard 2 trip of a zone at 600 C or more that carries current ends the
+ * firing finished short (WZR_GLAZE_END), heat off on the same tick; everything else stays a fault. The program: 20 C up to 600, to the peak 1200, fall to 1140 and hold (segment 2 = the hold after the peak). */
+static profile_segment_t zone_ramp_seg(float target_c, float ramp_c_per_hr, uint32_t dwell_min);
+static void glaze_profile(uint8_t cur, bool second_peak)
+{
+    memset(&s_exec.profile, 0, sizeof(s_exec.profile));
+    s_exec.profile.segments[0] = zone_ramp_seg(600.0f, 100.0f, 0);
+    s_exec.profile.segments[1] = zone_ramp_seg(1200.0f, 100.0f, 20);
+    s_exec.profile.segments[2] = zone_ramp_seg(1140.0f, 0.0f, 90);
+    s_exec.profile.segment_count = 3;
+    if (second_peak) { s_exec.profile.segments[3] = zone_ramp_seg(1200.0f, 60.0f, 30); s_exec.profile.segment_count = 4; }
+    s_exec.segment_index = cur;
+    s_exec.dwelling = true;
+}
+#define GLZ_ENDS(zones_, sensor_, reason_, msg) do { g4c_setup(&gs, (zones_), (sensor_), (reason_)); glaze_profile(2, false); \
+        TEST_CHECK(finish_short_glaze_end(0, &gs, (sensor_), 1140.0f) && s_exec.state == PROFILE_EXEC_DONE && !s_exec.zones[0].faulted && s_exec.fault_reason[0] == '\0' && s_exec.fault_guard == THERMAL_GUARD_TRIP_NONE && \
+                   s_exec.wzr.reason == WZR_GLAZE_END && s_exec.wzr.last_mask == 0x01u && s_exec.wzr.end_z1 == 1u && s_exec.finish_short_run && !gs.is_tripped && g_relay_release_calls == 1, msg); } while (0)
+#define GLZ_FAULT(msg) TEST_CHECK(!finish_short_glaze_end(0, &gs, true, 1140.0f) && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped && !s_exec.finish_short_run && s_exec.wzr.reason == WZR_NONE && g_relay_release_calls == 0, msg)
+static void test_glaze_end_rule(void)
+{
+    TEST_SECTION("GLAZEHOLD-G1: guard 1 / 2 after the peak with current ends finished short; every other case stays a fault");
+    thermal_guard_state_t gs;
+    for (int zones = 1; zones <= 3; zones++) {
+        char m[160];
+        snprintf(m, sizeof m, "%d zone(s), guard 1 after the peak, current seen: finished short (glaze end, zone 1, heat off at once)", zones);
+        GLZ_ENDS(zones, true, THERMAL_GUARD_TRIP_HEATING_FAILED, m);
+        snprintf(m, sizeof m, "%d zone(s), guard 2 after the peak, current seen: finished short", zones);
+        GLZ_ENDS(zones, true, THERMAL_GUARD_TRIP_WRONG_DIRECTION, m);
+    }
+    {   /* the status record names the zone */
+        profile_exec_weak_release_t wq;
+        g4c_setup(&gs, 2, true, THERMAL_GUARD_TRIP_HEATING_FAILED); glaze_profile(2, false);
+        TEST_CHECK(finish_short_glaze_end(0, &gs, true, 1140.0f), "two zones: the rule ends the firing");
+        profile_executor_get_weak_release(&wq);
+        TEST_CHECK(wq.reason == (uint8_t)WZR_GLAZE_END && wq.zone == 0, "the status release record carries the glaze end and names the zone");
+    }
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); glaze_profile(2, false);
+    TEST_CHECK(finish_short_glaze_end(1, &gs, true, 1140.0f) && s_exec.wzr.end_z1 == 2u && s_exec.wzr.last_mask == 0x02u, "the tripping zone is the one named (zone 2), not the lowest");
+    { profile_exec_weak_release_t wq2; profile_executor_get_weak_release(&wq2); TEST_CHECK(wq2.reason == (uint8_t)WZR_GLAZE_END && wq2.zone == 1, "the status record names zone 2 (index 1) too, not the lowest zone"); }
+    /* before or at the peak, or another equal peak later: the peak is not behind us */
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); glaze_profile(1, false);
+    GLZ_FAULT("in the peak segment itself: a fault");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); glaze_profile(0, false);
+    GLZ_FAULT("in the climb to the peak: a fault");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); glaze_profile(2, true);
+    GLZ_FAULT("a second equal peak comes later: the peak is not behind us, a fault");
+    /* evidence */
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_HEATING_FAILED); glaze_profile(2, false);
+    GLZ_FAULT("no current seen from the zone (no sensor): a fault, as before");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); glaze_profile(2, false); s_exec.g4_oncur_age_s[0] = 8.0f;
+    GLZ_FAULT("the zone's last current is 8 relay-on seconds old: a fault");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); glaze_profile(2, false); s_exec.g4_oncur_age_s[1] = 8.0f;
+    GLZ_FAULT("a driving peer whose sensor works but shows no current in its relay-on time (dead element): a fault");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); glaze_profile(2, false); s_exec.zones[2].rt_active = true;
+    GLZ_FAULT("a peer in thermocouple ride-through: a fault");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); glaze_profile(2, false); s_exec.zones[1].faulted = true;
+    GLZ_FAULT("a faulted peer: a fault");
+    /* both endings: a zone alone after lost thermocouples is judged by the TCLOST end (earlier in the chain, it names the lost thermocouples); this rule never ends it, a lost peer is not a healthy peer */
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); glaze_profile(2, false); s_exec.zones[1].actual_valid = false; s_exec.zones[2].actual_valid = false;
+    GLZ_FAULT("alone after lost thermocouples in the hold after the peak: this rule does not end it (the lost-thermocouple end decides first)");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); glaze_profile(2, false); s_exec.zones[1].actual_valid = false;
+    GLZ_FAULT("one peer with a lost thermocouple: this rule does not end it");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); glaze_profile(2, false); s_exec.zones[0].actual_c = 1140.0f; s_exec.zones[1].actual_c = 900.0f;
+    GLZ_FAULT("a valid peer far below: a fault");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); glaze_profile(2, false);
+    TEST_CHECK(!finish_short_glaze_end(0, &gs, true, 590.0f) && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped, "a reading under 600 C: a fault");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT); glaze_profile(2, false);
+    GLZ_FAULT("guard 4 is not this rule's: a fault");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); glaze_profile(2, false); s_exec.at_run = true;
+    GLZ_FAULT("an autotune run: a fault");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); glaze_profile(2, false); g_continue_on_zone_trip = true;
+    GLZ_FAULT("continue on a zone trip: the zone is handled there, a fault here");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); glaze_profile(2, false); s_exec.state = PROFILE_EXEC_PAUSED;
+    TEST_CHECK(!finish_short_glaze_end(0, &gs, true, 1140.0f) && s_exec.state == PROFILE_EXEC_PAUSED && gs.is_tripped && !s_exec.finish_short_run && g_relay_release_calls == 0, "only a RUNNING firing ends this way");
+    TEST_CHECK(!finish_short_glaze_end(0, NULL, true, 1140.0f), "a missing guard state fails closed");
+    /* only the hold, and only a fall a tired kiln can make */
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); glaze_profile(2, false); s_exec.dwelling = false;
+    GLZ_FAULT("the program still falls to the hold: a fault");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); glaze_profile(2, false); gs.progress_window_elapsed_s = 900.0f; gs.progress_window_start_c = 1180.0f;
+    GLZ_FAULT("40 C down in 15 minutes at full power (a thermocouple sliding out, an open kiln): a fault");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); glaze_profile(2, false); gs.progress_window_elapsed_s = 900.0f; gs.progress_window_start_c = 1156.0f;
+    TEST_CHECK(finish_short_glaze_end(0, &gs, true, 1140.0f), "control: 16 C down in 15 minutes, the sag of a tired kiln: finished short");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); glaze_profile(2, false); gs.progress_window_elapsed_s = 600.0f; gs.progress_window_start_c = 1164.0f;
+    TEST_CHECK(finish_short_glaze_end(0, &gs, true, 1140.0f), "24 C down in 10 minutes (just under the bound): finished short");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); glaze_profile(2, false); gs.progress_window_elapsed_s = 600.0f; gs.progress_window_start_c = 1166.0f;
+    GLZ_FAULT("26 C down in 10 minutes (just over the bound): a fault");
+    /* a stuck relay or a frozen thermocouple already seen stays a fault */
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); glaze_profile(2, false); s_exec.zones[1].guard_state.ct_weld_s = 2.0f;
+    GLZ_FAULT("a peer's relay shows current while commanded off (stuck relay): a fault");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); glaze_profile(2, false); gs.ct_weld_s = 2.0f;
+    GLZ_FAULT("the tripping zone's own relay shows current while commanded off: a fault");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); glaze_profile(2, false); s_exec.zones[2].guard_state.frozen_window_active = true; s_exec.zones[2].guard_state.frozen_elapsed_s = 400.0f;
+    GLZ_FAULT("a peer's reading has not changed for 400 s (frozen thermocouple): a fault");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); glaze_profile(2, false); gs.frozen_window_active = true; gs.frozen_elapsed_s = 400.0f;
+    GLZ_FAULT("the tripping zone's own reading has not changed for 400 s: a fault");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); glaze_profile(2, false); s_exec.zones[2].guard_state.frozen_window_active = true; s_exec.zones[2].guard_state.frozen_elapsed_s = 20.0f;
+    TEST_CHECK(finish_short_glaze_end(0, &gs, true, 1140.0f), "control: a reading unchanged for only 20 s (a quiet moment) is no frozen evidence: finished short");
+}
+
 static void test_tctwo_alone(void)
 {
     TEST_SECTION("TCTWO-ALONE: the last zone with a working thermocouple stands in for the missing peer, and ends short when it cannot reach the peak");
@@ -3349,6 +3456,24 @@ static void lb3_hold_back(void)
     s_exec.target_c = 1200.0f;
     s_exec.zones[1].lead_backoff_c = -20.0f;
     s_exec.zones[1].actual_c = 1100.0f;
+}
+/* GLAZEHOLD-G1 with a lead back-off that still holds a zone back in the hold after the peak (rev2ag): the end stands at once. Heat is not withheld from the peak any more, so there is nothing to wait for; before the fix
+ * the deferral latched the back-off off, kept the guard's trip and the firing ended in a FAULT. */
+static void test_glaze_end_with_backoff(void)
+{
+    TEST_SECTION("GLAZEHOLD-G1: a lead back-off in the hold after the peak does not turn the glaze end into a fault");
+    thermal_guard_state_t gs;
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); glaze_profile(2, false);
+    s_exec.run_start_c = 20.0f; s_exec.target_c = 1140.0f; s_exec.lb_seg = 0u; s_exec.lb_verdict_mask = 0u; s_exec.lb_defer_tick = false;
+    s_exec.zones[1].actual_c = 1110.0f; s_exec.zones[1].lead_backoff_c = -20.0f;
+    TEST_CHECK(leadback_withholding(), "control: the back-off withholds heat from zone 2");
+    TEST_CHECK(finish_short_glaze_end(0, &gs, true, 1140.0f) && s_exec.state == PROFILE_EXEC_DONE && !gs.is_tripped && s_exec.wzr.reason == WZR_GLAZE_END && !leadback_latched(), "finished short on the same tick, no trip kept, nothing latched");
+    s_exec.zones[1].lead_backoff_c = 0.0f; s_exec.lb_seg = 0u; s_exec.lb_verdict_mask = 0u;
+    /* back-off not engaged: the same end */
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_HEATING_FAILED); glaze_profile(2, false);
+    s_exec.run_start_c = 20.0f; s_exec.target_c = 1140.0f; s_exec.lb_seg = 0u; s_exec.lb_verdict_mask = 0u; s_exec.lb_defer_tick = false; s_exec.zones[1].lead_backoff_c = 0.0f;
+    TEST_CHECK(!leadback_withholding(), "control: no back-off holds a zone back");
+    TEST_CHECK(finish_short_glaze_end(0, &gs, true, 1140.0f) && s_exec.state == PROFILE_EXEC_DONE && s_exec.wzr.reason == WZR_GLAZE_END, "no back-off: finished short as well");
 }
 static void lead_make(s_exec_state_t *ex, float r0, float r1, float r2);
 static void test_leadback_defer(void)
@@ -27477,6 +27602,8 @@ void run_test_profile_executor_prestart(void)
     test_finish_short_g1_end();
     test_g4climb_executor();
     test_tctwo_alone();
+    test_glaze_end_rule();
+    test_glaze_end_with_backoff();
     test_leadback_defer();
     test_leadback_review();
     test_leadback_review2();
@@ -30127,7 +30254,7 @@ static void test_wizsize_first_heat_cap_inside_heater_window(void)
     for (int k = 0; k < 1800; k++) { /* a flat reading: no response, so the limit stays on (a rising plant would end it at 1 C) */
         (void)e3i_tick(g_e3i_t0_c - 15.0f, &on); /* 15 C under the setpoint: the PID asks for the cold cap at every window start */
     }
-    TEST_CHECK(on >= 10 && on <= 40, "on-seconds in 1800 s on a flat reading stay at the minimum pulses the allowance leaves (30 s; without the window cap the first window alone delivers 51 s)");
+    TEST_CHECK(on >= 10 && on <= 44, "on-seconds in 1800 s on a flat reading stay at the minimum pulses the allowance leaves (4 pulses of 10.001 s, each counted as 11 one-second ticks; was 30 s; without the window cap the first window alone delivers 51 s)");
     profile_executor_halt();
 }
 
@@ -30270,6 +30397,143 @@ static void test_e3i_normal_run_unchanged(void)
     TEST_CHECK(max_duty > BOOT_PI_COLD_CAP + 0.05f, "fixed-gain autotune zone: no cold cap");
     profile_executor_halt();
     g_stub_pid_present = false;
+}
+
+/* ATWIN H1 in production order: the all-zones autotune's first heating on a zone whose heater timing is 45 s / 10 s (0.17 x 45 s = 7.7 s, under the 10 s
+ * minimum on-time): the relay must close within two windows. Before the fix the cap held the duty at 0.17, heater_output rendered every window OFF,
+ * the reading never moved and guard 7 ended the run after 30 min. 60 s / 10 s (the owner's kiln) keeps the cap at 0.17 exactly. */
+static void test_atwin_cold_cap_renders_at_zone_timing(void)
+{
+    TEST_SECTION("ATWIN H1: a bootstrap autotune zone with a 45 s / 10 s heater window closes its relay; an unrenderable timing is refused at the start");
+    static const struct { float w, on, off; bool refused; } k_t[] = {{45000.0f, 10000.0f, 2000.0f, false}, {30000.0f, 10000.0f, 2000.0f, false}, {60000.0f, 20000.0f, 2000.0f, false}, {60000.0f, 10000.0f, 2000.0f, false}, {30000.0f, 10000.0f, 25000.0f, true}};
+    for (unsigned i = 0; i < sizeof(k_t) / sizeof(k_t[0]); i++) {
+        char err[200] = {0}, lbl[120];
+        bool ok = false;
+        g_stub_heater_window_ms = k_t[i].w;
+        g_stub_heater_min_on_ms = k_t[i].on;
+        g_stub_heater_min_off_ms = k_t[i].off;
+        g_e3i_rate_c_s = 80.0f / 3600.0f; /* the all-zones autotune's real candle ramp (autotune_engine_internal.h): a faster ramp hid guard 7 (review 1: at 30/10 and 60/20 the reading stayed unchanged for 600 s before the first pulse) */
+        e3i_start(true, ATP_MAX_TEMP_C, err, sizeof err, &ok);
+        g_e3i_rate_c_s = ATP_RATE_C_S;
+        snprintf(lbl, sizeof lbl, "window %.0f s min on %.0f s min off %.0f s (err \"%.60s\")", (double)k_t[i].w / 1000.0, (double)k_t[i].on / 1000.0, (double)k_t[i].off / 1000.0, err);
+        if (k_t[i].refused) {
+            TEST_CHECK(!ok && s_exec.state == PROFILE_EXEC_IDLE && strstr(err, "heater") != NULL && strstr(err, "zones page") != NULL, lbl);
+            continue;
+        }
+        TEST_CHECK(ok, lbl);
+        const float cap0 = at_bp_cap_duty(0, 1.0f); /* before any first response lifts it */
+        float t = ATP_T0_C;
+        int on_ticks = 0, first_on = -1;
+        for (int k = 0; k < 6000; k++) { /* a cold start at ambient waits out the relay minimum on-time (ATFIRSTHEAT: the integral builds the first pulse in 8 to 15 min) */
+            const int before = on_ticks;
+            t = e3i_tick(t, &on_ticks);
+            if (on_ticks > before && first_on < 0) first_on = k;
+        }
+        TEST_CHECK(on_ticks > 0 && first_on >= 0, lbl); /* before the fix: never, at any window under 60 s */
+        const float cap = cap0;
+        TEST_CHECK(cap >= BOOT_PI_COLD_CAP && (k_t[i].w != 60000.0f || k_t[i].on != 10000.0f || cap == BOOT_PI_COLD_CAP), "the cold cap is today's 0.17 at 60 s / 10 s, raised only where 0.17 does not render");
+        profile_executor_halt();
+    }
+    /* Guard 7 judged on the same real executor and guards, the thermocouple really steady (a quiet one): no frozen fault while the relay is held off, the fault
+     * still comes 600 s after the first real heat pulse (a frozen thermocouple is found once heat is delivered). */
+    static const struct { float w, on; } k_f[] = {{30000.0f, 10000.0f}, {60000.0f, 20000.0f}, {45000.0f, 10000.0f}, {60000.0f, 10000.0f}};
+    for (unsigned i = 0; i < sizeof(k_f) / sizeof(k_f[0]); i++) {
+        char err[200] = {0}, lbl[160];
+        bool ok = false;
+        g_stub_heater_window_ms = k_f[i].w;
+        g_stub_heater_min_on_ms = k_f[i].on;
+        g_stub_heater_min_off_ms = 2000.0f;
+        g_e3i_rate_c_s = 80.0f / 3600.0f;
+        e3i_start(true, ATP_MAX_TEMP_C, err, sizeof err, &ok);
+        g_e3i_rate_c_s = ATP_RATE_C_S;
+        snprintf(lbl, sizeof lbl, "steady reading, window %.0f s min on %.0f s", (double)k_f[i].w / 1000.0, (double)k_f[i].on / 1000.0);
+        TEST_CHECK(ok, lbl);
+        int on_ticks = 0, first_on = -1, fault_at = -1;
+        for (int k = 0; k < 6000 && fault_at < 0; k++) {
+            const int before = on_ticks;
+            (void)e3i_tick(ATP_T0_C, &on_ticks); /* the plant's answer is ignored: the reading never moves */
+            if (on_ticks > before && first_on < 0) first_on = k;
+            if (s_exec.state == PROFILE_EXEC_FAULTED) fault_at = k;
+        }
+        TEST_CHECK(first_on >= 0 && first_on < 1500, lbl); /* guard 7 used to end the run before any pulse at 30/10 and 60/20 */
+        TEST_CHECK(fault_at >= 0 && first_on >= 0 && fault_at - first_on >= 595 && fault_at - first_on <= 700, lbl); /* found 600 s (+ at most a window) after heat began */
+        profile_executor_halt();
+    }
+    g_stub_heater_window_ms = g_stub_heater_min_on_ms = g_stub_heater_min_off_ms = 0.0f;
+}
+
+/* ATWIN M4: guard 8 on and the zones already further apart than its limit AND than they can even out within guard 8's period (default 600 s, 2 C a minute): the START is refused
+ * in plain words, with the numbers in the user's unit; guard 8 off, zones within the limit, or an excess that evens out in time: no such refusal. A running profile or a latched
+ * guard is told first. The autotune start goes through the same check. */
+static void test_atwin_start_refused_when_zones_apart(void)
+{
+    TEST_SECTION("ATWIN M4: a start with zones further apart than the cross-zone limit is refused in plain words");
+    monitor_only_tick_setup(false); /* a 2-zone heater start (profile 0), both zones readable, as the other start tests */
+    const uint8_t mask_save0 = g_stub_thermo_mask[0], mask_save1 = g_stub_thermo_mask[1];
+    snprintf(g_stub_zone_name[0], sizeof g_stub_zone_name[0], "Top");
+    snprintf(g_stub_zone_name[1], sizeof g_stub_zone_name[1], "Bottom");
+    set_test_thermo_reading(0, 300.0f);
+    set_test_thermo_reading(1, 164.0f);
+    char err[300] = {0};
+    bool ok = profile_executor_run(0, err, sizeof err);
+    char why[200];
+    snprintf(why, sizeof why, "guard 8 off (limit 0): 136 apart is accepted (default) (err \"%.100s\")", err);
+    TEST_CHECK(ok && s_exec.state == PROFILE_EXEC_RUNNING, why);
+    profile_executor_halt();
+    g_stub_cross_delta_c[0] = g_stub_cross_delta_c[1] = 100.0f;
+    s_exec.state = PROFILE_EXEC_IDLE;
+    err[0] = 0;
+    ok = profile_executor_run(0, err, sizeof err);
+    TEST_CHECK(!ok && s_exec.state == PROFILE_EXEC_IDLE, "guard 8 limit 100, zones 136 apart (36 over, 20 can even out in 10 min): refused");
+    TEST_CHECK(strstr(err, "Zone Top is 136 degrees C hotter than Bottom") != NULL && strstr(err, "allowed 100 C") != NULL, "the refusal names the zones and gives the numbers in the user's unit");
+    set_test_thermo_reading(0, 266.0f); /* 102 apart: 2 C over, evens out inside the period */
+    s_exec.state = PROFILE_EXEC_IDLE;
+    err[0] = 0;
+    ok = profile_executor_run(0, err, sizeof err);
+    TEST_CHECK(ok && s_exec.state == PROFILE_EXEC_RUNNING, "102 apart with the limit at 100: accepted (the zones even out within guard 8's period)");
+    profile_executor_halt();
+    g_stub_guard_extra[4] = 60.0f; /* a 60 s period closes 2 C only */
+    g_stub_guard_extra_present = true;
+    set_test_thermo_reading(0, 267.0f); /* 103 apart: 3 over, only 2 can close */
+    s_exec.state = PROFILE_EXEC_IDLE;
+    err[0] = 0;
+    ok = profile_executor_run(0, err, sizeof err);
+    TEST_CHECK(!ok && strstr(err, "hotter than") != NULL, "the zone's own guard 8 period counts: 60 s, 103 apart: refused");
+    g_stub_guard_extra[4] = 0.0f;
+    g_stub_guard_extra_present = false;
+    /* the user reads "already running" and "guard latched" first */
+    set_test_thermo_reading(0, 300.0f);
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    err[0] = 0;
+    ok = profile_executor_run(0, err, sizeof err);
+    TEST_CHECK(!ok && strstr(err, "already running") != NULL && strstr(err, "hotter than") == NULL, "a running profile is told before the zones-apart text");
+    s_exec.state = PROFILE_EXEC_FAULTED;
+    err[0] = 0;
+    ok = profile_executor_run(0, err, sizeof err);
+    TEST_CHECK(!ok && strstr(err, "latched") != NULL && strstr(err, "hotter than") == NULL, "a latched guard is told before the zones-apart text");
+    s_exec.state = PROFILE_EXEC_IDLE;
+    { /* the autotune start (profile_executor_run_autotune) goes through the same check */
+        profile_t p;
+        profile_exec_at_cfg_t cfg;
+        e3g_profile(&p);
+        e3g_cfg(&cfg);
+        e3g_model_on();
+        g_stub_pid_present = true;
+        g_stub_pid_gains[0] = 0.5f;
+        g_stub_pid_gains[1] = 0.01f;
+        p.zone_mask = 0x03;
+        cfg.zone[1] = cfg.zone[0];
+        err[0] = 0;
+        ok = profile_executor_run_autotune(&p, &cfg, err, sizeof err);
+        snprintf(why, sizeof why, "an autotune start with zones 136 apart is refused the same way (ok %d, state %d, err \"%.120s\")", (int)ok, (int)s_exec.state, err);
+        TEST_CHECK(!ok && s_exec.state == PROFILE_EXEC_IDLE && strstr(err, "Zone Top is 136 degrees C hotter than Bottom") != NULL, why);
+    }
+    g_stub_cross_delta_c[0] = g_stub_cross_delta_c[1] = 0.0f;
+    g_stub_thermo_mask[0] = mask_save0;
+    g_stub_thermo_mask[1] = mask_save1;
+    g_stub_zone_name[0][0] = g_stub_zone_name[1][0] = '\0';
+    s_test_profiles_http_get_ok = false;
+    s_test_zones_config_valid = false;
 }
 
 static void test_e3i_start_refusal_and_nominal_dt(void)
@@ -30513,6 +30777,8 @@ static void run_test_e3g(void)
     test_e3i_no_config_setter_in_source();
     test_e3i_normal_run_unchanged();
     test_e3i_start_refusal_and_nominal_dt();
+    test_atwin_cold_cap_renders_at_zone_timing();
+    test_atwin_start_refused_when_zones_apart();
     test_e3i_bumpless_gain_change();
     test_e3i_cap_lift_without_gain_change();
     test_e3i_cold_cap_is_hard();

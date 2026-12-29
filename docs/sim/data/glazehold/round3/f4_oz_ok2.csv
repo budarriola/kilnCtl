@@ -1,0 +1,16 @@
+job,state,detail,end_h,cones,wzr
+"oz,6,20,66,0,90",FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip) zone 0 at 40075 s",11.132,-1.22/+0.00/+0.00,6
+"oz,6,20,66,0,90,,RX_PWR_X=0.9",FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip) zone 0 at 45091 s",12.525,-4.05/+0.00/+0.00,6
+"oz,6,20,66,0,90,,RX_PWR_X=0.8",FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip) zone 0 at 47742 s",13.262,-9.83/+0.00/+0.00,6
+"oz,6,20,80,0,90",FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip) zone 0 at 40075 s",11.132,-1.12/+0.00/+0.00,6
+"oz,6,20,80,0,90,,RX_PWR_X=0.9",FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip) zone 0 at 45091 s",12.525,-3.96/+0.00/+0.00,6
+"oz,6,20,80,0,90,,RX_PWR_X=0.8",FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip) zone 0 at 47742 s",13.262,-9.74/+0.00/+0.00,6
+"ok2,6,20,66,0,90",FINISHED,,15.448,-0.29/-0.11/-0.29,1
+"ok2,6,20,66,0,90,,RX_PWR_X=0.9",FINISHED,,28.354,-0.22/-0.02/-0.20,10
+"ok2,6,20,66,0,90,,RX_PWR_X=0.8",FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip) zone 2 at 78169 s",21.714,-6.60/-6.34/-6.51,6
+"ok2,6,20,80,0,90",FINISHED,,14.844,-0.19/-0.01/-0.20,1
+"ok2,6,20,80,0,90,,RX_PWR_X=0.9",FINISHED,,27.989,-0.19/+0.01/-0.17,10
+"ok2,6,20,80,0,90,,RX_PWR_X=0.8",FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip) zone 2 at 78169 s",21.714,-6.51/-6.24/-6.41,6
+"oz,6,20,66,0,90,,RX_PWR_X=1.0",FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip) zone 0 at 40075 s",11.132,-1.22/+0.00/+0.00,6
+"oz,6,20,66,0,90,,RX_PWR_X=1.05",FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip) zone 0 at 36306 s",10.085,-1.73/+0.00/+0.00,6
+"oz,6,20,66,0,90,,RX_PWR_X=1.1",FAULT,guard 1 (G1 heating failed) z0 9.544h,9.544,-2.01/+0.00/+0.00,0

@@ -217,14 +217,14 @@ assert(/Recommended: <a href="\/settings\/zones#azAutotuneCard">/.test(W), 'wiza
   { // E3u: a no-relay result refused as too weak says what to do
     const qw = az.parse(Object.assign({}, st2, { az_flag_names: ['relay_window'], az_result: [st2.az_result[0], { zone: 2, kind: 'refused', flag_names: ['refused_loop_weak'], k: 90, kprime: 0.01, tau_s: 400, l_s: 570, kp: null, ti_s: null, pid_range_c: null }] }));
     const hw = az.html(qw, esc);
-    assert(/none \(refused\)/.test(hw) && /refused_loop_weak/.test(hw) && /zone 3 needs the relay test for usable gains/.test(hw) && /shorter heater window/.test(hw) && !az.accEn(qw, false, false), 'E3u: a loop-weak refusal shows its flag and the relay-test hint, and blocks Accept');
+    assert(/none \(refused\)/.test(hw) && /refused_loop_weak/.test(hw) && /zone 3 needs the relay test for usable gains/.test(hw) && /heater window on the zones page does not suit/.test(hw) && !/shorter heater window/.test(hw) && !az.accEn(qw, false, false), 'E3u: a loop-weak refusal shows its flag and the relay-test hint, and blocks Accept');
     assert(!/needs the relay test/.test(az.html(az.parse(st2), esc)), 'E3u: no hint without the flag');
     assert(/No zone's gains are saved; the current gains stay\./.test(hw), 'E3u: the refusal says no zone is saved');
     const hintOf = function (flags, zoneFlags) { const q = az.parse(Object.assign({}, st2, { az_flag_names: flags, az_result: [st2.az_result[0], { zone: 2, kind: 'refused', flag_names: ['refused_loop_weak'].concat(zoneFlags || []), k: 90, kprime: 0.01, tau_s: 400, l_s: 570, kp: null, ti_s: null, pid_range_c: null }] })); return az.html(q, esc); };
     assert(!/shorter heater window/.test(hintOf(['relay_blocked'])) && /not blocked/.test(hintOf(['relay_blocked'])), 'E3u: a blocked relay does not advise a shorter window');
     assert(/let it finish/.test(hintOf([], ['operator_stop'])) && !/shorter heater window/.test(hintOf([], ['operator_stop'])), 'E3u: an operator stop advises letting it finish');
     assert(/relay limit/.test(hintOf(['relay_limit'])) && /16 hour limit/.test(hintOf(['relay_time'])) && !/shorter heater window/.test(hintOf(['relay_time'])), 'E3u: relay limit and relay time have their own text');
-    assert(/shorter heater window/.test(hintOf(['relay_window'])), 'E3u: only relay window advises a shorter window');
+    assert(/heater window on the zones page does not suit/.test(hintOf(['relay_window'])) && !/shorter heater window/.test(hintOf(['relay_window'])) && !/heater window on the zones page does not suit/.test(hintOf(['relay_time'])), 'E3u: only relay window names the heater window, and no page advises a shorter one (short windows end without a saveable result, ATWIN)');
     assert(/middle estimate, capped at the relay point/.test(az.html(az.parse(Object.assign({}, st2, { az_result: [Object.assign({}, st2.az_result[0], { flag_names: ['low_confidence'] }), st2.az_result[1]] })), esc)), 'E3u: the low confidence note says what the gains are');
     { const tq = az.parse(Object.assign({}, st2, { az_result: [Object.assign({}, st2.az_result[0], { l_s: 100, ff_l_s: 213, tangent_l_s: 850 }), st2.az_result[1]] })); const th = az.html(tq, esc);
       assert(/Tangent L \(s, raw\)/.test(th) && />213<\/td><td>850<\/td>/.test(th), 'E3u: the L column shows the stored L, the raw tangent is its own labelled column'); }

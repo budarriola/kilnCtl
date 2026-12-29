@@ -375,11 +375,11 @@ bool ui_page_home_lowlevel_gap(float fit_c, float peak_c);
 /* The Start dialog's advice line (display-unit whole numbers, suffix "C" or "F"). At most ~125 chars. Returns the length. */
 size_t ui_page_home_lowlevel_text(int fit_disp, int peak_disp, const char *unit_suffix, char *out, size_t out_cap);
 
-/* The release reasons (profile_executor_weak_release.h) that end a run early: WZR_DRIFT_END 4, WZR_J7_END 5, WZR_PLATEAU_END 6, WZR_HEATWORK_END 7, WZR_OVERFIRE_END 8, WZR_SLOW_END 9, WZR_TCLOST_END 10. */
+/* The release reasons (profile_executor_weak_release.h) that end a run early: WZR_DRIFT_END 4, WZR_J7_END 5, WZR_PLATEAU_END 6, WZR_HEATWORK_END 7, WZR_OVERFIRE_END 8, WZR_SLOW_END 9, WZR_TCLOST_END 10, WZR_GLAZE_END 11. */
 bool ui_page_home_release_reason_is_early_end(uint8_t reason);
 /* STALLEND: the finished-short line for release reason 7 (WZR_HEATWORK_END: the ramp stalled but the cone's heat work was reached; "check elements" would be untrue). At most 55 chars, no scrolling. Returns the length. */
 size_t ui_page_home_heatwork_end_text(char *out, size_t out_cap);
-/* LEADBACK M2: the finished-short line for release reason 8 (WZR_OVERFIRE_END: one zone already had enough heat work) and 9 (WZR_SLOW_END: the kiln climbs too slowly to finish within a day). At most 55 chars. 0 (out empty) for any other reason. */
+/* LEADBACK M2: the finished-short line for release reason 8 (WZR_OVERFIRE_END: one zone already had enough heat work) 9 (WZR_SLOW_END: the kiln climbs too slowly to finish within a day) and 11 (WZR_GLAZE_END: the hold after the peak was cut short). At most 55 chars. 0 (out empty) for any other reason. */
 size_t ui_page_home_lead_end_text(uint8_t reason, char *out, size_t out_cap);
 
 /* ONEZONE-G1 M5: the line for a one-zone kiln that stopped getting hotter at full power (release reason J7 end, or plateau end on one zone). One short sentence: the kiln stopped getting hotter and the elements, the relay and the thermocouple are to be checked
@@ -388,6 +388,16 @@ size_t ui_page_home_stall_end_text(bool boot, char *out, size_t out_cap);
 /* TCTWO-ALONE (release reason 10, WZR_TCLOST_END): the kiln finished short because the thermocouples of the zones in lost_mask stopped working and the one that works could not reach the peak. Names the lost zones (8 letters each, "Zone n" when
  * names is NULL or the name empty): "Finished short, Middle, Top thermocouples lost" (53 characters at most); boot true (after a reboot): "Last firing short: Middle, Top thermocouples lost" (56 at most, no "heat off"). No scrolling. Returns the length, 0 and nothing written without a buffer. */
 size_t ui_page_home_tclost_end_text(bool boot, uint8_t lost_mask, const char *const *names, size_t name_count, char *out, size_t out_cap);
+
+/* ATWIN L2: the notice after an all-zones autotune ended on its own (a thermocouple that stayed away, a guard, a limit): "Autotune ended: <reason>". The strip cuts a long
+ * reason with dots (no scrolling). Returns the length, 0 and an empty string for no reason or no buffer. */
+size_t ui_page_home_autotune_end_text(const char *reason, char *out, size_t out_cap);
+
+/* ATWIN L2 review 1: the notice must not come back after a later firing. The latch is set when a firing (not an autotune) runs while the notice is not showing, and cleared when an all-zones
+ * autotune is active (its own end shows again). exec_idle: the executor is IDLE; firing_running: it runs, pauses or ends a profile that is not the autotune's; az_active: an all-zones autotune is running;
+ * reason: the engine's ended reason or NULL. Returns the length of the line written into out (0 = show nothing). */
+typedef struct { bool hidden; } ui_page_home_end_latch_t;
+size_t ui_page_home_autotune_end_line(ui_page_home_end_latch_t *latch, bool exec_idle, bool firing_running, bool az_active, const char *reason, char *out, size_t out_cap);
 
 /* The progress block's line while the executor is FAULTED and the cooling banner does not show (the banner's lead says it otherwise): one line that
  * fits the block, the banner's fault words plus "See web page.", e.g. "Fault: not heating. See web page."; "Stopped by a fault. See web page." for no or an unknown guard. */

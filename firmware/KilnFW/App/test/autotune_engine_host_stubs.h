@@ -760,6 +760,22 @@ bool zones_config_get_heater_cfg(uint8_t zone_index, float *out_window_ms, float
     return false;
 }
 
+// ATWIN M4: guard 8 limit per zone (0 = off, every older test) and the zone names the start refusal prints.
+static float s_stub_cross_zone_delta_c[3];
+static const char *s_stub_zone_name[3] = {"", "", ""};
+bool zones_config_get_cross_zone_delta(uint8_t zone_index, float *out_max_delta_c)
+{
+    const float v = (zone_index < 3u) ? s_stub_cross_zone_delta_c[zone_index] : 0.0f;
+    if (out_max_delta_c) *out_max_delta_c = v;
+    return v > 0.0f;
+}
+bool zones_config_get_name(uint8_t zone_index, char *out, size_t out_cap)
+{
+    if (!out || out_cap == 0u || zone_index >= 3u) return false;
+    snprintf(out, out_cap, "%s", s_stub_zone_name[zone_index]);
+    return true;
+}
+
 // E3f: per-zone masks for the all-zones tuned-set tests; default 0x01 everywhere as before.
 static uint8_t s_stub_relay_mask_z[3] = {0x01, 0x01, 0x01};
 static bool s_stub_relay_mask_fail = false;

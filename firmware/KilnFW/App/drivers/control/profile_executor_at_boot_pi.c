@@ -29,6 +29,16 @@ bool at_bp_start_check(const profile_exec_at_cfg_t *cfg, uint32_t zone_mask, flo
             if (err) snprintf(err, err_cap, "autotune run: zone %u has no valid max temperature for the bootstrap PI", (unsigned)zi + 1u);
             return false;
         }
+        /* ATWIN H1: the heater timing must render a partial pulse, else the cold cap never closes the relay (guard 7 would end it after 30 min). */
+        float win_ms = 0.0f, on_ms = 0.0f, off_ms = 0.0f;
+        boot_pi_t probe;
+        (void)boot_pi_init(&probe, 1.0f, 1000.0f, 20.0f);
+        if (zones_config_get_heater_cfg(zi, &win_ms, &on_ms, &off_ms) &&
+            !boot_pi_set_heater(&probe, (win_ms > 0.0f) ? (uint32_t)win_ms : HEATER_DEFAULT_WINDOW_MS, (on_ms > 0.0f) ? (uint32_t)on_ms : HEATER_DEFAULT_MIN_ON_MS,
+                                (off_ms > 0.0f) ? (uint32_t)off_ms : HEATER_DEFAULT_MIN_OFF_MS)) {
+            if (err) snprintf(err, err_cap, "autotune run: zone %u heater timing (window %.0f s, on %.0f s, off %.0f s) cannot give a short heat pulse. Lengthen the window or shorten the times on the zones page", (unsigned)zi + 1u, (double)win_ms / 1000.0, (double)on_ms / 1000.0, (double)off_ms / 1000.0);
+            return false;
+        }
     }
     return true;
 }
@@ -45,6 +55,8 @@ void at_bp_run_init(const profile_exec_at_cfg_t *cfg, uint32_t zone_mask)
          * returns 0 duty (fail closed) and nothing accumulates. */
         (void)boot_pi_init(&s_exec.at_bp[zi].bp, cfg->zone[zi].kp, max_c, s_exec.ambient_c);
         boot_pi_set_expected_rate(&s_exec.at_bp[zi].bp, cfg->first_heat_rate_cpm);
+        /* ATWIN H1: the cold cap is at least the smallest duty this zone's window renders (heater_cfg was set by the run loop above). */
+        (void)boot_pi_set_heater(&s_exec.at_bp[zi].bp, s_exec.zones[zi].heater_cfg.window_ms, s_exec.zones[zi].heater_cfg.min_on_ms, s_exec.zones[zi].heater_cfg.min_off_ms);
         s_exec.at_bp[zi].enabled = true;
         /* The module owns a bootstrap zone's integral gain and range (Ti = BOOT_PI_TI_S until k' is known, range from the
          * kiln maximum): never trust the caller's ki / pid_range_c. Also what the E3g run-start override (and a reload)

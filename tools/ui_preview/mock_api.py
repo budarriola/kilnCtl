@@ -276,7 +276,14 @@ def profile_exec(req):
                                    "own_setpoint_c": tgt, "trim_applied_c": 0.0} for z in zones]}
     if st == "autotune":
         d["profile_name"] = "Autotune"
-    if st == "finished_short":
+    rr = int((P.scen.get("run") or {}).get("release_reason") or 0)
+    rm = int((P.scen.get("run") or {}).get("release_mask") or 1)
+    names = ["none", "equal_miss", "backstop", "cap", "drift_end", "j7_end", "plateau_end", "heatwork_end", "overfire_end", "slow_end", "tclost_end", "glaze_end"]
+    if st == "finished_short" and rr > 0:
+        d["weak_release"] = {"reason": names[rr], "zone": 0, "e": 1140.0, "mask": rm}   # live: what the executor reports after the end
+    elif st == "idle" and rr > 0 and (P.scen.get("run") or {}).get("after_reboot"):
+        d["weak_release"] = {"boot_fs": {"reason": names[rr], "mask": rm}}   # after a restart: the stored record
+    elif st == "finished_short":
         d["weak_release"] = True
         d["weak_release_mask"] = 4
         d["weak_release_reason"] = 1

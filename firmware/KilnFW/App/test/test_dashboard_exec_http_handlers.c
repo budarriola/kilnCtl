@@ -22,6 +22,7 @@ size_t persist_scratch_test_fail_size = 0;
 int persist_scratch_test_fail_nth = 0;
 int persist_scratch_test_seen = 0;
 #define __attribute__(x)
+#include "../drivers/control/cross_zone_start_gate.h" /* ATWIN M3: the real start text for the longest-reply test */
 #include "../drivers/http/dashboard_exec_http.c"
 /* The REAL dashboard_json.c (json_escape, json_append_clamped, append_trim_drop_json, append_exec_witness_zones_json, the weak_release appender);
  * only the firing-history formatter keeps this file's own simplified stand-in below, so it is renamed out of the way. */
@@ -311,6 +312,16 @@ static void test_start_gates(void)
     f_run_err = "profile has no segments";
     f_run_item = NULL;
     TEST_CHECK(post_ok(profile_exec_start_post_handler, "id=1") == 400 && strstr(s_reply, "readiness_item") == NULL, "control: any other refusal stays a plain 400");
+    { /* ATWIN M3: the longest legal guard 8 start refusal (two 15 character zone names, 4 digit numbers) comes back whole: valid JSON, the full text, no bytes after the closing brace */
+        static char text[READINESS_GATE_MSG_CAP], want[READINESS_GATE_MSG_CAP + 64];
+        cross_zone_start_text(text, sizeof(text), "ABCDEFGHIJKLMNO", "abcdefghijklmno", 1832.0, 1800.0, "F");
+        snprintf(want, sizeof(want), "{\"ok\":false,\"error\":\"%s\"}", text);
+        f_run_err = text;
+        f_run_item = NULL;
+        TEST_CHECK(post_ok(profile_exec_start_post_handler, "id=1") == 400, "guard 8 start refusal with two longest names: 400");
+        TEST_CHECK(strlen(text) > 160 && strcmp(s_reply, want) == 0, "the reply is the whole text in valid JSON (no truncation, nothing behind the closing brace)");
+        f_run_err = "";
+    }
 }
 
 static void test_start_body(void)
@@ -587,7 +598,11 @@ static void test_weak_release_json(void)
     wr.reason = 11;
     o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
     buf[o] = '\0';
-    TEST_CHECK(strstr(buf, "\"reason\":\"none\"") != NULL, "STALLEND: the first unknown code after tclost_end maps to none");
+    TEST_CHECK(strstr(buf, "\"reason\":\"glaze_end\"") != NULL, "GLAZEHOLD-G1: reason 11 is named glaze_end");
+    wr.reason = 12;
+    o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
+    buf[o] = '\0';
+    TEST_CHECK(strstr(buf, "\"reason\":\"none\"") != NULL, "STALLEND: the first unknown code after glaze_end maps to none");
     wr.reason = 99;
     o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
     buf[o] = '\0';

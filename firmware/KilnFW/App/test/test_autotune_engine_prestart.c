@@ -12769,6 +12769,25 @@ static void test_atfit(void)
                        "ATEST: the longest start text (model warning, over-cap sentence, first-heat note) fits the slot whole and ends with the last full sentence");
             s_az_first_heat_rate_cpm = 0.0f;
         }
+        {   /* ATWIN review 1: a heater timing that makes the first heating start harder is told at the start in plain words (when it usually ends without a saveable result); 60 s / 10 s and the default say nothing */
+            char note[AUTOTUNE_AZ_START_TEXT_MAX];
+            static const struct { float w, on; bool told; } k_w[] = {{0.0f, 0.0f, false}, {60000.0f, 10000.0f, false}, {45000.0f, 10000.0f, true}, {30000.0f, 10000.0f, true}, {60000.0f, 20000.0f, true}, {120000.0f, 20000.0f, false}};
+            const float w0 = s_stub_heater_window_ms, on0 = s_stub_heater_min_on_ms;
+            for (unsigned q = 0; q < sizeof(k_w) / sizeof(k_w[0]); q++) {
+                k_start();
+                s_stub_heater_window_ms = k_w[q].w;
+                s_stub_heater_min_on_ms = k_w[q].on;
+                memset(note, 0, sizeof(note));
+                az_finish_start_warning(0x07u, 19.0f, 1280.0f, 300.0f, 10.0f * 3600.0f, note, sizeof(note)); /* an ordinary run (the longest joined text has no room left for the note: it is cut whole by the slot) */
+                const size_t nl_ = strlen(note);
+                char lbl[120];
+                snprintf(lbl, sizeof lbl, "heater window %.0f s min on %.0f s: %s", (double)k_w[q].w / 1000.0, (double)k_w[q].on / 1000.0, k_w[q].told ? "told" : "not told");
+                TEST_CHECK((strstr(note, "often ends without a result you can save") != NULL) == k_w[q].told && nl_ + 1u < sizeof(note), lbl);
+                if (k_w[q].told) TEST_CHECK(strstr(note, "Zone 1 has a heater window of ") != NULL && strstr(note, "gives the best chance of a result.") != NULL && strcmp(note + nl_ - 34u, "gives the best chance of a result.") == 0, "the note names the zone and the timing and ends whole");
+            }
+            s_stub_heater_window_ms = w0;
+            s_stub_heater_min_on_ms = on0;
+        }
         /* the start-time prediction from the stored models: a slower stored tau gives a longer relay, between the floor and the 4 h store; no model = the flat allowance */
         const float tau0 = s_stub_model_tau_s, k0 = s_stub_prior_model_k_dc, win0 = s_stub_heater_window_ms;
         s_stub_prior_model_k_dc = 1.0f;
@@ -13541,6 +13560,10 @@ static void test_e3p_refusals_and_bounds(void)
         (void)autotune_az_task_tick();
         TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && s_at.az_res[0].kind == AUTOTUNE_AZ_RES_REFUSED && (s_at.az_res[0].flags & AUTOTUNE_AZ_RF_REF_ABORTED) != 0u,
                    "the fault abort ends REFUSED (refused_aborted)");
+        {   /* ATWIN L2: the LCD notice offers a run that ended on its own */
+            char why[96];
+            TEST_CHECK(autotune_engine_allzones_ended_reason_unlocked(why, sizeof why) && strstr(why, "same text") != NULL, "L2: a fault abort offers its reason to the LCD notice");
+        }
         k_start();
         TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
         k_feed(0, false, 30.0f, 0.5f, 0.5f);
@@ -13551,6 +13574,14 @@ static void test_e3p_refusals_and_bounds(void)
         TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && s_at.az_res[0].kind == AUTOTUNE_AZ_RES_NONE && (s_at.az_res[0].flags & AUTOTUNE_AZ_RF_REF_ABORTED) == 0u &&
                        (s_at.az_res[0].flags & AUTOTUNE_AZ_RF_NO_DWELL) != 0u,
                    "the operator Stop before any dwell: not a refusal, no result to build on (NO_DWELL)");
+        {   /* ATWIN L2: the operator's own Stop is no "Autotune ended" notice, also after a start the executor refused (the claim had cleared the mark) */
+            char why[96];
+            TEST_CHECK(!autotune_engine_allzones_ended_reason_unlocked(why, sizeof why), "L2: the operator's own Stop offers no notice");
+            s_stub_at_run_ok = false; /* the executor refuses the next start */
+            TEST_CHECK(!k_run_all(0.0f, err, sizeof(err)), "L2: the restart is refused by the executor");
+            TEST_CHECK(!autotune_engine_allzones_ended_reason_unlocked(why, sizeof why), "L2: a refused restart leaves the operator's Stop an operator's Stop (no notice)");
+            s_stub_at_run_ok = true;
+        }
         /* a fault abort BETWEEN two operator Stops stays a fault (the second Stop never upgrades it back) */
         k_start();
         TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");

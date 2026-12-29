@@ -427,8 +427,8 @@ size_t append_exec_witness_zones_json(char *json, size_t cap, size_t o, const pr
 
 size_t dashboard_exec_append_weak_release_json(char *json, size_t cap, size_t o, const profile_exec_weak_release_t *wrp)
 {
-    static const char *const reason_name[] = {"none", "equal_miss", "backstop", "cap", "drift_end", "j7_end", "plateau_end", "heatwork_end", "overfire_end", "slow_end", "tclost_end"};
-    const unsigned r = wrp->reason < 11u ? wrp->reason : 0u; /* j7_end (onezone1a): e = the zone's reading and s = the safety thermocouple's, both in C, at the end; plateau_end (G4CLIMB) and heatwork_end (STALLEND): e = the zone's reading (C) at the end */
+    static const char *const reason_name[] = {"none", "equal_miss", "backstop", "cap", "drift_end", "j7_end", "plateau_end", "heatwork_end", "overfire_end", "slow_end", "tclost_end", "glaze_end"};
+    const unsigned r = wrp->reason < 12u ? wrp->reason : 0u; /* j7_end (onezone1a): e = the zone's reading and s = the safety thermocouple's, both in C, at the end; plateau_end (G4CLIMB) and heatwork_end (STALLEND): e = the zone's reading (C) at the end */
     const size_t o0 = o; /* all or nothing: an object that does not fit is left out whole */
     o = json_append_clamped(json, cap, o, "\"weak_release\":{\"zone\":%d,\"mask\":%u,\"reason\":\"%s\",\"held_min\":%.1f,\"e\":%.3f,\"s\":%.3f",
                             (int)wrp->zone, (unsigned)wrp->mask, reason_name[r], (double)wrp->held_s / 60.0,
@@ -440,7 +440,7 @@ size_t dashboard_exec_append_weak_release_json(char *json, size_t cap, size_t o,
         o = json_append_clamped(json, cap, o, ",\"short_c\":[%d,%d,%d]", (wrp->mask & 1u) ? (int)wrp->short_c[0] : 0, (wrp->mask & 2u) ? (int)wrp->short_c[1] : 0, (wrp->mask & 4u) ? (int)wrp->short_c[2] : 0);
         o = json_append_clamped(json, cap, o, ",\"held_min_z\":[%u,%u,%u]", (wrp->mask & 1u) ? (unsigned)wrp->held_min_z[0] : 0u, (wrp->mask & 2u) ? (unsigned)wrp->held_min_z[1] : 0u, (wrp->mask & 4u) ? (unsigned)wrp->held_min_z[2] : 0u);
     }
-    if (wrp->boot_fs) o = json_append_clamped(json, cap, o, ",\"boot_fs\":{\"reason\":\"%s\",\"mask\":%u}", (wrp->boot_reason < 11u ? reason_name[wrp->boot_reason] : "other"), (unsigned)wrp->boot_mask); /* FSNOTICE-REBOOT: only while IDLE after a reboot, <= 50 B */
+    if (wrp->boot_fs) o = json_append_clamped(json, cap, o, ",\"boot_fs\":{\"reason\":\"%s\",\"mask\":%u}", (wrp->boot_reason < 12u ? reason_name[wrp->boot_reason] : "other"), (unsigned)wrp->boot_mask); /* FSNOTICE-REBOOT: only while IDLE after a reboot, <= 50 B */
     o = json_append_clamped(json, cap, o, "},");
     return (o >= cap - 1) ? o0 : o;
 }

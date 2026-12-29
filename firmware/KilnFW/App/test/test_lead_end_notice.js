@@ -113,6 +113,13 @@ check(h.indexOf('climbs too slowly to finish within a day') >= 0 && h.indexOf('T
 check(['overfire_end', 'slow_end'].every((r) => lc(pw('done', r, 1, 1052.4)).indexOf('thermocouple that reads low gives the same picture') >= 0), 'LEADBACK review 4: both ends say that a low-reading thermocouple looks the same');
 check(lc(pw('faulted', 'slow_end', 1, 1052)) === '' && lc(pw('running', 'overfire_end', 1, 1052)) === '' && lc(pw('done', 'plateau_end', 1, 1052)) === '' && lc(pw('done', 'slow_end', -1, 1052)) === '' && lc({ state: 'done' }) === '', 'LEADBACK M2: only a done firing with these reasons and a zone');
 check(pe(pw('done', 'slow_end', 1, 1052)) === '' && hw(pw('done', 'overfire_end', 1, 1052)) === '' && pe(pw('done', 'overfire_end', 1, 1052)) === '', 'LEADBACK M2: the plateau and heat-work notices do not claim the new reasons');
+// GLAZEHOLD-G1: the hold after the peak was cut short: the notice names the zone, says it was cut short (finished short, not a fault, heat off), and what to check.
+h = lc(pw('done', 'glaze_end', 1, 1052.4));
+check(h.indexOf('The hold after the peak was cut short at 1052 C abs') >= 0 && h.indexOf('Mid could no longer hold the temperature at full power') >= 0 && h.indexOf('finished short instead of a fault') >= 0 && h.indexOf('Heat is off.') >= 0 &&
+      h.indexOf('check the witness cones') >= 0 && h.indexOf('Check the heating elements and the relays (a stuck relay and a worn element look the same here) and the thermocouple of Mid') >= 0 && h.indexOf('could not climb') < 0,
+      'GLAZEHOLD-G1: the glaze_end notice names the zone, says the hold after the peak was cut short and what to check');
+check(lc(pw('faulted', 'glaze_end', 1, 1052)) === '' && lc(pw('running', 'glaze_end', 1, 1052)) === '' && lc(pw('done', 'glaze_end', -1, 1052)) === '' && pe(pw('done', 'glaze_end', 1, 1052)) === '' && hw(pw('done', 'glaze_end', 1, 1052)) === '',
+      'GLAZEHOLD-G1: only a done firing with a zone; the plateau and heat-work notices do not claim it');
 const g = ctx.leadBackoffNoticeHtml;
 const bo = (own, mask, held) => ({ state: 'running', target_c: 1200, ramp_lock_held: held !== false, ramp_lock_lagging_mask: mask, zones: [{ zone: 0, own_setpoint_c: own, trim_applied_c: 0 }, { zone: 1, own_setpoint_c: 1200, trim_applied_c: 0 }, { zone: 2, own_setpoint_c: 1200, trim_applied_c: 0 }] });
 h = g(bo(1190, 4));

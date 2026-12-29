@@ -1755,7 +1755,7 @@ void profile_executor_get_weak_release(profile_exec_weak_release_t *out)
         out->e = s_exec.wzr.rel_e;
         out->s = s_exec.wzr.rel_s;
         for (uint8_t zi = 0; zi < 3u; zi++) { out->short_c[zi] = s_exec.wzr.short_c[zi]; out->held_min_z[zi] = s_exec.wzr.held_min_z[zi]; }
-        if ((s_exec.wzr.reason == WZR_PLATEAU_END || s_exec.wzr.reason == WZR_HEATWORK_END || s_exec.wzr.reason == WZR_OVERFIRE_END || s_exec.wzr.reason == WZR_SLOW_END || s_exec.wzr.reason == WZR_TCLOST_END) && s_exec.wzr.end_z1 != 0u) out->zone = (int8_t)(s_exec.wzr.end_z1 - 1u); /* NOCTHOT M1: the zone that tripped (its reading is e), not the lowest bit of the widened check mask */
+        if ((s_exec.wzr.reason == WZR_PLATEAU_END || s_exec.wzr.reason == WZR_HEATWORK_END || s_exec.wzr.reason == WZR_OVERFIRE_END || s_exec.wzr.reason == WZR_SLOW_END || s_exec.wzr.reason == WZR_TCLOST_END || s_exec.wzr.reason == WZR_GLAZE_END) && s_exec.wzr.end_z1 != 0u) out->zone = (int8_t)(s_exec.wzr.end_z1 - 1u); /* NOCTHOT M1: the zone that tripped (its reading is e), not the lowest bit of the widened check mask */
         else for (uint8_t zi = 0; zi < 8u; zi++) {
             if (s_exec.wzr.last_mask & (1u << zi)) {
                 out->zone = (int8_t)zi; /* lowest zone of the LATEST release (reason, E, S, held describe it); the mask names every released zone */

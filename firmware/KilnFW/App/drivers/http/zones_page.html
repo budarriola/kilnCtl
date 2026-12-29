@@ -4175,7 +4175,7 @@ function azLoopWeakHint(p) {
   var f = (p.flagNames || []).slice();
   Object.keys(p.results || {}).forEach(function (z) { f = f.concat(p.results[z].flagNames || []); });
   function has(n) { return f.indexOf(n) >= 0; }
-  if (has('relay_window')) return 'run again with a shorter heater window so the relay can run.';
+  if (has('relay_window')) return 'run again. If it repeats, the heater window on the zones page does not suit the relay test of this kiln (a 60 s window with a 10 s shortest on-time is the one that was tested most).';
   if (has('operator_stop') || has('refused_aborted')) return 'run again and let it finish; it was stopped before the relay test.';
   if (has('relay_blocked')) return 'run again when the relay hand-over is not blocked (nothing else may hold the heat).';
   if (has('relay_limit')) return 'run again; a zone ran over the relay limit, so check the zone limits first.';

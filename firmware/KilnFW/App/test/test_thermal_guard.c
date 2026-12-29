@@ -660,6 +660,69 @@ static void szct_tests(void)
 }
 
 
+/* ATWIN H1: guard 7 judges the reading only while heat is delivered. A duty the relay cannot render (relay_held_off) delivered nothing, so an unchanged reading proves nothing;
+ * a really frozen thermocouple is still found 600 s after the first real heat pulse. dt is 10 s here (base_input). */
+static void test_atwin_frozen_pauses_while_held_off(void)
+{
+    TEST_SECTION("ATWIN H1: guard 7 pauses only while the relay is held off; trips 600 s after heat starts");
+    for (int held_ticks = 0; held_ticks <= 1000; held_ticks += 500) { /* 0: heat from the start (control); 5000 s and 10000 s held off first */
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.0f};
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.commanded_duty = 0.1f;
+        in.measurement_c = 20.0f;
+        bool tripped = false;
+        int trip_tick = -1;
+        for (int i = 0; i < held_ticks + 200 && !tripped; i++) {
+            in.relay_held_off = i < held_ticks;
+            tripped = thermal_guard_tick(&s, &cfg, &in);
+            if (tripped) trip_tick = i;
+        }
+        char lbl[120];
+        snprintf(lbl, sizeof lbl, "reading steady, relay held off for %d ticks, then heat: guard 7 trips 600 s (60 ticks) after the first pulse", held_ticks);
+        TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_FROZEN && trip_tick >= held_ticks + 58 && trip_tick <= held_ticks + 62, lbl);
+    }
+    {   /* a warm kiln with the relay held off cools: an unchanged reading there is a frozen thermocouple, no pause (a 120 C drying hold on a 60 s / 10 s zone) */
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.0f};
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.commanded_duty = 0.1f;
+        in.measurement_c = 120.0f;
+        in.relay_held_off = true;
+        int trip_tick = -1;
+        for (int i = 0; i < 200 && trip_tick < 0; i++) if (thermal_guard_tick(&s, &cfg, &in)) trip_tick = i;
+        TEST_CHECK(s.reason == THERMAL_GUARD_TRIP_FROZEN && trip_tick >= 58 && trip_tick <= 62, "held off at 120 C, reading unchanged: guard 7 trips after 600 s");
+    }
+    for (int side = 0; side < 2; side++) {   /* the bound itself: 59 C still pauses, 61 C does not */
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.0f};
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.commanded_duty = 0.1f;
+        in.measurement_c = side == 0 ? 59.0f : 61.0f;
+        in.relay_held_off = true;
+        int trip_tick = -1;
+        for (int i = 0; i < 200 && trip_tick < 0; i++) if (thermal_guard_tick(&s, &cfg, &in)) trip_tick = i;
+        TEST_CHECK(side == 0 ? s.reason != THERMAL_GUARD_TRIP_FROZEN : (s.reason == THERMAL_GUARD_TRIP_FROZEN && trip_tick >= 58 && trip_tick <= 62), side == 0 ? "held off at 59 C, reading unchanged: the pause holds, guard 7 does not trip (another guard may)" : "held off at 61 C, reading unchanged: guard 7 trips after 600 s");
+    }
+    {   /* a pulse window in the middle only pauses the timer in the held-off ones: still found, after 600 s of real heat in total */
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.0f};
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.commanded_duty = 0.1f;
+        in.measurement_c = 20.0f;
+        bool tripped = false;
+        for (int i = 0; i < 300 && !tripped; i++) {
+            in.relay_held_off = (i % 2) == 0;
+            tripped = thermal_guard_tick(&s, &cfg, &in);
+        }
+        TEST_CHECK(tripped && s.reason == THERMAL_GUARD_TRIP_FROZEN, "alternating pulse and held-off windows: a frozen reading is still found (heat is delivered half the time)");
+    }
+}
+
 /* tcdrop L5: a held reading is not a measurement: guard 7 does not count it as a frozen sample, guard 3's rate path does not judge a window that contains one. */
 static void test_tcdrop_l5_held_ticks(void)
 {
@@ -3429,6 +3492,7 @@ void run_test_thermal_guard(void)
     g4tail_tests();
     g4tail_review_tests();
     test_tcdrop_l5_held_ticks();
+    test_atwin_frozen_pauses_while_held_off();
     test_tcdrop_m1_rate_window_live_end_points();
     test_g3planrise();
     test_g3planrise_new_maxima();

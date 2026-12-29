@@ -168,11 +168,23 @@ static float boot_pi_fh_allowed_s(const boot_pi_t *p)
     return p->fh_budget_s * (1.0f + (float)(int)((p->resp.t_s - p->resp.t_on_s) / BOOT_PI_FH_ROUND_S));
 }
 
+bool boot_pi_set_heater(boot_pi_t *p, uint32_t window_ms, uint32_t min_on_ms, uint32_t min_off_ms)
+{
+    if (window_ms == 0u) return false;
+    const uint32_t mo = (min_on_ms < 10000u) ? 10000u : min_on_ms; // heater_output.c: HEATER_MIN_ON_MS_FLOOR
+    const uint32_t on_ms = mo + 1u; // one ms over, so the float truncation of duty x window still reaches the minimum
+    if (on_ms >= window_ms || window_ms - on_ms < min_off_ms) return false;
+    const float need = (float)on_ms / (float)window_ms;
+    p->render_floor = need;
+    return true;
+}
+
 float boot_pi_cap_duty(const boot_pi_t *p, float duty)
 {
     if (p->refused) return 0.0f;
     if (boot_pi_fh_active(p) && p->fh_on_s >= boot_pi_fh_allowed_s(p)) return 0.0f;
-    if (p->k_est <= 0.0f && !(duty <= BOOT_PI_COLD_CAP)) return BOOT_PI_COLD_CAP; // NaN caps too
+    const float cap = (p->render_floor > BOOT_PI_COLD_CAP) ? p->render_floor : BOOT_PI_COLD_CAP;
+    if (p->k_est <= 0.0f && !(duty <= cap)) return cap; // NaN caps too
     return duty;
 }
 
@@ -182,7 +194,7 @@ float boot_pi_window_cap(const boot_pi_t *p, float duty, float window_s, float m
     const float left = boot_pi_fh_allowed_s(p) - p->fh_on_s;
     if (!(left > 0.0f)) return 0.0f;
     float cap = left / window_s;
-    if (cap * window_s < min_on_s) cap = min_on_s / window_s;
+    if (cap * window_s < min_on_s + 0.001f) cap = (min_on_s + 0.001f) / window_s; // one ms over the minimum on-time (as boot_pi_set_heater): the float truncation of duty x window must not land under it (ATWIN review 1)
     return (duty < cap) ? duty : cap;
 }
 

@@ -333,6 +333,7 @@ static AZ_NOINLINE bool az_check_readings(uint8_t mask, float t_test_c, float *s
         if (c < coldest) coldest = c;
         if (c > hottest) hottest = c;
     }
+    /* ATWIN M4: the guard 8 start check (zones too far apart) runs in profile_executor_run() for this start too (profile_executor_run_autotune), behind its "already running" and "guard latched" refusals. */
     *start_c = coldest;
     s_az_start_hot_c = hottest;
     *amb_c = cj_n ? cj_sum / (float)cj_n : AUTOTUNE_FALLBACK_AMBIENT_C;
@@ -498,6 +499,31 @@ static AZ_NOINLINE void az_append_first_heat_note(char *out, size_t cap)
     (void)n;
 }
 
+/* ATWIN (review 1, MEDIUM 1): a heater timing whose smallest rendering pulse is bigger than the usual cold cap (the first heating then runs at a stronger duty) works, but in the host sim a run with it often ends
+ * with nothing the operator can save (the relay step is cut short or the dwell does not fit); the user is told at the start, in plain words (the heater settings themselves are not touched). Only the first such zone is named. */
+static AZ_NOINLINE void az_append_window_note(uint8_t mask, char *out, size_t cap)
+{
+    for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+        if (!(mask & (1u << z))) continue;
+        float w_ms = 0.0f, on_ms = 0.0f, off_ms = 0.0f;
+        (void)zones_config_get_heater_cfg(z, &w_ms, &on_ms, &off_ms); /* a failed read leaves 0: the default window, nothing to tell */
+        const float win = (w_ms > 0.0f) ? w_ms : (float)HEATER_DEFAULT_WINDOW_MS;
+        const float on = (on_ms > 10000.0f) ? on_ms : 10000.0f; /* heater_output.c: HEATER_MIN_ON_MS_FLOOR */
+        if (!((on + 1.0f) / win > BOOT_PI_COLD_CAP)) continue; /* the usual 0.17 cold cap renders: 60 s / 10 s, the long windows */
+        size_t n = strnlen(out, cap);
+        if (n > 0u && n + 2u < cap) out[n++] = ' ';
+        n = az_w_str(out, cap, n, "Zone ");
+        n = az_w_uint(out, cap, n, (unsigned)z + 1u);
+        n = az_w_str(out, cap, n, " has a heater window of ");
+        n = az_w_uint(out, cap, n, (unsigned)(win / 1000.0f + 0.5f));
+        n = az_w_str(out, cap, n, " s and a shortest on-time of ");
+        n = az_w_uint(out, cap, n, (unsigned)(on / 1000.0f + 0.5f));
+        n = az_w_str(out, cap, n, " s. With such a timing the autotune often ends without a result you can save, because the first heating has to start harder. A 60 s window with a 10 s shortest on-time (zones page) gives the best chance of a result.");
+        (void)n;
+        return;
+    }
+}
+
 /* After a successful launch: the text slot gets the stored-model warning first, then the AT-FIT 85 % text (each a sentence; empty when
  * neither applies). The feasibility check is pure, so it runs here (after the launch) and its result struct is not in the start path's
  * frame during the launch descent (httpd stack). */
@@ -517,6 +543,7 @@ static AZ_NOINLINE void az_finish_start_warning(uint8_t mask, float start_c, flo
         (void)autotune_az_start_warning(total_s, err_msg, err_cap);
     }
     az_append_first_heat_note(err_msg, err_cap);
+    az_append_window_note(mask, err_msg, err_cap);
 }
 
 static AZ_NOINLINE bool az_check_idle(char *err_msg, size_t err_cap)
@@ -572,6 +599,27 @@ bool autotune_engine_allzones_active_unlocked(void)
     return s_at.lock != NULL && s_at.state == AUTOTUNE_ENGINE_ALLZONES && s_at.scope == AUTOTUNE_SCOPE_ALL;
 }
 
+/* ATWIN L2: the LCD says why an all-zones autotune ended on its own. True (and the reason copied, NUL-terminated) while the last all-zones run ended ABORTED
+ * for a reason that was not the operator's own Stop; stays until the next run starts. Lock-free like the other _unlocked reads (a UI refresh; a torn copy shows one wrong line for one second). */
+bool autotune_engine_allzones_ended_reason_unlocked(char *out, size_t cap)
+{
+    if (out == NULL || cap == 0u) return false;
+    out[0] = '\0';
+    if (s_at.lock == NULL || s_at.scope != AUTOTUNE_SCOPE_ALL || s_at.az_end_op) return false;
+    if (s_at.state == AUTOTUNE_ENGINE_DONE) { /* finished, but nothing the operator can save (the same test as the persisted record's): say so, the page and the LCD must not stay silent */
+        bool any = false;
+        for (uint8_t z = 0; z < 3u; z++) {
+            if ((s_at.az_tuned_mask & (1u << z)) && (s_at.az_res[z].kind == AUTOTUNE_AZ_RES_FULL || s_at.az_res[z].kind == AUTOTUNE_AZ_RES_QUICK ||
+                (s_at.az_res[z].kind == AUTOTUNE_AZ_RES_SKIPPED && autotune_az_flags_save_on_request(s_at.az_flags)))) any = true;
+        }
+        if (s_at.az_tuned_mask != 0u && (!autotune_az_flags_accept_ok(s_at.az_flags) || !any)) snprintf(out, cap, "no result that can be saved");
+        return out[0] != '\0';
+    }
+    if (s_at.state != AUTOTUNE_ENGINE_ABORTED) return false;
+    snprintf(out, cap, "%s", s_at.abort_reason);
+    return out[0] != '\0';
+}
+
 /* begin_run's clears, for the all-zones start: the operator starting a new run acknowledges an earlier autotune guard trip
  * (caller holds s_at.lock, exactly as begin_run does). */
 static AZ_NOINLINE void az_clear_stale_trips_locked(uint8_t mask)
@@ -606,6 +654,7 @@ static AZ_NOINLINE bool az_claim(az_ws_t *w, uint8_t mask, float est_s, uint32_t
         return false;
     }
     s_at.az_prev.state = s_at.state;
+    s_at.az_prev.end_op = s_at.az_end_op;
     memcpy(s_at.az_prev.abort_reason, s_at.abort_reason, sizeof(s_at.az_prev.abort_reason));
     s_at.az_prev.method = s_at.method;
     s_at.az_prev.scope = s_at.scope;
@@ -626,6 +675,7 @@ static AZ_NOINLINE bool az_claim(az_ws_t *w, uint8_t mask, float est_s, uint32_t
     s_at.az_started = false;
     s_at.az_abort_req = false;
     s_at.az_abort_op = false;
+    s_at.az_end_op = false;
     s_at.az_ws = w;
     s_at.state = AUTOTUNE_ENGINE_ALLZONES;
     xSemaphoreGive(s_at.lock);
@@ -691,6 +741,7 @@ static AZ_NOINLINE void az_unclaim(void)
     s_at.tau_climb_s = s_at.az_prev.tau_climb_s;
     s_at.est_remaining_s = s_at.az_prev.est_remaining_s;
     s_at.state = s_at.az_prev.state;
+    s_at.az_end_op = s_at.az_prev.end_op; /* ATWIN L2: a refused start leaves the earlier end as it was (an operator Stop stays the operator's) */
     memcpy(s_at.abort_reason, s_at.az_prev.abort_reason, sizeof(s_at.abort_reason));
     xSemaphoreGive(s_at.lock);
 }
@@ -1098,6 +1149,7 @@ AZ_NOINLINE void az_finish(az_ws_t *w, bool ok_result, const char *reason)
     s_at.az_ws = NULL;
     s_at.az_started = false;
     s_at.az_abort_req = false;
+    s_at.az_end_op = w->abort_op || s_at.az_abort_op;
     s_at.az_abort_op = false;
     s_at.state = w->finish_ok ? AUTOTUNE_ENGINE_DONE : AUTOTUNE_ENGINE_ABORTED;
     xSemaphoreGive(s_at.lock);

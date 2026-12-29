@@ -769,6 +769,7 @@ typedef struct {
     uint8_t zone_index;
     float tau_climb_s, est_remaining_s;
     char abort_reason[96];
+    bool end_op; /* ATWIN L2: az_end_op as the claim found it */
 } at_az_prev_t;
 
 typedef struct {
@@ -798,6 +799,7 @@ typedef struct {
     struct az_ws *az_ws;
     bool     az_started;
     bool     az_abort_req;
+    bool     az_end_op;       /* ATWIN L2: the last all-zones run ended on the operator's own Stop (kept until the next run starts; az_abort_op is consumed at the end) */
     bool     az_abort_op;     /* the pending abort request is an operator Stop (not a fault, watchdog or guard abort): a valid dwell then still gives the Quick result */
     uint32_t az_flags;
     bool     az_restored;     /* the DONE result was restored from flash after a restart (autotune_az_persist.h) */

@@ -807,13 +807,15 @@ static __attribute__((noinline)) esp_err_t start_send_run_failure(httpd_req_t *r
      * links the zones page; profile_executor_run() is the one place that decides it, for every start path. */
     const char *gate_item = profile_executor_start_refusal_item();
     if (gate_item != NULL) return start_send_gate_refusal(req, gate_item, err_msg);
-    char json[192];
     char err_escaped[128 * 2 + 1];
+    char json[sizeof(err_escaped) + 32]; /* ATWIN M3: the longest legal reply (two 15 character zone names in the guard 8 start text, each escaped) plus the JSON around it fits; no truncation */
     json_escape(err_msg, err_escaped, sizeof(err_escaped));
     int n = snprintf(json, sizeof(json), "{\"ok\":false,\"error\":\"%s\"}", err_escaped);
+    if (n < 0) n = 0;
+    if (n >= (int)sizeof(json)) n = (int)sizeof(json) - 1; /* never send bytes behind the buffer */
     httpd_resp_set_status(req, "400 Bad Request");
     httpd_resp_set_type(req, "application/json");
-    return httpd_resp_send(req, json, n < 0 ? 0 : (size_t)n);
+    return httpd_resp_send(req, json, (size_t)n);
 }
 
 /* WP7b (WP5b hand-off): the start answer names the peak trims the start dropped ({"mask":0,...} when none). static buffer, like err_msg;
