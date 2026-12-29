@@ -194,6 +194,7 @@ size_t profile_executor_get_history(profile_history_entry_t *o, size_t s, size_t
 size_t profile_executor_get_run_kinds_json(char *b, size_t c) { if (c < 3) return 0; memcpy(b, "[]", 3); return 2; }
 bool profile_executor_get_trim_drop(uint8_t *m, uint8_t *w, uint8_t *z) { if (m) *m = 0; if (w) *w = 0; if (z) *z = 0; return false; }
 void profile_executor_get_weak_release(profile_exec_weak_release_t *o) { memset(o, 0, sizeof(*o)); }
+bool profile_executor_get_defer_estimate(float *r, float *p, float *t) { (void)r; (void)p; (void)t; return false; } /* no deferral in the fake executor */
 bool profile_executor_kiln_log_snapshot(ktl_snapshot_t *o) { (void)o; return false; }
 bool autotune_engine_is_active(void) { return false; }
 bool autotune_engine_is_active_unlocked(void) { return false; }
