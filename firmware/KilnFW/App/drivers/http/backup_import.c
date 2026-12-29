@@ -3328,7 +3328,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             if (wn < 0 || (size_t)wn >= sizeof(pair->value_text)) {
                 snprintf(err_msg, err_cap,
                         "zone tuning entry %u (zone %u): safety_i_normal_a value could not be encoded",
-                        (unsigned)i, (unsigned)zc->index + 1u);
+                        (unsigned)i + 1u, (unsigned)zc->index + 1u);
                 return false;
             }
         }
@@ -3398,7 +3398,8 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
      * settings_source_before[][] above, now covering the entire batch. Every
      * `return false` between this snapshot and the final save below must
      * restore it first. */
-    zones_cfg_t zones_snapshot;
+    /* PSRAM static, not this frame: the restore job's deepest stack path runs through here (check_all_task_stack_budgets). One restore runs at a time (http_async_job is single-flight). */
+    static EXT_RAM_BSS_ATTR zones_cfg_t zones_snapshot;
     zones_config_get_full_copy(&zones_snapshot);
     /* Topology first (unconfigured board only, planned in pass 1): the per-zone setters below refuse any
      * index >= thermo_count and any relay_mask past relay_count. RAM only; the batch's single save persists
@@ -3451,7 +3452,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             }
             if (!zones_config_restore_thermo_mask_no_save(zc->index, zc->thermo_mask)) {
                 snprintf(err_msg, err_cap, "zone tuning entry %u (zone %u) rejected at commit setting thermo_mask",
-                        (unsigned)i, (unsigned)zc->index + 1u);
+                        (unsigned)i + 1u, (unsigned)zc->index + 1u);
                 zones_config_restore_snapshot_no_save(&zones_snapshot);
                 return false;
             }
@@ -3462,7 +3463,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         zone_candidate_t *zc = &zone_candidates[i];
         if (!zones_config_set_pid_no_save(zc->index, zc->kp, zc->ki, zc->kd)) {
             snprintf(err_msg, err_cap, "zone tuning entry %u (zone %u) rejected at commit setting PID gains (invalid value, or a profile/autotune run was starting -- retry in a moment)",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
@@ -3474,19 +3475,19 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                 snprintf(err_msg, err_cap,
                         "zone tuning entry %u (zone %u) rejected at commit setting the plant model -- busy, retry "
                         "(a run is active or the config was changing)",
-                        (unsigned)i, (unsigned)zc->index + 1u);
+                        (unsigned)i + 1u, (unsigned)zc->index + 1u);
             } else {
                 snprintf(err_msg, err_cap,
                         "zone tuning entry %u (zone %u) rejected at commit setting the plant model -- value "
                         "outside this firmware's sanity bounds",
-                        (unsigned)i, (unsigned)zc->index + 1u);
+                        (unsigned)i + 1u, (unsigned)zc->index + 1u);
             }
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_tc && !zones_config_set_tc_type_no_save(zc->index, zc->tc_type)) {
             snprintf(err_msg, err_cap, "zone tuning entry %u (zone %u) rejected at commit setting tc_type",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
@@ -3498,60 +3499,60 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
          * a bug in this pass's own bounds. */
         if (zc->has_name && !zones_config_set_name_no_save(zc->index, zc->name)) {
             snprintf(err_msg, err_cap, "zone tuning entry %u (zone %u) rejected at commit setting name",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_relay_mask && !zones_config_set_relay_mask_no_save(zc->index, zc->relay_mask)) {
             snprintf(err_msg, err_cap, "zone tuning entry %u (zone %u) rejected at commit setting relay_mask",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_ct_mask && !zones_config_set_ct_mask_no_save(zc->index, zc->ct_mask)) {
             snprintf(err_msg, err_cap, "zone tuning entry %u (zone %u) rejected at commit setting ct_mask",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_cal && !zones_config_set_cal_offset_no_save(zc->index, zc->cal_offset_c)) {
             snprintf(err_msg, err_cap, "zone tuning entry %u (zone %u) rejected at commit setting cal_offset_c",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_sheath_tau && !zones_config_set_tc_sheath_tau_no_save(zc->index, zc->tc_sheath_tau_s)) {
             snprintf(err_msg, err_cap,
                     "zone tuning entry %u (zone %u) rejected at commit setting tc_sheath_tau_s",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_ramp && !zones_config_set_max_ramp_no_save(zc->index, zc->max_ramp_c_per_hr)) {
             snprintf(err_msg, err_cap,
                     "zone tuning entry %u (zone %u) rejected at commit setting max_ramp_c_per_hr",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_sanity && !zones_config_set_sanity_rate_no_save(zc->index, zc->sanity_rate_c_per_min)) {
             snprintf(err_msg, err_cap,
                     "zone tuning entry %u (zone %u) rejected at commit setting sanity_rate_c_per_min",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_mode && !zones_config_set_control_mode_no_save(zc->index, (zone_control_mode_t)zc->control_mode)) {
             snprintf(err_msg, err_cap,
                     "zone tuning entry %u (zone %u) rejected at commit setting control_mode",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_temp_limits && !zones_config_set_temp_limits_no_save(zc->index, zc->max_temp_c, zc->min_temp_c)) {
             snprintf(err_msg, err_cap,
                     "zone tuning entry %u (zone %u) rejected at commit setting temp limits",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
@@ -3560,7 +3561,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                                          zc->heater_min_off_ms)) {
             snprintf(err_msg, err_cap,
                     "zone tuning entry %u (zone %u) rejected at commit setting heater timing",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
@@ -3572,21 +3573,21 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                                                zc->guard_frozen_window_s)) {
             snprintf(err_msg, err_cap,
                     "zone tuning entry %u (zone %u) rejected at commit setting guard thresholds",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_cross_zone && !zones_config_set_cross_zone_delta_no_save(zc->index, zc->cross_zone_max_delta_c)) {
             snprintf(err_msg, err_cap,
                     "zone tuning entry %u (zone %u) rejected at commit setting cross_zone_max_delta_c",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_fuzzy_strength && !zones_config_set_fuzzy_strength_pct_no_save(zc->index, zc->fuzzy_strength_pct)) {
             snprintf(err_msg, err_cap,
                     "zone tuning entry %u (zone %u) rejected at commit setting fuzzy_strength_pct",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
@@ -3639,7 +3640,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             if (!zones_config_set_coupling_cell_no_save(zc->index, j, coeff, tau_s, dead_time_s)) {
                 snprintf(err_msg, err_cap,
                         "zone tuning entry %u (zone %u) rejected at commit setting coupling_c%u",
-                        (unsigned)i, (unsigned)zc->index + 1u, (unsigned)j);
+                        (unsigned)i + 1u, (unsigned)zc->index + 1u, (unsigned)j);
                 zones_config_restore_snapshot_no_save(&zones_snapshot);
                 return false;
             }
@@ -3652,7 +3653,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             !zones_config_set_coupling_diag_k_dc_no_save(zc->index, zc->coupling_diag_k_dc)) {
             snprintf(err_msg, err_cap,
                     "zone tuning entry %u (zone %u) rejected at commit setting coupling_diag_k_dc",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
@@ -3665,7 +3666,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             !zones_config_set_ease_off_window_mult_no_save(zc->index, zc->ease_off_window_mult)) {
             snprintf(err_msg, err_cap,
                     "zone tuning entry %u (zone %u) rejected at commit setting ease_off_window_mult",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
@@ -3673,21 +3674,21 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             !zones_config_set_approach_rate_cap_c_per_hr_no_save(zc->index, zc->approach_rate_cap_c_per_hr)) {
             snprintf(err_msg, err_cap,
                     "zone tuning entry %u (zone %u) rejected at commit setting approach_rate_cap_c_per_hr",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_error_band_c && !zones_config_set_error_band_c_no_save(zc->index, zc->error_band_c)) {
             snprintf(err_msg, err_cap,
                     "zone tuning entry %u (zone %u) rejected at commit setting error_band_c",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_rate_band_c_per_s && !zones_config_set_rate_band_c_per_s_no_save(zc->index, zc->rate_band_c_per_s)) {
             snprintf(err_msg, err_cap,
                     "zone tuning entry %u (zone %u) rejected at commit setting rate_band_c_per_s",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
@@ -3700,7 +3701,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         if (zc->has_relay_type && !zones_config_set_relay_type_no_save(zc->index, zc->relay_type)) {
             snprintf(err_msg, err_cap,
                     "zone tuning entry %u (zone %u) rejected at commit setting relay_type",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
@@ -3710,14 +3711,14 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         if (zc->has_progress_band_c && !zones_config_set_progress_band_c_no_save(zc->index, zc->progress_band_c)) {
             snprintf(err_msg, err_cap,
                     "zone tuning entry %u (zone %u) rejected at commit setting progress_band_c",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_zone_type && !zones_config_set_zone_type_no_save(zc->index, (zone_type_t)zc->zone_type)) {
             snprintf(err_msg, err_cap,
                     "zone tuning entry %u (zone %u) rejected at commit setting zone_type",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
@@ -3729,7 +3730,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             !zones_config_set_loss_model_no_save(zc->index, ZONE_LOSS_SOURCE_NONE, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f)) {
             snprintf(err_msg, err_cap,
                     "zone tuning entry %u (zone %u) rejected at commit clearing the loss model",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
@@ -3737,7 +3738,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             !zones_config_set_model_fit_context_no_save(zc->index, zc->model_fit_temp_c, zc->model_fit_ambient_c)) {
             snprintf(err_msg, err_cap,
                     "zone tuning entry %u (zone %u) rejected at commit setting model fit context",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
@@ -3748,7 +3749,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             !zones_config_set_model_source_no_save(zc->index, zc->model_source)) {
             snprintf(err_msg, err_cap,
                     "zone tuning entry %u (zone %u) rejected at commit setting model_source",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
@@ -3758,14 +3759,14 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                                                  zc->loss_t_amb_c, zc->loss_t_lo_c, zc->loss_t_hi_c)) {
             snprintf(err_msg, err_cap,
                     "zone tuning entry %u (zone %u) rejected at commit setting the loss model",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_coil_power_w && !zones_config_set_coil_power_w_no_save(zc->index, zc->coil_power_w)) {
             snprintf(err_msg, err_cap,
                     "zone tuning entry %u (zone %u) rejected at commit setting coil_power_w",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
@@ -3773,7 +3774,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             !zones_config_set_autotune_baseline_k_dc_no_save(zc->index, zc->autotune_baseline_k_dc)) {
             snprintf(err_msg, err_cap,
                     "zone tuning entry %u (zone %u) rejected at commit setting autotune_baseline_k_dc",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
@@ -3781,7 +3782,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             !zones_config_set_adaptive_tune_enabled_no_save(zc->index, zc->adaptive_tune_enabled)) {
             snprintf(err_msg, err_cap,
                     "zone tuning entry %u (zone %u) rejected at commit setting adaptive_tune_enabled",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
@@ -3791,14 +3792,14 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             if (!zones_config_reinstate_tuning_quality_no_save(zc->index)) {
                 snprintf(err_msg, err_cap,
                         "zone tuning entry %u (zone %u) rejected at commit reinstating tuning quality",
-                        (unsigned)i, (unsigned)zc->index + 1u);
+                        (unsigned)i + 1u, (unsigned)zc->index + 1u);
                 zones_config_restore_snapshot_no_save(&zones_snapshot);
                 return false;
             }
         } else if (zc->has_tuning_quality && !zones_config_set_tuning_quality_no_save(zc->index, &zc->tuning_quality)) {
             snprintf(err_msg, err_cap,
                     "zone tuning entry %u (zone %u) rejected at commit setting tuning quality",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
@@ -3814,7 +3815,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             if (zc->index >= MAX31856_CHANNEL_COUNT || !isfinite(zc->normal_current_a) || zc->normal_current_a < 0.0f) {
                 snprintf(err_msg, err_cap,
                         "zone tuning entry %u (zone %u) rejected at commit setting normal_current_a",
-                        (unsigned)i, (unsigned)zc->index + 1u);
+                        (unsigned)i + 1u, (unsigned)zc->index + 1u);
                 zones_config_restore_snapshot_no_save(&zones_snapshot);
                 return false;
             }
@@ -3832,25 +3833,25 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         if (zc->has_failsafe_state && !zones_config_set_failsafe_state_no_save(zc->index, zc->failsafe_state)) {
             snprintf(err_msg, err_cap,
                     "zone tuning entry %u (zone %u) rejected at commit setting failsafe_state",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_hyst_c && !zones_config_set_hyst_c_no_save(zc->index, zc->hyst_c)) {
             snprintf(err_msg, err_cap, "zone tuning entry %u (zone %u) rejected at commit setting hyst_c",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_min_on_s && !zones_config_set_min_on_s_no_save(zc->index, zc->min_on_s)) {
             snprintf(err_msg, err_cap, "zone tuning entry %u (zone %u) rejected at commit setting min_on_s",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_min_off_s && !zones_config_set_min_off_s_no_save(zc->index, zc->min_off_s)) {
             snprintf(err_msg, err_cap, "zone tuning entry %u (zone %u) rejected at commit setting min_off_s",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
@@ -3858,7 +3859,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             !zones_config_set_timing_profile_index_no_save(zc->index, zc->timing_profile)) {
             snprintf(err_msg, err_cap,
                     "zone tuning entry %u (zone %u) rejected at commit setting timing_profile",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
@@ -3911,7 +3912,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                 zones_config_restore_snapshot_no_save(&zones_snapshot);
                 snprintf(err_msg, err_cap,
                         "zone tuning entry %u (zone %u) rejected at commit setting settings_source",
-                        (unsigned)i, (unsigned)zc->index + 1u);
+                        (unsigned)i + 1u, (unsigned)zc->index + 1u);
                 return false;
             }
         }
@@ -4104,7 +4105,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
              * and rev-unknown pre-checks) already checked everything profiles_http_save() itself checks --
              * but if it does (a race with a concurrent change to zone config, say), report exactly which entry and why. Candidates before this one
              * are already committed. */
-            snprintf(err_msg, err_cap, "profile entry %u rejected at commit: %s", (unsigned)i, save_err);
+            snprintf(err_msg, err_cap, "profile entry %u rejected at commit: %s", (unsigned)i + 1u, save_err);
             return false;
         }
         live_profile_note_change(); /* WP10 follow-up: a restore replaces profile data; the cached cone offer must not outlive it */
