@@ -3674,6 +3674,45 @@ void run_test_thermal_guard(void)
         TEST_CHECK(s.is_tripped && s.reason == THERMAL_GUARD_TRIP_MAX_TEMP, "restart keeps a latched trip");
     }
 
+    /* PAUSEFALL: after a short pause the thermocouple in its tube falls on for some minutes (large kiln, 120 s at 1000 C: 22 C in 150 s, back at the first reading after 10 minutes). Guard 1's first window after the
+     * resume is measured from its low. variant 0: that kiln, no trip. 1: it stays at its low. 2: it falls on. 3: it climbs back only 0.7 C. 4: the same fall begins 310 s after the resume. 5: the whole fall comes in the SECOND window.
+     * 6: no resume at all. 1 to 6 trip at the end of the window that holds the fall, not later. 7: variant 0, then flat: the low of the first window does not count in the second. 8: at the low the heat goes off for one tick (a new
+     * window opens there), then flat: the fall before that window does not count in it. */
+    for (int variant = 0; variant < 9; variant++) {
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.15f, .progress_window_s = 600.0f};
+        thermal_guard_state_t s;
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.setpoint_c = 1040.0f;
+        in.commanded_duty = 1.0f;
+        in.measurement_c = 1001.0f;
+        thermal_guard_tick(&s, &cfg, &in);
+        if (variant != 6) thermal_guard_restart_windows(&s); else thermal_guard_reset(&s);
+        int trip_s = 0;
+        const int from = variant == 4 ? 310 : variant == 5 ? 620 : 0;
+        for (int sec = 0; sec <= 1400 && trip_s == 0; sec += 10) {
+            const int k = sec - from;
+            float m = 1001.0f;
+            if (k < 0) m += variant == 5 ? 0.01f * (float)sec : 0.0f; /* a healthy first window */
+            else {
+                if (variant == 5) m += 6.2f;
+                if (variant == 2) m -= 0.15f * (float)k;
+                else if (k <= 150) m -= 0.15f * (float)k;
+                else m += variant == 1 || variant == 8 ? -22.5f : variant == 7 && k > 600 ? 0.0f : variant == 3 ? -22.5f + 0.7f * (float)(k - 150) / 450.0f : -22.5f + 0.05f * (float)(k - 150);
+            }
+            in.measurement_c = m + 0.4f * (float)((sec / 10) & 1); /* never a frozen reading */
+            in.commanded_duty = variant == 8 && k == 160 ? 0.0f : 1.0f;
+            if (thermal_guard_tick(&s, &cfg, &in)) trip_s = sec;
+        }
+        char msg[200];
+        snprintf(msg, sizeof msg, "PAUSEFALL variant %d: trip at %d s", variant, trip_s);
+        TEST_CHECK(variant == 0 || s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED, msg);
+        if (variant == 0) TEST_CHECK(trip_s == 0, msg);
+        else if (variant == 5 || variant == 7) TEST_CHECK(trip_s > 1190 && trip_s <= 1230, msg);
+        else if (variant == 8) TEST_CHECK(trip_s >= 770 && trip_s <= 790, msg);
+        else TEST_CHECK(trip_s >= 600 && trip_s <= 620, msg);
+    }
+
     /* Guard 1: healthy heating (rising at/above sanity rate) never trips. */
     {
         thermal_guard_state_t s;

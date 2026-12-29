@@ -953,7 +953,7 @@ typedef struct {
     uint16_t hold_heat_end_s; /* peakfix part H: this run's peak hold ended on heat work after this many seconds from the arrival of the median driving zone (never the ramp stretch; 0 = it did not; 65535 = ended before the median zone arrived, no length known) */
     bool lb_deferred;   /* LEADBACK round 3: a finish-short verdict was deferred in this run (the lead back-off is off for the rest of the run); not a fault; kept after the run has ended until the next start */
     uint8_t lb_zone;    /* the zone of that verdict (valid while lb_deferred) */
-    uint8_t lb_why;     /* G4SAG-R1: 1 = the lead back-off withheld heat, 2 = the zone creeps toward its peak (PLATEAU-KNIFE); 0 = not deferred */
+    uint8_t lb_why;     /* G4SAG-R1: 1 = the lead back-off withheld heat, 2 = the zone creeps toward its peak (PLATEAU-KNIFE), 3 = the ending waits out a dip (G4SAG-WAIT) */
     bool defer_slow;    /* G4SAG-R1 M6: the finish time is now counted from the deferred zone's measured climb to the peak (profile_executor_get_defer_estimate): the page and the LCD say "about" */
     bool lb_dip;        /* G4SAG-WAIT: the ending is put off because the kiln lost climb for a while (a mains drop, a door): the page says so */
     bool lb_wait;       /* second review M4/L3: the firing is running after the deferral and still climbing or waiting for a zone (not in a timed hold, not in a programmed cool): the dashboard line about the longer firing shows only then */

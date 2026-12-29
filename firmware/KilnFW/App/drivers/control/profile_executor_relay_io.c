@@ -1989,6 +1989,7 @@ static bool leadback_over_look(const bool *exempt, float dt_s)
 #define PAUSE_ALLOW_CLIMB_C 2.5f
 #define PAUSE_ALLOW_SETTLE_S 1200.0f /* the zones recover at different rates in the first 20 minutes */
 #define PAUSE_ALLOW_ODD_S 600.0f
+#define PAUSE_ALLOW_LAG_S 540.0f /* no peer: a thermocouple in a tube still falls after the heat is back (a large kiln: 14 C in the 2 minutes after a pause of 5 minutes, back at its first reading after 4), so the zone is judged against its highest reading only from here, just before the 600 s drift clock of guard 4 can run out: a slide or a dead element has lost the allowance by then all the same */
 static void pause_allowance_peers(float dt_s)
 {
     float drop[MAX31856_CHANNEL_COUNT]; bool ok[MAX31856_CHANNEL_COUNT]; float sum = 0.0f; unsigned n = 0u;
@@ -2004,7 +2005,7 @@ static void pause_allowance_peers(float dt_s)
         sum = 0.0f; n = 0u;
         for (uint8_t pi = 0; pi < MAX31856_CHANNEL_COUNT; pi++) if (pi != zi && ok[pi]) { sum += drop[pi]; n++; }
         /* PAUSELIM: g4r_floor_c follows the CALIBRATED reading (thermal_guard g4r_tick adds cal_offset_c = actual_cal_c - raw), so the comparison with actual_cal_c here and the reference exec_pause_ref_c are all calibrated: no raw/calibrated mix, an offset cannot change this outcome. */
-        const bool odd = n > 0u ? (drop[zi] - sum / (float)n > PAUSE_ALLOW_PEER_C + 0.5f * fmaxf(sum / (float)n, 0.0f)) : ((g->g4r_floor_c + THERMAL_GUARD_G4R_BELOW_C) - s_exec.zones[zi].actual_cal_c > PAUSE_ALLOW_PEER_C);
+        const bool odd = n > 0u ? (drop[zi] - sum / (float)n > PAUSE_ALLOW_PEER_C + 0.5f * fmaxf(sum / (float)n, 0.0f)) : (s_pa_t_s >= PAUSE_ALLOW_LAG_S && (g->g4r_floor_c + THERMAL_GUARD_G4R_BELOW_C) - s_exec.zones[zi].actual_cal_c > PAUSE_ALLOW_PEER_C);
         if (odd) g->g4r_left_s = 0.0f;
         if (!odd && n > 0u) { /* PAUSELIM: the kiln's sag is shared; a zone whose 10 minute climb is 2.5 C worse than its peers' mean is the one that slides */
             float oc, pc, psum = 0.0f; unsigned pn = 0u;
@@ -2703,7 +2704,7 @@ bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev,
         if (!((leadback_verdict_valid(zi) && leadback_reading_ok(zi, meas_c))
               || plateau_shape_ok_floor(&s_exec.plateau[zi], meas_c, have_peers ? peer_climb : NULL, decay_floor_c))) {
             const defer_sag_t sag = have_peers ? DEFER_SAG_FAULT : defer_sag_verdict(zi, gs, ct_ev, meas_c); /* G4SAG-R2 H2: with peers the peer-relative test above is the evidence (a zone that falls alone while they climb is a sliding thermocouple) */
-            if (sag != DEFER_SAG_FAULT && j7w_kiln_is_one_zone() && !j7w_has_peer(zi) && j7w_testifies_against(zi, true)) return false; /* the test below, asked before the heat is left on for a wait: a usable safety thermocouple that says the zone reads false-low keeps the fault at once */
+            if (sag != DEFER_SAG_FAULT && !leadback_verdict_valid(zi) && j7w_kiln_is_one_zone() && !j7w_has_peer(zi) && j7w_testifies_against(zi, true)) return false; /* the test below, asked before the heat is left on for a wait of an unqualified zone: a usable safety thermocouple that says the zone reads false-low keeps the fault at once. A qualified zone keeps its one put-off (DEFER_SAG_WAIT) without it, as before: a door that cools the safety thermocouple 35 C more than the zone for some minutes is no fault */
             if (sag == DEFER_SAG_WAIT) { thermal_guard_clear(gs); s_exec.lb_defer_tick = true; return false; }
             if (sag != DEFER_SAG_END) return false;
             if (!leadback_verdict_valid(zi) && sagw_hold(zi, gs, meas_c)) return false; /* G4SAG-WAIT: the dip may be over soon: the ending is put off, heat on */

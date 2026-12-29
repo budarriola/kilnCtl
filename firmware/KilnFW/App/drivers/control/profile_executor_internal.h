@@ -1167,7 +1167,7 @@ typedef struct {
     float sagw_used_s;         /* G4SAG-WAIT: seconds this run has already waited out a dip (at most SAGW_BUDGET_S in all) */
     float sagw_last_s;         /* run time of the last wait judgement (-1 = none); a gap above SAGW_GAP_MAX_S starts a new wait (the climb was back to normal in between) */
     uint8_t sagw_mask;         /* the zones waiting out a dip now (valid while sagw_last_s is recent) */
-    uint8_t lb_why;            /* why lb_deferred_run was first set: 1 = the lead back-off withheld heat (LEADBACK), 2 = the kiln creeps toward its peak (PLATEAU-KNIFE); picks the dashboard text and the event note */
+    uint8_t lb_why;            /* why lb_deferred_run was first set: 1 = the lead back-off withheld heat (LEADBACK), 2 = the kiln creeps toward its peak (PLATEAU-KNIFE), 3 = the ending waits out a dip (G4SAG-WAIT; a later creep changes it to 2, the event of the run is written once, for the first reason); 0 also stands for 1; picks the dashboard text and the event note */
     float wzr_arr_s[MAX31856_CHANNEL_COUNT]; /* seconds each zone has been not-arrived at the dwell gate (sustained-lag rule for the arrival path) */
     bool hh_arrived;           /* peakfix part H: every driving zone has arrived once in this dwell (latched; cleared at dwell entry, live edit, pause, run start) */
     float hh_wall_s;           /* peakfix part H: seconds of this dwell since that first arrival */

@@ -508,7 +508,7 @@ bool profile_executor_resume(void)
     s_exec.wzr_backoff_mask = 0;
     s_exec.arrival_gate_waited = false;
     arrival_finish_short_clear_all(&s_exec);
-    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) { zone_duty_mean_reset(&s_exec.zones[zi]); /* WP7a L6 */ s_exec.zones[zi].ds_ema_c = NAN; s_exec.zones[zi].ds_pending = false; } /* dropmark: the control task does not tick it while PAUSED, so the level is taken again here: what the kiln cooled during the pause is no slipped thermocouple */
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) { zone_duty_mean_reset(&s_exec.zones[zi]); /* WP7a L6 */ if (!s_exec.zones[zi].ds_marked) s_exec.zones[zi].ds_ema_c = NAN; s_exec.zones[zi].ds_pending = false; } /* dropmark: the control task does not tick it while PAUSED, so the level is taken again here: what the kiln cooled during the pause is no slipped thermocouple. A marked zone keeps its level: with the heat off a reading cannot rise on its own, so one that is higher after the pause came back (a door closed during the pause) and the mark is withdrawn */
     /* Bumpless transfer (TODO.md 6A.2): each active PID-mode zone resumes
      * as if it had been driving u=0 the whole pause (relays were off),
      * rather than an integral that jumps on the first post-resume tick.

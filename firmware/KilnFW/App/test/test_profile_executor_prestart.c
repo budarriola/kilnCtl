@@ -2996,7 +2996,17 @@ static void test_stallend_pause_resume(void)
       TEST_CHECK(profile_executor_pause() && profile_executor_resume() && s_exec.state == PROFILE_EXEC_RUNNING, "pause and resume");
       raw[0] = 960.0f;
       for (int t = 0; t < 900; t++) dropmark_tick(0, raw, ok, 1.0f);
-      TEST_CHECK(!s_exec.zones[0].ds_marked && !s_exec.zones[0].ds_pending, "dropmark: a reading 40 C lower after a pause is not marked as a slipped thermocouple"); }
+      TEST_CHECK(!s_exec.zones[0].ds_marked && !s_exec.zones[0].ds_pending, "dropmark: a reading 40 C lower after a pause is not marked as a slipped thermocouple");
+      /* a zone that was marked (25 C lower for over 5 minutes, a door): k 0: the door is closed during the pause and the reading is back: the mark is withdrawn; k 1: the reading is still low after the pause: the mark stays, also while the kiln heats up again */
+      for (int k = 0; k < 2; k++) {
+          ridethru_zone_reset(&s_exec.zones[0]); raw[0] = 1000.0f;
+          for (int t = 0; t < 300; t++) dropmark_tick(0, raw, ok, 1.0f);
+          raw[0] = 975.0f;
+          for (int t = 0; t < 400; t++) dropmark_tick(0, raw, ok, 1.0f);
+          TEST_CHECK(s_exec.zones[0].ds_marked && profile_executor_pause() && profile_executor_resume(), "marked, then pause and resume");
+          for (int t = 0; t < 900; t++) { raw[0] = k == 0 ? 992.0f : 955.0f + (float)t * (15.0f / 900.0f); dropmark_tick(0, raw, ok, 1.0f); }
+          TEST_CHECK(s_exec.zones[0].ds_marked == (k == 1), k == 0 ? "dropmark: the reading came back during the pause (a door closed): the mark is withdrawn" : "dropmark: the reading is still low after the pause: the mark stays");
+      } }
     s_exec.dwelling = false; s_exec.ramp_lock_held = true; s_exec.target_c = 1200.0f;
     for (uint8_t zi = 0; zi < 3; zi++) s_exec.zones[zi].duty = 1.0f; /* pause opened the relays; the executor loop would drive the duty again on the first tick */
     TEST_CHECK(!se_exec_run(5000.0f, ok) && s_exec.state == PROFILE_EXEC_RUNNING, "1.4 h after the resume the run is still running (without the restart it would have ended at 6.4 h in all)");
@@ -18260,14 +18270,14 @@ static void test_g4sag_r1(void)
           sv_used = s_exec.sagw_used_s; sv_last = s_exec.sagw_last_s; sv_mask = s_exec.sagw_mask;
           TEST_CHECK(k < 4 ? (!ends && s_exec.state == PROFILE_EXEC_RUNNING && !gs.is_tripped && exec_sagw_active()) : (ends && s_exec.state == PROFILE_EXEC_DONE && g_relay_release_calls == 1), k < 4 ? "wait: up to four separate sags in a run are put off" : "wait: the fifth separate sag of a run ends finished short: at most 60 minutes in all");
       }
-      /* G4SAG-WAIT review: a usable safety thermocouple that says the zone reads false-low (over 35 C apart, or itself at the plan) is asked before the heat is left on; one that agrees does not stop the wait. k 3 and 4: the sag that is put off once (0.45 of the natural cooling over 10 minutes) */
+      /* G4SAG-WAIT review: a usable safety thermocouple that says the zone reads false-low (over 35 C apart, or itself at the plan) is asked before the heat is left on; one that agrees does not stop the wait. k 3 and 4: the sag of a qualified zone that is put off once (0.45 of the natural cooling over 10 minutes): as before the wait existed, the safety thermocouple is not asked until the ending (a door can cool it more than the zone for some minutes) */
       for (int k = 0; k < 5; k++) {
           gr1_setup(&gs, 1); g4c_set_climbs(0, 4.0f, 4.0f, -2.0f, k >= 3 ? -11.0f : -4.0f); s_exec.plateau[0].best_climb_c = 30.0f; s_exec.ambient_c = 20.0f; s_exec.zones[0].ff_enabled = true; s_exec.zones[0].ff_k_dc = 1000.0f; s_exec.zones[0].ff_tau_s = 24000.0f;
           if (k >= 3) s_exec.lb_verdict_mask = 0x01u;
           memset(&s_exec.j7w, 0, sizeof(s_exec.j7w)); j7w_feed(k == 0 || k == 3 ? 1060.0f : k == 1 ? 1200.0f : 1022.0f, 0.0f, 300);
           const bool ends = finish_short_plateau_end(0, &gs, true, s_exec.plateau[0].mean_c[PLATEAU_BUCKETS - 1u] - 1.0f);
-          const bool waits = k == 2 || k == 4;
-          TEST_CHECK(!ends && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped == !waits && s_exec.lb_defer_tick == waits && exec_sagw_active() == (k == 2), waits ? "wait: the safety thermocouple agrees that the kiln is short: put off" : "wait: the safety thermocouple says the zone reads too low: no wait, the fault at once");
+          const bool waits = k >= 2;
+          TEST_CHECK(!ends && s_exec.state == PROFILE_EXEC_RUNNING && gs.is_tripped == !waits && s_exec.lb_defer_tick == waits && exec_sagw_active() == (k == 2), k == 3 ? "wait: a qualified zone keeps its one put-off whatever the safety thermocouple reads now" : waits ? "wait: the safety thermocouple agrees that the kiln is short: put off" : "wait: the safety thermocouple says the zone reads too low: no wait, the fault at once");
           s_exec.lb_defer_tick = false; memset(&s_exec.j7w, 0, sizeof(s_exec.j7w));
       }
       /* G4SAG-WAIT review: a stored time constant 2.5 times too short (natural cooling 6 C/min instead of 2.4) must not start a wait at 0.5 C/min (a sliding thermocouple); the ending is the finished short of the sag rules */
@@ -25694,6 +25704,9 @@ static void test_pauselim_one_zone_odd_rule(void)
         raw = sp - 50.0f - off;
         TEST_CHECK(pf_pause_cool_resume(&raw, 1) && s_exec.target_c >= sp - 0.5f, "resumed, 20 C lost, the setpoint is kept");
         for (int i = 0; i < 5; i++) pf_tick1(&raw, 1);
+        raw = sp - 66.0f - off; /* the thermocouple in its tube still falls 16 C after the heat is back: no slide, the zone is judged only just before guard 4's 600 s are over */
+        for (int i = 0; i < 530; i++) pf_tick1(&raw, 1);
+        TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && s_exec.zones[0].guard_state.g4r_left_s > 0.0f, "16 C under its first reading in the first 9 minutes after a resume: the allowance stays");
         raw = sp - 58.0f - off;
         for (int i = 0; i < 5; i++) pf_tick1(&raw, 1);
         TEST_CHECK(s_exec.zones[0].guard_state.g4r_left_s > 0.0f, "8 C under its highest reading since the resume: the allowance stays");

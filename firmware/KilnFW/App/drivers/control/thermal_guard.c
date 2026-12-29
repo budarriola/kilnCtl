@@ -419,6 +419,10 @@ void thermal_guard_pause_allowance(thermal_guard_state_t *state, float pre_pause
     state->g4r_floor_c = NAN; /* set from the first reading after the resume (the reading held over the pause is the old one) */
 }
 
+/* PAUSEFALL: a thermocouple in a tube still reads the heat from before a short pause when the heat comes back, and falls on for some minutes (a large kiln, 2 minutes of pause at 1000 C: 1001 C at the resume, 979 C
+ * 150 s later, 1000 C again after 10 minutes, a guard 1 fault on a healthy kiln). Guard 1's first window after a resume is therefore also measured from the lowest reading of its first SETTLE_S. The window is no longer
+ * than before, so a dead element or a slide, which goes on falling, is found in the same window; guard 2 keeps the plain start. */
+#define THERMAL_GUARD_G1_SETTLE_S 300.0f
 void thermal_guard_restart_windows(thermal_guard_state_t *state)
 {
     state->cool_active = false; /* g4cool: the first window after a resume measures its own fall */
@@ -438,6 +442,8 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state)
     state->g4b_relief_ok = false;
     state->g4c_proof = state->g4c_cur = false;
     state->g4c_grace = 0u;
+    state->g1_settle_s = THERMAL_GUARD_G1_SETTLE_S;
+    state->g1_settle_drop_c = 0.0f;
     state->drift_in_band = false;
     state->cool_rise_prev_c = 0.0f;
     state->cool_rise_c = 0.0f;
@@ -1074,6 +1080,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
             state->progress_window_elapsed_s = 0.0f;
             state->progress_window_min_c = in->measurement_c;
             state->progress_window_max_c = in->measurement_c;
+            state->g1_settle_drop_c = 0.0f;
             g1_rise_restart(state, in->measurement_c);
             state->progress_window_start_sp_c = in->setpoint_c;
             state->sp_prev_c = in->setpoint_c;
@@ -1109,6 +1116,10 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                 state->progress_window_max_c = in->measurement_c;
             }
             g1_rise_tick(state, in);
+            if (state->g1_settle_s > 0.0f) { /* PAUSEFALL */
+                state->g1_settle_s -= in->dt_s;
+                if (state->progress_window_start_c - in->measurement_c > state->g1_settle_drop_c) state->g1_settle_drop_c = state->progress_window_start_c - in->measurement_c;
+            }
             if (in->relay_min_swing_c > 0.0f) {
                 /* --- Relay-cycling discriminator (guards 1/2, RELAY mode) ---
                  * See thermal_guard_input_t.relay_min_swing_c for the full
@@ -1292,6 +1303,8 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                     if (jump_back_c > 0.0f) delta += jump_back_c < state->progress_window_jump_down_c ? jump_back_c : state->progress_window_jump_down_c;
                     /* G1FRAME: the rise is also the highest 60 s MEAN of the window minus its start reading: a zone whose duty cycles (the ramp lock of a large kiln) swings by 10 C within a window and may close on a trough, but it has risen at some moment; a dead element has not. A single noisy or spiked sample cannot count (the mean of 60 s), and a fall is never turned into a rise (only a peak above the start counts). */
                     if (climbing && state->g1_rise_peak_c - in->measurement_c <= THERMAL_GUARD_G1_SWING_FALL_MAX_C && state->g1_rise_peak_c > state->g1_rise_ref_c && state->g1_rise_peak_c - state->g1_rise_ref_c > delta) delta = state->g1_rise_peak_c - state->g1_rise_ref_c;
+                    const float from_low_c = in->measurement_c - state->progress_window_start_c + state->g1_settle_drop_c;
+                    if (climbing && state->g1_settle_drop_c > 0.0f && from_low_c > delta) delta = from_low_c; /* PAUSEFALL */
                     float delta_comp = delta + (lead_c - state->progress_window_start_lead_c);
                     if (state->progress_window_start_edge || state->g1_edge_left_s > 0.0f) delta_comp = delta; /* ONEZONE-G1: a lead pulse of a heater edge earns no credit */
                     if (delta_comp < delta) {
@@ -1396,6 +1409,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                     state->progress_window_duty_s = state->progress_window_cmd_duty_s = 0.0f;
                     state->progress_window_ct_s = 0.0f;
                     g1ct_slope_reset(state);
+                    state->g1_settle_s = state->g1_settle_drop_c = 0.0f;
                     g1_rise_restart(state, in->measurement_c);
                 }
             }
