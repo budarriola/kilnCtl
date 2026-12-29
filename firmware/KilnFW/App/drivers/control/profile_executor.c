@@ -1719,6 +1719,16 @@ static EXEC_NOINLINE void exec_cooling_feed(const ThermoChannelSnapshot *snap)
     if (s_exec_tick_feed != NULL) s_exec_tick_feed(s_exec_tick_read ? snap : NULL);
 }
 
+/* STACK32: out of line so the safety_link_status_t scratch is not in executor_task_entry()'s frame (check_executor_task_stack_budget).
+ * True when a fresh Pico status says TRIPPED; false with no link object or a failed read, as the inline reads were. */
+static EXEC_NOINLINE bool exec_sample_pico_tripped(void)
+{
+    safety_link_status_t st;
+    return s_exec.safety && safety_link_get_status(s_exec.safety, &st) == ESP_OK && relay_authority_pico_tripped(&st);
+}
+
+static EXEC_NOINLINE void exec_not_running_tick_tail(bool pre_lock_pico_tripped); /* defined below the entry */
+
 void executor_task_entry(void *arg)
 {
     (void)arg;
@@ -1766,23 +1776,12 @@ void executor_task_entry(void *arg)
 
         /* F1/F2: fresh Pico TRIPPED report, read outside s_exec.lock (same
          * rule as the watchdog's safety_link_get_status()). */
-        bool pre_lock_pico_tripped = false;
-        if (s_exec.safety) {
-            safety_link_status_t pre_st;
-            if (safety_link_get_status(s_exec.safety, &pre_st) == ESP_OK) {
-                pre_lock_pico_tripped = relay_authority_pico_tripped(&pre_st);
-            }
-        }
+        bool pre_lock_pico_tripped = exec_sample_pico_tripped();
 
         xSemaphoreTake(s_exec.lock, portMAX_DELAY);
         /* F5HOLDERFX4 LOW-2: re-sample after the (unbounded) lock wait and OR it in, so a trip that landed while
          * waiting is seen by aux_fault_drop, io_seg_start_pico and aux_tick_pico this tick. */
-        if (s_exec.safety) {
-            safety_link_status_t post_st;
-            if (safety_link_get_status(s_exec.safety, &post_st) == ESP_OK) {
-                pre_lock_pico_tripped = pre_lock_pico_tripped || relay_authority_pico_tripped(&post_st);
-            }
-        }
+        pre_lock_pico_tripped = pre_lock_pico_tripped || exec_sample_pico_tripped();
         TickType_t now = xTaskGetTickCount();
         s_exec.last_tick_tick = now; /* guard 9 -- updated every iteration regardless of run state */
         /* E3k backstop: the engine owns an autotune run and polls profile_executor_at_snapshot() every second. If it
@@ -1849,51 +1848,7 @@ void executor_task_entry(void *arg)
              * on the last-claimant edge, so every tick after the first is
              * free rather than a release frame per tick. PAUSED lands here too, which is what a pause is
              * supposed to mean -- see profile_executor_pause(). */
-            heat_enable_release_backstop(HEAT_ENABLE_CLAIMANT_PROFILE);
-            /* F1/F2: aux outputs drop on any safety fault even while paused
-             * or idle; never assume K4 covers them (wiring varies). */
-            profile_executor_aux_fault_drop(pre_lock_pico_tripped);
-            /* PID_EXPANSION_PLAN.md Phase 7a: the moment a run first lands
-             * in DONE or FAULTED, persist its firing stats -- this is the
-             * "run completion" write, not waiting on the operator to press
-             * Stop (profile_executor_halt() covers the OTHER ending, an
-             * operator stop straight out of RUNNING/PAUSED that never
-             * passes through here). PAUSED also lands in this branch every
-             * tick and must NOT finalize -- a paused run can still resume --
-             * hence the explicit state check rather than relying on
-             * firing_stats_maybe_finalize()'s own (looser) IDLE-only guard. */
-            bool fs_need_persist = false;
-            profile_firing_run_record_t fs_rec;
-            bool at_clean_run = false; /* PID_EXPANSION_PLAN.md Phase 7d: DONE only -- a FAULTED run
-                                        * must never become adaptive-tune training data. */
-            if (s_exec.state == PROFILE_EXEC_DONE || s_exec.state == PROFILE_EXEC_FAULTED) {
-                fs_need_persist = firing_stats_maybe_finalize(&fs_rec);
-                at_clean_run = (s_exec.state == PROFILE_EXEC_DONE);
-            }
-            /* Set under the lock in the same section that built the record: profile_executor_run()
-             * refuses until the run-end work below has finished with this firing's fields. */
-            if (fs_need_persist) {
-                s_exec.run_end_busy = true;
-            }
-            xSemaphoreGive(s_exec.lock);
-            if (fs_need_persist) {
-                firing_trace_end(); /* FD-02: final synchronous flush of this firing's trace */
-                firing_stats_persist(&fs_rec);
-                /* Outside s_exec.lock, same as the persist call above --
-                 * this can do a batch fit and an NVS write of its own (via
-                 * the flash worker), and must not hold the control loop's
-                 * lock across either. Run-end is also the safe boundary
-                 * that makes a mid-firing gain bump structurally
-                 * impossible -- see adaptive_tune.c's top comment. */
-                adaptive_tune_run_end(&fs_rec, at_clean_run);
-                xSemaphoreTake(s_exec.lock, portMAX_DELAY);
-                s_exec.run_end_busy = false;
-                xSemaphoreGive(s_exec.lock);
-            }
-            /* Idle/paused/done ticks too: wear counts from non-firing activity (K4 arming, CT setup/guided
-             * cal heat windows, manual relay tests) used to persist only if a firing ticked. Outside
-             * s_exec.lock (released above), same rule as the RUNNING-tick call; idle interval (2 h), dirty only. */
-            relay_cycles_maybe_persist_idle();
+            exec_not_running_tick_tail(pre_lock_pico_tripped);
             continue;
         }
 
@@ -3472,6 +3427,57 @@ void executor_task_entry(void *arg)
             exec_run_state_note_progress(&tick_snap.snap);
         }
     }
+}
+
+/* STACK32: the not-RUNNING tail of an executor tick (heat-enable backstop, aux drop, run-end stats and tune, idle wear save), out of line so its
+ * firing record is not part of executor_task_entry()'s frame (check_executor_task_stack_budget). Called with s_exec.lock held; releases it. */
+static EXEC_NOINLINE void exec_not_running_tick_tail(bool pre_lock_pico_tripped)
+{
+    heat_enable_release_backstop(HEAT_ENABLE_CLAIMANT_PROFILE);
+    /* F1/F2: aux outputs drop on any safety fault even while paused
+     * or idle; never assume K4 covers them (wiring varies). */
+    profile_executor_aux_fault_drop(pre_lock_pico_tripped);
+    /* PID_EXPANSION_PLAN.md Phase 7a: the moment a run first lands
+     * in DONE or FAULTED, persist its firing stats -- this is the
+     * "run completion" write, not waiting on the operator to press
+     * Stop (profile_executor_halt() covers the OTHER ending, an
+     * operator stop straight out of RUNNING/PAUSED that never
+     * passes through here). PAUSED also lands in this branch every
+     * tick and must NOT finalize -- a paused run can still resume --
+     * hence the explicit state check rather than relying on
+     * firing_stats_maybe_finalize()'s own (looser) IDLE-only guard. */
+    bool fs_need_persist = false;
+    profile_firing_run_record_t fs_rec;
+    bool at_clean_run = false; /* PID_EXPANSION_PLAN.md Phase 7d: DONE only -- a FAULTED run
+                                * must never become adaptive-tune training data. */
+    if (s_exec.state == PROFILE_EXEC_DONE || s_exec.state == PROFILE_EXEC_FAULTED) {
+        fs_need_persist = firing_stats_maybe_finalize(&fs_rec);
+        at_clean_run = (s_exec.state == PROFILE_EXEC_DONE);
+    }
+    /* Set under the lock in the same section that built the record: profile_executor_run()
+     * refuses until the run-end work below has finished with this firing's fields. */
+    if (fs_need_persist) {
+        s_exec.run_end_busy = true;
+    }
+    xSemaphoreGive(s_exec.lock);
+    if (fs_need_persist) {
+        firing_trace_end(); /* FD-02: final synchronous flush of this firing's trace */
+        firing_stats_persist(&fs_rec);
+        /* Outside s_exec.lock, same as the persist call above --
+         * this can do a batch fit and an NVS write of its own (via
+         * the flash worker), and must not hold the control loop's
+         * lock across either. Run-end is also the safe boundary
+         * that makes a mid-firing gain bump structurally
+         * impossible -- see adaptive_tune.c's top comment. */
+        adaptive_tune_run_end(&fs_rec, at_clean_run);
+        xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+        s_exec.run_end_busy = false;
+        xSemaphoreGive(s_exec.lock);
+    }
+    /* Idle/paused/done ticks too: wear counts from non-firing activity (K4 arming, CT setup/guided
+     * cal heat windows, manual relay tests) used to persist only if a firing ticked. Outside
+     * s_exec.lock (released above), same rule as the RUNNING-tick call; idle interval (2 h), dirty only. */
+    relay_cycles_maybe_persist_idle();
 }
 
 /* ---- watchdog task (guard 9) ------------------------------------------------ */

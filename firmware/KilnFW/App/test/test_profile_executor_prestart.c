@@ -5106,12 +5106,12 @@ static void test_f5holderfx2_retry_placement_and_pico_gate(void)
         TEST_CHECK(retry && strncmp(retry, "io_segs_retry_on(retry_pico_tripped);", 37) == 0,
                    "LOW-2: the retry uses the under-lock re-sampled Pico state");
         {
-            const char *ps = code ? strstr(code, "relay_authority_pico_tripped(&post_st)") : NULL;
+            const char *ps = code ? strstr(code, "|| exec_sample_pico_tripped()") : NULL;
             const char *lk = NULL;
             for (const char *q = code ? strstr(code, "xSemaphoreTake(s_exec.lock, portMAX_DELAY);") : NULL; q && ps && q < ps;
                  q = strstr(q + 1, "xSemaphoreTake(s_exec.lock, portMAX_DELAY);")) lk = q;
             TEST_CHECK(lk && ps && ps - lk < 400, "F5HOLDERFX4 LOW-2: the re-sample directly follows the lock take");
-            const char *fd = code ? strstr(code, "profile_executor_aux_fault_drop(pre_lock_pico_tripped)") : NULL;
+            const char *fd = code ? strstr(code, "exec_not_running_tick_tail(pre_lock_pico_tripped)") : NULL;
             TEST_CHECK(lk && ps && fd && ps > lk && ps < fd,
                        "F5HOLDERFX4 LOW-2: Pico state re-sampled right after the lock take, before aux_fault_drop/io_seg_start/aux_tick");
         }
