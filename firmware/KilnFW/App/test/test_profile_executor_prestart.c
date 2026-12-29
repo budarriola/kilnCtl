@@ -14436,8 +14436,8 @@ static void test_atrelay_ct_no_false_trip(void)
     TEST_CHECK(trip >= 105 && trip <= 115, "paired: the CT staying at on-current through the off stretch trips at 30 s wait + 60 s sustain after the window starts (tick 105-115)");
     g3_wiring_done();
 }
-/* szct (owner kiln 2026-12-20): the CT path in the autotune engine is an ABSOLUTE threshold, never a ratio of the stored normal current. One relay-method low
- * half-cycle stretch: the relay written off while commanded 0.15 (relay_written_off), real on-current real_a, stored normal stored_a. healthy: the CT falls in
+/* szct (owner kiln 2026-12-20): the CT path is an ABSOLUTE threshold, never a ratio of the stored normal current. One relay cycling run, the heat off
+ * between the pulses (commanded 0), real on-current real_a, stored normal stored_a. healthy: the CT falls in
  * about 10 s after each 20 s on-pulse over 5 cycles of 160 s off. weld: the CT stays at real_a. Returns the 1-based tick of the first trip, 0 = none. */
 static int szct_stored_run(float stored_a, float real_a, bool weld, float *thr_out)
 {
@@ -14462,7 +14462,7 @@ static int szct_stored_run(float stored_a, float real_a, bool weld, float *thr_o
             if (thr_out) *thr_out = in.ct_weld_threshold_a;
             in.sensor_ok = true; in.measurement_c = 100.0f + 0.1f * (float)((t * 7) % 5);
             in.setpoint_c = 100.0f; in.dt_s = 1.0f;
-            in.commanded_duty = relay ? 0.85f : 0.15f; in.relay_written_off = !relay;
+            in.commanded_duty = relay ? 0.85f : 0.0f;
             if (thermal_guard_tick(&gs, &cfg, &in)) return tick;
         }
     }
@@ -14470,7 +14470,7 @@ static int szct_stored_run(float stored_a, float real_a, bool weld, float *thr_o
 }
 static void test_szct_stored_normal_not_a_ratio(void)
 {
-    TEST_SECTION("szct: the engine's CT path ignores the stored normal current (Top stored 7.6 A, really 13 A; a stored value 40 percent too high)");
+    TEST_SECTION("szct: the CT path ignores the stored normal current (Top stored 7.6 A, really 13 A; a stored value 40 percent too high)");
     float thr_a = 0.0f, thr_b = 0.0f, thr_c = 0.0f;
     TEST_CHECK(szct_stored_run(7.6f, 13.0f, false, &thr_a) == 0, "stored 7.6 A, real 13 A, healthy relay: no trip over 5 cycles");
     TEST_CHECK(szct_stored_run(21.3f, 15.2f, false, &thr_b) == 0, "stored 21.3 A (40 percent above the real 15.2 A), healthy relay: no trip");
@@ -16276,7 +16276,7 @@ static void test_guard3_executor_wiring(void)
             t += 0.5f;
             thermal_guard_input_t in = g3_fill(0, t);
             in.sensor_ok = true; in.measurement_c = t; in.setpoint_c = 500.0f; in.commanded_duty = 0.0f;
-            in.dt_s = 10.0f; in.no_setpoint = true;
+            in.dt_s = 10.0f;
             tripped = thermal_guard_tick(&gs, &cfg, &in);
             if (tripped) at = i;
         }

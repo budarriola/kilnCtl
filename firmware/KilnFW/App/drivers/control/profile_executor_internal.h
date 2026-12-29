@@ -85,9 +85,7 @@ extern const char *PE_TAG;
  *   3. s_exec.ramp_lock_held      bool                   (this file)
  *   4. autotune per-zone state    autotune_engine_state_t (autotune_engine.h)
  *                                 IDLE / SETTLING / STEPPING / RELAY_APPROACH /
- *                                 RELAY_CYCLING / DONE / ABORTED, plus
- *                                 `no_setpoint` derived from `method` (STEP
- *                                 has none, RELAY has relay_setpoint_c)
+ *                                 RELAY_CYCLING / DONE / ABORTED
  *   5. per-zone flags             zone_runtime_t          (this file)
  *                                 active, faulted, heat_blocked,
  *                                 cooling_limited, lag_sustained
@@ -134,15 +132,6 @@ extern const char *PE_TAG;
  *      paused mid-dwell resumes mid-dwell, not at the dwell's start. This is
  *      the specific exclusion the rejected single-enum design would have
  *      had to either lose or re-encode as its own extra state.
- *
- *  autotune state=SETTLING, no_setpoint=true
- *      SETTLING only occurs on the STEP method (RELAY has no SETTLING
- *      phase, see autotune_engine_state_t), and no_setpoint is `method !=
- *      AUTOTUNE_METHOD_RELAY` (autotune_engine.c) -- STEP has no real
- *      setpoint at ANY of its states, so this pairing holds for the whole
- *      SETTLING/STEPPING lifetime of a step run, not just as a momentary
- *      transition value. It exists so thermal_guard.c's guard 4 (drift-at-
- *      setpoint) does not fire against a setpoint that was never real.
  *
  *  zone: active=true, faulted=false, heat_blocked=true
  *      relay_authority_zone_blocked()/a safety-link outage can block a
@@ -260,18 +249,8 @@ extern const char *PE_TAG;
  *     the same bad data hygiene rule 4's gap was, and get_status() does
  *     not report dwelling while IDLE either way.
  *
- *  6. autotune per-zone state has no_setpoint == true AND method ==
- *     AUTOTUNE_METHOD_RELAY.
- *     Reason: no_setpoint is defined as `method != AUTOTUNE_METHOD_RELAY`
- *     (autotune_engine.c's `.no_setpoint = (s_at.method != AUTOTUNE_METHOD_
- *     RELAY)`) -- RELAY always has a genuine relay_setpoint_c to check drift
- *     against (see the comment immediately above that assignment). The two
- *     fields are a single boolean's worth of information written from one
- *     expression; seeing them disagree means a caller constructed a
- *     thermal_guard_input_t by hand instead of through that one call site.
- *
  * Rules 1/4/5 are the ones a host test drives directly (s_exec is plain,
- * host-writable struct state); rules 2/3/6 are exercised the same way by
+ * host-writable struct state); rules 2/3 are exercised the same way by
  * writing the same fields the real control loop would have written, since
  * exec_mode_state_check() only ever reads state, never re-derives it from
  * I/O. See exec_mode_state_check()'s own doc comment (near the bottom of

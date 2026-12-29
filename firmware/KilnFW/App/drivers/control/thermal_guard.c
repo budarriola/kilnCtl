@@ -207,12 +207,12 @@ float thermal_guard_climb_window_floor_s(float tau_s, float dead_time_s, bool mo
 
 /* G3PLANRISE: a real setpoint and a neighbour that follows the same plan: the plan's own rise while the heat is off (a 60 C/h start with a held-off minimum
  * on-time is 1 C/min, the rate constant itself) is ACCUMULATED in g3_allow_c for every zone with neighbours. Only a rising setpoint counts, each tick capped at
- * GUARD3_PLAN_RATE_CAP_C_PER_HR; a falling or frozen setpoint gives none. no_setpoint or no neighbour: none. Whether the margin USES it is decided at the margin:
+ * GUARD3_PLAN_RATE_CAP_C_PER_HR; a falling or frozen setpoint gives none. No neighbour: none. Whether the margin USES it is decided at the margin:
  * always for a zone without a model (full_power_rate 0); for a zone with a model only while its sensor proves the relay open or the driven neighbours explain the
  * rise, and never while the element current is flowing (G3EARLY review). It is accumulated always so that a lost sensor proof does not forfeit what was earned. */
 static bool guard3_plan_allowed(const thermal_guard_input_t *in)
 {
-    return !in->no_setpoint && in->g3_neighbours && isfinite(in->setpoint_c);
+    return in->g3_neighbours && isfinite(in->setpoint_c);
 }
 
 /* G3CATCH: a reading in a tube goes on rising after a heat pulse although the node already falls; that rise slows down from the start, a weld's does not. */
@@ -269,7 +269,6 @@ static void guard3_plan_tick(thermal_guard_state_t *state, const thermal_guard_i
     if (!guard3_plan_allowed(in)) {
         /* A zone that must not have an allowance loses it. A momentary gap (setpoint not finite for a tick, the last neighbour dropped out) only stops
          * it from growing: the rise the plan already asked for in this window stays allowed, or a healthy zone far into its plan would trip on that tick. */
-        if (in->no_setpoint) state->g3_allow_c = 0.0f;
         if (isfinite(in->setpoint_c) && !(in->setpoint_c <= state->g3_sp_max_c)) state->g3_sp_max_c = in->setpoint_c;
         return;
     }
@@ -475,7 +474,6 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state)
     state->g2_start_lead_c = 0.0f;
     state->off_window_active = false;
     state->off_window_elapsed_s = 0.0f;
-    state->ct_stretch_active = false;
     state->runaway_baseline_c = 0.0f;
     state->g3_allow_c = 0.0f;
     state->g3_nbr_duty_s = 0.0f;
@@ -727,7 +725,7 @@ static bool g1_probe_win_fails(const thermal_guard_state_t *state, const thermal
     *delta_o = delta;
     *expected_o = expected;
     const bool relief = state->g1_pr_min_duty >= THERMAL_GUARD_G1_RELIEF_DUTY_MIN && (delta / elapsed_min) >= THERMAL_GUARD_G1_RELIEF_RATE_C_PER_MIN;
-    return delta < expected && !relief && g12_window_at_rail(state->g1_pr_duty_s, state->g1_pr_w_elapsed_s) && !in->progress_rise_check_relaxed && !in->finish_short && !in->g1_defer &&
+    return delta < expected && !relief && g12_window_at_rail(state->g1_pr_duty_s, state->g1_pr_w_elapsed_s) && !in->finish_short && !in->g1_defer &&
            !g1ct_relief_core(state->g1_pr_duty_s, state->g1_pr_ct_s, state->g1_pr_sn, state->g1_pr_st, state->g1_pr_sy, state->g1_pr_stt, state->g1_pr_sty, in);
 }
 /* Called once per tick after guard 1/2 did not trip. The tracker never trips; a running probe's own window can (heating failed, the at-rail rule). */
@@ -737,7 +735,7 @@ static bool g1_probe_tick(thermal_guard_state_t *state, const thermal_guard_cfg_
     const float err = in->setpoint_c - (in->measurement_c + off); /* the control error: the calibrated reading the PID uses */
     const float hf = g1_hold_frac(in);
     const float thr = g1_below_rail_thr(hf);
-    const bool eligible = !in->on_off_zone && !in->sp_cooling && !in->no_setpoint && thr > 0.0f && isfinite(err) && err >= THERMAL_GUARD_G1_BELOW_RAIL_E_MIN_C;
+    const bool eligible = !in->on_off_zone && !in->sp_cooling && thr > 0.0f && isfinite(err) && err >= THERMAL_GUARD_G1_BELOW_RAIL_E_MIN_C;
     if (state->g1_proof_s > 0.0f) {
         state->g1_proof_s -= in->dt_s;
         if (!(state->g1_proof_s > 0.0f) || in->sp_cooling) state->g1_proof_s = 0.0f;
@@ -760,7 +758,7 @@ static bool g1_probe_tick(thermal_guard_state_t *state, const thermal_guard_cfg_
             state->g1_pr_sn = state->g1_pr_st = state->g1_pr_sy = state->g1_pr_stt = state->g1_pr_sty = 0.0f;
         }
         if (ended || state->g1_pr_elapsed_s >= 2.0f * pw) {
-            if (ended && isfinite(err) && err < THERMAL_GUARD_G1_BELOW_RAIL_E_MIN_C && in->commanded_duty > 0.0f && !in->sp_cooling && !in->no_setpoint && !in->on_off_zone && !in->g1_defer && !in->finish_short && in->g1_probe_ok) {
+            if (ended && isfinite(err) && err < THERMAL_GUARD_G1_BELOW_RAIL_E_MIN_C && in->commanded_duty > 0.0f && !in->sp_cooling && !in->on_off_zone && !in->g1_defer && !in->finish_short && in->g1_probe_ok) {
                 /* ended because the control error fell under E_MIN: ALIVE if the reading rose the at-rail requirement for the probe's length and at least ALIVE_MIN_C */
                 float delta = in->measurement_c - state->g1_pr_start_c;
                 const float delta_comp = delta + (lead_c - state->g1_pr_start_lead_c);
@@ -805,7 +803,7 @@ static bool g1_probe_tick(thermal_guard_state_t *state, const thermal_guard_cfg_
     if (!g12_window_at_rail(state->bq_duty_s, state->bq_elapsed_s) && /* a window at the rail is guard 1's own */
         g1_below_rail_scale(state->bq_duty_s, state->bq_hold_s, state->bq_elapsed_s, &scale) &&
         in->g1_probe_ok && g12_duty_frac(in) < G1_PROBE_NOT_AT_RAIL_FRAC && /* a zone already commanded at its rail gains nothing from a probe; one the load cap or a heat block holds back would judge commanded, not delivered, heat */
-        !in->progress_rise_check_relaxed && !in->finish_short && !in->g1_defer) {
+        !in->finish_short && !in->g1_defer) {
         float rate = rate_cfg;
         if (in->slow_climb_ok && in->commanded_duty >= THERMAL_GUARD_SLOW_CLIMB_DUTY_MIN && in->measurement_c >= THERMAL_GUARD_SLOW_CLIMB_MIN_C && rate > THERMAL_GUARD_SLOW_CLIMB_RATE_C_PER_MIN)
             rate = THERMAL_GUARD_SLOW_CLIMB_RATE_C_PER_MIN;
@@ -1212,7 +1210,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                         float d2_comp = d2 + (lead_c - state->g2_start_lead_c);
                         if (d2_comp < d2) d2 = d2_comp;
                         float fr2 = -d2 / (state->g2_elapsed_s / 60.0f);
-                        if (in->sp_cooling && !in->no_setpoint && state->g2_start_sp_c - in->setpoint_c > 0.0f) {
+                        if (in->sp_cooling && state->g2_start_sp_c - in->setpoint_c > 0.0f) {
                             fr2 -= (state->g2_start_sp_c - in->setpoint_c) / (state->g2_elapsed_s / 60.0f);
                         }
                         /* Rule (a) applies here too: if the setpoint dropped below the reading
@@ -1301,13 +1299,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                     }
                     float elapsed_min = state->progress_window_elapsed_s / 60.0f;
                     if (climbing) {
-                        /* Guard 1: heating, below setpoint, must be rising --
-                         * UNLESS the caller has already proven this element
-                         * genuinely heats (in->progress_rise_check_relaxed, see
-                         * thermal_guard_input_t's own comment). That relaxation
-                         * covers exactly this branch and nothing else: guard 2
-                         * below (falling while heating) and every other guard
-                         * still run unconditionally. */
+                        /* Guard 1: heating, below setpoint, must be rising. */
                         float expected_rate_cfg = rate_cfg;
                         /* EA C7: see thermal_guard_input_t.slow_climb_ok. Every
                          * gate must hold, otherwise sanity_rate is unchanged. */
@@ -1320,8 +1312,8 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                         /* Cool (WT-COOL-G12): a window in which the setpoint FELL by drop is judged against the setpoint's own fall: the bar moves
                          * smoothly from the rise above (drop 0) to "the reading fell by no more than allow + drop" once drop reaches
                          * allow = wrong_dir_rate x minutes (a setpoint falling 1 C/min or more). A weak zone still below a falling setpoint is not
-                         * a dead element. Only in a falling schedule segment (sp_cooling), never for no_setpoint. */
-                        if (in->sp_cooling && !in->no_setpoint && state->progress_window_start_sp_c - in->setpoint_c > 0.0f) {
+                         * a dead element. Only in a falling schedule segment (sp_cooling). */
+                        if (in->sp_cooling && state->progress_window_start_sp_c - in->setpoint_c > 0.0f) {
                             const float drop = state->progress_window_start_sp_c - in->setpoint_c;
                             const float allow = effective_f(cfg->wrong_dir_rate_c_per_min, WRONG_DIR_RATE_C_PER_MIN) * elapsed_min;
                             float f = drop / allow;
@@ -1346,14 +1338,14 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                          * duty/rate fails every compare = no relief. */
                         bool g1_relief = state->progress_window_min_duty >= THERMAL_GUARD_G1_RELIEF_DUTY_MIN &&
                                          (delta / elapsed_min) >= THERMAL_GUARD_G1_RELIEF_RATE_C_PER_MIN;
-                        if (delta < expected && !g1_relief && !g1ct_relief(state, in) && g12_window_at_rail(state->progress_window_duty_s, state->progress_window_elapsed_s) && !in->progress_rise_check_relaxed && !in->finish_short &&
+                        if (delta < expected && !g1_relief && !g1ct_relief(state, in) && g12_window_at_rail(state->progress_window_duty_s, state->progress_window_elapsed_s) && !in->finish_short &&
                             !in->g1_defer) {
                             /* G1QUICK-M4 rounds 3 to 5 (coordinator 2026-12-25, "no trip below the rail without a full-power test"): a window that failed while its minimum duty was under the rail, on a zone still
                              * at least E_MIN behind its setpoint (calibrated), that may be probed (g1_probe_ok), has a stored model (a hold duty) AND a proof (g1_proof_s: a probe
                              * ended alive in this run within the hold) is not "heating failed" yet: this one failed window is replaced by a probe, and the probe's own window (its own anchor, at the rail) judges it
                              * as guard 1 does. Without the model, the proof, or any other condition the window trips as on dev. No at-rail test here (unlike the tracker): a proven zone whose PID sits at the rail on the closing tick still converts, the probe restarts guard 1's window clean; refusing it tripped a healthy sag and probe cycle (one-zone model hold 2.0 times too low) in the round 5 rows. */
                             const float e_cal = in->setpoint_c - (in->measurement_c + (isfinite(in->cal_offset_c) ? in->cal_offset_c : 0.0f));
-                            if (state->g1_proof_s > 0.0f && g1_below_rail_thr(g1_hold_frac(in)) > 0.0f && in->g1_probe_ok && !state->g1_probe && !in->sp_cooling && !in->no_setpoint && state->progress_window_min_duty < THERMAL_GUARD_SLOW_CLIMB_DUTY_MIN &&
+                            if (state->g1_proof_s > 0.0f && g1_below_rail_thr(g1_hold_frac(in)) > 0.0f && in->g1_probe_ok && !state->g1_probe && !in->sp_cooling && state->progress_window_min_duty < THERMAL_GUARD_SLOW_CLIMB_DUTY_MIN &&
                                 isfinite(e_cal) && e_cal >= THERMAL_GUARD_G1_BELOW_RAIL_E_MIN_C) {
                                 g1_probe_begin(state, in, lead_c); /* the failed window of a zone with a proof is the one thing a probe replaces (round 5) */
                                 state->progress_window_active = false;
@@ -1372,7 +1364,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                          * full output and making things worse, or an element that
                          * has died during a dwell. */
                         float falling_c_per_min = -delta / elapsed_min;
-                        if (in->sp_cooling && !in->no_setpoint && state->progress_window_start_sp_c - in->setpoint_c > 0.0f) {
+                        if (in->sp_cooling && state->progress_window_start_sp_c - in->setpoint_c > 0.0f) {
                             falling_c_per_min -= (state->progress_window_start_sp_c - in->setpoint_c) / elapsed_min; /* the setpoint's own fall is not wrong-direction */
                         }
                         if (falling_c_per_min > effective_f(cfg->wrong_dir_rate_c_per_min, WRONG_DIR_RATE_C_PER_MIN) && g12_window_at_rail(state->progress_window_cmd_duty_s, state->progress_window_elapsed_s)) { /* guard 2 keeps the commanded (forced) duty */
@@ -1424,7 +1416,6 @@ g1_probe_requested:
      * accepted-coverage-gap note. */
     if (in->on_off_zone) {
         state->off_window_active = false;
-        state->ct_stretch_active = false;
         state->g3_margin_widened = false;
         state->g3_cond_s = 0.0f;
         state->runaway_rate_baseline_valid = false;
@@ -1432,7 +1423,6 @@ g1_probe_requested:
         guard3_span_reset(state);
         state->ct_weld_s = 0.0f;
     } else if (in->commanded_duty <= 0.0f || in->relay_held_off) {
-        state->ct_stretch_active = false; /* szct: the heat-off window times its own wait */
         /* g3lag 2026-12-19 (first all-zones autotune, tubed TCs, false "welded relay" 160 s after heat-off):
          * 1) rise/rate use the MEASURED reading only (no sheath-lead term, it amplifies noise);
          * 2) TWO delays. The absolute margin is judged from the configured off_settle_s exactly as before
@@ -1652,22 +1642,7 @@ g1_probe_requested:
         state->runaway_rate_baseline_valid = false;
         state->runaway_prev_rate_valid = false;
         guard3_span_reset(state);
-        if (in->relay_written_off) {
-            /* szct: CT-only off-stretch (commanded duty positive, relay written off): the same guard3_ct_step as the heat-off window, so the same
-             * 30 s wait and 60 s sustain; no baseline, margin or rate is armed. Any written-on tick takes the else below and restarts the wait. */
-            if (!state->ct_stretch_active) {
-                state->ct_stretch_active = true;
-                state->off_window_elapsed_s = 0.0f;
-                state->ct_weld_s = 0.0f;
-                state->ct_stale_s = 0.0f;
-            } else {
-                state->off_window_elapsed_s += in->dt_s;
-                if (guard3_ct_step(state, in)) return true;
-            }
-        } else {
-            state->ct_stretch_active = false;
-            state->ct_weld_s = 0.0f;
-        }
+        state->ct_weld_s = 0.0f;
     }
 
     /* --- Guard 4: drift at setpoint -----------------------------------------
@@ -1718,18 +1693,9 @@ g1_probe_requested:
      * setpoint_elapsed_s (the sustained-excursion clock) below, same as
      * always -- only a zone that stays BOTH outside the band AND idle for
      * two full DRIFT_PERIODs (one to arm, one sustained after) trips. */
-    /* in->no_setpoint: this caller's setpoint_c is a placeholder, not a
-     * target (thermal_guard_input_t's doc comment) -- "drifted from
-     * setpoint" is not a question that has an answer here, so guard 4 stays
-     * entirely inert rather than computing an abs_error from a number that
-     * was never meant to be compared against measurement_c. This also skips
-     * the idle-arming backstop above ever mattering: idle_elapsed_s still
-     * accumulates (harmless, unread by anything else), but nothing below
-     * reads settled_or_timed_out when no_setpoint is set. */
-    /* ON_OFF_ZONE.md sec 1: disabled for an on/off zone, same reasoning
-     * as in->no_setpoint just above -- "drifted from setpoint" has no
+    /* ON_OFF_ZONE.md sec 1: disabled for an on/off zone: "drifted from setpoint" has no
      * meaning for a device with no setpoint to drift from. */
-    if (!in->no_setpoint && !in->on_off_zone) {
+    if (!in->on_off_zone) {
         float abs_error = fabsf(in->setpoint_c - in->measurement_c);
         float drift_band_c = effective_f(cfg->drift_hysteresis_c, DRIFT_HYSTERESIS_C);
         if (in->measurement_c < in->setpoint_c && cfg->drift_below_hysteresis_c > drift_band_c) {

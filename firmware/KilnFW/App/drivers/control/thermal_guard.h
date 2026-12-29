@@ -245,37 +245,6 @@ typedef struct {
     bool  sensor_ok;
     float measurement_c;
     float setpoint_c;
-    /* setpoint_c means two different things depending on the caller, and
-     * that ambiguity has already caused one real regression (guard 4's idle-
-     * arming backstop, 2026-09-03): profile_executor.c fills setpoint_c with
-     * a genuine target temperature the PID loop is driving toward. autotune_
-     * engine.c's STEP method has no target at all -- open-loop, it fills
-     * setpoint_c with a placeholder (historically the zone's max_temp_c
-     * ceiling, or raw_c+headroom with no ceiling configured) purely to keep
-     * guard 1's `error = setpoint_c - measurement_c` positive so guard 1's
-     * rise-check branch (not guard 2's falling-rate branch) is what
-     * evaluates a stalled STEP run. That placeholder is not a setpoint by
-     * any definition a *drift-from-setpoint* check can use.
-     *
-     * no_setpoint makes that distinction explicit instead of leaving a
-     * consumer to infer it from setpoint_c's magnitude. Default false (a
-     * plain struct literal that doesn't name it, or memset(0), reads as
-     * "setpoint_c is real") so every existing producer -- profile_executor.c
-     * included, which this field's addition must not require touching --
-     * keeps its current behavior with no source change. Only a producer
-     * whose setpoint_c is a placeholder, not a target, sets this true.
-     *
-     * Any NEW guard that reads setpoint_c to mean "the target this zone is
-     * trying to reach" (guard 4's drift check is the first; there will be
-     * more) MUST check no_setpoint first and skip its setpoint-dependent
-     * logic when true, exactly as guard 4 now does -- rather than compute
-     * something from a placeholder value and pass every existing test
-     * because profile_executor.c's tests never exercise the other producer.
-     * Guards 1/2, which reason about the SIGN and magnitude of error/rise
-     * rather than "are we near a real target", are deliberately unaffected
-     * by this field -- autotune_engine.c's own progress_rise_check_relaxed
-     * mechanism (below) is what covers STEP's guard 1/2 behavior instead. */
-    bool  no_setpoint;
     float commanded_duty; /* what this tick decided to drive, 0..1, AFTER any
                            * safety-refusal -- guards reason about what was
                            * actually commanded, not what control wanted */
@@ -296,11 +265,6 @@ typedef struct {
      * off, so guard 3 (runaway / welded relay) arms exactly as at duty 0.
      * Default false = unchanged behaviour for every producer that omits it. */
     bool relay_held_off;
-    /* szct: true when the relay was actually WRITTEN off for this tick's interval while commanded_duty is positive (the single-zone relay engine's low
-     * half-cycle: the heater's minimum on-time floor renders a low duty of 0.15 fully off). Opens ONLY guard 3's CT path (the same guard3_ct_step, same
-     * wait and sustain, restarted by any written-on tick); the margin and rate paths stay unarmed, because a kiln coasts upward after its heat is cut.
-     * Default false = unchanged behaviour for every other producer. */
-    bool relay_written_off;
     /* tcdrop L5: this tick's measurement is a held (last trusted) value, not a live sample. Guard 7 pauses its frozen timer on it (a held
      * value is constant by construction, not a frozen sensor); guard 3's rate windows start and end on live ticks only (a held tick
      * is never an end point; a deferral keeps the previous rate), and its heat-off window takes no baseline on one (the CT path and the absolute margin are unchanged). Default false = unchanged for every producer that omits it. */
@@ -386,50 +350,6 @@ typedef struct {
      * guard 4 then falls back to ct_weld_threshold_a (unit tests that fill only that field). */
     float ct_g4_threshold_a;
 
-    /* Relaxes ONLY guard 1's "still rising" requirement for this tick.
-     * Exists for autotune_engine.c's step test: a step response that has
-     * genuinely reached (or is approaching) its asymptote legitimately
-     * stops rising, and guard 1 previously could not tell that apart from a
-     * dead element -- it fired on an honest, successful identification
-     * exactly as the run was about to succeed (confirmed on the bench, zone
-     * 0, 100% duty: aborted at 840s, 69.61C, "rose only 0.5C in 1.0min",
-     * approaching a ~72C asymptote).
-     *
-     * IMPORTANT, found in review of the first version of this mechanism:
-     * during a step test guard 2 (falling while heating, "every other guard
-     * is unaffected" as this comment used to claim) is ALSO effectively
-     * silenced by this flag in practice, even though its own code path never
-     * reads it -- autotune_engine.c pins this run's setpoint_c to the
-     * zone's ceiling for the whole test, so `climbing` (the arrival-band
-     * check just above, in thermal_guard.c) is true on nearly every tick and
-     * guard 2's falling branch is structurally almost never reached whether
-     * or not this flag is set. autotune_engine.c therefore does NOT rely on
-     * guard 2 to catch an element dying after this flag goes true -- it
-     * tracks its own running-peak-vs-current-rise check
-     * (step_rise_running_max_c / AUTOTUNE_ELEMENT_DEATH_DROP_C) and aborts
-     * through escalate_and_abort() directly, the same trip reason and
-     * severity guard 2 itself would have used, once a real drop is seen.
-     * See that file's comments for the reasoning -- this field's own
-     * scope is still "relax guard 1's rise check, nothing else in this
-     * file's code", the caller-side mitigation for guard 2's practical
-     * unreachability lives in autotune_engine.c, not here.
-     *
-     * Callers earn this by proving the element genuinely heats FIRST --
-     * autotune_engine.c only ever sets it true once the zone's cumulative
-     * rise from baseline has crossed a small ABSOLUTE alive threshold
-     * (AUTOTUNE_ELEMENT_ALIVE_RISE_C, autotune_engine.c) with a genuine
-     * onset already detected -- deliberately NOT finalize_fit()'s much
-     * larger fit-trust threshold, which the first version of this mechanism
-     * reused and which never actually engaged before guard 1 tripped on the
-     * measured plant (see that constant's own comment for the arithmetic).
-     * Before that threshold, and for a dead element that never reaches it,
-     * guard 1 behaves exactly as it always has -- this field defaults false
-     * (a plain struct literal that doesn't name it, or a memset(0), reads
-     * as "not relaxed"), and profile_executor.c's own thermal_guard_input_t
-     * construction never sets it, so an ordinary firing sees no behavior
-     * change at all. */
-    bool progress_rise_check_relaxed;
-
     /* EA C7 (docs/ELEMENT_AGING_PLAN.md F4): the producer (profile_executor.c)
      * sets this only when schedule stretch is on AND the ramp lock is held or
      * a stretch is active this tick. Guard 1's climbing branch then lowers
@@ -501,14 +421,10 @@ typedef struct {
      * never enters into it, so a downswing, a long cooling half-cycle, or a
      * wide operator-chosen hysteresis (h up to AUTOTUNE_RELAY_MAX_H_C) never
      * trips it as long as the element is genuinely producing the swing its
-     * own switching band requires. autotune_engine.c sets this to
-     * 2*relay_h (the physical floor above) only for AUTOTUNE_METHOD_RELAY;
-     * every other caller leaves it at its zero default and guards 1/2 keep
-     * their ordinary directional behaviour unchanged -- this field and
-     * progress_rise_check_relaxed are mutually exclusive in practice (STEP
-     * sets the latter, RELAY sets this one) but nothing here enforces that;
-     * a nonzero value here simply takes priority for guards 1/2 on this
-     * tick, and progress_rise_check_relaxed is ignored while it does. */
+     * own switching band requires. The all-zones relay phase sets this to
+     * 2*relay_h (the physical floor above); every other caller leaves it at its
+     * zero default and guards 1/2 keep their ordinary directional behaviour
+     * unchanged. */
     float relay_min_swing_c;
     /* TC protection-tube lead (2026-10-16): the sheath-lag compensation's
      * correction this tick, i.e. compensated reading minus calibrated reading
@@ -598,7 +514,6 @@ typedef struct {
      * elapsed time cover the same interval -- see thermal_guard.c for the
      * false positive that cost. */
     bool  off_window_active;
-    bool  ct_stretch_active;           /* szct: a CT-only off-stretch is being timed (off_window_elapsed_s) while commanded_duty > 0 */
     float off_window_elapsed_s;
     float runaway_baseline_c;
     float g3_allow_c;                  /* G3PLANRISE: the plan's own rise since the heat-off window began (each tick capped at GUARD3_PLAN_RATE_CAP_C_PER_HR), accumulated for every zone with neighbours; applied by the margin per its rules */
