@@ -430,7 +430,7 @@ firing or autotune runs).</p>
      gateMeasureNormalCurrentSection(). -->
 <div id="measureNormalCurrentSection">
 <h2>Measure Zone Normal Current</h2>
-<p class="hint">Energizes each zone's relay(s) one at a time and records its steady-state current, used to catch a current transformer plugged into the wrong jack. Refuses to run during a profile, autotune, link-down, or a latched trip.</p>
+<p class="hint">Energizes each zone's relay(s) one at a time and records its steady-state current, used to catch a current transformer plugged into the wrong jack. Refuses to run during a profile, autotune, link-down, or a safety trip that is still active.</p>
 <button id="sweepStartBtn" type="button">Measure Normal Current</button>
 <button id="sweepAbortBtn" type="button" style="display:none;">Abort</button>
 <p id="sweepStatus" class="hint"></p>
@@ -1261,7 +1261,7 @@ var FUZZY_RULE_TABLE_HTML =
 // wraps a key's text in the <details class="info"> disclosure; the field's
 // one-line label stays inline where it was.
 var INFO_HTML = {
-  coupling: '<p class="hint">Cross-zone coupling to feedforward: ' + '@@KGU@@' + ' per unit duty at the ' +
+  coupling: '<p class="hint">Cross-zone coupling to feedforward: ' + '@@KGU@@' + ' per unit of power at the ' +
     'other zone\'s heater, measured, not a ratio -- 0 means no coupling measured/assumed. There ' +
     'is no per-pair autotune step yet, so this is an editable field: ' +
     'one number per other zone, diagonal omitted (self-gain is the identified plant model\'s job). ' +
@@ -1288,8 +1288,8 @@ var INFO_HTML = {
     'halt, pause or stop still opens the relay immediately -- the minimum never delays a ' +
     'de-energize.</p>' +
     '<p class="hint"><b>Window and Min on are not independent.</b> The window is the ' +
-    'period the PID duty is spread over: at 30 % duty the relay is closed for 30 % of it. ' +
-    'If the window is not at least <b>3x the minimum on-time</b>, no fractional duty fits ' +
+    'period the PID power is spread over: at 30 % power the relay is closed for 30 % of it. ' +
+    'If the window is not at least <b>3x the minimum on-time</b>, no fractional power fits ' +
     'inside it -- every on-time the PID computes lands under the 10 s minimum and renders ' +
     'as fully OFF, so the zone silently stops being a proportional controller. That is not ' +
     'hypothetical: this board ran a 2000 ms window against the 10 s minimum, and an ' +
@@ -1566,7 +1566,7 @@ function zoneBlock(z, i, relayCount, thermoCount) {
        above: it is per-zone and measured, never something one zone should
        copy from another's stored value via a group-inherit select. */
     '<details class="diaggain"><summary class="groupFrameTitle">Coupling diagnostic gain</summary>' +
-      '<label>Diagonal coupling gain (' + kgU() + '/duty, measured) ' +
+      '<label>Diagonal coupling gain (' + kgU() + '/power, measured) ' +
       infoDetailsHtml('couplingDiag', 'coupling diagnostic gain') +
       '</label>' +
       '<input type="number" class="couplingdiag"' + kgT(z.coupling_diag_k_dc || 0, 'delta', 0, 5000, 0.01) + '>' +

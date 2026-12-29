@@ -1220,7 +1220,7 @@ var OO_INFO = {
     'server-side, most importantly a heater. An aux output with a temperature condition needs a ' +
     'thermocouple zone set on the aux output.',
   ooPhase: 'Which part of the step this rule may fire in. Leave both unchecked to allow either.',
-  ooDir: 'Whether the shared ramp/dwell target is rising, falling, or unchanged tick-to-tick. Leave all ' +
+  ooDir: 'Whether the shared ramp/dwell target is rising, falling, or unchanged from one check to the next. Leave all ' +
     'unchecked to allow any direction.',
   ooTemp: 'Compares this device\'s OWN zone\'s measured temperature against a threshold. "(none)" drops ' +
     'this axis out of the condition entirely (always true).',
@@ -2168,7 +2168,7 @@ function copyBuiltin(p) {
         msg.innerHTML = '<span class="err">' + window.kcEscapeHtml(res.data.reason || res.data.error || 'copy failed') + '</span>';
         return;
       }
-      msg.textContent = 'Saved a copy into profile slot ' + res.data.id + '.';
+      msg.textContent = 'Saved a copy as profile number ' + res.data.id + '.';
       refreshAll();
     }).catch(function (authErr) {
       if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(authErr)) return;
@@ -2369,7 +2369,7 @@ document.getElementById('importFile').addEventListener('change', function (evt) 
           msg.innerHTML = '<span class="err">' + window.kcEscapeHtml(res.data.reason || res.data.error || 'Import failed.') + '</span>';
           return;
         }
-        msg.textContent = 'Imported into profile slot ' + res.data.id + '.';
+        msg.textContent = 'Imported as profile number ' + res.data.id + '.';
         refreshAll();
       }).catch(function (authErr) {
         if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(authErr)) return;

@@ -294,7 +294,7 @@ async function next2() {
     assert(labels.some((s) => /^\d+ h( \d\d)?$/.test(s)) && !labels.some((s) => /^\d+:\d\d$/.test(s)), 'axis: time labels in h and min, never m:ss');
     assert(labels.indexOf('0') >= 0, 'axis: starts at 0');
     const legend = sb.els.chartLegend.innerHTML;
-    assert(/Top/.test(legend) && /Middle/.test(legend) && /Bottom/.test(legend) && /whole-kiln avg duty/.test(legend) && /guard trip/.test(legend) && /dashed ahead of now/.test(legend), 'legend: zones, duty, guard trip, the plan with its dashed part');
+    assert(/Top/.test(legend) && /Middle/.test(legend) && /Bottom/.test(legend) && /whole-kiln average power/.test(legend) && /guard trip/.test(legend) && /dashed ahead of now/.test(legend), 'legend: zones, duty, guard trip, the plan with its dashed part');
     // the plan ahead: dashed from the last commanded point, to the planned end
     const plan = sb.ops.filter((o) => o.op === 'stroke' && o.style === '#96c');
     assert(plan.length >= 2, 'plan: the commanded line and the dashed part are both drawn');

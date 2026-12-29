@@ -105,7 +105,7 @@
   <p><strong>This file does NOT include Wi-Fi credentials</strong> (see
   Restore below for why).</p>
   <p>It also includes every saved <a href="/settings/kiln_configs">kiln
-  configuration</a> slot -- the named snapshots that let this controller be
+  configuration</a> -- the named snapshots that let this controller be
   moved between kilns. Each one can still be downloaded and uploaded
   individually on that page instead, if you only need one. The web login
   password is never included, on either side.</p>
@@ -118,7 +118,7 @@
 <div class="card">
   <h2 style="margin-top:0;border-top:none;padding-top:0;">Restore</h2>
   <p>Restoring OVERWRITES the profiles/zone-tuning fields named above with
-  whatever the file contains -- an existing profile in the same slot ID is
+  whatever the file contains -- an existing profile with the same ID is
   replaced. <strong>Wi-Fi credentials are never touched by this</strong>: a
   backup made on one board and restored onto another does not carry that
   first board's Wi-Fi network over, on purpose -- a kiln that changed
@@ -126,14 +126,14 @@
   join, and this page has no way to know whether that's true, so it never
   guesses. Set up Wi-Fi on the <a href="/wifi">Wi-Fi</a> page after
   restoring, same as on a brand-new board.</p>
-  <p>Restoring also brings in every kiln configuration slot the file
-  contains, matched to your existing slots by identity, never by name. It
+  <p>Restoring also brings in every saved kiln configuration the file
+  contains, matched to your existing ones by identity, never by name. It
   never changes which kiln configuration is currently active. Two modes
-  control what happens to slots on this board that are NOT in the file:</p>
+  control what happens to saved configurations on this board that are NOT in the file:</p>
   <ul>
-    <li><strong>Merge (default, safer):</strong> slots only in the file are
-    created here; slots only on this board are left alone.</li>
-    <li><strong>Mirror:</strong> in addition to Merge's behavior, any slot on
+    <li><strong>Merge (default, safer):</strong> configurations only in the file are
+    created here; configurations only on this board are left alone.</li>
+    <li><strong>Mirror:</strong> in addition to Merge's behavior, any saved configuration on
     this board that is not in the file is <strong>deleted</strong>, so this
     board ends up holding exactly the file's set of kiln configurations.</li>
   </ul>
@@ -151,9 +151,9 @@
   </div>
   <div class="action-row" role="radiogroup" aria-label="Kiln config restore mode">
     <label><input type="radio" name="kcRestoreMode" value="merge" id="kcModeMerge" checked>
-      Merge (default) -- only add/update, never delete a slot</label>
+      Merge (default) -- only add/update, never delete a saved configuration</label>
     <label><input type="radio" name="kcRestoreMode" value="mirror" id="kcModeMirror">
-      Mirror -- also delete any slot on this board not in the file</label>
+      Mirror -- also delete any saved configuration on this board not in the file</label>
   </div>
   <p id="restoreStatus" style="white-space:pre-line"></p>
 </div>

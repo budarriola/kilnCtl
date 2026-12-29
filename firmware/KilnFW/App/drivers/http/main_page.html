@@ -1298,7 +1298,7 @@ function j7ZoneRows(data, st) {
     }
     div.style.borderLeft = '4px solid ' + zoneTileColor(zi, zi);
     div.innerHTML = '<span><span class="ch-swatch" style="background:' + zoneTileColor(zi, zi) + '"></span>' +
-      '<span title="J7 (Pico safety thermocouple)">' + zoneName(zi) + '</span>' + tcHeldTag(st, zi) + pidButtonHtml(zi) + '</span><span class="temp">' + t +
+      '<span title="J7 (safety processor thermocouple)">' + zoneName(zi) + '</span>' + tcHeldTag(st, zi) + pidButtonHtml(zi) + '</span><span class="temp">' + t +
       zoneLoadTagsHtml(data, st, zi) + relayStatusHtml(3, data.relays) + '</span>';
     var hwHtml = zoneHeatworkHtml(st, zi);
     if (hwHtml) { div.className = 'card hw'; div.innerHTML += hwHtml; }
@@ -1884,7 +1884,7 @@ function renderChartMeta(mode, opts) {
     // firing was already underway has no history for them before the
     // moment it opened.
     if (opts.partialZoneSeries) {
-      note += " (coupling zones' traces and per-zone duty only cover time since this page was opened)";
+      note += " (coupling zones' traces and per-zone power only cover time since this page was opened)";
     }
   } else if (mode === 'whole') {
     // WEBGRAPH: the whole firing (and its cooling) on one clock; zone lines, the plan as commanded and still to come, duty, guard marks.
@@ -2951,7 +2951,7 @@ function drawWholeChart() {
   var endMark = null;
   marks.forEach(function (m) { if (m.kind === 4) endMark = m; });
   renderChartMeta('whole', {
-    actualMaxT: actualMaxT, zoneItems: zoneItems, dutyLabel: 'whole-kiln avg duty', interval: interval, endMark: endMark,
+    actualMaxT: actualMaxT, zoneItems: zoneItems, dutyLabel: 'whole-kiln average power', interval: interval, endMark: endMark,
     totalPlannedS: (st && isFiringActive(st.state) && st.total_planned_s !== undefined) ? st.total_planned_s : null,
     planShown: ahead.length > 0, guardShown: rows.some(hasGuard), freezingShown: belowFreezing, faultColor: g.fault,
   });
@@ -3043,7 +3043,7 @@ var SAFETY_TRIP_WORDS = {
   0: 'none', 1: 'chamber over absolute temperature limit (S1)',
   2: 'chamber over setpoint for too long (S2)', 3: 'relay/contactor stuck on, no heat commanded (S3)',
   4: 'safety test trip requested by administrator (TEST)',
-  5: 'safety thermocouple reading invalid or missing (S5)', 6: 'main controller (ESP) reported a fault (S6a)',
+  5: 'safety thermocouple reading invalid or missing (S5)', 6: 'main controller reported a fault (S6a)',
   7: 'safety link to main controller went silent (S6b)', 8: 'E-stop pressed (S7)',
   9: 'rising faster than physically possible (S8)', 10: 'contactor welded on, trip did NOT cut power (S9)',
   12: 'safety sensor reading frozen, not updating (S11)', 13: 'enclosure/cold-junction over-temperature (S12)',
@@ -3263,9 +3263,9 @@ function renderZonesConfigMigrationPersistFault(data) {
     '<h3>ZONE CONFIG MIGRATION NOT CONFIRMED SAVED</h3>' +
     '<div class="row"><span>This boot migrated the stored zone config from version ' + onDisk +
     ' to version ' + fwVer + ' and is running on it now, but could not confirm the migrated copy was ' +
-    'written back to flash.</span></div>' +
+    'saved to permanent storage.</span></div>' +
     '<div class="row"><span>Nothing is wrong right now, but the NEXT firmware update may not be able to ' +
-    'read the config still on flash and could fall back to default gains with no separate ' +
+    'read the config still stored and could fall back to default gains with no separate ' +
     'warning.</span></div>' +
     '<div class="row"><span>To clear</span><span>Re-save the zones config from /settings/zones (or reboot ' +
     'this firmware once more) so the write-back is retried.</span></div>' +
@@ -3374,8 +3374,8 @@ function renderSafetyGuardDisabledByZero(data) {
     '<div class="row"><span>' + names.join(', ') + ' ' +
     (names.length > 1 ? 'are' : 'is') + ' shipped disabled because the required threshold has ' +
     'never been set to a nonzero value. Never trips while disabled.</span></div>' +
-    '<div class="row"><span>To arm</span><span>Set the corresponding threshold (abs_max_temp_c ' +
-    'for S1, max_rate_c_per_min for S8) via the safety config panel.</span></div>' +
+    '<div class="row"><span>To arm</span><span>Set the matching limit in the safety config panel ' +
+    '(the absolute-maximum ceiling for S1, the maximum rise rate for S8).</span></div>' +
     '</div>';
 }
 

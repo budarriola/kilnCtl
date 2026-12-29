@@ -564,7 +564,7 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   // rewrites the value, only rejects it).
   const aboveCeiling = ctx.validateStep6([{ zone_type: 0, max_temp_c: 1300, max_ramp_c_per_hr: 200 }], 1200);
   assert(aboveCeiling.valid === false, 'step6: a zone max_temp_c above the Pico abs_max_temp_c ceiling is refused');
-  assert(/never be tighter/.test(aboveCeiling.errors.join(' ')), 'step6: the refusal states the abs-max relationship');
+  assert(/never be lower than the controller/.test(aboveCeiling.errors.join(' ')), 'step6: the refusal states the abs-max relationship');
 
   const atCeiling = ctx.validateStep6([{ zone_type: 0, max_temp_c: 1200, max_ramp_c_per_hr: 200 }], 1200);
   assert(atCeiling.valid === true, 'step6: a zone max_temp_c exactly at the Pico ceiling is allowed');
@@ -720,9 +720,9 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   const disagree = ctx.validateStep8(1, 0, 0x1, [0], 0x1, [2]);
   assert(!disagree.valid, 'step8: sweep vs committed disagreement on the same channel blocks the step');
   assert(/sweep says Relay0 \(K3\/J8\)/.test(disagree.errors[0]), 'step8: disagreement names the sweep-measured zone');
-  assert(/safety processor has Relay2 \(K2\/J4\) committed/.test(disagree.errors[0]),
+  assert(/safety processor has Relay2 \(K2\/J4\) saved/.test(disagree.errors[0]),
     'step8: disagreement names the committed zone');
-  assert(/re-commit/.test(disagree.errors[0]), 'step8: disagreement tells the operator to re-commit');
+  assert(/save this channel's mapping again/.test(disagree.errors[0]), 'step8: disagreement tells the operator to save the mapping again');
 
   // A channel with no committed_mask/committed_zone args at all (backward
   // compatibility with the pre-fix call shape) must not throw or misbehave.
@@ -1213,7 +1213,7 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   const belowCeiling = Object.assign({}, base, { absMaxTempC: 1000 });
   const v = ctx.validateStep7(belowCeiling, [1200]);
   assert(v.valid === false, 'step7: abs_max_temp_c BELOW a zone max_temp_c is refused, not clamped');
-  assert(v.errors.some((e) => /never be tighter than the ESP/.test(e)),
+  assert(v.errors.some((e) => /never be lower than the controller/.test(e)),
     'step7: the refusal names the second-set-of-eyes rule, matching step 6\'s own wording');
 
   const zeroZones = Object.assign({}, base, { absMaxTempC: 1000 });
@@ -1430,7 +1430,7 @@ function fakeStep6El(htmlByZone) {
   const msg7 = ctx.validateStep7({ tcType: 3, tcOffsetC: 99, absMaxTempC: 1000, tcSheath: 'bare', tcSheathTauS: 0, ctInstalled: 0 }, []).errors.join('|');
   assert(/within \+\/-90 \u00b0F/.test(msg7), 'units step7: offset limit 50 C delta shows as 90 F, not 122');
   const msg7b = ctx.validateStep7({ tcType: 3, tcOffsetC: 0, absMaxTempC: 100, tcSheath: 'bare', tcSheathTauS: 0, ctInstalled: 0 }, [1000]).errors.join('|');
-  assert(/\(212 \u00b0F\) is BELOW the highest configured zone max_temp_c \(1832 \u00b0F\)/.test(msg7b), 'units step7: ceiling message in F');
+  assert(/\(212 \u00b0F\) is BELOW the highest configured zone max temp \(1832 \u00b0F\)/.test(msg7b), 'units step7: ceiling message in F');
 })();
 
 (function testKgR6CopiesIdenticalToZonesPage() {
@@ -1866,8 +1866,8 @@ function loadCommissioningShared(fetchImpl, confirmImpl) {
   const q2 = ctx.zoneToPostParams({ thermo_mask: 1, cal_offset_c: 2.5 }, 0).join('&');
   assert(/z0_cal=2\.5(&|$)/.test(q2), 'F1: ordinary zone still posts its cal');
   const html = ctx.step3ZoneRowHtml(0, { thermo_mask: 8, tc_type: 3, cal_offset_c: 2.5 });
-  assert(/readonly/.test(html) && /J7 \(Pico\)/.test(html) && !/<select class="s3type"/.test(html) && !/type="number" step="0.1" class="s3cal"/.test(html),
-    'F3: step 3 row for J7 is read-only "J7 (Pico)"');
+  assert(/readonly/.test(html) && /J7 \(safety processor\)/.test(html) && !/<select class="s3type"/.test(html) && !/type="number" step="0.1" class="s3cal"/.test(html),
+    'F3: step 3 row for J7 is read-only "J7 (safety processor)"');
   const html2 = ctx.step3ZoneRowHtml(0, { thermo_mask: 1, tc_type: 3, cal_offset_c: 2.5 });
   assert(/<select class="s3type"/.test(html2), 'F3: step 3 ordinary zone keeps its select');
   const v = ctx.validateStep2(2, [{ thermo_mask: 8 }, { thermo_mask: 8 }]);
