@@ -894,7 +894,7 @@ function Invoke-ChecksParallel {
         foreach ($r in $running) {
             if ($r.Proc.HasExited) {
                 $results += Complete-CheckResult -Running $r -SkipExitCode $SkipExitCode
-            } elseif ($PerCheckTimeoutSec -gt 0 -and ([DateTime]::UtcNow - $r.Started).TotalSeconds -gt $(if ($script:gateWaitingRels -contains $r.Rel) { [Math]::Max($PerCheckTimeoutSec, 1800) } else { $PerCheckTimeoutSec })) {
+            } elseif ($PerCheckTimeoutSec -gt 0 -and ([DateTime]::UtcNow - $r.Started).TotalSeconds -gt $(if ($script:gateWaitingRels -contains $r.Rel) { [Math]::Max($PerCheckTimeoutSec, 7200) } else { $PerCheckTimeoutSec })) {
                 try {
                     $tk = Start-Process -FilePath taskkill -ArgumentList @('/PID', "$($r.Proc.Id)", '/T', '/F') -NoNewWindow -PassThru
                     if (-not $tk.WaitForExit(15000)) { try { $tk.Kill() } catch {} }
@@ -1019,7 +1019,7 @@ $script:gateWaitingRels = @($gateWaitingPaths | ForEach-Object { $_.Substring($r
 $results = @()
 if ($buildChecks.Count -gt 0) {
     Write-Host "Phase 1/3: full target builds ($($buildChecks.Count))" -ForegroundColor Cyan
-    $results += Invoke-ChecksParallel -ChecksToRun $buildChecks -MaxParallel ([Math]::Max(1, $buildChecks.Count)) -PerCheckTimeoutSec 7200 `
+    $results += Invoke-ChecksParallel -ChecksToRun $buildChecks -MaxParallel ([Math]::Max(1, $buildChecks.Count)) -PerCheckTimeoutSec 1800 `
         -RepoRoot $repoRoot -SelfcheckPy $selfcheckPy -SelfcheckPython $selfcheckPython -ScratchDir $scratchDir -SkipExitCode $SkipExitCode
 }
 if ($restChecks.Count -gt 0) {

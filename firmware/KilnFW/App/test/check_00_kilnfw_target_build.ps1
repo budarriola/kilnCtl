@@ -1166,8 +1166,9 @@ foreach ($v in @("MSYSTEM", "MSYSTEM_PREFIX", "MSYSTEM_CARCH", "MSYSTEM_CHOST", 
     # invoking tree's build dir. ESP-IDF's check_sizes.py does not gate this
     # (it only hard-fails when no app partition fits).
     $appSizeGate = Join-Path $repoRoot "tools\check_app_image_size.py"
-    $appSizePython = "python"
-    if (Get-Command python3 -ErrorAction SilentlyContinue) { $appSizePython = "python3" }
+    . (Join-Path $repoRoot "tools\lib_pctools_python.ps1") # a plain python3 can be the Microsoft Store shim (exit 9009)
+    $appSizePython = Resolve-RealPython
+    if (-not $appSizePython) { Fail "no real python 3 found for the application-image size gate (Store shim rejected); install Python or the py launcher" }
     $appSizeOut = & $appSizePython $appSizeGate --partitions-csv (Join-Path $WorktreePath "firmware\KilnFW\partitions.csv") --app-bin $binPath 2>&1
     $appSizeExit = $LASTEXITCODE
     $appSizeOut | Write-Host
